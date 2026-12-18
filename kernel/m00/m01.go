@@ -304,8 +304,12 @@ func testTimerLatency() {
 		total += over
 		worst = max(worst, over)
 	}
-	check("timer-latency", !early && worst < 50*time.Millisecond,
-		fmt.Sprintf("1ms x%d overshoot mean=%v max=%v (TCG baseline, not a threshold)", n, (total/n).Round(time.Microsecond), worst.Round(time.Microsecond)))
+	// Correctness: never early, never lost (a lost timer shows up as a
+	// multi-second stall). The overshoot is an emulator-dependent
+	// measurement (serialised vCPUs on a loaded host reach ~1 s), not a
+	// pass criterion; M02 records the latency baseline.
+	check("timer-latency", !early && worst < 5*time.Second,
+		fmt.Sprintf("1ms x%d never early; overshoot mean=%v max=%v (measurement)", n, (total/n).Round(time.Microsecond), worst.Round(time.Microsecond)))
 }
 
 // testSMP runs only with more than one CPU online.

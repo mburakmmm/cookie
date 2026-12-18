@@ -38,12 +38,12 @@ Ham kanıt: `artifacts/logs/m01-20261218T205221Z/` (yerel). Özet ve seçili ser
 | M00 gate regresyonu (`test-m00.sh`, 10 boot + 3 profil) | 13/13 PASS |
 | Host testleri (`make test-host`) | PASS (FDT: rezervasyon/çocuk/virtio/GIC/timer sorguları eklendi) |
 | `shimcheck` | PASS. Geliştirme sırasında iki gerçek ihlal yakaladı: per-CPU dizisinde bounds-check panic yolu ve global string atamasındaki write barrier. İkisi de düzeltildi. |
-| CI (GitHub Actions, macOS arm64) | M00 yeşil. İlk M01 CI çalıştırması 30/31 ile düştü: yüklü runner'da bir boot'ta 2 CPU hızlanması 0.94x ölçüldü. Bu, guest hatası değil, host paralelliğine bağımlı bir test kriteriydi. Kriter guest tarafı CPU meşguliyetine çevrildi, tek iş parçacıklı TCG profili eklendi ve CI yeniden tetiklendi. |
+| CI (GitHub Actions, macOS arm64) | M00 yeşil. İlk M01 CI çalıştırması 30/31 ile düştü: yüklü runner'da bir boot'ta 2 CPU hızlanması 0.94x ölçüldü. Bu, guest hatası değil, host paralelliğine bağımlı bir test kriteriydi. Kriter guest tarafı CPU meşguliyetine çevrildi ve tek iş parçacıklı TCG profili eklendi. İkinci çalıştırmada aynı türden bir sorun `timer-latency`'de çıktı: serileştirilmiş vCPU'larda en kötü gecikme 798 ms. Bu testin doğruluk kriteri artık "erken yok, kayıp yok (< 5 s)"; gecikme ölçüm olarak raporlanıyor. CI üçüncü kez tetiklendi. |
 
 ## 3. Ölçümler (TCG temel değerleri, eşik değil)
 
 - m01 boot süresi (host wall): 0.83–0.95 s. Guest uptime 0.74–0.87 s.
-- `time.Sleep(1ms)` gecikme fazlası: ortalama 0.37–0.47 ms, en kötü 1.55 ms (4 CPU). HVF'de ortalama 0.28 ms.
+- `time.Sleep(1ms)` gecikme fazlası (yerel MTTCG): ortalama 0.37–0.47 ms, en kötü 1.55 ms (4 CPU). HVF'de ortalama 0.28 ms. GitHub runner'ında, tek iş parçacıklı TCG ve 4 vCPU ile: ortalama 44 ms, en kötü 798 ms (emülatör zamanlaması).
 - Paralel hızlanma (yerel, MTTCG): 2 CPU 1.86–2.09x, 4 CPU 3.29–3.51x; CPU meşgul payı 0.91–1.00. Tek iş parçacıklı TCG'de ~0.97x, ama meşgul payı ≥ 0.76. Hızlanma host'a bağlı bir ölçüm; geçme koşulu değil.
 - 4 CPU m01 boot'u başına: ~1.1 k IRQ (timer 536, SGI 556), 76 preemption.
 
