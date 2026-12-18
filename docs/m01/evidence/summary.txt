@@ -30,5 +30,5 @@ PASS console-rx-irq
 PASS oom-controlled
 PASS panic-diagnostics
 PASS fault-diagnostics
-PASS hvf-secondary (separate profile)
-TOTAL pass=32 fail=0 skip=0 logs=artifacts/logs/m01-20261218T210308Z
+FAIL hvf-secondary (separate profile, not counted in TCG gate)
+TOTAL pass=32 fail=0 skip=0 logs=artifacts/logs/m01-20261218T211629Z

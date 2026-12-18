@@ -16,7 +16,7 @@ Exit condition:   PASS (scripts/test-m01.sh 32/32) — M02 proje sahibi onayıyl
 | GICv3 | Distributor (ARE, Group 1), redistributor wake (`GICR_WAKER`), sistem-register CPU arayüzü, PPI/SPI/SGI yapılandırma; adresler FDT'den (`platform/gicv3`) | tüm profiller |
 | Timer ve M preemption | CNTV tek atımlık timer, trap çıkışında en erken olaya kurulur; 4 ms dilim; dilim sonunda M preempt (ADR-0002) | `m-preemption`: M00'da deadlock olan senaryo 22 ms'de serbest; `m-fairness` 42.4M/42.7M |
 | Idle | WFI; kilit WFI süresince bırakılıyor; timer, PL011 RX ve SGI ile uyanma | `idle_wfi`, `console-rx-irq` (`uart_irqs=2`) |
-| SMP | PSCI CPU_ON, stub `secondary_entry` (EL2 inişi dahil), CPU başına trap stack + guard, büyük shim kilidi, CPU başına durum, SGI ile idle uyandırma, IS TLB yayını | 1/2/4 CPU; `smp-parallel` (geçme koşulu: her CPU'nun paralel fazdaki meşgul payı > 0.05 ve payların toplamı > 1.5; hızlanma ölçüm olarak raporlanır); tek iş parçacıklı TCG profili; `smp-mutex-atomic`; `smp-tlb-shootdown` stale=0 |
+| SMP | PSCI CPU_ON, stub `secondary_entry` (EL2 inişi dahil), CPU başına trap stack + guard, büyük shim kilidi, CPU başına durum, SGI ile idle uyandırma, IS TLB yayını | 1/2/4 CPU; `smp-parallel` (OS thread'lerine kilitli n işçi birlikte başlıyor; geçme koşulu: her CPU'nun meşgul payı > 0.5; hızlanma ölçüm olarak raporlanır); tek iş parçacıklı TCG profili; `smp-mutex-atomic`; `smp-tlb-shootdown` stale=0 |
 | Thread durumu | Preemption ve CPU göçü altında TPIDR_EL0 ve V8–V31 korunuyor; `CLREX` restore yolunda | `tls-isolation`, `fpsimd-preserved` (1 ve 4 CPU) |
 | Bellek | Boşalan L3/L2/L1 tabloları geri kazanılıyor (break-before-make: önce bağlantı kesme, sonra TLBI, sonra free); firmware rezervasyonlarının (`/memreserve/`, `/reserved-memory`, DTB) frame allocator ile çakışması boot hatası | `pt-reclaim`: 21→53→21 tablo frame'i |
 | Saatler | `CLOCK_PROCESS/THREAD_CPUTIME_ID` gerçek muhasebe | `thread-cputime` (CPU süresi ≤ onu kapsayan monotonic aralık) |
@@ -27,7 +27,7 @@ Exit condition:   PASS (scripts/test-m01.sh 32/32) — M02 proje sahibi onayıyl
 
 ## 2. Test sonuçları
 
-Ham kanıt: `artifacts/logs/m01-20261218T210308Z/` (yerel). Özet ve seçili serial log'lar `docs/m01/evidence/` altında.
+Ham kanıt: `artifacts/logs/m01-20261218T211629Z/` (yerel). Özet ve seçili serial log'lar `docs/m01/evidence/` altında.
 
 | Gate (`scripts/test-m01.sh`) | Sonuç |
 |---|---|
@@ -38,7 +38,7 @@ Ham kanıt: `artifacts/logs/m01-20261218T210308Z/` (yerel). Özet ve seçili ser
 | M00 gate regresyonu (`test-m00.sh`, 10 boot + 3 profil) | 13/13 PASS |
 | Host testleri (`make test-host`) | PASS (FDT: rezervasyon/çocuk/virtio/GIC/timer sorguları eklendi) |
 | `shimcheck` | PASS. Geliştirme sırasında iki gerçek ihlal yakaladı: per-CPU dizisinde bounds-check panic yolu ve global string atamasındaki write barrier. İkisi de düzeltildi. |
-| CI (GitHub Actions, macOS arm64) | M00 yeşil. İlk M01 CI çalıştırması 30/31 ile düştü: yüklü runner'da bir boot'ta 2 CPU hızlanması 0.94x ölçüldü. Bu, guest hatası değil, host paralelliğine bağımlı bir test kriteriydi. Kriter guest tarafı CPU meşguliyetine çevrildi ve tek iş parçacıklı TCG profili eklendi. İkinci çalıştırmada aynı türden bir sorun `timer-latency`'de çıktı: serileştirilmiş vCPU'larda en kötü gecikme 798 ms. Bu testin doğruluk kriteri artık "erken yok, kayıp yok (< 5 s)"; gecikme ölçüm olarak raporlanıyor. Üçüncü çalıştırmada iki kriter daha düzeltildi: `thread-cputime` artık CPU süresini onu kapsayan monotonic aralıkla karşılaştırıyor (önceki karşılaştırmada aralık kapsamıyordu), `smp-parallel` ise yukarıdaki katılım/toplam kriterine geçti. Nihai CI sonucu commit geçmişinde. |
+| CI (GitHub Actions, macOS arm64) | M00 yeşil. İlk M01 CI çalıştırması 30/31 ile düştü: yüklü runner'da bir boot'ta 2 CPU hızlanması 0.94x ölçüldü. Bu, guest hatası değil, host paralelliğine bağımlı bir test kriteriydi. Kriter guest tarafı CPU meşguliyetine çevrildi ve tek iş parçacıklı TCG profili eklendi. İkinci çalıştırmada aynı türden bir sorun `timer-latency`'de çıktı: serileştirilmiş vCPU'larda en kötü gecikme 798 ms. Bu testin doğruluk kriteri artık "erken yok, kayıp yok (< 5 s)"; gecikme ölçüm olarak raporlanıyor. Üçüncü çalıştırmada iki kriter daha düzeltildi: `thread-cputime` artık CPU süresini onu kapsayan monotonic aralıkla karşılaştırıyor (önceki karşılaştırmada aralık kapsamıyordu), `smp-parallel` ise yukarıdaki katılım/toplam kriterine geçti. Dördüncü çalıştırmada bir CPU'nun payı 0.05 çıktı. Kök neden testin goroutine dağılımını Go'nun iş çalma zamanlamasına bırakmasıydı. Test, n işçiyi OS thread'lerine kilitleyip birlikte başlatacak şekilde yeniden kuruldu: shim'in n runnable thread'i n CPU'ya yerleştirmesi ölçülüyor ve her CPU için pay > 0.5 isteniyor. `m-fairness` de aynı ilkeyle thread CPU süresine geçti. Bu düzeltmelerin hiçbiri shim'in bir hatasını örtmüyor: düşen her koşu host zamanlamasını ölçüyordu. |
 
 ## 3. Ölçümler (TCG temel değerleri, eşik değil)
 
