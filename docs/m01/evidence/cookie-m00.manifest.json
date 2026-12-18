@@ -1,13 +1,13 @@
 {
   "image": "cookie-m00.img",
-  "image_sha256": "0d43a867b69be14c46c71a6ba11e147ab208ceb6260523f356676c3bc4761c7f",
-  "image_size": 2810732,
+  "image_sha256": "7b1680fd6a68d0db4249b6b8aaaa3a12320165a73d6c9dcc5fdd2e53fd2c2bfe",
+  "image_size": 2810645,
   "stub": "boot.elf",
   "stub_elf_sha256": "c267d7c884d0397c80be6ced7af7990934b9165178a9df4376c70959349f73cf",
   "stub_flat_size": 32768,
   "kernel": "kernel-m00.elf",
-  "kernel_elf_sha256": "ff3aade5b191d717876327203ebc9f93f0484a5532356542dbbca5f51e9294a4",
-  "kernel_elf_size": 2777964,
+  "kernel_elf_sha256": "19382276b1046b4221b09307a685b39378bc7c5cb5b606797ab37cf863e7ae8c",
+  "kernel_elf_size": 2777877,
   "elf_offset": 32768,
   "entry": "0x8d8e0",
   "vectors_va": "0xbf800",
@@ -36,16 +36,16 @@
       "flags": "PF_X+PF_R",
       "offset": 0,
       "vaddr": 65536,
-      "filesz": 754996,
-      "memsz": 754996
+      "filesz": 755204,
+      "memsz": 755204
     },
     {
       "type": "PT_LOAD",
       "flags": "PF_R",
       "offset": 786432,
       "vaddr": 851968,
-      "filesz": 947192,
-      "memsz": 947192
+      "filesz": 947824,
+      "memsz": 947824
     },
     {
       "type": "PT_LOAD",

@@ -16,7 +16,7 @@ cookie-boot: MMU on, entering shim
 [shim] GICv3 boot redistributor=0x00000000080a0000
 [shim] virtual timer INTID=27
 [shim] PL011 RX INTID=33
-[shim] RTC epoch seconds=1797628589
+[shim] RTC epoch seconds=1797629211
 [shim] CPUs online=1
 [shim] bootargs: m01
 [shim] initial stack argc=2
@@ -25,7 +25,7 @@ cookie-boot: MMU on, entering shim
 [shim] openat ENOENT: /proc/self/cgroup
 [shim] UNSUPPORTED syscall nr=261 detail=0x000000000001cb30
 COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=1 NumCPU=1 mode=m01
-COOKIE-M00 shim: syscalls=192 clones=2 frames_used=142/228587 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M00 shim: syscalls=191 clones=2 frames_used=142/228587 hwcap=0x212209fb cntfrq=1000000000
 M00 TEST mmap-anon-zero-aligned PASS addr=0x7effb93cb000
 M00 TEST madvise-dontneed-zero  PASS private anon pages read back as zero
 M00 TEST munmap-unaligned       PASS errno=22(invalid argument) want 22(invalid argument)
@@ -36,7 +36,7 @@ M00 TEST mmap-len0              PASS errno=22(invalid argument) want 22(invalid 
 M00 TEST mmap-exec-policy       PASS errno=1(operation not permitted) want 1(operation not permitted) (Cookie W^X policy for the runtime domain, not Linux default)
 M00 TEST pt-reclaim             PASS pt_frames before=22 touched=54 after=22 freed_total=32
 M00 TEST futex-wait-mismatch    PASS errno=11(resource temporarily unavailable) want 11(resource temporarily unavailable)
-M00 TEST futex-wait-timeout     PASS errno=110(connection timed out) want 110(connection timed out) elapsed=3.678ms
+M00 TEST futex-wait-timeout     PASS errno=110(connection timed out) want 110(connection timed out) elapsed=2.653ms
 M00 TEST futex-wake-none        PASS woken=0
 M00 TEST futex-unaligned        PASS errno=22(invalid argument) want 22(invalid argument)
 M00 TEST futex-efault           PASS errno=14(bad address) want 14(bad address)
@@ -47,7 +47,7 @@ M00 TEST clock-invalid-id       PASS errno=22(invalid argument) want 22(invalid 
 M00 TEST clock-efault           PASS errno=14(bad address) want 14(bad address)
 M00 TEST nanosleep-einval       PASS errno=22(invalid argument) want 22(invalid argument)
 [shim] UNSUPPORTED syscall nr=131 detail=0x0000000000000017
-M00 TEST thread-cputime         PASS thread_cpu=29.397ms enclosing_mono=30.096ms process_cpu=67.216ms
+M00 TEST thread-cputime         PASS thread_cpu=29.543ms enclosing_mono=30.084ms process_cpu=66.223ms
 M00 TEST eventfd-counter        PASS read=3
 M00 TEST eventfd-empty-nonblock PASS errno=11(resource temporarily unavailable) want 11(resource temporarily unavailable)
 M00 TEST eventfd-write-max      PASS errno=22(invalid argument) want 22(invalid argument)
@@ -58,18 +58,18 @@ M00 TEST epoll-wait-ready       PASS n=1 events=0x1
 M00 TEST close-twice            PASS errno=9(bad file descriptor) want 9(bad file descriptor)
 M00 TEST sched-getaffinity      PASS ret=8 mask0=0x1
 M00 TEST getrandom              PASS two draws differ (active shim entropy source)
-M00 TEST m-preemption           PASS spinner released after 28ms spins=17919319
-M00 TEST m-fairness             PASS thread_cpu=150ms/151ms counts=42040625/42567716 (measurement) preemptions=78
-M00 TEST timer-latency          PASS 1ms x50 never early; overshoot mean=392µs max=430µs (measurement)
+M00 TEST m-preemption           PASS spinner released after 27ms spins=18579469
+M00 TEST m-fairness             PASS thread_cpu=150ms/150ms counts=42563254/42751575 (measurement) preemptions=78
+M00 TEST timer-latency          PASS 1ms x50 never early; overshoot mean=384µs max=447µs (measurement)
 M00 TEST tls-isolation          PASS workers=6 mismatches=0
 M00 TEST fpsimd-preserved       PASS workers=6 mismatches=0 preemptions=133
 M00 TEST smp-*                 SKIP single CPU
-COOKIE-M00 shim after tests: syscalls=8218 ctxsw=489 clones=8 faults=288 frames_peak=288 signals_requested=5 irqs=304 preemptions=133
+COOKIE-M00 shim after tests: syscalls=8435 ctxsw=487 clones=8 faults=288 frames_peak=289 signals_requested=5 irqs=302 preemptions=133
 COOKIE-M00 RESULT: PASS
 [shim] EXIT code=0 reason=exit_group
-[shim] STATS uptime_us=756639 traps=8744 syscalls=8221 ctx_switches=489 clones=8 threads_peak=8 futex_waits=155 futex_wakes=125 sleeps=144
-[shim] STATS demand_faults=288 frames_total=228587 frames_used=288 frames_peak=288 pt_frames=22 vmas=20 mmaps=27 munmaps=3 madvises=4 idle_us=68487 signals_requested=5 rng_bytes=64
-[shim] STATS irqs=304 timer_irqs=304 uart_irqs=0 spurious_irqs=0 tables_freed=32 rng_source=1 sgi_irqs=0 cpus=1 preemptions=133 idle_wfi=52
+[shim] STATS uptime_us=751245 traps=8959 syscalls=8438 ctx_switches=487 clones=8 threads_peak=8 futex_waits=155 futex_wakes=125 sleeps=142
+[shim] STATS demand_faults=288 frames_total=228587 frames_used=289 frames_peak=289 pt_frames=23 vmas=20 mmaps=27 munmaps=3 madvises=4 idle_us=67181 signals_requested=5 rng_bytes=64
+[shim] STATS irqs=302 timer_irqs=302 uart_irqs=0 spurious_irqs=0 tables_freed=32 rng_source=1 sgi_irqs=0 cpus=1 preemptions=133 idle_wfi=52
 [shim] SYSCALL nr=19 count=2
 [shim] SYSCALL nr=20 count=2
 [shim] SYSCALL nr=21 count=4
@@ -82,8 +82,8 @@ COOKIE-M00 RESULT: PASS
 [shim] SYSCALL nr=93 count=3
 [shim] SYSCALL nr=94 count=1
 [shim] SYSCALL nr=98 count=285
-[shim] SYSCALL nr=101 count=145
-[shim] SYSCALL nr=113 count=7400 unsupported=1
+[shim] SYSCALL nr=101 count=143
+[shim] SYSCALL nr=113 count=7619 unsupported=1
 [shim] SYSCALL nr=123 count=2
 [shim] SYSCALL nr=131 count=5 unsupported=5
 [shim] SYSCALL nr=132 count=21

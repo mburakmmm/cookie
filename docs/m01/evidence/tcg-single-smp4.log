@@ -16,7 +16,7 @@ cookie-boot: MMU on, entering shim
 [shim] GICv3 boot redistributor=0x00000000080a0000
 [shim] virtual timer INTID=27
 [shim] PL011 RX INTID=33
-[shim] RTC epoch seconds=1797628605
+[shim] RTC epoch seconds=1797629229
 [shim] CPUs online=4
 [shim] bootargs: m01
 [shim] initial stack argc=2
@@ -25,7 +25,7 @@ cookie-boot: MMU on, entering shim
 [shim] openat ENOENT: /proc/self/cgroup
 [shim] UNSUPPORTED syscall nr=261 detail=0x000000000001cb30
 COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=4 NumCPU=4 mode=m01
-COOKIE-M00 shim: syscalls=214 clones=4 frames_used=250/228587 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M00 shim: syscalls=213 clones=4 frames_used=255/228587 hwcap=0x212209fb cntfrq=1000000000
 M00 TEST mmap-anon-zero-aligned PASS addr=0x7effb938b000
 M00 TEST madvise-dontneed-zero  PASS private anon pages read back as zero
 M00 TEST munmap-unaligned       PASS errno=22(invalid argument) want 22(invalid argument)
@@ -36,7 +36,7 @@ M00 TEST mmap-len0              PASS errno=22(invalid argument) want 22(invalid 
 M00 TEST mmap-exec-policy       PASS errno=1(operation not permitted) want 1(operation not permitted) (Cookie W^X policy for the runtime domain, not Linux default)
 M00 TEST pt-reclaim             PASS pt_frames before=23 touched=55 after=23 freed_total=32
 M00 TEST futex-wait-mismatch    PASS errno=11(resource temporarily unavailable) want 11(resource temporarily unavailable)
-M00 TEST futex-wait-timeout     PASS errno=110(connection timed out) want 110(connection timed out) elapsed=3.113ms
+M00 TEST futex-wait-timeout     PASS errno=110(connection timed out) want 110(connection timed out) elapsed=3.084ms
 M00 TEST futex-wake-none        PASS woken=0
 M00 TEST futex-unaligned        PASS errno=22(invalid argument) want 22(invalid argument)
 M00 TEST futex-efault           PASS errno=14(bad address) want 14(bad address)
@@ -47,7 +47,7 @@ M00 TEST clock-invalid-id       PASS errno=22(invalid argument) want 22(invalid 
 M00 TEST clock-efault           PASS errno=14(bad address) want 14(bad address)
 M00 TEST nanosleep-einval       PASS errno=22(invalid argument) want 22(invalid argument)
 [shim] UNSUPPORTED syscall nr=131 detail=0x0000000000000017
-M00 TEST thread-cputime         PASS thread_cpu=296.367ms enclosing_mono=297.036ms process_cpu=12.214854s
+M00 TEST thread-cputime         PASS thread_cpu=502.454ms enclosing_mono=503.295ms process_cpu=12.406217s
 M00 TEST eventfd-counter        PASS read=3
 M00 TEST eventfd-empty-nonblock PASS errno=11(resource temporarily unavailable) want 11(resource temporarily unavailable)
 M00 TEST eventfd-write-max      PASS errno=22(invalid argument) want 22(invalid argument)
@@ -58,24 +58,24 @@ M00 TEST epoll-wait-ready       PASS n=1 events=0x1
 M00 TEST close-twice            PASS errno=9(bad file descriptor) want 9(bad file descriptor)
 M00 TEST sched-getaffinity      PASS ret=8 mask0=0xf
 M00 TEST getrandom              PASS two draws differ (active shim entropy source)
-M00 TEST m-preemption           PASS spinner released after 310ms spins=14266374
-M00 TEST m-fairness             PASS thread_cpu=300ms/302ms counts=43345525/38850048 (measurement) preemptions=48
-M00 TEST timer-latency          PASS 1ms x50 never early; overshoot mean=428µs max=731µs (measurement)
+M00 TEST m-preemption           PASS spinner released after 22ms spins=13323403
+M00 TEST m-fairness             PASS thread_cpu=306ms/302ms counts=45985577/39052908 (measurement) preemptions=49
+M00 TEST timer-latency          PASS 1ms x50 never early; overshoot mean=397µs max=474µs (measurement)
 M00 TEST tls-isolation          PASS workers=6 mismatches=0
-M00 TEST fpsimd-preserved       PASS workers=6 mismatches=0 preemptions=100
-M00 TEST smp-parallel           PASS cpus=4 busy_shares=[1.00 0.82 0.89 0.63] sum=3.34 t1=89ms tn=94ms speedup=0.95x (measurement)
+M00 TEST fpsimd-preserved       PASS workers=6 mismatches=0 preemptions=94
+M00 TEST smp-parallel           PASS cpus=4 own_cpu_shares=[1.00 1.00 1.00 1.00] overlap=3.62 t1=175ms tn=178ms speedup=0.99x (measurement)
 M00 TEST smp-mutex-atomic       PASS plain=320000 atomic=320000 want=320000
 M00 TEST smp-tlb-shootdown      PASS workers=3 stale_reads=0
-COOKIE-M00 shim after tests: syscalls=3464 ctxsw=576 clones=12 faults=404 frames_peak=437 signals_requested=9 irqs=905 preemptions=117
+COOKIE-M00 shim after tests: syscalls=6064 ctxsw=579 clones=12 faults=407 frames_peak=438 signals_requested=9 irqs=1020 preemptions=120
 COOKIE-M00 RESULT: PASS
 [shim] EXIT code=0 reason=exit_group
-[shim] STATS uptime_us=24190772 traps=4086 syscalls=3467 ctx_switches=576 clones=12 threads_peak=10 futex_waits=286 futex_wakes=280 sleeps=169
-[shim] STATS demand_faults=404 frames_total=228587 frames_used=421 frames_peak=437 pt_frames=23 vmas=21 mmaps=31 munmaps=4 madvises=5 idle_us=3719653 signals_requested=9 rng_bytes=64
-[shim] STATS irqs=905 timer_irqs=626 uart_irqs=0 spurious_irqs=0 tables_freed=32 rng_source=1 sgi_irqs=279 cpus=4 preemptions=117 idle_wfi=403
+[shim] STATS uptime_us=24390809 traps=6726 syscalls=6067 ctx_switches=579 clones=12 threads_peak=10 futex_waits=268 futex_wakes=262 sleeps=192
+[shim] STATS demand_faults=407 frames_total=228587 frames_used=424 frames_peak=438 pt_frames=23 vmas=21 mmaps=31 munmaps=4 madvises=5 idle_us=9170864 signals_requested=9 rng_bytes=64
+[shim] STATS irqs=1020 timer_irqs=712 uart_irqs=0 spurious_irqs=0 tables_freed=32 rng_source=1 sgi_irqs=308 cpus=4 preemptions=120 idle_wfi=460
 [shim] SYSCALL nr=19 count=2
 [shim] SYSCALL nr=20 count=2
 [shim] SYSCALL nr=21 count=4
-[shim] SYSCALL nr=22 count=115
+[shim] SYSCALL nr=22 count=126
 [shim] SYSCALL nr=25 count=6
 [shim] SYSCALL nr=56 count=2
 [shim] SYSCALL nr=57 count=3
@@ -83,9 +83,9 @@ COOKIE-M00 RESULT: PASS
 [shim] SYSCALL nr=64 count=45
 [shim] SYSCALL nr=93 count=6
 [shim] SYSCALL nr=94 count=1
-[shim] SYSCALL nr=98 count=577
-[shim] SYSCALL nr=101 count=170
-[shim] SYSCALL nr=113 count=2235 unsupported=1
+[shim] SYSCALL nr=98 count=547
+[shim] SYSCALL nr=101 count=193
+[shim] SYSCALL nr=113 count=4831 unsupported=1
 [shim] SYSCALL nr=123 count=4
 [shim] SYSCALL nr=124 count=3
 [shim] SYSCALL nr=131 count=9 unsupported=9
