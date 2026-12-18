@@ -18,7 +18,7 @@ Exit condition:   PASS (scripts/test-m02.sh 33/33; M00 13/13 ve M01 32/32 regres
 | `rt_sigreturn` | Frame doğrulama; PSTATE'te yalnız NZCV değiştirilebilir (mod/DAIF zorla runtime değeri); x0–x30, sp, pc, V0–V31, FPSR/FPCR, maske, alt stack geri yükleme; bozuk frame → SIGSEGV | `gpr-across-signals`, `fpsimd-across-signals`, `tls-across-signals` (0 uyumsuzluk, binlerce frame) |
 | Kesilen syscall'lar | ERESTARTSYS sınıfı (zaman aşımsız futex, konsol/eventfd okuma) SA_RESTART ile yeniden başlar; nanosleep (`*rem`), zamanlı futex, epoll_pwait EINTR; epoll_pwait geçici maskesi; bloklamadan önce bekleyen sinyal kontrolü | `nanosleep-eintr`, `futex-sa-restart`, `futex-timed-eintr`, `epoll-pwait-sigmask` |
 | Senkron hatalar | Data/instruction abort → SIGSEGV (MAPERR; VMA varsa ACCERR), hizalama → SIGBUS (ADRALN), BRK → SIGTRAP, tanımsız komut → SIGILL; işlenemiyorsa "signal ile öldürüldü" (KILLED, dump, 128+N) | `sigsegv-nil-panic`, `sigsegv-maperr-addr`, `sigsegv-accerr-addr`, `sigbus-align-addr`, `fault-sigsegv-panic`, `fault-sig-dfl-killed`, `sigill-crash` |
-| Async preemption | Stock runtime'ın sysmon → tgkill(SIGURG) → `asyncPreempt` yolu değiştirilmeden çalışıyor | call içermeyen döngüler varken 20×1 ms sleep ve STW GC (~30 ms) tamamlanıyor; `goroutine-fairness` (P başına 4 döngü, hepsi ilerliyor) |
+| Async preemption | Stock runtime'ın sysmon → tgkill(SIGURG) → `asyncPreempt` yolu değiştirilmeden çalışıyor | call içermeyen döngüler varken 20×1 ms sleep ve STW GC (~30 ms) tamamlanıyor; `goroutine-fairness` (P başına 4 döngü; hepsi 30 s liveness sınırı içinde ilerliyor, süre ölçüm) |
 | Bellek | madvise/munmap toplu TLB invalidation (≤32 sayfa VA başına, üstü tek VMALLE1IS; frame'ler invalidation'dan sonra serbest); runtime'ın geri verdiği bellek PMM'ye dönüyor | `memory-returned` (64 MiB → 16384+ frame geri) |
 | Dayanıklılık | Kilitsiz nested fatal yolu; CPU başına emergency stack ve nested context; `Snapshot()` IRQ maskeli ve kilit altında; run.sh timeout'u 124 olarak raporluyor, gate'ler QEMU çıkış durumunu kontrol ediyor | ADR-0003, `scripts/run.sh` |
 | Ölçüm | Büyük kilit: alım, çekişme, spin, bekleme süresi; TLBI sayaçları; sinyal sayaçları | `[shim] STATS` satırları |
@@ -38,6 +38,10 @@ Ham kanıt: `artifacts/logs/m02-20261218T225631Z/` (yerel). Özet ve seçili ser
 | Host: `go test ./shim/... ./platform/... ./cmd/...` (yeni: `TestSigframeLayout`) | PASS |
 
 Stres her pencerede (10 s) her işçinin ilerlediğini kontrol eder. İşçiler: tahsis churn, kanal hattı, Mutex/RWMutex/atomic, spawn/join + context iptali, stack büyümesi, call içermeyen döngüler, timer probu, kilitli thread'lerde GPR/FP/TLS kontrolü, sinyal fırtınası, açık GC. Hiçbir pencerede takılan işçi olmadı ve bütünlük ihlali sıfır.
+
+### CI (GitHub Actions, macOS arm64, 3 vCPU, TCG)
+
+İlk M02 CI çalıştırmasında (`bdf027e`) M00 13/13, M01 32/32 ve M02'de 3 × 600 s stres ile 25 boot geçti. Düşen tek test, serileştirilmiş TCG profilindeki `goroutine-fairness` oldu: sabit 1 s pencerede 16 goroutine'den biri hiç çalışmadı (en az 0, en çok 598 burst). Kriter host zamanlamasına bağlıydı. Test 30 s liveness sınırlı değişmeze çevrildi: preemption yoksa bekleyen goroutine'ler hiç ilerlemez, yani hata yine yakalanır. CI'daki 4 CPU stres baseline'ı yüklü runner'ı yansıtıyor: GC pause p99 ≤ 58.7 ms, kilit bekleme 17 dk (3 host çekirdeğinde 4 vCPU). Nihai CI sonucu commit geçmişinde.
 
 ## 3. Baseline ölçümleri (eşik değil; MTTCG, yerel host)
 

@@ -146,15 +146,27 @@ func testAsyncPreempt() {
 		fmt.Sprintf("procs=%d 20x1ms_sleeps=%v preempt_signals=%d", n, wake.Round(time.Millisecond), s1.SignalsDelivered-s0.SignalsDelivered))
 	check("gc-stw-preempts-loops", gcd < 10*time.Second, fmt.Sprintf("runtime.GC with %d call-free loops took %v (measurement)", n, gcd.Round(time.Microsecond)))
 
-	// Fairness among goroutines: 4 per P, all call-free; every one progresses.
+	// Fairness among goroutines: 4 per P, all call-free. Without async
+	// preemption the goroutines queued behind the first n never run; with it
+	// every one progresses. Liveness bound 30 s (serialised vCPUs on a loaded
+	// host are slow); the time until all have progressed is a measurement.
 	stop, cnt = spinners(4 * n)
-	time.Sleep(time.Second)
+	f0 := time.Now()
+	all := false
+	for !all && time.Since(f0) < 30*time.Second {
+		time.Sleep(10 * time.Millisecond)
+		all = true
+		for i := range cnt {
+			all = all && cnt[i].Load() > 0
+		}
+	}
+	tAll := time.Since(f0)
 	stop()
 	lo, hi := cnt[0].Load(), cnt[0].Load()
 	for i := range cnt {
 		lo, hi = min(lo, cnt[i].Load()), max(hi, cnt[i].Load())
 	}
-	check("goroutine-fairness", lo > 0, fmt.Sprintf("goroutines=%d bursts min=%d max=%d (measurement)", 4*n, lo, hi))
+	check("goroutine-fairness", all, fmt.Sprintf("goroutines=%d all_progressed_after=%v bursts min=%d max=%d (measurement)", 4*n, tAll.Round(time.Millisecond), lo, hi))
 }
 
 // ---------------------------------------------------------------------------
