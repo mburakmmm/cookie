@@ -1,0 +1,3 @@
+ec5a64cccfc9c03adc2da25a7a99ac929552a0cfebcc256668783ac20b3fd45f  build/cookie-m00.img
+5956a1bf298478f15380ef208d11405eba9472a52e5488f46af82e1e0cdb4b8a  build/kernel-m00.elf
+f98f05dce95f8da63a7df9c31d980f6edd35298f0d501e455fb493bb8b77829c  build/boot.elf

@@ -1,0 +1,23 @@
+smoke-1 wall_s=0.249
+smoke-2 wall_s=0.248
+smoke-3 wall_s=0.249
+smoke-4 wall_s=0.252
+smoke-5 wall_s=0.253
+smoke-6 wall_s=0.249
+smoke-7 wall_s=0.251
+smoke-8 wall_s=0.251
+smoke-9 wall_s=0.248
+smoke-10 wall_s=0.255
+smoke-1 tests_pass=16 tests_fail=0
+smoke-2 tests_pass=16 tests_fail=0
+smoke-3 tests_pass=16 tests_fail=0
+smoke-4 tests_pass=16 tests_fail=0
+smoke-5 tests_pass=16 tests_fail=0
+smoke-6 tests_pass=16 tests_fail=0
+smoke-7 tests_pass=16 tests_fail=0
+smoke-8 tests_pass=16 tests_fail=0
+smoke-9 tests_pass=16 tests_fail=0
+smoke-10 tests_pass=16 tests_fail=0
+panic wall_s=0.101
+fault wall_s=0.098
+trace wall_s=0.549

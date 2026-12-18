@@ -1,0 +1,11 @@
+# Pinned official toolchain (downloaded + sha256-verified by scripts/toolchain.sh)
+/.toolchain/
+# Build outputs and raw evidence (regenerable)
+/build/
+/artifacts/logs/
+# Graphify generated output
+/graphify-out/
+*.o
+*.img
+*.elf
+.DS_Store

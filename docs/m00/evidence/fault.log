@@ -1,0 +1,54 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x000000000008d720
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=228606
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=1
+[shim] RTC epoch seconds=1797625165
+[shim] bootargs: fault
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x000000000008d720
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000000000001cb30
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=1 NumCPU=1 mode=fault
+COOKIE-M00 shim: syscalls=188 clones=2 frames_used=161/228606 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M00 deliberately faulting
+
+[shim] FATAL: invalid memory access in runtime domain (SIGSEGV delivery unsupported in M00)
+[shim]   tid=1 ESR=0x0000000096000047 ELR=0x00000000000bf05c FAR=0x0000000000000010
+[shim]   SPSR=0x00000000800003c4 SP_EL0=0x00006a13af7ecbf0 TPIDR_EL0=0x0000000000000000
+[shim]   x0=0x0000000000000021 x1=0x0000000000000000 x2=0x0000000000000000 x3=0x0000000000000000
+[shim]   x4=0x0000000000000021 x5=0x0000000000000010 x6=0x0000000000000001 x7=0x00006a13af7a8030
+[shim]   x8=0x0000000000000000 x9=0x0000000000000001 x10=0x0000000000000001 x11=0x0000000000000080
+[shim]   x12=0x20796c6574617265 x13=0x676e69746c756166 x14=0x0000000000000061 x15=0x0000000000000003
+[shim]   x16=0x00006a13af7ec3a0 x17=0x00006a13af7ecad0 x18=0x0000000000000000 x19=0x000000000000d428
+[shim]   x20=0x00006a13af7eca90 x21=0x00000000001ab020 x22=0x0008000040000200 x23=0x0000000000000000
+[shim]   x24=0x0000000000000000 x25=0x0000000000000000 x26=0x00006a13af7ecb20 x27=0x00000000001d0000
+[shim]   x28=0x00006a13af7aa1e0 x29=0x00006a13af7ecbe8 x30=0x00000000000bf054
+[shim] EXIT code=255 reason=fatal
+[shim] STATS uptime_us=23267 traps=307 syscalls=191 ctx_switches=5 clones=2 threads_peak=3 futex_waits=4 futex_wakes=3 sleeps=1
+[shim] STATS demand_faults=131 frames_total=228606 frames_used=169 frames_peak=169 pt_frames=22 vmas=20 mmaps=23 munmaps=0 madvises=2 idle_us=0 signals_requested=0 rng_bytes=0
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=64 count=3
+[shim] SYSCALL nr=98 count=7
+[shim] SYSCALL nr=101 count=1
+[shim] SYSCALL nr=113 count=9
+[shim] SYSCALL nr=123 count=1
+[shim] SYSCALL nr=132 count=6
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=8
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=178 count=5
+[shim] SYSCALL nr=220 count=2
+[shim] SYSCALL nr=222 count=23
+[shim] SYSCALL nr=233 count=2
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] POWEROFF

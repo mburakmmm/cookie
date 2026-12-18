@@ -1,0 +1,64 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x000000000008d720
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=228606
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=1
+[shim] RTC epoch seconds=1797625164
+[shim] initial stack argc=1
+[shim] entering stock Go runtime at ELF entry 0x000000000008d720
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000000000001cb30
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=1 NumCPU=1 mode=smoke
+COOKIE-M00 shim: syscalls=188 clones=2 frames_used=140/228606 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST typed-alloc-tree       PASS nodes=4095
+M00 TEST large-slice            PASS 4MiB
+M00 TEST map                    PASS entries=20000
+M00 TEST strings-sort           PASS 
+M00 TEST sync-calls-fib         PASS fib(24)
+M00 TEST stack-growth           PASS depth=20000 frames>=256B
+M00 TEST interface-call         PASS 1.5s
+M00 TEST goroutines-channels    PASS workers=8 jobs=400
+M00 TEST mutex                  PASS counter=16000
+M00 TEST ping-pong              PASS round-trips=2000
+M00 TEST sleep                  PASS 20.836ms
+M00 TEST timer-select           PASS 
+M00 TEST blocking-wakeup        PASS 10.07ms
+[shim] openat ENOENT: /etc/localtime
+M00 TEST walltime               PASS 2026-12-18T20:19:24Z mono0=45µs
+M00 TEST gc-forced-cycles       PASS numgc=15 heap_inuse=864KiB sys=28502KiB (smoke only, not M02 acceptance)
+M00 TEST os-threads             PASS clones=6 peak_threads=7
+COOKIE-M00 shim after tests: syscalls=2765 ctxsw=28 clones=6 faults=4582 frames_peak=4597 signals_requested=0
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=176293 traps=7334 syscalls=2768 ctx_switches=28 clones=6 threads_peak=7 futex_waits=19 futex_wakes=11 sleeps=33
+[shim] STATS demand_faults=4582 frames_total=228606 frames_used=1697 frames_peak=4597 pt_frames=31 vmas=19 mmaps=30 munmaps=0 madvises=227 idle_us=44127 signals_requested=0 rng_bytes=0
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=36
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=3
+[shim] SYSCALL nr=64 count=20
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=30
+[shim] SYSCALL nr=101 count=33
+[shim] SYSCALL nr=113 count=2209
+[shim] SYSCALL nr=123 count=1
+[shim] SYSCALL nr=132 count=14
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=20
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=178 count=13
+[shim] SYSCALL nr=220 count=6
+[shim] SYSCALL nr=222 count=30
+[shim] SYSCALL nr=233 count=227
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] POWEROFF

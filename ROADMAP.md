@@ -1,0 +1,139 @@
+# Cookie — Geliştirme roadmap'i (v0.2)
+
+**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), aktif milestone **M01**. v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
+
+**İlk aktif milestone: M00.** Süre tahmini değil; gözlemlenebilir çıkış kriterleri ve bağımlılıklarla ilerleme planı. Her milestone sonunda kullanıcıya kanıt, known gaps ve karar gerektiren riskler sunulur. Belge, gerçekleştirilmiş işlerin listesi değildir. Tüm fazlar başlangıçta NOT STARTED durumundadır.
+
+## Genel faz sırası
+
+| Faz | Amaç | Önkoşul |
+|---|---|---|
+| M00 | Stock Go ARM64 runtime fizibilitesi | Tasarım kabulü |
+| M01 | Cookie Shim, memory, interrupts, SMP | M00 PASS |
+| M02 | Tam Go kernel runtime yeterlilik suite | M01 PASS |
+| M03 | Protected EL0, process/thread, Linux dispatch | M02 PASS |
+| M04 | Static musl ELF ve CLI | M03 PASS |
+| M05 | Dynamic musl, VFS ve temel rootfs | M04 PASS |
+| M06 | Kalıcı disk, network, VirtIO device core | M05 PASS |
+| M07 | Alpine ARM64 ve ölçülen uygulama uyumu | M06 PASS |
+| M08 | Cookie Base/OS + copkg + bağımsız kernel release | M07 PASS |
+| M09 | glibc ve ilk geniş application MVP | M07 PASS, M08 release altyapısı |
+| M10 | Go-native Cookie Desktop / graphics | M08–M09 |
+| M11 | Arch Linux ARM rootfs | M09 PASS |
+| M12 | x86-64/QEMU q35 port + standard Arch | ARM64 stable core; M07+ |
+| M13+ | Gelişmiş compatibility ve gerçek donanım | Sadece ayrı onaylanan kapsam |
+
+## Depo, CI ve yayın kuralı (v0.2 eki)
+
+- Resmi depo: `github.com/mburakmmm/cookie`. Her ana milestone çıkışında (gate PASS + rapor) ve anlamlı ara noktada commit + push yapılır; milestone kapanışı `mNN-pass` tag'i ile işaretlenir.
+- `docs/mNN/evidence/` altına seçili ham kanıtlar (summary, checksum, env, temsilî serial log) yerel yol bilgisi temizlenerek commit edilir; tam ham log'lar `artifacts/logs/` altında yerelde kalır.
+- CI (GitHub Actions macOS arm64 runner) host testlerini ve TCG boot gate'ini koşar. CI sonucu, yerel kanıtın yerine geçmez; farklı QEMU/runner sürümü env kaydında ayrıca belirtilir. M01'den itibaren gate'in CI'da yeşil olması çıkış kanıtına eklenir.
+
+## M00 — Runtime fizibilitesi (GATE 0)
+
+- Resmi Go 1.27.x patch seçimini release/checksum ile pin; QEMU host profile, TCG baseline, macOS commands ve artifact manifest. Go ELF inspection, boot wrapper, UART/DTB, EL1 vector/stack, minimum memory host services, initial stack/auxv ve entry.
+- Stock Go programı `linux/arm64`, `CGO_ENABLED=0`; runtime fork/patch yok. SHIM.md A planı. Actual runtime syscall trace ile ilk contract manifest.
+- Allocation/write/startup/controlled shutdown, goroutine smoke, exception log. Herhangi diagnostic runtime bypass açıkça test profili olarak etiketlenir. M00 full GC/SMP/preemption iddiası yok.
+- **Exit:** SHIM.md M00 kanıtları, 10 clean startup, actual serial output ve checksum. A başarısızsa sebep + B fallback ADR ile kullanıcı onayını bekle; ileri phase başlamaz.
+
+## M01 — Shim foundations (GATE 1)
+
+- PMM/reserved memory, VMM/MMU, supervisor mapping, 4 KiB page, bootstrap/trap/emergency stacks; GICv3, timer, IRQ top-half, bounded event queue; QEMU DTB, PSCI uygunluğu, CPU 1/2/4.
+- Runtime VM services, M thread context/TLS/lifecycle, futex atomicity/wakeup, task arbitration, clocks, timer, architecture fault diagnostics. Go source diff/checksum korunur.
+- (v0.2 eki) EL2→EL1 boot yolu `-M virt,virtualization=on` ile gerçekten test edilir; sayfa tablosu frame'lerinin geri kazanımı; CPU-time saatleri (`CLOCK_*_CPUTIME_ID`) gerçek muhasebe ile.
+- (v0.2 eki) Entropi: FEAT_RNG bulunmayan CPU'lar (HVF dahil) için minimal virtio-rng (virtio-mmio, polling) — yalnız runtime'ın `AT_RANDOM`/`getrandom` ihtiyacı için dar kapsamlı; genel VirtIO device core M06'da kalır. Sahte/öngörülebilir entropi fallback'i yasak.
+- **Exit:** SHIM.md M01 testleri, SMP startup, real memory map, thread and futex semantic tests; no recursion, no stub success, failure scenarios; gate CI'da yeşil.
+
+## M02 — Go runtime maturity (GATE 2)
+
+- Default GC, async signals/preemption, stack growth, M/G/P progress, sync/atomic, timers/select, GC pressure, concurrent worker/IRQ; 1/2/4 CPU TCG, HVF mümkünse secondary.
+- CPU-bound tight loop'ta preemption, no lost wakeup, FP/TLS restoration, stable timer, memory high-water/refcount diagnostics. Diagnostic `asyncpreemptoff=1`/`GOGC=off` acceptance değil.
+- (v0.2 eki) HVF secondary profili M01 virtio-rng'ye bağlıdır; HVF ve TCG sonuçları ayrı raporlanır.
+- **Exit:** SHIM.md M02 suite; minimum 25 clean boot, her CPU profile 10 min stress, failures=0, ölçülen pause/throughput/memory (threshold baseline raporu), stock runtime provenance; başarısızsa M03'e geçilmez.
+
+## M03 — EL0 ve Linux process model
+
+- Per-process address space, EL0 entry/return, Linux SVC dispatcher ayrı shim vector, syscall validate/copyin/out, credentials; task/thread scheduler ile single CPU arbitration.
+- PID/TID, exit/wait, basic clone, signals ve interruption, fd table, user ELF static loader, args/env/auxv, mmap/brk/stack mapping ve errors; COW/fork gerektiği ölçüde.
+- Crash/isolation tests: kernel map read/write, malicious syscall pointers, invalid ELF, wrong privilege frames, unauthorized signal, process fault.
+- **Exit:** En az iki ayrı EL0 process, bad process kernel/peer'i etkilemez; Linux reference differential L1 syscall tests, actual user entry/exit/stdio, user cannot call private shim contract. No privileged user memory access.
+
+## M04 — Static musl CLI
+
+- Statik musl ELF C/C++ ve Go app testleri; tmpfs/initramfs/devfs, file/path/fd primitives, pipes, wait/child, terminal UART/TTY; minimum process semantics.
+- BusyBox ARM64 static binary, shell/file utilities/pipeline; Go pure binary goroutine/file/stdio smoke. Kısıtlar açık.
+- **Exit:** Unmodified selected static BusyBox/musl apps, CLI scenarios, Linux differential test, negative permissions. L2 status yalnızca doğrulanan kapsam.
+
+## M05 — Dynamic ELF, musl, VFS
+
+- PT_INTERP/ET_DYN/TLS auxv/initial stack, musl loader, shared object mappings, permissions; richer threads/futex/signals, poll/epoll, procfs/sysfs/devfs; PID1 compatible init/rootfs.
+- Dynamic musl C/Go test, shared libs, threading/time, file/mount behavior. Kernel API compatibility manifest genişletilir.
+- **Exit:** Seçilen unmodified dynamic musl binary + loader, minimal rootfs working; runtime error handling ve isolation test. L3 henüz network/persistent FS olmadan partial.
+
+## M06 — Kalıcı I/O ve networking
+
+- VirtIO block/net/rng, feature negotiation, descriptor checks, barriers/DMA, queue reset/timeout. ext2 initial persistent disk, mount/path/fsync/locking tests; ext4 journaling daha sonra.
+- Ethernet/ARP/IPv4, UDP/TCP, sockets, DNS fixture, epoll/nonblocking, socket options; entropy integration ve TLS kullanıcı programı. Crash consistency sınırları açıklanır.
+- **Exit:** QEMU disk image restart persistence, network peer integration, packet loss/timeout kontrollü, fd/pointer negative tests, no corruption in defined clean-shutdown scenario. ext2'yi crash-safe ilan etme.
+
+## M07 — Alpine ARM64 temel userland
+
+- Uygun Alpine aarch64 rootfs/paketlerini exact source/hash manifest ile yükle, libc fork yok; PID1/TTY, filesystem, apk veya offline rootfs package integration (test edilen yöntem), network ve permissions.
+- BusyBox, musl dynamic, basic bash/python (varsa L4'ten önce musl build), Go and curl scenarios; package availability ve unsupported flags kayıt. `apk` çalışmıyorsa rootfs boot'u apk-complete diye sunma.
+- **Exit:** Alpine test rootfs boot, interactive shell, selected installed binary + persistent file + local network, L3 compatibility report. Standart Alpine boot/service kapsamını ayrıca belirt.
+
+## M08 — Cookie OS/Base + copkg ve release engineering
+
+Kernel hâlâ bağımsız kullanılabilir, Cookie OS ayrı repo. Resmi boot artifact, UEFI/FAT ESP + recovery/rollback, config + artifact provenance; kernel versions kendi release manifest'inde.
+
+- Cookie Base: Go init/service management, basic admin/user/session tools, directory layout, standard Linux ABI only. Distinct Cookie branding ve kernel package bağımlılığı.
+- copkg client: `search`, `install`, `remove`, `update`, `upgrade`, `upgrade kernel`, `rollback`, `publish` çalışma modeli; paket dependency solver/conflicts/file ownership, multiarch+libc metadata, hash+signature, immutable manifest, transactional install.
+- copkg Server: Go API, PostgreSQL, OrbStack isolated workers; external SSD paths sources/artifacts/packages/cache/backups; authentication & publish policy, no arbitrary build host execution, quota, signed release, restore-tested backup; secrets/key storage ayrı. ARM64 native, AMD64 cross/emulated veya native worker; architecture-matched tests required.
+- Kernel upgrade: new version install, retain previous boot entry, signature/checksum, boot health marker, reboot, fallback. Live patching yok. Stable/testing/nightly channels; independent component SemVer (compat break documented).
+- **Exit:** Clean Cookie OS image + package install/update/remove, tam sahte olmayan registry roundtrip, interrupted transaction/rollback, iki kernel boot revision ve rollback, package tamper reject. Kernel independently bootable with non-Cookie rootfs.
+
+## M09 — glibc ve ilk geniş uygulama MVP'si (GATE 3)
+
+- Dynamic glibc ELF/loader, TLS, process/thread flags/signals, file/locks/network/epoll/clock/error semantics, compatibility gaps reference tests. musl desteği korunur.
+- VISION.md/LINUX_ABI.md uygulama matrix: BusyBox, Bash, Python, Go application + native toolchain build için ayrı test, curl, Git, SQLite; test specific versions/arch/libc/hash. Kontrol edilen local network ve HTTPS endpoint. Native compiler execution ve cgo testleri ayrı etiketli.
+- **Exit:** Her named application için gerçek işlevsel scenario `verified`, limitations raporu, regression suite; Go native toolchain henüz yoksa bunu ilk MVP eksikliği olarak açıkça raporla ve gerekirse alt faz. Tüm Linux özellikleri destekli demek değil.
+
+## M10 — Cookie Desktop
+
+- VirtIO GPU/input, framebuffer/DRM benzeri gerekli user-facing interface (herhangi Linux graphics ioctl uyumu ayrı test), compositor architecture, window management, input, terminal, settings, file manager. Cookie Desktop Go-native ayrı userspace process; graphics servers kullanıcı hatasını kernel failure'a dönüştürmez.
+- Wayland protocol uyumluluğu aşamalı hedef, GPU acceleration ve mevcut GUI apps ayrı kapsam. İlk milestone minimal compositor + native clients; desktop standard Linux ABI kullanır.
+- **Exit:** Session login + display/input, en az terminal/launcher/window interaction, test edilmiş clients, clean logout; kernel unstressed/isolated. Bu yetenek tam Wayland/GPU compatibility değildir.
+
+## M11 — Arch Linux ARM
+
+- Arch Linux ARM aarch64 rootfs, glibc/pacman, service manager gereksinimleri ve pseudo-filesystem coverage. Minimal rootfs vs standard init/systemd boot açık ayrı baseline.
+- **Exit:** Exact Arch Linux ARM profile, shell/pacman operations ve servis hedefleriyle ölçülen compatibility. Bazı systemd features eksikse full Arch success yazma. Standart Arch Linux x86-64 ayrı M12 testidir.
+
+## M12 — x86-64 port
+
+- arch/amd64 ve QEMU q35 platformu: boot/UEFI, paging, APIC/timing, syscall entry (Ring0 runtime vs Ring3 user discrimination, stack/GS/context; x86 architecture-specific), separate ABI tables/signal frame/TLS. User developer Windows WSL2; TCG baseline, acceleration optional.
+- Stock `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` shim variant; M00–M02 suite tekrar, Linux ABI differential AMD64; VirtIO drivers reuse transport/common logic. Keep ARM64 regressions.
+- Arch x86-64 official rootfs test, glibc, Alpine x86-64 ve application MVP architecture-matched. Port M07 sonrasında başlaması mümkün, ancak ARM64 runtime acceptance ve tek core ABI tasarımı sabit olmalı; kapsam kullanıcı onaylı.
+- **Exit:** Dual-arch release artifacts, independent runtime proof, same app matrix verified per arch, honest distro coverage and WSL2/QEMU boot evidence.
+
+## M13+ — Seçilebilir ileri kapsam
+
+ext4 journal/crash consistency, swap, IPv6, advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics compatibility, netlink coverage, secure boot, physical ARM64/x86 hardware and additional drivers. Her biri ayrı ADR, workload, risks ve gate; eklemeleri otomatik tamamlanmış sayma. Linux proprietary kernel modules veya physical Mac support bu planın implicit hedefi değildir.
+
+## Her milestone için kanıt şablonu
+
+```text
+Milestone / commit / date:
+Toolchain + SHA / QEMU + machine profile / arch:
+Implemented behaviors:
+Actually executed commands/tests:
+PASS / FAIL / SKIP counts and reasons:
+Linux comparison + sample application provenance:
+Security / negative tests:
+Measured performance or memory metrics (not guessed):
+Known limitations / regressions / decisions needed:
+Exit condition: PASS | FAIL | BLOCKED
+Next authorized work:
+```
+
+Kernel/ABI/runtime acceptance gate başarısızsa sonraki milestone'u başlatma. Farklı mimari/acceleration/compiler üzerinde bir testin geçtiğini başka platformun kanıtı olarak sunma. CI ve exact boot commands gerçek uygulama sırasında oluşturulur; dokümandaki hedefler yapılmış işler değildir.

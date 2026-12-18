@@ -1,0 +1,126 @@
+// Package arm64 holds the narrow AArch64 primitives (system registers,
+// barriers, TLB maintenance, stage-1 descriptor encoding) used by the Cookie
+// shim. Everything here is trap-context safe: leaf assembly or nosplit Go
+// without allocation, runtime calls or write barriers.
+package arm64
+
+// Implemented in cpu_arm64.s.
+func ReadCNTVCT() uint64
+func ReadCNTFRQ() uint64
+func ReadIDAA64ISAR0() uint64
+func ReadIDAA64ISAR1() uint64
+func ReadIDAA64PFR0() uint64
+func ReadMIDR() uint64
+func ReadTTBR0() uint64
+func RNDR() (v uint64, ok bool)
+func SetTPIDREL1(v uint64)
+func ReadTPIDREL1() uint64
+func TLBIVA(va uint64)
+func TLBIAll()
+func PTEStoreBarrier()
+func UDiv(a, b uint64) uint64
+func ZeroPage(va uintptr)
+func CopyPage(dst, src uintptr)
+func PSCICall(fn, a1, a2, a3 uint64, smc bool) uint64
+func Halt()
+
+// Stage-1 descriptor bits (4 KiB granule).
+const (
+	PTEValid    = 1 << 0
+	PTETable    = 1 << 1 // table (levels 0-2) / page (level 3)
+	PTEAttrIdx1 = 1 << 2 // MAIR index 1: Normal WB
+	PTEAPRO     = 1 << 7 // AP[2]: read-only
+	PTESHInner  = 3 << 8
+	PTEAF       = 1 << 10
+	PTEPXN      = 1 << 53
+	PTEUXN      = 1 << 54
+	PTEAddrMask = 0x0000fffffffff000
+
+	PageShift = 12
+	PageSize  = 1 << PageShift
+)
+
+// ESR_EL1 exception classes used by the shim.
+const (
+	ECUnknown   = 0x00
+	ECSVC64     = 0x15
+	ECIAbortCur = 0x21
+	ECPCAlign   = 0x22
+	ECDAbortCur = 0x25
+	ECSPAlign   = 0x26
+	ECBRK       = 0x3c
+)
+
+// HWCAP bits (Linux arm64 UAPI asm/hwcap.h) that the shim derives from
+// ID registers. Only features that are actually usable in the runtime
+// domain are advertised; the set is intentionally a verified subset.
+const (
+	HWCAP_FP      = 1 << 0
+	HWCAP_ASIMD   = 1 << 1
+	HWCAP_AES     = 1 << 3
+	HWCAP_PMULL   = 1 << 4
+	HWCAP_SHA1    = 1 << 5
+	HWCAP_SHA2    = 1 << 6
+	HWCAP_CRC32   = 1 << 7
+	HWCAP_ATOMICS = 1 << 8
+	HWCAP_CPUID   = 1 << 11
+	HWCAP_SHA3    = 1 << 17
+	HWCAP_SHA512  = 1 << 21
+	HWCAP_DIT     = 1 << 24
+	HWCAP_SB      = 1 << 29
+)
+
+// HWCAPFromID derives AT_HWCAP from the ID registers. Pure function (host-testable).
+//
+//go:nosplit
+func HWCAPFromID(isar0, isar1, pfr0 uint64) uint64 {
+	var h uint64
+	if f(pfr0, 16) != 0xf {
+		h |= HWCAP_FP
+	}
+	if f(pfr0, 20) != 0xf {
+		h |= HWCAP_ASIMD
+	}
+	if aes := f(isar0, 4); aes >= 1 {
+		h |= HWCAP_AES
+		if aes >= 2 {
+			h |= HWCAP_PMULL
+		}
+	}
+	if f(isar0, 8) >= 1 {
+		h |= HWCAP_SHA1
+	}
+	if sha2 := f(isar0, 12); sha2 >= 1 {
+		h |= HWCAP_SHA2
+		if sha2 >= 2 {
+			h |= HWCAP_SHA512
+		}
+	}
+	if f(isar0, 16) >= 1 {
+		h |= HWCAP_CRC32
+	}
+	if f(isar0, 20) >= 2 {
+		h |= HWCAP_ATOMICS
+	}
+	if f(isar0, 32) >= 1 {
+		h |= HWCAP_SHA3
+	}
+	if f(pfr0, 48) >= 1 {
+		h |= HWCAP_DIT
+	}
+	if f(isar1, 36) >= 1 {
+		h |= HWCAP_SB
+	}
+	// The runtime domain executes at EL1, where MRS of ID registers is
+	// architecturally permitted (no trap/emulation needed).
+	h |= HWCAP_CPUID
+	return h
+}
+
+//go:nosplit
+func f(r uint64, shift uint) uint64 { return (r >> shift) & 0xf }
+
+// HasRNDR reports FEAT_RNG (ID_AA64ISAR0_EL1.RNDR, bits [63:60]).
+//
+//go:nosplit
+func HasRNDR(isar0 uint64) bool { return (isar0>>60)&0xf >= 1 }

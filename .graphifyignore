@@ -1,0 +1,8 @@
+.toolchain/
+build/
+artifacts/
+graphify-out/
+*.img
+*.elf
+*.o
+*.log

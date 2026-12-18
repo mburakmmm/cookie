@@ -1,0 +1,22 @@
+package shim
+
+// Stats is a snapshot of shim counters for the kernel's normal Go code.
+type Stats struct {
+	Syscalls, ContextSwitches, Clones, Faults uint64
+	FramesTotal, FramesUsed, FramesPeak       uint64
+	LiveThreads, PeakThreads                  int
+	SignalsRequested                          uint64
+	HWCAP                                     uint64
+	CNTFreq                                   uint64
+}
+
+// Snapshot reads the shim counters. It runs in normal goroutine context; the
+// values are only written in trap context on the single online CPU.
+func Snapshot() Stats {
+	return Stats{
+		Syscalls: totalSyscalls, ContextSwitches: ctxSwitches, Clones: clones, Faults: faultsServiced,
+		FramesTotal: framesTotal, FramesUsed: framesUsed, FramesPeak: framesPeak,
+		LiveThreads: liveThreads, PeakThreads: maxLive,
+		SignalsRequested: signalsRequested, HWCAP: hwcap, CNTFreq: cntFreq,
+	}
+}

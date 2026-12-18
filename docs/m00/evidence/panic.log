@@ -1,0 +1,48 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x000000000008d720
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=228606
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=1
+[shim] RTC epoch seconds=1797625165
+[shim] bootargs: panic
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x000000000008d720
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000000000001cb30
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=1 NumCPU=1 mode=panic
+COOKIE-M00 shim: syscalls=184 clones=2 frames_used=141/228606 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M00 deliberately panicking
+panic: cookie m00 deliberate panic
+
+goroutine 1 [running]:
+main.main()
+	cookie/kernel/m00/main.go:286 +0x670
+[shim] EXIT code=2 reason=exit_group
+[shim] STATS uptime_us=24754 traps=310 syscalls=213 ctx_switches=7 clones=2 threads_peak=3 futex_waits=5 futex_wakes=3 sleeps=3
+[shim] STATS demand_faults=113 frames_total=228606 frames_used=150 frames_peak=150 pt_frames=21 vmas=20 mmaps=22 munmaps=0 madvises=2 idle_us=1800 signals_requested=0 rng_bytes=0
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=64 count=23
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=8
+[shim] SYSCALL nr=101 count=3
+[shim] SYSCALL nr=113 count=8
+[shim] SYSCALL nr=123 count=1
+[shim] SYSCALL nr=132 count=6
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=8
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=178 count=5
+[shim] SYSCALL nr=220 count=2
+[shim] SYSCALL nr=222 count=22
+[shim] SYSCALL nr=233 count=2
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] POWEROFF
