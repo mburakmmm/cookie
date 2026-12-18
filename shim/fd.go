@@ -678,9 +678,19 @@ func sysEpollPwaitImpl(ctx uintptr) {
 		setRet(ctx, negErrno(EINVAL))
 		return
 	}
-	if !accessOK(out, uintptr(maxev)*16, true) {
+	if !accessOK(out, uintptr(maxev)*16, true) || sigmask != 0 && !accessOK(sigmask, 8, false) {
 		setRet(ctx, negErrno(EFAULT))
 		return
+	}
+	if sigmask != 0 {
+		// The temporary mask holds for the wait; the original one is
+		// restored on return, or after the handler of a signal it let
+		// through (uc_sigmask carries it; signal.go).
+		t := th(cur)
+		if !t.hasSavedMask {
+			t.savedMask, t.hasSavedMask = t.sigmask, true
+		}
+		t.sigmask = *(*uint64)(unsafe.Pointer(sigmask)) &^ unblockable
 	}
 	epollWaits++
 	if n := epollCollect(int(epfd), out, int(maxev)); n > 0 || timeout == 0 {

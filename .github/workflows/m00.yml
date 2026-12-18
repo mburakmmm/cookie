@@ -6,6 +6,7 @@ on: [push, pull_request]
 jobs:
   m00:
     runs-on: macos-15
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - run: brew install qemu lld dtc
@@ -14,6 +15,8 @@ jobs:
       - run: make test-host
       - run: make test-m00
       - run: make test-m01
+      - run: make test-m02
+        timeout-minutes: 90
       - if: always()
         uses: actions/upload-artifact@v4
         with:

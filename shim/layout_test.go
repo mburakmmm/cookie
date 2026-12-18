@@ -88,3 +88,36 @@ func TestContextLayout(t *testing.T) {
 		t.Error("finalSwitch assumes a 16 KiB final stack")
 	}
 }
+
+// TestSigframeLayout pins the rt_sigframe offsets to the Linux/arm64 uapi
+// layout (siginfo 128 B; ucontext: uc_flags, uc_link, stack_t 24 B, sigset
+// padded to 1024 bits, 16-byte aligned sigcontext; fpsimd_context 528 B).
+func TestSigframeLayout(t *testing.T) {
+	type stackT struct {
+		sp    uint64
+		flags int32
+		_     int32
+		size  uint64
+	}
+	type ucontext struct {
+		flags, link uint64
+		stack       stackT
+		sigmask     uint64
+		_           [120]byte
+		_           [8]byte // __aligned__(16) mcontext
+		mc          [mcReserved]byte
+	}
+	var uc ucontext
+	if unsafe.Offsetof(uc.stack) != ucStack || unsafe.Offsetof(uc.sigmask) != ucSigmask || unsafe.Offsetof(uc.mc) != ucMcontext {
+		t.Fatalf("ucontext offsets: stack=%d sigmask=%d mcontext=%d", unsafe.Offsetof(uc.stack), unsafe.Offsetof(uc.sigmask), unsafe.Offsetof(uc.mc))
+	}
+	if mcRegs+31*8 != mcSP || mcSP+8 != mcPC || mcPC+8 != mcPstate || (mcPstate+8+15)&^15 != mcReserved {
+		t.Fatal("sigcontext register block layout")
+	}
+	if sfUC != 128 || sfReserved != 592 || fpsimdSize != 16+32*16 || esrSize != 16 {
+		t.Fatal("rt_sigframe / record sizes")
+	}
+	if sfReserved+fpsimdSize+esrSize+termSize > sfReserved+reservedLen {
+		t.Fatal("records exceed __reserved")
+	}
+}

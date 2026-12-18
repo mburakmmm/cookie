@@ -177,10 +177,13 @@ func releaseRange(start, end uintptr) uint64 {
 			table = uintptr(d & arm64.PTEAddrMask)
 		}
 		if slot != nil {
-			pa := uintptr(*slot & arm64.PTEAddrMask)
+			relPA[relN&(relBatch-1)] = uintptr(*slot & arm64.PTEAddrMask)
+			relVA[relN&(relBatch-1)] = va
+			relN++
 			*slot = 0
-			arm64.TLBIVA(uint64(va))
-			freeFrame(pa)
+			if relN == relBatch {
+				releaseFlush()
+			}
 			n++
 			va += arm64.PageSize
 			continue
@@ -191,8 +194,46 @@ func releaseRange(start, end uintptr) uint64 {
 		}
 		va = next
 	}
+	releaseFlush()
 	pruneTables(start, end)
 	return n
+}
+
+// Batched release (M02): descriptors are cleared first, then the TLBs of every
+// CPU are invalidated once per batch (per VA for small batches, the whole
+// EL1&0 regime for large ones, as Linux's flush_tlb_range threshold), and
+// only then are the frames returned to the PMM (break-before-make). One
+// broadcast TLBI per page made releasing a 64 MiB range take minutes under
+// single-threaded TCG with the other CPUs waiting on bigLock.
+const (
+	relBatch    = 512
+	relPerVAMax = 32
+)
+
+var (
+	relPA, relVA      [relBatch]uintptr
+	relN              int
+	tlbiAlls, tlbiVAs uint64
+)
+
+//go:nosplit
+func releaseFlush() {
+	if relN == 0 {
+		return
+	}
+	if relN <= relPerVAMax {
+		for i := 0; i < relN; i++ {
+			arm64.TLBIVA(uint64(relVA[i&(relBatch-1)]))
+		}
+		tlbiVAs += uint64(relN)
+	} else {
+		arm64.TLBIAll()
+		tlbiAlls++
+	}
+	for i := 0; i < relN; i++ {
+		freeFrame(relPA[i&(relBatch-1)])
+	}
+	relN = 0
 }
 
 // ---------------------------------------------------------------------------

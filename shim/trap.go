@@ -15,6 +15,14 @@ var trapsTaken, inFatal uint64
 //
 //go:nosplit
 func trapDispatch(kind, ctx uintptr) {
+	if kind >= kindSPXSync {
+		// Nested fault inside the shim (this CPU may hold bigLock) or an
+		// exception from a lower EL: fatal without taking the lock.
+		if kind == kindLower {
+			fatalCtx("exception from lower EL (no EL0 before M03)", ctx)
+		}
+		fatalCtx("nested exception inside the shim (SPx vector)", ctx)
+	}
 	lockShim()
 	trapsTaken++
 	if kind != kindSP0Sync && kind != kindSP0IRQ {
@@ -44,6 +52,7 @@ func trapDispatch(kind, ctx uintptr) {
 	if th(cur).state != tsRunning {
 		schedule() // the handler blocked, yielded, exited or preempted this thread
 	}
+	deliverPending() // signals become visible on return to the runtime domain
 	armTimer()
 	unlockShim()
 }
@@ -57,13 +66,16 @@ func handleSync(ctx uintptr) {
 	case arm64.ECDAbortCur:
 		handleDataAbort(ctx, esr)
 	case arm64.ECIAbortCur:
-		fatalCtx("instruction abort in runtime domain", ctx)
-	case arm64.ECBRK:
-		fatalCtx("BRK instruction in runtime domain", ctx)
-	case arm64.ECPCAlign, arm64.ECSPAlign:
-		fatalCtx("PC/SP alignment fault in runtime domain", ctx)
+		if fsc := esr & 0x3f; fsc >= 0x04 && fsc <= 0x07 {
+			if ok, oom := faultIn(uintptr(ctxField(ctx, ctxFAR)), false); ok {
+				return
+			} else if oom {
+				fatalCtx("out of physical memory while demand-paging the runtime domain", ctx)
+			}
+		}
+		faultSignal(ctx, esr)
 	default:
-		fatalCtx("unhandled synchronous exception class", ctx)
+		faultSignal(ctx, esr) // SIGBUS / SIGTRAP / SIGILL or fatal (signal.go)
 	}
 }
 
@@ -84,9 +96,7 @@ func handleDataAbort(ctx uintptr, esr uint64) {
 			fatalCtx("out of physical memory while demand-paging the runtime domain", ctx)
 		}
 	}
-	// A real Linux kernel would deliver SIGSEGV; the shim cannot deliver
-	// signals yet (M01/M02), so this is a controlled fatal stop.
-	fatalCtx("invalid memory access in runtime domain (SIGSEGV delivery unsupported in M00)", ctx)
+	faultSignal(ctx, esr) // SIGSEGV / SIGBUS (signal.go)
 }
 
 // ---------------------------------------------------------------------------
@@ -168,7 +178,17 @@ var psciSMC bool
 //
 //go:nosplit
 func finalMain() {
-	if finalIsFatal {
+	if killSignal != 0 {
+		puts("\n[shim] KILLED signal=")
+		putDec(killSignal)
+		puts(" (default action: core) ")
+		putWhy()
+		putc('\n')
+		dumpCtx(finalCtx)
+		puts("[shim] EXIT code=")
+		putInt(finalCode)
+		puts(" reason=signal\n")
+	} else if finalIsFatal {
 		puts("\n[shim] FATAL: ")
 		putWhy()
 		if finalHasVal {
@@ -263,8 +283,36 @@ func report() {
 	putDec(madvises)
 	puts(" idle_us=")
 	putDec(ticksToNs(idleTicks) / 1000)
-	puts(" signals_requested=")
-	putDec(signalsRequested)
+	putc('\n')
+	puts("[shim] STATS signals_sent=")
+	putDec(signalsSent)
+	puts(" signals_delivered=")
+	putDec(signalsDeliv)
+	puts(" signals_dropped=")
+	putDec(signalsDropped)
+	puts(" sigreturns=")
+	putDec(sigreturns)
+	puts(" sig_restarts=")
+	putDec(sigRestarts)
+	puts(" sig_eintr=")
+	putDec(sigEINTR)
+	puts(" fault_signals=")
+	putDec(faultSignals)
+	puts(" sig_kicks=")
+	putDec(sigKicks)
+	putc('\n')
+	puts("[shim] STATS lock_acquires=")
+	putDec(lockAcquires)
+	puts(" lock_contended=")
+	putDec(lockContended)
+	puts(" lock_spins=")
+	putDec(lockSpins)
+	puts(" lock_wait_us=")
+	putDec(ticksToNs(lockWaitTicks) / 1000)
+	puts(" tlbi_all=")
+	putDec(tlbiAlls)
+	puts(" tlbi_va=")
+	putDec(tlbiVAs)
 	puts(" rng_bytes=")
 	putDec(rngBytes)
 	putc('\n')

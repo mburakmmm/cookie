@@ -1,0 +1,85 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x00000000000932b0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=228478
+[shim] firmware memory reservations checked: 0
+[shim] entropy: virtio-rng (virtio-mmio v2) at 0x000000000a003e00
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000610f0000
+[shim] CNTFRQ=24000000
+[shim] FDT cpus=4
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] RTC epoch seconds=1797635343
+[shim] CPUs online=4
+[shim] bootargs: stress 120
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x00000000000932b0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000000000001d250
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=4 NumCPU=4 mode=stress
+COOKIE-M00 shim: syscalls=240 clones=4 frames_used=229/228478 hwcap=0x212209fb cntfrq=24000000
+COOKIE-M02 stress: 2m0s, GOMAXPROCS=4, GOGC=default, async preemption on
+M02 STRESS t= 10s gc=4390 heap_alloc=2MiB heap_sys=13MiB frames=2111 threads=11 sigs=1549/1550 preempt_sig=93514 lock_wait=1.86s stalled=[]
+M02 STRESS t= 20s gc=8953 heap_alloc=1MiB heap_sys=14MiB frames=2210 threads=11 sigs=3059/3062 preempt_sig=191678 lock_wait=3.929s stalled=[]
+M02 STRESS t= 30s gc=13203 heap_alloc=3MiB heap_sys=13MiB frames=2435 threads=11 sigs=4584/4587 preempt_sig=282958 lock_wait=5.749s stalled=[]
+M02 STRESS t= 40s gc=17829 heap_alloc=3MiB heap_sys=13MiB frames=2389 threads=11 sigs=6140/6144 preempt_sig=381849 lock_wait=7.583s stalled=[]
+M02 STRESS t= 50s gc=22629 heap_alloc=2MiB heap_sys=13MiB frames=2454 threads=11 sigs=7711/7716 preempt_sig=486143 lock_wait=9.621s stalled=[]
+M02 STRESS t= 60s gc=27465 heap_alloc=3MiB heap_sys=13MiB frames=2290 threads=12 sigs=9212/9217 preempt_sig=592715 lock_wait=11.843s stalled=[]
+M02 STRESS t= 70s gc=31920 heap_alloc=1MiB heap_sys=13MiB frames=2212 threads=12 sigs=10733/10740 preempt_sig=693332 lock_wait=13.958s stalled=[]
+M02 STRESS t= 80s gc=36524 heap_alloc=2MiB heap_sys=13MiB frames=2525 threads=12 sigs=12306/12314 preempt_sig=799033 lock_wait=16.063s stalled=[]
+M02 STRESS t= 90s gc=41009 heap_alloc=1MiB heap_sys=14MiB frames=2216 threads=12 sigs=13804/13813 preempt_sig=903630 lock_wait=18.311s stalled=[]
+M02 STRESS t=100s gc=45708 heap_alloc=2MiB heap_sys=13MiB frames=2401 threads=12 sigs=15344/15352 preempt_sig=1014385 lock_wait=20.672s stalled=[]
+M02 STRESS t=110s gc=50415 heap_alloc=2MiB heap_sys=13MiB frames=2592 threads=12 sigs=16910/16920 preempt_sig=1126779 lock_wait=22.98s stalled=[]
+M00 TEST stress-integrity       PASS workers=13 violations=0 [t=120.2s]
+M00 TEST stress-liveness        PASS windows=10s stalled_worker_windows=0 [t=120.2s]
+M00 TEST stress-signals         PASS sent=18368 received=18359 (standard signals coalesce) [t=120.2s]
+M00 TEST stress-memory-bounded  PASS frames_peak first_half=2454 second_half=2592 heap_sys_peak=14MiB [t=120.2s]
+M02 BASELINE duration=2m0s cpus=4 gc_cycles=55005 gc_pauses n=110010 p50<=66µs p99<=164µs max<=328µs
+M02 BASELINE timer_overshoot_1ms n=78462 p50=48µs p99=14.697ms max=51.927ms
+M02 BASELINE throughput alloc0=389.0/s alloc1=303.6/s chan=200.6/s sync=9721.1/s spawn=18.6/s stack=10629.3/s spin0=369.6/s spin1=327.8/s timer=652.6/s regs0=5364.1/s regs1=5364.4/s signal=152.8/s gc=0.5/s
+M02 BASELINE memory heap_sys_peak=14MiB frames_peak=3269 frames_end=2080 total_alloc=109404MiB
+M02 BASELINE shim signals_delivered=1238652 sigreturns=1238652 preemptions=15450 lock_acquires=140778509 lock_contended=35042386 (24.89%) lock_wait=25.251s
+COOKIE-M00 shim after tests: syscalls=133305183 ctxsw=3827464 clones=11 faults=4609207 frames_peak=3269 signals_requested=1238653 irqs=3003263 preemptions=15451
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=120265335 traps=139695123 syscalls=133305193 ctx_switches=3827464 clones=11 threads_peak=12 futex_waits=3504108 futex_wakes=3407138 sleeps=249249
+[shim] STATS demand_faults=4609207 frames_total=228478 frames_used=1634 frames_peak=3269 pt_frames=43 vmas=19 mmaps=38 munmaps=0 madvises=660494 idle_us=29533884
+[shim] STATS signals_sent=1238653 signals_delivered=1238653 signals_dropped=0 sigreturns=1238653 sig_restarts=78310 sig_eintr=1 fault_signals=0 sig_kicks=1107809
+[shim] STATS lock_acquires=140778693 lock_contended=35042419 lock_spins=96291073 lock_wait_us=25258763 tlbi_all=0 tlbi_va=4607682 rng_bytes=0
+[shim] STATS irqs=3003267 timer_irqs=855081 uart_irqs=0 spurious_irqs=0 tables_freed=973 rng_source=2 sgi_irqs=2148186 cpus=4 preemptions=15451 idle_wfi=1083567
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=121602
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=1
+[shim] SYSCALL nr=64 count=26
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=7031497
+[shim] SYSCALL nr=101 count=249249
+[shim] SYSCALL nr=113 count=119822392
+[shim] SYSCALL nr=123 count=120
+[shim] SYSCALL nr=124 count=1721955
+[shim] SYSCALL nr=129 count=9155
+[shim] SYSCALL nr=131 count=1229498
+[shim] SYSCALL nr=132 count=24
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=38
+[shim] SYSCALL nr=139 count=1238653
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=1220287
+[shim] SYSCALL nr=178 count=25
+[shim] SYSCALL nr=220 count=11
+[shim] SYSCALL nr=222 count=38
+[shim] SYSCALL nr=233 count=660494
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] POWEROFF

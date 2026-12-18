@@ -1,0 +1,37 @@
+PASS stress-smp1-600s
+PASS stress-smp2-600s
+PASS stress-smp4-600s
+PASS m02-smp1-1
+PASS m02-smp1-2
+PASS m02-smp1-3
+PASS m02-smp1-4
+PASS m02-smp1-5
+PASS m02-smp1-6
+PASS m02-smp1-7
+PASS m02-smp1-8
+PASS m02-smp1-9
+PASS m02-smp2-1
+PASS m02-smp2-2
+PASS m02-smp2-3
+PASS m02-smp2-4
+PASS m02-smp2-5
+PASS m02-smp2-6
+PASS m02-smp2-7
+PASS m02-smp2-8
+PASS m02-smp4-1
+PASS m02-smp4-2
+PASS m02-smp4-3
+PASS m02-smp4-4
+PASS m02-smp4-5
+PASS m02-smp4-6
+PASS m02-smp4-7
+PASS m02-smp4-8
+PASS tcg-single-smp4
+PASS fault-sigsegv-panic
+PASS fault-sig-dfl-killed
+PASS sigill-crash
+PASS sigterm-pid1
+PASS hvf-secondary-smp2 (separate profile)
+PASS hvf-secondary-smp4 (separate profile)
+PASS hvf-secondary-stress-smp4-120s (separate profile)
+TOTAL pass=33 fail=0 skip=0 logs=artifacts/logs/m02-20261218T225631Z

@@ -141,7 +141,11 @@ func DSBSY()
 const GICSpurious = 1023
 
 // SMP primitives (cpu_arm64.s).
-func SpinLock(p *uint32)
+func SpinLock(p *uint32) uint64
+
+// IRQSave masks IRQs and returns the previous DAIF; IRQRestore restores it.
+func IRQSave() uint64
+func IRQRestore(daif uint64)
 func SpinUnlock(p *uint32)
 func SendSGI1R(v uint64)
 func ReadMMUConfig() (tcr, mair, sctlr, ttbr1 uint64)

@@ -7,8 +7,9 @@
 //
 //	smoke (default)  runtime smoke suite, then clean exit_group(0)
 //	panic            deliberate Go panic -> runtime traceback + exit(2)
-//	fault            deliberate invalid access -> shim fatal diagnostics
+//	fault            deliberate nil write -> SIGSEGV -> Go runtime panic, exit(2)
 //	m01, console, oom  M01 suites (m01.go)
+//	m02, stress, fault-dfl, sigill, sigterm  M02 suites (m02.go)
 package main
 
 import (
@@ -26,6 +27,8 @@ import (
 
 var failures int
 
+var t0Main = time.Now()
+
 // anchors keeps the shim's assembly entry points linked into the ELF.
 var anchors [2]func()
 
@@ -35,7 +38,7 @@ func check(name string, ok bool, detail string) {
 		status = "FAIL"
 		failures++
 	}
-	fmt.Printf("M00 TEST %-22s %s %s\n", name, status, detail)
+	fmt.Printf("M00 TEST %-22s %s %s [t=%.1fs]\n", name, status, detail, time.Since(t0Main).Seconds())
 }
 
 type node struct {
@@ -298,6 +301,19 @@ func main() {
 	case "m01":
 		runM01()
 		finish()
+	case "m02":
+		runM02()
+		finish()
+	case "stress":
+		runStress(stressSecs())
+		finish()
+	case "fault-dfl":
+		runFaultDFL()
+	case "sigill":
+		runSigill()
+	case "sigterm":
+		runSigterm()
+		finish()
 	}
 
 	testAlloc()
@@ -313,7 +329,7 @@ func main() {
 func finish() {
 	st := shim.Snapshot()
 	fmt.Printf("COOKIE-M00 shim after tests: syscalls=%d ctxsw=%d clones=%d faults=%d frames_peak=%d signals_requested=%d irqs=%d preemptions=%d\n",
-		st.Syscalls, st.ContextSwitches, st.Clones, st.Faults, st.FramesPeak, st.SignalsRequested, st.IRQs, st.Preemptions)
+		st.Syscalls, st.ContextSwitches, st.Clones, st.Faults, st.FramesPeak, st.SignalsSent, st.IRQs, st.Preemptions)
 	if failures == 0 {
 		fmt.Println("COOKIE-M00 RESULT: PASS")
 		os.Exit(0)

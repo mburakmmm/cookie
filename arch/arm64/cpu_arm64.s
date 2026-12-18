@@ -220,19 +220,25 @@ TEXT ·DSBSY(SB),NOSPLIT|NOFRAME,$0-0
 
 // ---- SMP primitives ----
 
-// func SpinLock(p *uint32)  -- acquire (LDAXR/STXR), WFE while contended.
-TEXT ·SpinLock(SB),NOSPLIT|NOFRAME,$0-8
+// func SpinLock(p *uint32) uint64  -- acquire (LDAXR/STXR), WFE while
+// contended; returns how many times the lock was observed held.
+TEXT ·SpinLock(SB),NOSPLIT|NOFRAME,$0-16
 	MOVD	p+0(FP), R0
 	MOVW	$1, R2
+	MOVD	ZR, R4
 	SEVL
 spin:
 	WFE
 retry:
 	LDAXRW	(R0), R1
-	CBNZW	R1, spin
+	CBNZW	R1, held
 	STXRW	R2, (R0), R3
 	CBNZW	R3, retry
+	MOVD	R4, ret+8(FP)
 	RET
+held:
+	ADD	$1, R4
+	JMP	spin
 
 // func SpinUnlock(p *uint32)  -- release store; the cleared exclusive
 // monitor of waiters generates the wake-up event for their WFE.
@@ -280,4 +286,18 @@ dcloop:
 	B	dcloop
 dcdone:
 	DSB	$15
+	RET
+
+// func IRQSave() uint64  -- returns DAIF and masks IRQs (runtime-domain use:
+// lets EL1t code hold bigLock without taking an interrupt on this CPU).
+TEXT ·IRQSave(SB),NOSPLIT|NOFRAME,$0-8
+	MRS	DAIF, R0
+	MSR	$2, DAIFSet
+	MOVD	R0, ret+0(FP)
+	RET
+
+// func IRQRestore(daif uint64)
+TEXT ·IRQRestore(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	daif+0(FP), R0
+	MSR	R0, DAIF
 	RET

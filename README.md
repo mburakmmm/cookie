@@ -2,7 +2,7 @@
 
 **Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux/arm64 binaries run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
 
-> **Status:** early research. Milestones **M00** (stock Go runtime feasibility) and **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs) have **passed**. Next is **M02** (signal delivery, async preemption, long stress runs). Cookie does not run user programs yet.
+> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs) and **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs) have **passed**. Next is **M03** (EL0 and the Linux process model). Cookie does not run user programs yet.
 
 [![m00](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml/badge.svg)](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml)
 
@@ -18,6 +18,7 @@
 
 - **M00:** the stock Go runtime boots at EL1 under the shim on QEMU virt and runs these smoke tests: GC, goroutines, channels, mutexes, timers, `select`, stack growth and multiple OS threads. It then shuts down cleanly through PSCI. See [`docs/m00/`](docs/m00/REPORT.md).
 - **M01:** the Go runtime runs truly in parallel on 1, 2 or 4 CPUs (measured speedup of 3.3–3.7x on 4 vCPUs). It uses GICv3 interrupts, a one-shot virtual timer with time-slice preemption of OS threads, and WFI idle with IPI wake-ups. Other M01 features: TLB shootdown, page-table reclamation, CPU-time clocks, virtio-rng entropy for hosts without FEAT_RNG (including QEMU HVF on Apple Silicon), and EL2 entry. 38 guest tests check runtime syscall semantics against Linux errno behaviour. See [`docs/m01/`](docs/m01/REPORT.md).
+- **M02:** Linux/arm64 signal delivery for the runtime: `tgkill`/`kill`, real `rt_sigframe` frames, `rt_sigreturn`, masks, alternate stacks, SA_RESTART/EINTR for interrupted syscalls. Faults become signals (SIGSEGV/SIGBUS/SIGILL/SIGTRAP). The stock runtime's async goroutine preemption works unmodified, nil dereferences are recoverable Go panics, and register, FP/SIMD and TLS state survive signal frames. Gate: 25 clean boots, 10-minute stress on 1/2/4 CPUs with default GC (zero violations), baseline GC-pause, latency, throughput and lock-contention measurements. See [`docs/m02/`](docs/m02/REPORT.md).
 
 ## Quick start (macOS, Apple Silicon)
 
@@ -34,7 +35,7 @@ make build                     # boot stub + stock Go kernel ELF + bootable imag
 ```
 
 ```bash
-make test-host test-m00 test-m01   # host unit tests and the QEMU boot gates
+make test-host test-m00 test-m01 test-m02   # host unit tests and the QEMU boot gates
 ```
 
 `./scripts/run.sh` boots the image on the serial console. Arguments after it go to the kernel command line, for example `./scripts/run.sh m01` or `./scripts/run.sh shim.trace=1`. Environment variables select the profile: `SMP=4`, `ACCEL=hvf CPU=host RNG=1`, or `MACHINE=virt,gic-version=3,virtualization=on`.
@@ -69,8 +70,8 @@ Written in Turkish. These are the binding specifications:
 |---|---|---|
 | M00 | Stock Go ARM64 runtime feasibility | ✅ passed |
 | M01 | Shim foundations: memory, interrupts, timer, SMP | ✅ passed |
-| M02 | Full Go runtime maturity (signals, async preemption, stress) | next |
-| M03 | Protected EL0, processes, Linux syscall dispatch | planned |
+| M02 | Full Go runtime maturity (signals, async preemption, stress) | ✅ passed |
+| M03 | Protected EL0, processes, Linux syscall dispatch | next |
 | M04–M07 | static/dynamic musl, VFS, VirtIO, Alpine ARM64 | planned |
 | M08+ | Cookie OS, packages, glibc, desktop, x86-64 | planned |
 

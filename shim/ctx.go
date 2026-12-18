@@ -24,7 +24,8 @@ const (
 	kindSPXSync   = 4
 	kindLower     = 8
 
-	emergStackSize = 16384
+	emergStackSize = 16384 // 1<<14: entry_arm64.s indexes with a shift
+	nestedCtxSlot  = 1024  // 1<<10, >= ctxSize
 )
 
 // ctxReg returns x[n] of a saved context.
@@ -51,11 +52,12 @@ func bootEntry()
 func commonEntry()
 func restoreCtx()
 
-// nestedCtx receives the state of fatal nested/lower-EL exceptions.
-var nestedCtx [ctxSize / 8]uint64
-
-// emergencyStack is used only by the fatal nested-exception path.
-var emergencyStack [emergStackSize]byte
+// nestedCtxs receives, per CPU slot, the state of a fatal nested or lower-EL
+// exception; emergencyStacks are the per-CPU stacks of that fatal path.
+var (
+	nestedCtxs      [maxCPUs][nestedCtxSlot / 8]uint64
+	emergencyStacks [maxCPUs * emergStackSize]byte
+)
 
 // Anchors keeps the asm entry points reachable for the linker so that
 // cmd/mkimage can resolve them from the ELF symbol table. Called from the

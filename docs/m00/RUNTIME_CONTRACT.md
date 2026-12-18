@@ -1,6 +1,8 @@
-# Cookie Shim — Go 1.27.5 linux/arm64 runtime sözleşme manifesti (M00, M01 güncellemesi)
+# Cookie Shim — Go 1.27.5 linux/arm64 runtime sözleşme manifesti (M00; M01 ve M02 güncellemeleri)
 
-> **M01 güncellemesi (2026-12-18):** futex/zamanlama SMP'de büyük shim kilidi altında atomik; CPU-time saatleri gerçek; `sched_getaffinity` online CPU maskesi; `getrandom`/`AT_RANDOM` FEAT_RNG veya virtio-rng. M01 guest suite'i (`kernel/m00/m01.go`, mod `m01`) aşağıdaki "implemented-tested" satırlarının hata yollarını Linux 6.12 errno'larıyla doğrular. Sinyal teslimi hâlâ yok (M02): sysmon artık çalışabildiği için runtime async preemption için `tgkill` gönderiyor, bu çağrı ENOSYS ile reddediliyor ve sayılıyor.
+> **M02 güncellemesi (2026-12-19):** sinyal teslimi var (`shim/signal.go`, ADR-0003). Bloklu futex (zaman aşımı yok), konsol ve eventfd okuması SA_RESTART ile yeniden başlar; zamanlı futex, nanosleep ve epoll_pwait EINTR döner; epoll_pwait'in geçici `sigmask`'ı uygulanır. Bellek hataları SIGSEGV/SIGBUS (si_addr; MAPERR/ACCERR/ADRALN), tanımsız komut SIGILL, BRK SIGTRAP olarak teslim edilir. Uygulanmayanlar (ENOSYS): rt_sigsuspend, rt_sigtimedwait, rt_sigqueueinfo, rt_sigpending, signalfd, iş kontrolü durdurmaları.
+
+> **M01 güncellemesi (2026-12-18):** futex/zamanlama SMP'de büyük shim kilidi altında atomik; CPU-time saatleri gerçek; `sched_getaffinity` online CPU maskesi; `getrandom`/`AT_RANDOM` FEAT_RNG veya virtio-rng. M01 guest suite'i (`kernel/m00/m01.go`, mod `m01`) aşağıdaki "implemented-tested" satırlarının hata yollarını Linux 6.12 errno'larıyla doğrular. (Sinyal teslimi M02'de eklendi.)
 
 Kaynak: `go1.27.5` `src/runtime/sys_linux_arm64.s`, `os_linux.go`, `fds_unix.go`, `netpoll_epoll.go`, `set_vma_name_linux.go` + gerçek guest trace (`shim.trace=1`, `artifacts/logs/m00-20261218T201922Z/trace.log`, 1994 çağrı, smoke profili). Bu tablo **runtime alanı** (EL1t) sözleşmesidir; EL0 Linux kullanıcı ABI'si değildir (LINUX_ABI.md L0).
 
@@ -18,15 +20,15 @@ Durumlar: `implemented-tested` (guest'te çağrıldı + davranış testi geçti)
 | 178 | gettid | 9 | | implemented-tested |
 | 172 | getpid | 0 | TGID=1 | implemented-untested |
 | 98 | futex | 27 | WAIT/WAKE (private/shared aynı anahtar: tek adres alanı), değer karşılaştırması atomik (tek CPU, maskeli), göreli timeout → ETIMEDOUT, EAGAIN, EFAULT/EINVAL; WAIT+CLOCK_REALTIME → ENOSYS; diğer op'lar ENOSYS | implemented-tested (M01: SMP'de büyük kilit altında atomik, çapraz-thread wait/wake testi) |
-| 101 | nanosleep | 6 | Deadline'a kadar blok; EINVAL/EFAULT; sinyal yok → EINTR yok | implemented-tested |
+| 101 | nanosleep | 6 | Deadline'a kadar blok; EINVAL/EFAULT; **M02:** sinyalle kesilince EINTR ve kalan süre `*rem`'e yazılır (SA_RESTART'tan bağımsız, Linux gibi) | implemented-tested |
 | 113 | clock_gettime | 1722 | REALTIME(_COARSE): PL031 epoch + sayaç; MONOTONIC/_RAW/_COARSE/BOOTTIME: CNTVCT; PROCESS/THREAD_CPUTIME_ID: thread başına çalışma süresi muhasebesi (M01); dinamik (negatif) CPU clock id'leri → EINVAL | implemented-tested (vDSO yok → syscall yolu) |
 | 124 | sched_yield | 0 | Round-robin sıradaki thread | implemented-untested |
 | 123 | sched_getaffinity | 1 | Online CPU maskesi (M01: PSCI ile açılan tüm CPU'lar), 8 döner | implemented-tested |
 | 134 | rt_sigaction | 114 | Gerçek tablo (handler/flags/restorer/mask), SIGKILL/STOP koruması | implemented-tested (durum); teslim yok |
 | 135 | rt_sigprocmask | 14 | Thread başına maske | implemented-tested (durum) |
-| 132 | sigaltstack | 10 | Thread başına, MINSIGSTKSZ, SS_DISABLE/AUTODISARM | implemented-tested (durum) |
-| 131 / 129 | tgkill / kill | 0 | Kimlik/ESRCH/sig=0 doğru; **sinyal teslimi yok** → ENOSYS + sayaç | partial — async preemption M02 |
-| 139 | rt_sigreturn | 0 | Teslim edilmiş frame olmadığından kontrollü fatal | unsupported |
+| 132 | sigaltstack | 10 | Thread başına, MINSIGSTKSZ, SS_DISABLE/AUTODISARM; **M02:** SS_ONSTACK raporlanır, alt stack kullanılırken değişiklik → EPERM | implemented-tested |
+| 131 / 129 | tgkill / kill | 0 (smoke) | **M02:** gerçek üretim. tgkill thread'e, kill sürece yönelik (hedef PID 1 veya 0; -1 → ESRCH). Standart sinyaller birleşir; RT sinyali hedefte zaten bekliyorsa EAGAIN. PID 1 (init) kuralı: SIG_DFL eylemli zorlanmamış sinyal üretimde düşürülür. Başka CPU'daki hedefe SGI gider, bloklu hedefin syscall'u kesilir | implemented-tested (M02 suite) |
+| 139 | rt_sigreturn | 0 (smoke) | **M02:** Linux rt_sigframe'i doğrular ve geri yükler: x0–x30, sp, pc, PSTATE (yalnız NZCV; mod/DAIF zorla runtime değeri), fpsimd_context (tam bir kez zorunlu), uc_sigmask, uc_stack (alt stack üzerinde değilken). Bozuk frame → SIGSEGV (SI_KERNEL) | implemented-tested |
 | 64 | write | 20 | Konsol (PL011, polled), eventfd sayaç | implemented-tested |
 | 63 | read | 0 (smoke) | Konsol RX (blocking/nonblocking), eventfd (sem modu dahil) | implemented-untested (guest) |
 | 56 | openat | 3 | Runtime alanında dosya ad alanı boş → ENOENT (`/sys/.../hpage_pmd_size`, `/proc/self/cgroup`, `/etc/localtime`) | implemented-tested |

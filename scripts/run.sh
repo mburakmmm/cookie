@@ -20,9 +20,13 @@ else
   "$QEMU" "${args[@]}" </dev/null >"$log.tmp" 2>&1 &
 fi
 pid=$!
-( sleep "$timeout_s"; kill -TERM $pid 2>/dev/null ) & watchdog=$!
+# QEMU exits with status 0 on SIGTERM, so the watchdog leaves a marker and
+# a timed-out run always reports status 124 (as coreutils timeout).
+rm -f "$log.timeout"
+( sleep "$timeout_s"; touch "$log.timeout"; kill -TERM $pid 2>/dev/null ) & watchdog=$!
 rc=0; wait $pid || rc=$?
 kill $watchdog 2>/dev/null || true; wait $watchdog 2>/dev/null || true
+if [ -f "$log.timeout" ]; then rc=124; echo "[run.sh] TIMEOUT after ${timeout_s}s" >> "$log.tmp"; rm -f "$log.timeout"; fi
 mv "$log.tmp" "$log"
 cat "$log"
 exit $rc

@@ -11,7 +11,7 @@ import (
 // switching happens at blocking syscalls / sched_yield / exit and, since M01,
 // when the virtual-timer time slice of the running thread expires while
 // another thread is runnable (irq.go). This is OS-level M preemption; Go's
-// own async goroutine preemption needs signal delivery (M02).
+// own async goroutine preemption uses signal delivery (signal.go, M02).
 // ---------------------------------------------------------------------------
 
 const (
@@ -43,6 +43,11 @@ type thread struct {
 	waitFD   int    // eventfd / epoll fd while blocked on it
 	cpuTicks uint64 // CNTVCT ticks spent running (CLOCK_THREAD_CPUTIME_ID)
 	cpu      int    // CPU index while tsRunning
+	// Signals (signal.go)
+	sigPending   uint64 // thread-directed pending set, bit sig-1
+	sysX0        uint64 // x0 at syscall entry (restart after a handler)
+	savedMask    uint64 // mask to restore after epoll_pwait's temporary one
+	hasSavedMask bool
 }
 
 var (
@@ -113,9 +118,22 @@ func monoNs() uint64 { return ticksToNs(arm64.ReadCNTVCT() - bootCount) }
 // block parks the current thread in state st. trapDispatch runs the
 // scheduler once the handler has returned (keeping nosplit chains shallow).
 //
+// A thread never sleeps with a deliverable signal pending (Linux checks
+// signal_pending in every interruptible wait): the syscall is interrupted at
+// once and the signal is delivered on the way out.
+//
 //go:nosplit
 func block(st uint32) {
-	th(cur).state = st
+	t := th(cur)
+	t.state = st
+	if avail := (t.sigPending | procPending) &^ t.sigmask; avail != 0 {
+		sig := int64(1)
+		for avail&1 == 0 {
+			avail >>= 1
+			sig++
+		}
+		interruptSyscall(t, sig)
+	}
 }
 
 // schedule picks the next runnable thread round-robin; if none is runnable it
@@ -433,6 +451,7 @@ func sysClone(ctx uintptr) {
 	child.altSP, child.altSize, child.altFlags = 0, 0, 2 // SS_DISABLE: CLONE_VM clears the altstack
 	child.futex, child.deadline = 0, 0
 	child.cpuTicks = 0
+	child.sigPending, child.hasSavedMask = 0, false
 	child.clearTID = 0
 	if flags&cloneChildCleartid != 0 {
 		child.clearTID = ctid

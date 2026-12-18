@@ -26,6 +26,8 @@ record() { echo "$1" | tee -a "$summary"; }
 expect() { # name log patterns... ("!" prefix = must not appear)
   local name=$1 log=$2; shift 2
   local ok=1 why=""
+  local rcf="${log%.log}.rc"
+  if [ -f "$rcf" ] && [ "$(cat "$rcf")" != 0 ]; then ok=0; why="qemu exit status $(cat "$rcf") (124 = timeout)"; fi
   for p in "$@"; do
     if [[ $p == '!'* ]]; then grep -qF -- "${p:1}" "$log" && { ok=0; why="unexpected '${p:1}'"; }
     else grep -qF -- "$p" "$log" || { ok=0; why="missing '$p'"; }; fi
@@ -40,7 +42,9 @@ boot() { # name [env assignments...] -- [kernel args...]
   while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
   [ "${1:-}" = "--" ] && shift
   local t0; t0=$(python3 -I -c 'import time;print(time.time())')
-  env ${envs[@]+"${envs[@]}"} LOG="$out/$name.log" TIMEOUT="${TIMEOUT:-180}" "$ROOT/scripts/run.sh" "$@" >/dev/null 2>&1 || true
+  local rc=0
+  env ${envs[@]+"${envs[@]}"} LOG="$out/$name.log" TIMEOUT="${TIMEOUT:-180}" "$ROOT/scripts/run.sh" "$@" >/dev/null 2>&1 || rc=$?
+  echo "$rc" > "$out/$name.rc" # run.sh status: 124 = timeout watchdog fired
   python3 -I -c "import time;print('$name wall_s=%.3f' % (time.time()-$t0))" >> "$out/timing.txt"
 }
 
@@ -82,7 +86,7 @@ boot panic -- panic
 expect panic-diagnostics "$out/panic.log" "panic: cookie m00 deliberate panic" "goroutine 1" "[shim] EXIT code=2 reason=exit_group"
 
 boot fault -- fault
-expect fault-diagnostics "$out/fault.log" "[shim] FATAL: invalid memory access in runtime domain" "FAR=0x0000000000000010" "[shim] POWEROFF"
+expect fault-diagnostics "$out/fault.log" "[signal SIGSEGV: segmentation violation code=0x1 addr=0x10" "[shim] EXIT code=2 reason=exit_group" "[shim] POWEROFF" # SIGSEGV since M02
 
 # HVF secondary profile: informational, never masks a TCG result.
 if [ "$(uname -s)" = Darwin ] && sysctl -n kern.hv_support 2>/dev/null | grep -q 1; then

@@ -9,7 +9,8 @@
 // thread before the common restore path executes ERET.
 //
 // Exceptions taken while already on SP_EL1 ("current EL, SPx") are nested
-// faults inside the shim: they switch to an emergency stack and are fatal.
+// faults inside the shim: they switch to this CPU's emergency stack and
+// nested-context slot (indexed by MPIDR Aff0) and are fatal.
 
 #include "textflag.h"
 #include "ctx_arm64.h"
@@ -81,134 +82,218 @@ TEXT ·vec_sp0SError(SB),NOSPLIT|NOFRAME,$0
 
 TEXT ·vec_spxSync(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_SPX_SYNC, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_spxIRQ(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_SPX_IRQ, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_spxFIQ(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_SPX_FIQ, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_spxSError(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_SPX_SERROR, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower0(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_LOWER, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower1(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_LOWER, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower2(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_LOWER, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower3(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_LOWER, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower4(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_LOWER, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower5(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_LOWER, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower6(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_LOWER, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower7(SB),NOSPLIT|NOFRAME,$0
 	MSR	R0, TPIDRRO_EL0
-	MOVD	$·emergencyStack+EMERG_STACK_SIZE(SB), R0
-	MOVD	R0, RSP
-	MRS	TPIDRRO_EL0, R0
+	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
+	MRS	MPIDR_EL1, R0
+	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
+	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
+	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
+	MOVD	R1, RSP
+	MOVD	$·nestedCtxs(SB), R1
+	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	STP	(R0, R1), (RSP)
+	MRS	TPIDRRO_EL0, R0
+	MOVD	R0, (RSP)
+	MRS	TPIDR_EL1, R0
+	MOVD	R0, 8(RSP)
 	MOVD	$KIND_LOWER, R0
-	MOVD	$·nestedCtx(SB), R1
 	JMP	·commonEntry(SB)
 
 // commonEntry: R0 = kind, R1 = context base, interrupted R0/R1 at (RSP).
@@ -388,5 +473,18 @@ TEXT ·secondaryEntry(SB),NOSPLIT|NOFRAME,$0
 // func secondaryEntryPC() uintptr  -- ABI0 address of secondaryEntry
 TEXT ·secondaryEntryPC(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	$·secondaryEntry(SB), R0
+	MOVD	R0, ret+0(FP)
+	RET
+
+// sigreturnTramp is the return address of a signal handler installed without
+// SA_RESTORER (Linux uses the vDSO __kernel_rt_sigreturn for this).
+TEXT ·sigreturnTramp(SB),NOSPLIT|NOFRAME,$0
+	MOVD	$139, R8	// rt_sigreturn
+	SVC
+	WORD	$0	// unreachable: udf #0
+
+// func sigreturnTrampPC() uintptr
+TEXT ·sigreturnTrampPC(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	$·sigreturnTramp(SB), R0
 	MOVD	R0, ret+0(FP)
 	RET

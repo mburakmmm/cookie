@@ -22,9 +22,8 @@ import (
 // inner-shareable broadcast operations (TLBI ...IS + DSB ISH), so page-table
 // changes are visible to every CPU before the lock is released.
 //
-// Known limit: the SPx emergency stack/nested context are shared (a nested
-// fault on two CPUs at once would corrupt diagnostics, not memory safety of
-// the runtime: both paths end in a fatal stop).
+// The fatal nested-exception path has a per-CPU emergency stack and context
+// slot (M02) and does not take bigLock (the faulting CPU may already hold it).
 // ---------------------------------------------------------------------------
 
 const (
@@ -62,6 +61,9 @@ var (
 	schedReady uint32          // set when thread 0 exists; secondaries wait for it
 	curAcct    bool
 	cpuBusy    [maxCPUs]uint64 // CNTVCT ticks each CPU spent running threads
+
+	// bigLock contention (M02 measurement)
+	lockAcquires, lockContended, lockSpins, lockWaitTicks uint64
 )
 
 // Implemented in entry_arm64.s.
@@ -84,7 +86,14 @@ func cpuIndex() int {
 
 //go:nosplit
 func lockShim() {
-	arm64.SpinLock(&bigLock)
+	t0 := arm64.ReadCNTVCT()
+	spins := arm64.SpinLock(&bigLock)
+	lockAcquires++
+	if spins != 0 {
+		lockContended++
+		lockSpins += spins
+		lockWaitTicks += arm64.ReadCNTVCT() - t0
+	}
 	thisCPU = cpuIndex()
 	c := cpuAt(thisCPU)
 	cur, sliceEnd, runStart, curAcct = c.cur, c.sliceEnd, c.runStart, c.curAcct
@@ -249,6 +258,7 @@ func secondaryMain(cpu uintptr) {
 	cur = -1
 	curAcct = false
 	schedule()
+	deliverPending()
 	armTimer()
 	unlockShim()
 }

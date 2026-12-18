@@ -61,7 +61,9 @@ expect "panic-diagnostics" "$out/panic.log" "$LAST_RC" \
 
 boot fault fault
 expect "fault-diagnostics" "$out/fault.log" "$LAST_RC" \
-  "[shim] FATAL: invalid memory access in runtime domain" "FAR=0x0000000000000010" "[shim] EXIT code=255 reason=fatal" "[shim] POWEROFF"
+  "[signal SIGSEGV: segmentation violation code=0x1 addr=0x10" "panic: runtime error: invalid memory address or nil pointer dereference" "[shim] EXIT code=2 reason=exit_group" "[shim] POWEROFF"
+# (since M02 the fault is delivered as SIGSEGV and the stock runtime panics,
+# as on Linux; the shim's fatal dump for an unhandled fault: test-m02 fault-dfl)
 
 boot trace shim.trace=1
 expect "syscall-trace" "$out/trace.log" "$LAST_RC" "[trace] tid=1 nr=" "COOKIE-M00 RESULT: PASS" "[shim] EXIT code=0"

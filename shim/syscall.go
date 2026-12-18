@@ -17,6 +17,7 @@ const (
 	EACCES    = 13
 	EFAULT    = 14
 	ENODEV    = 19
+	EINTR     = 4
 	EINVAL    = 22
 	ENOSYS    = 38
 	ETIMEDOUT = 110
@@ -86,6 +87,7 @@ func handleSyscall(ctx uintptr) {
 		a0, a1, a2 = ctxReg(ctx, 0), ctxReg(ctx, 1), ctxReg(ctx, 2)
 	}
 	tid := th(cur).tid
+	th(cur).sysX0 = ctxReg(ctx, 0)
 	switch nr {
 	case sysWrite:
 		sysWriteImpl(ctx)
@@ -149,9 +151,7 @@ func handleSyscall(ctx uintptr) {
 	case sysPrctl:
 		sysPrctlImpl(ctx)
 	case sysRtSigreturn:
-		// The shim never delivers a signal frame in M00, so no legitimate
-		// rt_sigreturn can exist.
-		fatalCtx("rt_sigreturn without a delivered signal frame", ctx)
+		sysRtSigreturnImpl(ctx)
 	default:
 		setRet(ctx, negErrno(ENOSYS))
 		noteUnsupported(nr, ctxField(ctx, ctxELR))
@@ -485,6 +485,17 @@ func sysNanosleepImpl(ctx uintptr) {
 // ---------------------------------------------------------------------------
 
 //go:nosplit
+func threadByTID(tid int64) *thread {
+	for i := 0; i < maxThreads; i++ {
+		t := th(i)
+		if t.state != tsFree && int64(t.tid) == tid {
+			return t
+		}
+	}
+	return nil
+}
+
+//go:nosplit
 func tidExists(tid int64) bool {
 	for i := 0; i < maxThreads; i++ {
 		t := th(i)
@@ -557,6 +568,9 @@ func sysRtSigactionImpl(ctx uintptr) {
 		s.restorer = *(*uint64)(unsafe.Pointer(act + 16))
 		s.mask = *(*uint64)(unsafe.Pointer(act + 24)) &^ unblockable
 	}
+	if act != 0 && handlerIgnored(sig) {
+		flushPending(sig)
+	}
 	if oact != 0 {
 		*(*uint64)(unsafe.Pointer(oact)) = old.handler
 		*(*uint64)(unsafe.Pointer(oact + 8)) = old.flags
@@ -616,11 +630,15 @@ func sysSigaltstackImpl(ctx uintptr) {
 		sp := *(*uint64)(unsafe.Pointer(ss))
 		flags := uint64(*(*uint32)(unsafe.Pointer(ss + 8)))
 		size := *(*uint64)(unsafe.Pointer(ss + 16))
-		const ssDisable, ssAutodisarm = 2, 1 << 31
-		if flags&^(ssDisable|ssAutodisarm) != 0 {
+		if onAltStack(t, ctxField(ctx, ctxSP)) {
+			setRet(ctx, negErrno(EPERM)) // cannot change the stack in use
+			return
+		}
+		if flags&^(ssDisable|ssAutodisarm|ssOnstack) != 0 {
 			setRet(ctx, negErrno(EINVAL))
 			return
 		}
+		flags &^= ssOnstack // accepted and ignored, as Linux
 		if flags&ssDisable != 0 {
 			t.altSP, t.altSize, t.altFlags = 0, 0, ssDisable
 		} else {
@@ -633,14 +651,18 @@ func sysSigaltstackImpl(ctx uintptr) {
 	}
 	if oss != 0 {
 		*(*uint64)(unsafe.Pointer(oss)) = osp
-		*(*uint32)(unsafe.Pointer(oss + 8)) = uint32(oflags) // never SS_ONSTACK: no delivery yet
+		f := uint32(oflags)
+		if osize == 0 || oflags&ssDisable != 0 {
+			f = ssDisable
+		} else if onAltStack(t, ctxField(ctx, ctxSP)) {
+			f |= ssOnstack
+		}
+		*(*uint32)(unsafe.Pointer(oss + 8)) = f
 		*(*uint32)(unsafe.Pointer(oss + 12)) = 0
 		*(*uint64)(unsafe.Pointer(oss + 16)) = osize
 	}
 	setRet(ctx, 0)
 }
-
-var signalsRequested uint64
 
 //go:nosplit
 func sysTgkillImpl(ctx uintptr) {
@@ -651,7 +673,8 @@ func sysTgkillImpl(ctx uintptr) {
 		setRet(ctx, negErrno(EINVAL))
 		return
 	}
-	if tgid != runtimePID || !tidExists(tid) {
+	t := threadByTID(tid)
+	if tgid != runtimePID || t == nil {
 		setRet(ctx, negErrno(ESRCH))
 		return
 	}
@@ -659,11 +682,13 @@ func sysTgkillImpl(ctx uintptr) {
 		setRet(ctx, 0) // existence/permission probe
 		return
 	}
-	signalsRequested++
-	setRet(ctx, negErrno(ENOSYS))
-	noteUnsupported(sysTgkill, uint64(sig))
+	setRet(ctx, sendSignal(t, sig))
 }
 
+// kill(2): the runtime domain is the only process and the only member of
+// process group 1. pid -1 means "every process except init and the caller"
+// and so has no target here.
+//
 //go:nosplit
 func sysKillImpl(ctx uintptr) {
 	pid := int64(int32(ctxReg(ctx, 0)))
@@ -672,7 +697,7 @@ func sysKillImpl(ctx uintptr) {
 		setRet(ctx, negErrno(EINVAL))
 		return
 	}
-	if pid != runtimePID && pid != 0 && pid != -1 {
+	if pid != runtimePID && pid != 0 {
 		setRet(ctx, negErrno(ESRCH))
 		return
 	}
@@ -680,9 +705,7 @@ func sysKillImpl(ctx uintptr) {
 		setRet(ctx, 0)
 		return
 	}
-	signalsRequested++
-	setRet(ctx, negErrno(ENOSYS))
-	noteUnsupported(sysKill, uint64(sig))
+	setRet(ctx, sendSignal(nil, sig))
 }
 
 // ---------------------------------------------------------------------------
