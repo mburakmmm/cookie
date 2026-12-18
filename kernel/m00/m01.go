@@ -169,20 +169,24 @@ func testClockSemantics() {
 	ok, d = errIs(e, syscall.EINVAL)
 	check("nanosleep-einval", ok, d)
 
-	// CPU-time clocks: a busy thread accrues thread time <= wall time.
+	// CPU-time clocks: thread CPU time over an interval can never exceed the
+	// monotonic time of an interval that encloses it, and a busy thread
+	// accrues a substantial part of it.
 	runtime.LockOSThread()
-	var t0, t1, p1 syscall.Timespec
+	var m0, m1, t0, t1, p1 syscall.Timespec
+	raw(syscall.SYS_CLOCK_GETTIME, 1, uintptr(unsafe.Pointer(&m0)))
 	raw(syscall.SYS_CLOCK_GETTIME, 3, uintptr(unsafe.Pointer(&t0)))
 	w0 := time.Now()
 	for time.Since(w0) < 30*time.Millisecond {
 	}
-	wall := time.Since(w0)
 	raw(syscall.SYS_CLOCK_GETTIME, 3, uintptr(unsafe.Pointer(&t1)))
+	raw(syscall.SYS_CLOCK_GETTIME, 1, uintptr(unsafe.Pointer(&m1)))
 	_, e = raw(syscall.SYS_CLOCK_GETTIME, 2, uintptr(unsafe.Pointer(&p1)))
 	runtime.UnlockOSThread()
 	cpu := time.Duration(t1.Nano() - t0.Nano())
-	check("thread-cputime", e == 0 && cpu > wall/4 && cpu <= wall+time.Millisecond && p1.Nano() >= t1.Nano(),
-		fmt.Sprintf("thread_cpu=%v wall=%v process_cpu=%v", cpu, wall, time.Duration(p1.Nano())))
+	wall := time.Duration(m1.Nano() - m0.Nano())
+	check("thread-cputime", e == 0 && cpu > wall/4 && cpu <= wall && p1.Nano() >= t1.Nano(),
+		fmt.Sprintf("thread_cpu=%v enclosing_mono=%v process_cpu=%v", cpu, wall, time.Duration(p1.Nano())))
 }
 
 func testFDSemantics() {
@@ -348,13 +352,18 @@ func testSMP() {
 	tn := work(n)
 	b1 := shim.Snapshot().CPUBusyNs
 	speed := float64(t1) / float64(tn)
-	minShare := 1.0
+	// Every CPU took part and, summed, more than one CPU's worth of threads
+	// ran concurrently during the parallel phase.
+	minShare, sum := 1.0, 0.0
+	shares := ""
 	for c := 0; c < n; c++ {
 		share := float64(b1[c]-b0[c]) / float64(tn)
 		minShare = min(minShare, share)
+		sum += share
+		shares += fmt.Sprintf("%.2f ", share)
 	}
-	check("smp-parallel", minShare > 0.25, fmt.Sprintf("cpus=%d min_cpu_busy_share=%.2f t1=%v tn=%v speedup=%.2fx (measurement)",
-		n, minShare, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed))
+	check("smp-parallel", minShare > 0.05 && sum > 1.5, fmt.Sprintf("cpus=%d busy_shares=[%s] sum=%.2f t1=%v tn=%v speedup=%.2fx (measurement)",
+		n, shares[:len(shares)-1], sum, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed))
 
 	// Cross-CPU mutex + atomic stress.
 	var mu sync.Mutex

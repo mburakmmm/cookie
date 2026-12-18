@@ -31,4 +31,4 @@ PASS oom-controlled
 PASS panic-diagnostics
 PASS fault-diagnostics
 PASS hvf-secondary (separate profile)
-TOTAL pass=32 fail=0 skip=0 logs=artifacts/logs/m01-20261218T205221Z
+TOTAL pass=32 fail=0 skip=0 logs=artifacts/logs/m01-20261218T210308Z

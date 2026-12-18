@@ -16,7 +16,7 @@ cookie-boot: MMU on, entering shim
 [shim] GICv3 boot redistributor=0x00000000080a0000
 [shim] virtual timer INTID=27
 [shim] PL011 RX INTID=33
-[shim] RTC epoch seconds=1797627186
+[shim] RTC epoch seconds=1797627832
 [shim] CPUs online=1
 [shim] bootargs: oom
 [shim] initial stack argc=2
@@ -25,35 +25,34 @@ cookie-boot: MMU on, entering shim
 [shim] openat ENOENT: /proc/self/cgroup
 [shim] UNSUPPORTED syscall nr=261 detail=0x000000000001cb30
 COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=1 NumCPU=1 mode=oom
-COOKIE-M00 shim: syscalls=193 clones=2 frames_used=142/31979 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M00 shim: syscalls=194 clones=2 frames_used=142/31979 hwcap=0x212209fb cntfrq=1000000000
 COOKIE-M01 oom: allocating until physical memory is exhausted
 [shim] UNSUPPORTED syscall nr=131 detail=0x0000000000000017
 COOKIE-M01 oom: 8 MiB touched
 COOKIE-M01 oom: 72 MiB touched
 
 [shim] FATAL: out of physical memory while demand-paging the runtime domain
-[shim]   tid=1 ESR=0x0000000096000047 ELR=0x00000000000c50e0 FAR=0x00005793d74de000
-[shim]   SPSR=0x0000000080000344 SP_EL0=0x00005793cf940b40 TPIDR_EL0=0x0000000000000000
-[shim]   x0=0x00005793d7180000 x1=0x0000000000800000 x2=0x0000000000000000 x3=0x000000000035e000
-[shim]   x4=0x0000000000000000 x5=0x0000000000000001 x6=0x00000000000000fb x7=0x0000000000013880
-[shim]   x8=0x0000000000000071 x9=0x00005793cf91a008 x10=0x00005793cf91a008 x11=0x0000000000000000
+[shim]   tid=1 ESR=0x0000000096000047 ELR=0x00000000000c5220 FAR=0x000042bdebdcf000
+[shim]   SPSR=0x0000000080000344 SP_EL0=0x000042bde4204b40 TPIDR_EL0=0x0000000000000000
+[shim]   x0=0x000042bdeba80000 x1=0x0000000000800000 x2=0x0000000000000000 x3=0x000000000034f000
+[shim]   x4=0x0000000000000000 x5=0x0000000000000001 x6=0x00000000000000fb x7=0x0000000000015f90
+[shim]   x8=0x0000000000000071 x9=0x000042bde41dc008 x10=0x000042bde41dc008 x11=0x0000000000000000
 [shim]   x12=0x00000000001f1f98 x13=0x00000000001f1f28 x14=0x00000000001c0680 x15=0x0000000000000003
-[shim]   x16=0x00005793cf9403a0 x17=0x00007fffffeffc80 x18=0x0000000000000000 x19=0x000000000000af28
-[shim]   x20=0x00007fffffeffd10 x21=0x00000000001cb0a0 x22=0x0008000040000200 x23=0x0000000000000000
-[shim]   x24=0x0000000000000000 x25=0x00005793cf91c578 x26=0x00005793cf940a48 x27=0x00000000001f1000
-[shim]   x28=0x00005793cf8fe1e0 x29=0x00005793cf940b38 x30=0x00000000000c50d4
+[shim]   x16=0x000042bde42043a0 x17=0x00007fffffeffc80 x18=0x0000000000000000 x19=0x0000000000008580
+[shim]   x20=0x00007fffffeffd10 x21=0x00000000001cb0a0 x22=0x0000000040000200 x23=0x0000000000000000
+[shim]   x24=0x0000000000000000 x25=0x000042bde41de578 x26=0x000042bde4204a48 x27=0x00000000001f1000
+[shim]   x28=0x000042bde41c01e0 x29=0x000042bde4204b38 x30=0x00000000000c5214
 [shim] EXIT code=255 reason=fatal
-[shim] STATS uptime_us=225509 traps=32472 syscalls=506 ctx_switches=108 clones=2 threads_peak=3 futex_waits=4 futex_wakes=3 sleeps=52
-[shim] STATS demand_faults=31878 frames_total=31979 frames_used=31979 frames_peak=31979 pt_frames=85 vmas=20 mmaps=45 munmaps=0 madvises=2 idle_us=0 signals_requested=1 rng_bytes=0
-[shim] STATS irqs=103 timer_irqs=103 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=0 cpus=1 preemptions=51 idle_wfi=0
+[shim] STATS uptime_us=226142 traps=32459 syscalls=492 ctx_switches=108 clones=2 threads_peak=3 futex_waits=4 futex_wakes=3 sleeps=53
+[shim] STATS demand_faults=31878 frames_total=31979 frames_used=31979 frames_peak=31979 pt_frames=85 vmas=19 mmaps=45 munmaps=0 madvises=2 idle_us=0 signals_requested=1 rng_bytes=0
+[shim] STATS irqs=104 timer_irqs=104 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=0 cpus=1 preemptions=51 idle_wfi=0
 [shim] SYSCALL nr=25 count=6
 [shim] SYSCALL nr=56 count=2
 [shim] SYSCALL nr=64 count=5
 [shim] SYSCALL nr=98 count=7
-[shim] SYSCALL nr=101 count=52
-[shim] SYSCALL nr=113 count=246
+[shim] SYSCALL nr=101 count=53
+[shim] SYSCALL nr=113 count=232
 [shim] SYSCALL nr=123 count=1
-[shim] SYSCALL nr=124 count=1
 [shim] SYSCALL nr=131 count=1 unsupported=1
 [shim] SYSCALL nr=132 count=6
 [shim] SYSCALL nr=134 count=114
