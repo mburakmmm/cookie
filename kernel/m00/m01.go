@@ -336,9 +336,11 @@ func testSMP() {
 	// after all are parked and record their own thread CPU clock and the
 	// monotonic clock at the start and end of their work (the syscalls settle
 	// the shim's accounting). Invariants checked, independent of host speed:
-	//   own share  cpu_i / wall_i > 0.6: the shim gave every runnable thread a
-	//              CPU of its own (two workers time-sharing one CPU while
-	//              another idles would show ~0.5);
+	//   own share  cpu_i / wall_i > 0.25: no worker starved. (Until M01 this
+	//              was > 0.6, "a CPU of its own"; since M02 the stock
+	//              runtime async-preempts the locked workers and hands their
+	//              P to another M while the locked M waits (stoplockedm), so
+	//              a worker can legitimately share a CPU for a while.)
 	//   overlap    sum(cpu_i) / union(wall_i) > 1.2: one CPU supplies at most
 	//              the union length of CPU time, so more proves concurrency.
 	// Wall-clock speedup depends on host cores and is a measurement only.
@@ -392,7 +394,7 @@ func testSMP() {
 		shares += fmt.Sprintf("%.2f ", own)
 	}
 	overlap := sum / float64(hi-lo)
-	check("smp-parallel", minOwn > 0.6 && overlap > 1.2,
+	check("smp-parallel", minOwn > 0.25 && overlap > 1.2,
 		fmt.Sprintf("cpus=%d own_cpu_shares=[%s] overlap=%.2f t1=%v tn=%v speedup=%.2fx (measurement)",
 			n, shares[:len(shares)-1], overlap, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed))
 

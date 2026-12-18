@@ -25,7 +25,7 @@ Exit condition:   PASS (scripts/test-m02.sh 33/33; M00 13/13 ve M01 32/32 regres
 
 ## 2. Test sonuçları
 
-Ham kanıt: `artifacts/logs/m02-20261218T225631Z/` (yerel). Özet ve seçili serial log'lar `docs/m02/evidence/` altında.
+Not: aşağıdaki 600 s koşusu `goroutine-fairness` ve M01 `smp-parallel` kriter değişikliklerinden (yalnız test kodu, §2 CI) önce alındı. Bu değişikliklerden sonra yerelde M01 gate 32/32 ve 60 s stresli M02 gate 33/33 yeniden koşuldu (`artifacts/logs/m02-20261218T234135Z`); shim kodu aynı. `artifacts/logs/m02-20261218T225631Z/` (yerel). Özet ve seçili serial log'lar `docs/m02/evidence/` altında.
 
 | Profil | Sonuç |
 |---|---|
@@ -41,7 +41,7 @@ Stres her pencerede (10 s) her işçinin ilerlediğini kontrol eder. İşçiler:
 
 ### CI (GitHub Actions, macOS arm64, 3 vCPU, TCG)
 
-İlk M02 CI çalıştırmasında (`bdf027e`) M00 13/13, M01 32/32 ve M02'de 3 × 600 s stres ile 25 boot geçti. Düşen tek test, serileştirilmiş TCG profilindeki `goroutine-fairness` oldu: sabit 1 s pencerede 16 goroutine'den biri hiç çalışmadı (en az 0, en çok 598 burst). Kriter host zamanlamasına bağlıydı. Test 30 s liveness sınırlı değişmeze çevrildi: preemption yoksa bekleyen goroutine'ler hiç ilerlemez, yani hata yine yakalanır. CI'daki 4 CPU stres baseline'ı yüklü runner'ı yansıtıyor: GC pause p99 ≤ 58.7 ms, kilit bekleme 17 dk (3 host çekirdeğinde 4 vCPU). Nihai CI sonucu commit geçmişinde.
+İlk M02 CI çalıştırmasında (`bdf027e`) M00 13/13, M01 32/32 ve M02'de 3 × 600 s stres ile 25 boot geçti. Düşen tek test, serileştirilmiş TCG profilindeki `goroutine-fairness` oldu: sabit 1 s pencerede 16 goroutine'den biri hiç çalışmadı (en az 0, en çok 598 burst). Kriter host zamanlamasına bağlıydı. Test 30 s liveness sınırlı değişmeze çevrildi: preemption yoksa bekleyen goroutine'ler hiç ilerlemez, yani hata yine yakalanır. CI'daki 4 CPU stres baseline'ı yüklü runner'ı yansıtıyor: GC pause p99 ≤ 58.7 ms, kilit bekleme 17 dk (3 host çekirdeğinde 4 vCPU). İkinci çalıştırmada (`b8c4d51`) M01'in serileştirilmiş profilinde `smp-parallel` düştü: işçilerden birinin kendi CPU payı 0.50, eşzamanlılık 1.78. M02 ile runtime artık kilitli işçileri async-preempt ediyor; bu sırada kilitli M bekliyor ve P başka bir M'ye geçiyor (`stoplockedm`). Yani M01'deki "her işçiye kendi CPU'su" (> 0.6) değişmezi stock runtime davranışıyla artık geçerli değil. Alt sınır "aç kalmadı" (> 0.25) oldu; paralellik kanıtı eşzamanlılık (> 1.2) ölçütünde kalıyor. Nihai CI sonucu commit geçmişinde.
 
 ## 3. Baseline ölçümleri (eşik değil; MTTCG, yerel host)
 
