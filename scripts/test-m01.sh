@@ -2,6 +2,7 @@
 # M01 gate (SHIM.md §9 M01): shim foundations on QEMU virt.
 #   - m01 suite (contract semantics, scheduling, IRQs, SMP) on 1/2/4 vCPUs
 #   - M00 smoke regression on 1/2/4 vCPUs
+#   - serialised-vCPU profile (single-threaded TCG, 4 vCPUs)
 #   - EL2 entry (virtualization=on), virtio-rng entropy (CPU without FEAT_RNG)
 #   - console RX interrupt, controlled OOM stop, panic and fault diagnostics
 #   - HVF secondary profile (reported separately; SKIP if unavailable)
@@ -55,6 +56,11 @@ for cpus in 1 2 4; do
     expect "smoke-smp$cpus-$i" "$out/smoke-smp$cpus-$i.log" "${OK[@]}"
   done
 done
+
+# Serialised vCPUs (single-threaded TCG): SMP correctness must not depend on
+# host parallelism (a loaded CI runner behaves like this).
+boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 -- m01
+expect tcg-single-smp4 "$out/tcg-single-smp4.log" "${OK[@]}" "[shim] CPUs online=4"
 
 boot el2-smp2 MACHINE=virt,gic-version=3,virtualization=on SMP=2 -- m01
 expect el2-entry "$out/el2-smp2.log" "${OK[@]}" "[shim] boot EL=2" "[shim] CPUs online=2"

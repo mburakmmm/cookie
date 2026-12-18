@@ -61,6 +61,7 @@ var (
 	arrived    [maxCPUs]uint32 // written by a secondary once on its VA stack
 	schedReady uint32          // set when thread 0 exists; secondaries wait for it
 	curAcct    bool
+	cpuBusy    [maxCPUs]uint64 // CNTVCT ticks each CPU spent running threads
 )
 
 // Implemented in entry_arm64.s.

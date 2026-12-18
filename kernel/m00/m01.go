@@ -335,10 +335,22 @@ func testSMP() {
 		wg.Wait()
 		return time.Since(t0)
 	}
+	// Pass criterion: every CPU ran threads for a substantial part of the
+	// parallel phase (guest-side shim accounting). The wall-clock speedup is
+	// reported as a measurement only: it depends on how many host cores the
+	// emulator gets (a loaded CI runner can serialise vCPUs).
 	t1 := work(1)
+	b0 := shim.Snapshot().CPUBusyNs
 	tn := work(n)
+	b1 := shim.Snapshot().CPUBusyNs
 	speed := float64(t1) / float64(tn)
-	check("smp-parallel-speedup", speed > 1.3, fmt.Sprintf("cpus=%d t1=%v tn=%v speedup=%.2fx", n, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed))
+	minShare := 1.0
+	for c := 0; c < n; c++ {
+		share := float64(b1[c]-b0[c]) / float64(tn)
+		minShare = min(minShare, share)
+	}
+	check("smp-parallel", minShare > 0.25, fmt.Sprintf("cpus=%d min_cpu_busy_share=%.2f t1=%v tn=%v speedup=%.2fx (measurement)",
+		n, minShare, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed))
 
 	// Cross-CPU mutex + atomic stress.
 	var mu sync.Mutex

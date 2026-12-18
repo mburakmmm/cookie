@@ -16,7 +16,7 @@ cookie-boot: MMU on, entering shim
 [shim] GICv3 boot redistributor=0x00000000080a0000
 [shim] virtual timer INTID=27
 [shim] PL011 RX INTID=33
-[shim] RTC epoch seconds=1797626768
+[shim] RTC epoch seconds=1797627184
 [shim] CPUs online=1
 [shim] bootargs: console
 [shim] initial stack argc=2
@@ -25,23 +25,23 @@ cookie-boot: MMU on, entering shim
 [shim] openat ENOENT: /proc/self/cgroup
 [shim] UNSUPPORTED syscall nr=261 detail=0x000000000001cb30
 COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=1 NumCPU=1 mode=console
-COOKIE-M00 shim: syscalls=192 clones=2 frames_used=142/228587 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M00 shim: syscalls=190 clones=2 frames_used=142/228587 hwcap=0x212209fb cntfrq=1000000000
 COOKIE-M01 console: waiting for one line on the serial console
 M00 TEST console-rx             PASS got "cookie-rx-line\n" err=<nil>
-COOKIE-M00 shim after tests: syscalls=227 ctxsw=16 clones=2 faults=115 frames_peak=153 signals_requested=0 irqs=11 preemptions=2
+COOKIE-M00 shim after tests: syscalls=226 ctxsw=16 clones=2 faults=115 frames_peak=153 signals_requested=0 irqs=11 preemptions=3
 COOKIE-M00 RESULT: PASS
 [shim] EXIT code=0 reason=exit_group
-[shim] STATS uptime_us=1963770 traps=339 syscalls=230 ctx_switches=16 clones=2 threads_peak=3 futex_waits=6 futex_wakes=5 sleeps=7
-[shim] STATS demand_faults=117 frames_total=228587 frames_used=155 frames_peak=155 pt_frames=22 vmas=20 mmaps=22 munmaps=0 madvises=2 idle_us=1933831 signals_requested=0 rng_bytes=0
-[shim] STATS irqs=11 timer_irqs=9 uart_irqs=2 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=0 cpus=1 preemptions=2 idle_wfi=1
+[shim] STATS uptime_us=1973963 traps=338 syscalls=229 ctx_switches=16 clones=2 threads_peak=3 futex_waits=6 futex_wakes=5 sleeps=7
+[shim] STATS demand_faults=117 frames_total=228587 frames_used=155 frames_peak=155 pt_frames=22 vmas=20 mmaps=22 munmaps=0 madvises=2 idle_us=1940671 signals_requested=0 rng_bytes=0
+[shim] STATS irqs=11 timer_irqs=10 uart_irqs=1 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=0 cpus=1 preemptions=3 idle_wfi=1
 [shim] SYSCALL nr=25 count=6
 [shim] SYSCALL nr=56 count=2
-[shim] SYSCALL nr=63 count=11
+[shim] SYSCALL nr=63 count=12
 [shim] SYSCALL nr=64 count=6
 [shim] SYSCALL nr=94 count=1
 [shim] SYSCALL nr=98 count=11
 [shim] SYSCALL nr=101 count=7
-[shim] SYSCALL nr=113 count=23
+[shim] SYSCALL nr=113 count=21
 [shim] SYSCALL nr=123 count=2
 [shim] SYSCALL nr=132 count=6
 [shim] SYSCALL nr=134 count=114

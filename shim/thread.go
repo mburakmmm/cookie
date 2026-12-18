@@ -189,6 +189,7 @@ func otherRunnable() bool {
 func accountCur(now uint64) {
 	if curAcct && now > runStart {
 		th(cur).cpuTicks += now - runStart
+		cpuBusy[thisCPU&(maxCPUs-1)] += now - runStart
 	}
 	runStart = now
 }

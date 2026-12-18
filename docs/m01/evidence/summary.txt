@@ -22,6 +22,7 @@ PASS m01-smp4-5
 PASS smoke-smp4-1
 PASS smoke-smp4-2
 PASS smoke-smp4-3
+PASS tcg-single-smp4
 PASS el2-entry
 PASS virtio-rng-entropy
 PASS no-entropy-refused
@@ -30,4 +31,4 @@ PASS oom-controlled
 PASS panic-diagnostics
 PASS fault-diagnostics
 PASS hvf-secondary (separate profile)
-TOTAL pass=31 fail=0 skip=0 logs=artifacts/logs/m01-20261218T204549Z
+TOTAL pass=32 fail=0 skip=0 logs=artifacts/logs/m01-20261218T205221Z

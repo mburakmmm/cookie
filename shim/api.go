@@ -10,17 +10,24 @@ type Stats struct {
 	CNTFreq                                   uint64
 	IRQs, TimerIRQs, Preemptions              uint64
 	PTFrames, TablesFreed                     uint64
+	CPUs                                      int
+	CPUBusyNs                                 [maxCPUs]uint64 // accounted at trap boundaries
 }
 
 // Snapshot reads the shim counters. It runs in normal goroutine context; the
 // values are only written in trap context on the single online CPU.
 func Snapshot() Stats {
+	var busy [maxCPUs]uint64
+	for i := range busy {
+		busy[i] = ticksToNs(cpuBusy[i])
+	}
 	return Stats{
-		Syscalls: totalSyscalls, ContextSwitches: ctxSwitches, Clones: clones, Faults: faultsServiced,
+		CPUBusyNs: busy,
+		Syscalls:  totalSyscalls, ContextSwitches: ctxSwitches, Clones: clones, Faults: faultsServiced,
 		FramesTotal: framesTotal, FramesUsed: framesUsed, FramesPeak: framesPeak,
 		LiveThreads: liveThreads, PeakThreads: maxLive,
 		SignalsRequested: signalsRequested, HWCAP: hwcap, CNTFreq: cntFreq,
 		IRQs: irqsTaken, TimerIRQs: timerIRQs, Preemptions: preemptions,
-		PTFrames: ptFrames, TablesFreed: tablesFreed,
+		PTFrames: ptFrames, TablesFreed: tablesFreed, CPUs: onlineCPUs,
 	}
 }
