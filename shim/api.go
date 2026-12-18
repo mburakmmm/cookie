@@ -11,7 +11,7 @@ type Stats struct {
 	IRQs, TimerIRQs, Preemptions              uint64
 	PTFrames, TablesFreed                     uint64
 	CPUs                                      int
-	CPUBusyNs                                 [maxCPUs]uint64 // accounted at trap boundaries
+	CPUBusyNs                                 [maxCPUs]uint64 // settled only at trap boundaries: coarse, diagnostics only
 }
 
 // Snapshot reads the shim counters. It runs in normal goroutine context; the

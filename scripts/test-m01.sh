@@ -86,9 +86,11 @@ expect fault-diagnostics "$out/fault.log" "[shim] FATAL: invalid memory access i
 
 # HVF secondary profile: informational, never masks a TCG result.
 if [ "$(uname -s)" = Darwin ] && sysctl -n kern.hv_support 2>/dev/null | grep -q 1; then
-  boot hvf-smp2 RNG=1 ACCEL=hvf CPU=host SMP=2 -- m01
-  if grep -qF "COOKIE-M00 RESULT: PASS" "$out/hvf-smp2.log"; then record "PASS hvf-secondary (separate profile)"
-  else record "FAIL hvf-secondary (separate profile, not counted in TCG gate)"; fi
+  for cpus in 2 4; do
+    boot hvf-smp$cpus RNG=1 ACCEL=hvf CPU=host SMP=$cpus -- m01
+    if grep -qF "COOKIE-M00 RESULT: PASS" "$out/hvf-smp$cpus.log"; then record "PASS hvf-secondary-smp$cpus (separate profile)"
+    else record "FAIL hvf-secondary-smp$cpus (separate profile, not counted in TCG gate)"; fi
+  done
 else
   skip=$((skip+1)); record "SKIP hvf-secondary (Hypervisor.framework unavailable)"
 fi

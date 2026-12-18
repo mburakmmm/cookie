@@ -333,59 +333,68 @@ func testSMP() {
 	}
 	// Parallel speedup: the same CPU-bound work on 1 vs n workers.
 	// n workers, each locked to its own OS thread (Go M), start together
-	// after all are parked: the shim then holds n runnable threads for n
-	// CPUs, so a correct scheduler leaves no CPU idle during the phase.
-	// Busy time is shim-side accounting (a running thread counts even if the
-	// emulator host deschedules its vCPU); wall-clock speedup depends on host
-	// cores and is reported as a measurement only.
-	work := func(workers int) (time.Duration, [8]uint64) {
+	// after all are parked and record their own thread CPU clock and the
+	// monotonic clock at the start and end of their work (the syscalls settle
+	// the shim's accounting). Invariants checked, independent of host speed:
+	//   own share  cpu_i / wall_i > 0.6: the shim gave every runnable thread a
+	//              CPU of its own (two workers time-sharing one CPU while
+	//              another idles would show ~0.5);
+	//   overlap    sum(cpu_i) / union(wall_i) > 1.2: one CPU supplies at most
+	//              the union length of CPU time, so more proves concurrency.
+	// Wall-clock speedup depends on host cores and is a measurement only.
+	type span struct{ cpu, m0, m1 int64 }
+	work := func(workers int) (time.Duration, []span) {
 		var wg, ready sync.WaitGroup
 		start := make(chan struct{})
+		sp := make([]span, workers)
 		for w := 0; w < workers; w++ {
 			wg.Add(1)
 			ready.Add(1)
-			go func() {
+			go func(w int) {
 				defer wg.Done()
 				runtime.LockOSThread()
 				defer runtime.UnlockOSThread()
 				ready.Done()
 				<-start
+				var c0, c1, m0, m1 syscall.Timespec
+				raw(syscall.SYS_CLOCK_GETTIME, 1, uintptr(unsafe.Pointer(&m0)))
+				raw(syscall.SYS_CLOCK_GETTIME, 3, uintptr(unsafe.Pointer(&c0)))
 				x := uint64(1)
-				for i := 0; i < 40_000_000/workers; i++ {
+				for i := 0; i < 80_000_000/workers; i++ {
 					x = x*6364136223846793005 + 1442695040888963407
 				}
+				raw(syscall.SYS_CLOCK_GETTIME, 3, uintptr(unsafe.Pointer(&c1)))
+				raw(syscall.SYS_CLOCK_GETTIME, 1, uintptr(unsafe.Pointer(&m1)))
+				sp[w] = span{c1.Nano() - c0.Nano(), m0.Nano(), m1.Nano()}
 				if x == 0 {
 					fmt.Print("")
 				}
-			}()
+			}(w)
 		}
 		ready.Wait()
 		time.Sleep(5 * time.Millisecond) // let every worker park on <-start
-		b0 := shim.Snapshot().CPUBusyNs
 		t0 := time.Now()
 		close(start)
 		wg.Wait()
-		d := time.Since(t0)
-		b1 := shim.Snapshot().CPUBusyNs
-		var busy [8]uint64
-		for c := range busy {
-			busy[c] = b1[c] - b0[c]
-		}
-		return d, busy
+		return time.Since(t0), sp
 	}
 	t1, _ := work(1)
-	tn, busy := work(n)
+	tn, sp := work(n)
 	speed := float64(t1) / float64(tn)
-	minShare, sum := 1.0, 0.0
+	minOwn, sum := 1.0, 0.0
+	lo, hi := sp[0].m0, sp[0].m1
 	shares := ""
-	for c := 0; c < n; c++ {
-		share := float64(busy[c]) / float64(tn)
-		minShare = min(minShare, share)
-		sum += share
-		shares += fmt.Sprintf("%.2f ", share)
+	for _, x := range sp {
+		own := float64(x.cpu) / float64(x.m1-x.m0)
+		minOwn = min(minOwn, own)
+		sum += float64(x.cpu)
+		lo, hi = min(lo, x.m0), max(hi, x.m1)
+		shares += fmt.Sprintf("%.2f ", own)
 	}
-	check("smp-parallel", minShare > 0.5, fmt.Sprintf("cpus=%d busy_shares=[%s] sum=%.2f t1=%v tn=%v speedup=%.2fx (measurement)",
-		n, shares[:len(shares)-1], sum, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed))
+	overlap := sum / float64(hi-lo)
+	check("smp-parallel", minOwn > 0.6 && overlap > 1.2,
+		fmt.Sprintf("cpus=%d own_cpu_shares=[%s] overlap=%.2f t1=%v tn=%v speedup=%.2fx (measurement)",
+			n, shares[:len(shares)-1], overlap, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed))
 
 	// Cross-CPU mutex + atomic stress.
 	var mu sync.Mutex
