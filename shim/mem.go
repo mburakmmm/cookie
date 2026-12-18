@@ -191,6 +191,7 @@ func releaseRange(start, end uintptr) uint64 {
 		}
 		va = next
 	}
+	pruneTables(start, end)
 	return n
 }
 
@@ -448,3 +449,93 @@ func accessOK(va, n uintptr, write bool) bool {
 }
 
 var faultsServiced uint64
+
+// ---------------------------------------------------------------------------
+// Page-table reclamation (M01): after a range is released, translation tables
+// in it that became empty are unlinked and freed, deepest level first. Each
+// descriptor is cleared before a broadcast TLB invalidation (walk caches on
+// every CPU included) and only then is the table frame returned to the PMM.
+// ---------------------------------------------------------------------------
+
+var (
+	pruneBuf    [32]uintptr
+	pruneN      int
+	tablesFreed uint64
+)
+
+//go:nosplit
+func tableEmpty(t uintptr) bool {
+	for i := uintptr(0); i < 512; i++ {
+		if *pteAt(t, i) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+//go:nosplit
+func pruneFlush() {
+	if pruneN == 0 {
+		return
+	}
+	arm64.TLBIAll()
+	for i := 0; i < pruneN; i++ {
+		freeFrame(pruneBuf[i&31])
+		ptFrames--
+		tablesFreed++
+	}
+	pruneN = 0
+}
+
+// pruneLevel frees empty child tables referenced by level-`level` entries
+// covering [start, end).
+//
+//go:nosplit
+func pruneLevel(start, end, level uintptr) {
+	span := uintptr(1) << (39 - 9*level)
+	va := start &^ (span - 1)
+	for va < end {
+		table := ttbr0Root
+		skip := span
+		var e *uint64
+		for l := uintptr(0); l <= level; l++ {
+			shift := 39 - 9*l
+			e = pteAt(table, va>>shift)
+			d := *e
+			if d&arm64.PTEValid == 0 || (l < level && d&arm64.PTETable == 0) {
+				e = nil
+				skip = uintptr(1) << shift
+				break
+			}
+			table = uintptr(d & arm64.PTEAddrMask)
+		}
+		if e != nil && *e&arm64.PTETable != 0 {
+			child := uintptr(*e & arm64.PTEAddrMask)
+			if tableEmpty(child) {
+				*e = 0
+				arm64.PTEStoreBarrier()
+				if pruneN == len(pruneBuf) {
+					pruneFlush()
+				}
+				pruneBuf[pruneN&31] = child
+				pruneN++
+			}
+		}
+		next := (va + skip) &^ (skip - 1)
+		if next <= va {
+			break
+		}
+		va = next
+	}
+}
+
+//go:nosplit
+func pruneTables(start, end uintptr) {
+	for level := uintptr(2); ; level-- {
+		pruneLevel(start, end, level)
+		pruneFlush() // children must be gone before their parents are tested
+		if level == 0 {
+			return
+		}
+	}
+}

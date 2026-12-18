@@ -1,0 +1,33 @@
+PASS m01-smp1-1
+PASS m01-smp1-2
+PASS m01-smp1-3
+PASS m01-smp1-4
+PASS m01-smp1-5
+PASS smoke-smp1-1
+PASS smoke-smp1-2
+PASS smoke-smp1-3
+PASS m01-smp2-1
+PASS m01-smp2-2
+PASS m01-smp2-3
+PASS m01-smp2-4
+PASS m01-smp2-5
+PASS smoke-smp2-1
+PASS smoke-smp2-2
+PASS smoke-smp2-3
+PASS m01-smp4-1
+PASS m01-smp4-2
+PASS m01-smp4-3
+PASS m01-smp4-4
+PASS m01-smp4-5
+PASS smoke-smp4-1
+PASS smoke-smp4-2
+PASS smoke-smp4-3
+PASS el2-entry
+PASS virtio-rng-entropy
+PASS no-entropy-refused
+PASS console-rx-irq
+PASS oom-controlled
+PASS panic-diagnostics
+PASS fault-diagnostics
+PASS hvf-secondary (separate profile)
+TOTAL pass=31 fail=0 skip=0 logs=artifacts/logs/m01-20261218T204549Z

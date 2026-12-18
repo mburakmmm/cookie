@@ -25,14 +25,15 @@ import (
 )
 
 var (
-	roots = []string{"cookie/shim.vectors.abi0", "cookie/shim.bootEntry.abi0"}
+	roots = []string{"cookie/shim.vectors.abi0", "cookie/shim.bootEntry.abi0", "cookie/shim.secondaryEntry.abi0"}
 	// Indirect edges allowed: caller -> callee (resolved by symbol).
 	indirectAllow = map[string]string{"cookie/shim.finalSwitch.abi0": "cookie/shim.finalMain.abi0"}
 	// Asm functions allowed to name g (they save/restore/zero it).
 	gAllow = map[string]bool{
-		"cookie/shim.commonEntry.abi0": true,
-		"cookie/shim.restoreCtx.abi0":  true,
-		"cookie/shim.bootEntry.abi0":   true,
+		"cookie/shim.commonEntry.abi0":    true,
+		"cookie/shim.restoreCtx.abi0":     true,
+		"cookie/shim.bootEntry.abi0":      true,
+		"cookie/shim.secondaryEntry.abi0": true,
 	}
 	// Runtime leaf assembly with no g/stack dependence (NOSPLIT|NOFRAME).
 	runtimeLeaf = map[string]bool{

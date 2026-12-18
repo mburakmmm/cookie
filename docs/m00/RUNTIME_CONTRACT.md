@@ -1,4 +1,6 @@
-# Cookie Shim — Go 1.27.5 linux/arm64 runtime sözleşme manifesti (M00)
+# Cookie Shim — Go 1.27.5 linux/arm64 runtime sözleşme manifesti (M00, M01 güncellemesi)
+
+> **M01 güncellemesi (2026-12-18):** futex/zamanlama SMP'de büyük shim kilidi altında atomik; CPU-time saatleri gerçek; `sched_getaffinity` online CPU maskesi; `getrandom`/`AT_RANDOM` FEAT_RNG veya virtio-rng. M01 guest suite'i (`kernel/m00/m01.go`, mod `m01`) aşağıdaki "implemented-tested" satırlarının hata yollarını Linux 6.12 errno'larıyla doğrular. Sinyal teslimi hâlâ yok (M02): sysmon artık çalışabildiği için runtime async preemption için `tgkill` gönderiyor, bu çağrı ENOSYS ile reddediliyor ve sayılıyor.
 
 Kaynak: `go1.27.5` `src/runtime/sys_linux_arm64.s`, `os_linux.go`, `fds_unix.go`, `netpoll_epoll.go`, `set_vma_name_linux.go` + gerçek guest trace (`shim.trace=1`, `artifacts/logs/m00-20261218T201922Z/trace.log`, 1994 çağrı, smoke profili). Bu tablo **runtime alanı** (EL1t) sözleşmesidir; EL0 Linux kullanıcı ABI'si değildir (LINUX_ABI.md L0).
 
@@ -15,11 +17,11 @@ Durumlar: `implemented-tested` (guest'te çağrıldı + davranış testi geçti)
 | 94 | exit_group | 1 | İstatistik + PSCI SYSTEM_OFF | implemented-tested |
 | 178 | gettid | 9 | | implemented-tested |
 | 172 | getpid | 0 | TGID=1 | implemented-untested |
-| 98 | futex | 27 | WAIT/WAKE (private/shared aynı anahtar: tek adres alanı), değer karşılaştırması atomik (tek CPU, maskeli), göreli timeout → ETIMEDOUT, EAGAIN, EFAULT/EINVAL; WAIT+CLOCK_REALTIME → ENOSYS; diğer op'lar ENOSYS | implemented-tested (temel) — çok-CPU atomiklik M01 |
+| 98 | futex | 27 | WAIT/WAKE (private/shared aynı anahtar: tek adres alanı), değer karşılaştırması atomik (tek CPU, maskeli), göreli timeout → ETIMEDOUT, EAGAIN, EFAULT/EINVAL; WAIT+CLOCK_REALTIME → ENOSYS; diğer op'lar ENOSYS | implemented-tested (M01: SMP'de büyük kilit altında atomik, çapraz-thread wait/wake testi) |
 | 101 | nanosleep | 6 | Deadline'a kadar blok; EINVAL/EFAULT; sinyal yok → EINTR yok | implemented-tested |
-| 113 | clock_gettime | 1722 | REALTIME(_COARSE): PL031 epoch + sayaç; MONOTONIC/_RAW/_COARSE/BOOTTIME: CNTVCT; CPU-time saatleri → EINVAL | implemented-tested (vDSO yok → syscall yolu) |
+| 113 | clock_gettime | 1722 | REALTIME(_COARSE): PL031 epoch + sayaç; MONOTONIC/_RAW/_COARSE/BOOTTIME: CNTVCT; PROCESS/THREAD_CPUTIME_ID: thread başına çalışma süresi muhasebesi (M01); dinamik (negatif) CPU clock id'leri → EINVAL | implemented-tested (vDSO yok → syscall yolu) |
 | 124 | sched_yield | 0 | Round-robin sıradaki thread | implemented-untested |
-| 123 | sched_getaffinity | 1 | Online maske (M00: yalnız boot CPU), 8 döner | implemented-tested |
+| 123 | sched_getaffinity | 1 | Online CPU maskesi (M01: PSCI ile açılan tüm CPU'lar), 8 döner | implemented-tested |
 | 134 | rt_sigaction | 114 | Gerçek tablo (handler/flags/restorer/mask), SIGKILL/STOP koruması | implemented-tested (durum); teslim yok |
 | 135 | rt_sigprocmask | 14 | Thread başına maske | implemented-tested (durum) |
 | 132 | sigaltstack | 10 | Thread başına, MINSIGSTKSZ, SS_DISABLE/AUTODISARM | implemented-tested (durum) |
@@ -34,12 +36,12 @@ Durumlar: `implemented-tested` (guest'te çağrıldı + davranış testi geçti)
 | 20 | epoll_create1 | 1 | | implemented-tested |
 | 21 | epoll_ctl | 1 | ADD/MOD/DEL, EEXIST/ENOENT/EBADF/EINVAL, LT/ET/ONESHOT; iç içe epoll → EINVAL (unsupported) | implemented-tested (temel) |
 | 22 | epoll_pwait | 36 | Hazır olay toplama; timeout ms ile blok; eventfd/konsol ile uyanma | implemented-tested (timer'lar bu yoldan uyur) |
-| 278 | getrandom | 0 | FEAT_RNG (RNDR); sahte entropi yok | implemented-untested |
+| 278 | getrandom | 0 | FEAT_RNG (RNDR) veya virtio-rng (M01); kaynak yoksa boot reddedilir, sahte entropi yok | implemented-tested (M01 suite) |
 | 167 | prctl | 1 | PR_SET_VMA → EINVAL (CONFIG_ANON_VMA_NAME=n eşdeğeri; runtime isimlendirmeyi kapatır); diğerleri EINVAL + log | partial |
 | 261 | prlimit64 | 1 | — (`syscall` paketi RLIMIT_NOFILE init; hata yok sayılır) | unsupported (ENOSYS) |
 
 ## Başlangıç (auxv / initial stack)
 
-`argc, argv[], NULL, envp[], NULL, auxv` (Linux/arm64 ELF ABI). auxv: `AT_PHDR, AT_PHENT=56, AT_PHNUM, AT_PAGESZ=4096, AT_BASE=0, AT_FLAGS=0, AT_ENTRY, AT_UID/EUID/GID/EGID=0, AT_PLATFORM="aarch64", AT_HWCAP, AT_CLKTCK=100, AT_SECURE=0, AT_RANDOM (16 B, RNDR), AT_EXECFN`. `AT_SYSINFO_EHDR` **verilmez** (vDSO yok; runtime syscall fallback'i gerçekten kullanılıyor). `AT_HWCAP2` verilmez (runtime kullanmıyor; eksik raporlama ≠ sahte özellik). `AT_HWCAP` ID register'larından türetilir; yalnız runtime alanında gerçekten kullanılabilir özellikler (SVE/SME bildirilmez: CPACR ZEN/SMEN kapalı). QEMU TCG `-cpu max` değeri: `0x212209fb`.
+`argc, argv[], NULL, envp[], NULL, auxv` (Linux/arm64 ELF ABI). auxv: `AT_PHDR, AT_PHENT=56, AT_PHNUM, AT_PAGESZ=4096, AT_BASE=0, AT_FLAGS=0, AT_ENTRY, AT_UID/EUID/GID/EGID=0, AT_PLATFORM="aarch64", AT_HWCAP, AT_CLKTCK=100, AT_SECURE=0, AT_RANDOM (16 B, FEAT_RNG veya virtio-rng), AT_EXECFN`. `AT_SYSINFO_EHDR` **verilmez** (vDSO yok; runtime syscall fallback'i gerçekten kullanılıyor). `AT_HWCAP2` verilmez (runtime kullanmıyor; eksik raporlama ≠ sahte özellik). `AT_HWCAP` ID register'larından türetilir; yalnız runtime alanında gerçekten kullanılabilir özellikler (SVE/SME bildirilmez: CPACR ZEN/SMEN kapalı). QEMU TCG `-cpu max` değeri: `0x212209fb`.
 
 Bootargs (`-append`): `shim.*` shim seçenekleri, `k=v` → envp, diğerleri → argv (Linux init ayrımı).

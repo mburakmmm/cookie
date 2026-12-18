@@ -11,16 +11,21 @@ import (
 )
 
 const (
-	pl011DR = 0x00
-	pl011FR = 0x18
-	frTXFF  = 1 << 5
-	frRXFE  = 1 << 4
+	pl011DR   = 0x00
+	pl011FR   = 0x18
+	pl011IMSC = 0x38
+	pl011ICR  = 0x44
+	imscRX    = 1 << 4 // RXIM
+	imscRT    = 1 << 6 // RTIM (receive timeout)
+	frTXFF    = 1 << 5
+	frRXFE    = 1 << 4
 
 	pl031DR = 0x00
 
 	psciSystemOff   = 0x84000008
 	psciSystemReset = 0x84000009
 	psciVersion     = 0x84000000
+	psciCPUOn64     = 0xC4000003
 )
 
 //go:nosplit
@@ -48,6 +53,23 @@ func UARTGetc(base uintptr) (byte, bool) {
 	return byte(*mmio32(base + pl011DR)), true
 }
 
+// UARTSetRxIRQ enables or masks the PL011 receive / receive-timeout
+// interrupts. The line is level-sensitive and stays asserted while unread
+// data is in the FIFO, so it is only enabled while a reader waits.
+//
+//go:nosplit
+func UARTSetRxIRQ(base uintptr, on bool) {
+	if base == 0 {
+		return
+	}
+	if on {
+		*mmio32(base + pl011IMSC) = imscRX | imscRT
+	} else {
+		*mmio32(base + pl011IMSC) = 0
+		*mmio32(base + pl011ICR) = imscRX | imscRT
+	}
+}
+
 // RTCSeconds reads the PL031 data register (seconds since the Unix epoch as
 // programmed by QEMU from the host clock).
 //
@@ -58,6 +80,15 @@ func RTCSeconds(base uintptr) uint32 { return *mmio32(base + pl031DR) }
 //
 //go:nosplit
 func PSCIVersion(smc bool) uint64 { return arm64.PSCICall(psciVersion, 0, 0, 0, smc) }
+
+// PSCICPUOn starts the CPU with affinity mpidr at physical address entry
+// (MMU off, at the caller's or a higher EL) with x0 = ctx. Returns the PSCI
+// status (0 = SUCCESS; negative values as two's complement).
+//
+//go:nosplit
+func PSCICPUOn(smc bool, mpidr, entry, ctx uint64) uint64 {
+	return arm64.PSCICall(psciCPUOn64, mpidr, entry, ctx, smc)
+}
 
 // PSCISystemOff powers the machine off; returns only on failure.
 //

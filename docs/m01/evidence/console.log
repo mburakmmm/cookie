@@ -1,0 +1,55 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x000000000008d8e0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=228587
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=1
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] RTC epoch seconds=1797626768
+[shim] CPUs online=1
+[shim] bootargs: console
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x000000000008d8e0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000000000001cb30
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=1 NumCPU=1 mode=console
+COOKIE-M00 shim: syscalls=192 clones=2 frames_used=142/228587 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M01 console: waiting for one line on the serial console
+M00 TEST console-rx             PASS got "cookie-rx-line\n" err=<nil>
+COOKIE-M00 shim after tests: syscalls=227 ctxsw=16 clones=2 faults=115 frames_peak=153 signals_requested=0 irqs=11 preemptions=2
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=1963770 traps=339 syscalls=230 ctx_switches=16 clones=2 threads_peak=3 futex_waits=6 futex_wakes=5 sleeps=7
+[shim] STATS demand_faults=117 frames_total=228587 frames_used=155 frames_peak=155 pt_frames=22 vmas=20 mmaps=22 munmaps=0 madvises=2 idle_us=1933831 signals_requested=0 rng_bytes=0
+[shim] STATS irqs=11 timer_irqs=9 uart_irqs=2 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=0 cpus=1 preemptions=2 idle_wfi=1
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=11
+[shim] SYSCALL nr=64 count=6
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=11
+[shim] SYSCALL nr=101 count=7
+[shim] SYSCALL nr=113 count=23
+[shim] SYSCALL nr=123 count=2
+[shim] SYSCALL nr=132 count=6
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=8
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=178 count=5
+[shim] SYSCALL nr=220 count=2
+[shim] SYSCALL nr=222 count=22
+[shim] SYSCALL nr=233 count=2
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] POWEROFF

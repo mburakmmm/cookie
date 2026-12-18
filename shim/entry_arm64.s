@@ -296,6 +296,7 @@ TEXT ·restoreCtx(SB),NOSPLIT|NOFRAME,$0
 	LDP	224(R1), (g, R29)
 	MOVD	CTX_X30(R1), R30
 	LDP	CTX_X0(R1), (R0, R1)
+	CLREX			// never let a stale exclusive monitor leak across threads
 	ERET
 
 // bootEntry is called by the boot stub with the MMU on, running on the boot
@@ -317,7 +318,7 @@ TEXT ·bootEntry(SB),NOSPLIT|NOFRAME,$0
 	MSR	R1, SP_EL0
 	MOVD	BI_ELF_ENTRY(R19), R2
 	MSR	R2, ELR_EL1
-	MOVD	$0x3c4, R3	// EL1t, DAIF masked
+	MOVD	$0x344, R3	// EL1t; D, A, F masked; IRQ unmasked (timer/UART via GICv3)
 	MSR	R3, SPSR_EL1
 	MOVD	BI_OUT_TRAP_SP(R19), R4
 	MOVD	R4, RSP
@@ -369,3 +370,23 @@ TEXT ·finalSwitch(SB),NOSPLIT|NOFRAME,$0
 finalhang:
 	WFI
 	JMP	finalhang
+
+// secondaryEntry: boot.S secondary_entry branches here with the MMU on,
+// RSP = this CPU's trap-stack top and R0 = CPU index. secondaryMain returns
+// once a thread has been scheduled onto this CPU; restoreCtx resumes it.
+TEXT ·secondaryEntry(SB),NOSPLIT|NOFRAME,$0
+	MOVD	$·vectors(SB), R1
+	MSR	R1, VBAR_EL1
+	ISB	$15
+	MOVD	ZR, g
+	SUB	$16, RSP
+	MOVD	R0, 8(RSP)
+	CALL	·secondaryMain(SB)
+	ADD	$16, RSP
+	JMP	·restoreCtx(SB)
+
+// func secondaryEntryPC() uintptr  -- ABI0 address of secondaryEntry
+TEXT ·secondaryEntryPC(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	$·secondaryEntry(SB), R0
+	MOVD	R0, ret+0(FP)
+	RET

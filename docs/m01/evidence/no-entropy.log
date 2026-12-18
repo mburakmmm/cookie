@@ -1,0 +1,18 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x000000000008d8e0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=228587
+[shim] firmware memory reservations checked: 0
+[shim] FATAL: no entropy source: CPU lacks FEAT_RNG and no virtio-rng device
+[shim]        (QEMU: -cpu max on TCG, or -device virtio-rng-device -global virtio-mmio.force-legacy=false)
+
+[shim] FATAL: shim boot initialisation failed, code value=0x0000000000000002
+[shim] EXIT code=255 reason=fatal
+[shim] STATS uptime_us=0 traps=0 syscalls=0 ctx_switches=0 clones=0 threads_peak=0 futex_waits=0 futex_wakes=0 sleeps=0
+[shim] STATS demand_faults=0 frames_total=228587 frames_used=1 frames_peak=1 pt_frames=1 vmas=0 mmaps=0 munmaps=0 madvises=0 idle_us=0 signals_requested=0 rng_bytes=0
+[shim] STATS irqs=0 timer_irqs=0 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=0 sgi_irqs=0 cpus=0 preemptions=0 idle_wfi=0
+[shim] POWEROFF

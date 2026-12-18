@@ -15,11 +15,10 @@ var trapsTaken, inFatal uint64
 //
 //go:nosplit
 func trapDispatch(kind, ctx uintptr) {
+	lockShim()
 	trapsTaken++
-	if kind != kindSP0Sync {
+	if kind != kindSP0Sync && kind != kindSP0IRQ {
 		switch kind {
-		case kindSP0IRQ:
-			fatalCtx("IRQ while masked/unexpected (no IRQ sources in M00)", ctx)
 		case kindSP0FIQ:
 			fatalCtx("FIQ (unexpected)", ctx)
 		case kindSP0SError:
@@ -33,6 +32,24 @@ func trapDispatch(kind, ctx uintptr) {
 	if ctx != curCtx() {
 		fatalCtx("trap context does not match current thread (TPIDR_EL1 corrupt)", ctx)
 	}
+	if kind == kindSP0IRQ {
+		handleIRQ()
+	} else {
+		handleSync(ctx)
+	}
+	if wakePending {
+		wakePending = false
+		wakeWaiters()
+	}
+	if th(cur).state != tsRunning {
+		schedule() // the handler blocked, yielded, exited or preempted this thread
+	}
+	armTimer()
+	unlockShim()
+}
+
+//go:nosplit
+func handleSync(ctx uintptr) {
 	esr := ctxField(ctx, ctxESR)
 	switch (esr >> 26) & 0x3f {
 	case arm64.ECSVC64:
@@ -47,13 +64,6 @@ func trapDispatch(kind, ctx uintptr) {
 		fatalCtx("PC/SP alignment fault in runtime domain", ctx)
 	default:
 		fatalCtx("unhandled synchronous exception class", ctx)
-	}
-	if wakePending {
-		wakePending = false
-		wakeWaiters()
-	}
-	if th(cur).state != tsRunning {
-		schedule() // the handler blocked, yielded or exited this thread
 	}
 }
 
@@ -257,6 +267,27 @@ func report() {
 	putDec(signalsRequested)
 	puts(" rng_bytes=")
 	putDec(rngBytes)
+	putc('\n')
+	puts("[shim] STATS irqs=")
+	putDec(irqsTaken)
+	puts(" timer_irqs=")
+	putDec(timerIRQs)
+	puts(" uart_irqs=")
+	putDec(uartIRQs)
+	puts(" spurious_irqs=")
+	putDec(spuriousIRQs)
+	puts(" tables_freed=")
+	putDec(tablesFreed)
+	puts(" rng_source=")
+	putDec(uint64(rngSource))
+	puts(" sgi_irqs=")
+	putDec(sgiIRQs)
+	puts(" cpus=")
+	putDec(uint64(onlineCPUs))
+	puts(" preemptions=")
+	putDec(preemptions)
+	puts(" idle_wfi=")
+	putDec(idleWFIs)
 	putc('\n')
 	for nr := 0; nr < maxSyscall; nr++ {
 		if c := syscallCount[nr]; c != 0 {

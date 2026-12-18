@@ -77,6 +77,8 @@ stub_start:
 	lsr	x0, x0, #2
 	and	x0, x0, #3
 	str	x0, [x21, #BI_CURRENT_EL]
+	adr	x1, secondary_entry
+	str	x1, [x21, #BI_SECONDARY_PA]
 	cmp	x0, #2
 	b.eq	drop_from_el2
 	cmp	x0, #1
@@ -314,6 +316,68 @@ at_el1:
 	mov	x0, x21
 	ldr	x1, [x21, #BI_BOOT_ENTRY_VA]
 	br	x1                      /* shim·bootEntry never returns */
+
+/* ------------------------------------------------------------------
+ * Secondary CPUs (M01). PSCI CPU_ON enters here with the MMU off and
+ * x0 = PA of this CPU's start block, written and cleaned to PoC by the shim:
+ *   [0] TTBR0  [8] TTBR1  [16] TCR  [24] MAIR  [32] SCTLR
+ *   [40] trap-stack top VA  [48] shim entry VA  [56] CPU index
+ * Runs from the identity map, which the shim keeps until every secondary
+ * has reported in. EL2 entry (virtualization=on) drops to EL1h first.
+ * ------------------------------------------------------------------ */
+	.globl secondary_entry
+secondary_entry:
+	mov	x19, x0
+	mrs	x1, CurrentEL
+	lsr	x1, x1, #2
+	and	x1, x1, #3
+	cmp	x1, #1
+	b.eq	sec_el1
+	cmp	x1, #2
+	b.ne	sec_halt
+	mov	x1, #(1 << 31)          /* HCR_EL2.RW */
+	msr	hcr_el2, x1
+	mrs	x1, cnthctl_el2
+	orr	x1, x1, #3
+	msr	cnthctl_el2, x1
+	msr	cntvoff_el2, xzr
+	mov	x1, #0x33ff
+	msr	cptr_el2, x1
+	ldr	x1, =0x30d00800
+	msr	sctlr_el1, x1
+	mov	x1, #0x3c5              /* EL1h, DAIF masked */
+	msr	spsr_el2, x1
+	adr	x1, sec_el1
+	msr	elr_el2, x1
+	eret
+sec_el1:
+	mov	x1, #(3 << 20)
+	msr	cpacr_el1, x1
+	adr	x1, early_vectors
+	msr	vbar_el1, x1
+	ldr	x1, [x19, #24]
+	msr	mair_el1, x1
+	ldr	x1, [x19, #16]
+	msr	tcr_el1, x1
+	ldr	x1, [x19, #0]
+	msr	ttbr0_el1, x1
+	ldr	x1, [x19, #8]
+	msr	ttbr1_el1, x1
+	isb
+	tlbi	vmalle1
+	dsb	nsh
+	isb
+	ldr	x1, [x19, #32]
+	ldr	x2, [x19, #40]
+	ldr	x3, [x19, #48]
+	ldr	x0, [x19, #56]
+	msr	sctlr_el1, x1
+	isb
+	mov	sp, x2
+	br	x3                      /* shim·secondaryEntry, never returns */
+sec_halt:
+	wfe
+	b	sec_halt
 
 /* ------------------------------------------------------------------ */
 /* alloc_page: x0 = zeroed 4 KiB frame PA. Clobbers x0-x2. Uses x22/x26. */

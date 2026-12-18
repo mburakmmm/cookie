@@ -8,6 +8,7 @@
 //	smoke (default)  runtime smoke suite, then clean exit_group(0)
 //	panic            deliberate Go panic -> runtime traceback + exit(2)
 //	fault            deliberate invalid access -> shim fatal diagnostics
+//	m01, console, oom  M01 suites (m01.go)
 package main
 
 import (
@@ -289,6 +290,14 @@ func main() {
 		p := (*uint64)(unsafe.Pointer(uintptr(0x10)))
 		*p = 1
 		fmt.Println("unreachable")
+	case "console":
+		runConsole()
+		finish()
+	case "oom":
+		runOOM()
+	case "m01":
+		runM01()
+		finish()
 	}
 
 	testAlloc()
@@ -298,9 +307,13 @@ func main() {
 	testGC()
 	testThreads()
 
-	st = shim.Snapshot()
-	fmt.Printf("COOKIE-M00 shim after tests: syscalls=%d ctxsw=%d clones=%d faults=%d frames_peak=%d signals_requested=%d\n",
-		st.Syscalls, st.ContextSwitches, st.Clones, st.Faults, st.FramesPeak, st.SignalsRequested)
+	finish()
+}
+
+func finish() {
+	st := shim.Snapshot()
+	fmt.Printf("COOKIE-M00 shim after tests: syscalls=%d ctxsw=%d clones=%d faults=%d frames_peak=%d signals_requested=%d irqs=%d preemptions=%d\n",
+		st.Syscalls, st.ContextSwitches, st.Clones, st.Faults, st.FramesPeak, st.SignalsRequested, st.IRQs, st.Preemptions)
 	if failures == 0 {
 		fmt.Println("COOKIE-M00 RESULT: PASS")
 		os.Exit(0)

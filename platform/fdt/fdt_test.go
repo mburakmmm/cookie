@@ -117,3 +117,48 @@ func TestCorruptionRobust(t *testing.T) {
 		}
 	}
 }
+
+func TestReservationsAndChildren(t *testing.T) {
+	b := load(t)
+	blob, ok := Open(base(b), uint32(len(b)))
+	if !ok {
+		t.Fatal("open")
+	}
+	if _, _, ok := blob.MemReserve(0); ok {
+		t.Fatal("QEMU virt DTB has no /memreserve/ entries")
+	}
+	if _, ok := blob.NthChild("/cpus", 0); !ok {
+		t.Fatal("/cpus has a child")
+	}
+	if _, ok := blob.NthDeviceType("/cpus", "cpu", 0); !ok {
+		t.Fatal("cpu@0")
+	}
+	if _, ok := blob.NthDeviceType("/cpus", "cpu", 1); ok {
+		t.Fatal("fixture is single-CPU")
+	}
+	n := 0
+	for ; ; n++ {
+		if _, ok := blob.NthCompatible("virtio,mmio", n); !ok {
+			break
+		}
+	}
+	if n != 32 {
+		t.Fatalf("virtio,mmio transports = %d, want 32", n)
+	}
+	gic, ok := blob.FindCompatible("arm,gic-v3")
+	if !ok {
+		t.Fatal("gic")
+	}
+	p, _ := blob.Prop(gic, "reg")
+	if a, _, ok := Reg(p, 0); !ok || a != 0x08000000 {
+		t.Fatalf("gicd %#x", a)
+	}
+	tm, _ := blob.FindCompatible("arm,armv8-timer")
+	ip, _ := blob.Prop(tm, "interrupts")
+	if typ, _ := Cell(ip, 6); typ != 1 {
+		t.Fatal("virtual timer is a PPI")
+	}
+	if num, _ := Cell(ip, 7); num != 11 {
+		t.Fatalf("virtual timer PPI %d, want 11 (INTID 27)", num)
+	}
+}

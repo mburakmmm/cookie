@@ -38,6 +38,7 @@
 #define BI_VECTORS_VA     400
 #define BI_BOOT_ENTRY_VA  408
 #define BI_CURRENT_EL     416
+#define BI_SECONDARY_PA   424   /* PA of secondary_entry (PSCI CPU_ON target) */
 #define BI_SIZE           512
 
 #define PHYS_OFF          0xffff000000000000

@@ -428,8 +428,21 @@ func sysClockGettimeImpl(ctx uintptr) {
 		ns = realtimeBase + monoNs()
 	case 1, 4, 6, 7: // MONOTONIC, MONOTONIC_RAW, MONOTONIC_COARSE, BOOTTIME (no suspend)
 		ns = monoNs()
+	case 2: // CLOCK_PROCESS_CPUTIME_ID: all live threads + exited threads
+		accountCur(monoTicks())
+		t := deadCPUTicks
+		for i := 0; i < maxThreads; i++ {
+			if th(i).state != tsFree {
+				t += th(i).cpuTicks
+			}
+		}
+		ns = ticksToNs(t)
+	case 3: // CLOCK_THREAD_CPUTIME_ID
+		accountCur(monoTicks())
+		ns = ticksToNs(th(cur).cpuTicks)
 	default:
-		// CPU-time clocks are not accounted in M00.
+		// Dynamic per-thread/process clock ids (negative, from
+		// pthread_getcpuclockid/clock_getcpuclockid) are not supported yet.
 		setRet(ctx, negErrno(EINVAL))
 		noteUnsupported(sysClockGettime, uint64(id))
 		return
@@ -503,7 +516,7 @@ func sysSchedGetaffinityImpl(ctx uintptr) {
 	setRet(ctx, 8)
 }
 
-var onlineCPUMask uint64 = 1 // M00: only the boot CPU is brought online
+var onlineCPUMask uint64 = 1 // bit n = CPU index n online (set by smpInit/bootInit)
 
 // ---------------------------------------------------------------------------
 // Signals: state is real (actions, masks, altstacks); delivery is not
@@ -714,21 +727,7 @@ func sysGetrandomImpl(ctx uintptr) {
 	setRet(ctx, uint64(i))
 }
 
-// rndr reads FEAT_RNG with a bounded retry (the architecture allows transient
-// failure). Never substitutes non-random data.
-//
-//go:nosplit
-func rndr() (uint64, bool) {
-	for try := 0; try < 64; try++ {
-		if v, ok := arm64.RNDR(); ok {
-			return v, true
-		}
-	}
-	rngFailures++
-	return 0, false
-}
-
-var rngFailures uint64
+// rndr: see entropy.go.
 
 //go:nosplit
 func sysPrctlImpl(ctx uintptr) {

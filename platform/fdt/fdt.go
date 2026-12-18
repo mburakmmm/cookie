@@ -341,3 +341,115 @@ func Reg(p Prop, idx int) (addr, size uint64, ok bool) {
 func strAt(s string, i int) byte {
 	return *(*byte)(unsafe.Add(unsafe.Pointer(unsafe.StringData(s)), i))
 }
+
+// Cell reads the idx-th 32-bit big-endian cell of a property.
+//
+//go:nosplit
+func Cell(p Prop, idx int) (uint32, bool) {
+	off := uintptr(idx) * 4
+	if uintptr(p.Len) < off+4 {
+		return 0, false
+	}
+	return BE32(p.Ptr + off), true
+}
+
+// NthDeviceType returns the idx-th direct child of the node at path whose
+// device_type equals devType (e.g. the idx-th "/cpus" "cpu" node).
+//
+//go:nosplit
+func (b Blob) NthDeviceType(path, devType string, idx int) (Node, bool) {
+	n, ok := b.FindNode(path)
+	if !ok {
+		return Node{}, false
+	}
+	w := b.walker()
+	w.p = n.off
+	w.depth = n.depth
+	var child Node
+	count := 0
+	for {
+		tok, name, val, ok := w.next()
+		if !ok || (tok == tokEndNode && w.depth < n.depth) {
+			return Node{}, false
+		}
+		if tok == tokBeginNode && w.depth == n.depth+1 {
+			child = Node{off: w.p, depth: w.depth}
+			continue
+		}
+		if tok == tokProp && w.depth == n.depth+1 && cstrEq(name, w.strsE, "device_type") && PropStringEq(val, devType) {
+			if count == idx {
+				return child, true
+			}
+			count++
+		}
+	}
+}
+
+// NthCompatible returns the idx-th node (document order, any depth) whose
+// "compatible" list contains compat.
+//
+//go:nosplit
+func (b Blob) NthCompatible(compat string, idx int) (Node, bool) {
+	w := b.walker()
+	var cur Node
+	count := 0
+	for {
+		tok, name, val, ok := w.next()
+		if !ok {
+			return Node{}, false
+		}
+		if tok == tokBeginNode {
+			cur = Node{off: w.p, depth: w.depth}
+			continue
+		}
+		if tok == tokProp && cstrEq(name, w.strsE, "compatible") && StringListContains(val, compat) {
+			if count == idx {
+				return cur, true
+			}
+			count++
+		}
+	}
+}
+
+// MemReserve returns the idx-th /memreserve/ entry of the header's memory
+// reservation block (ok = false at the terminating zero entry or the end).
+//
+//go:nosplit
+func (b Blob) MemReserve(idx int) (addr, size uint64, ok bool) {
+	off := be32(b.Base + 16)
+	p := uintptr(off) + uintptr(idx)*16
+	if p+16 > uintptr(b.Size) || p+16 > uintptr(b.structOff) {
+		return 0, 0, false
+	}
+	addr, size = BE64(b.Base+p), BE64(b.Base+p+8)
+	if addr == 0 && size == 0 {
+		return 0, 0, false
+	}
+	return addr, size, true
+}
+
+// NthChild returns the idx-th direct child node of the node at path.
+//
+//go:nosplit
+func (b Blob) NthChild(path string, idx int) (Node, bool) {
+	n, ok := b.FindNode(path)
+	if !ok {
+		return Node{}, false
+	}
+	w := b.walker()
+	w.p = n.off
+	w.depth = n.depth
+	count := 0
+	for {
+		tok, _, _, ok := w.next()
+		if !ok || (tok == tokEndNode && w.depth < n.depth) {
+			return Node{}, false
+		}
+		if tok == tokBeginNode && w.depth == n.depth+1 {
+			if count == idx {
+				return Node{off: w.p, depth: w.depth}, true
+			}
+			count++
+		}
+	}
+}

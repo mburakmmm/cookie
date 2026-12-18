@@ -124,3 +124,25 @@ func f(r uint64, shift uint) uint64 { return (r >> shift) & 0xf }
 //
 //go:nosplit
 func HasRNDR(isar0 uint64) bool { return (isar0>>60)&0xf >= 1 }
+
+// GICv3 CPU interface and EL1 virtual timer (cpu_arm64.s). Trap-context safe.
+func ReadICCSRE() uint64
+func WriteICCSRE(v uint64)
+func GICCPUIfEnable()
+func GICAck() uint32
+func GICEOI(intid uint32)
+func TimerArm(cval uint64)
+func TimerDisarm()
+func WFI()
+func ReadMPIDR() uint64
+func DSBSY()
+
+// GICSpurious is the INTID ICC_IAR1_EL1 returns when nothing is pending.
+const GICSpurious = 1023
+
+// SMP primitives (cpu_arm64.s).
+func SpinLock(p *uint32)
+func SpinUnlock(p *uint32)
+func SendSGI1R(v uint64)
+func ReadMMUConfig() (tcr, mair, sctlr, ttbr1 uint64)
+func DCCleanRange(va, size uint64)

@@ -45,6 +45,7 @@ const (
 	biVectorsVA   = 400
 	biBootEntryVA = 408
 	biCurrentEL   = 416
+	biSecondaryPA = 424
 	biSize        = 512
 )
 
@@ -97,6 +98,14 @@ func bootInit(info uintptr) uintptr {
 	if rc := bootInitPlatform(); rc != 0 {
 		fatalMsg("shim boot initialisation failed, code", uint64(rc))
 	}
+	// Secondary CPUs need the identity map for their MMU-on transition.
+	if rc := smpInit(); rc != 0 {
+		fatalMsg("SMP bring-up failed, code", uint64(rc))
+	}
+	onlineCPUMask = 1<<uint(onlineCPUs) - 1
+	if rc := bootInitRuntime(); rc != 0 {
+		fatalMsg("shim boot initialisation failed, code", uint64(rc))
+	}
 	return 0
 }
 
@@ -126,13 +135,15 @@ func bootInitPlatform() uintptr {
 	ttbr1Root = uintptr(bi(biTTBR1))
 	framesTotal = uint64(memEnd-bumpNext) >> arm64.PageShift
 	logDec("free frames at handoff=", framesTotal)
-
-	// CPU features: AT_RANDOM / getrandom need real entropy.
-	isar0 := arm64.ReadIDAA64ISAR0()
-	if !arm64.HasRNDR(isar0) {
-		logs("FATAL: FEAT_RNG (RNDR) not implemented by this CPU; no entropy source for AT_RANDOM (use -cpu max)")
-		return 2
+	if rc := checkReserved(blob); rc != 0 {
+		return rc
 	}
+
+	// AT_RANDOM / getrandom need real entropy (FEAT_RNG or virtio-rng).
+	if rc := entropyInit(blob); rc != 0 {
+		return rc
+	}
+	isar0 := arm64.ReadIDAA64ISAR0()
 	hwcap = arm64.HWCAPFromID(isar0, arm64.ReadIDAA64ISAR1(), arm64.ReadIDAA64PFR0())
 	midr = arm64.ReadMIDR()
 	logHex("AT_HWCAP=", hwcap)
@@ -149,6 +160,9 @@ func bootInitPlatform() uintptr {
 	// FDT: bootargs, RTC, CPU count.
 	fdtCPUs = blob.CountDeviceType("/cpus", "cpu")
 	logDec("FDT cpus=", uint64(fdtCPUs))
+	if rc := irqInit(blob); rc != 0 {
+		return rc
+	}
 	if n, ok := blob.FindCompatible("arm,pl031"); ok {
 		if p, ok := blob.Prop(n, "reg"); ok {
 			if pa, _, ok := fdt.Reg(p, 0); ok {
@@ -189,6 +203,14 @@ func bootInitPlatform() uintptr {
 	}
 	elfEntry = uintptr(bi(biELFEntry))
 
+	return 0
+}
+
+// bootInitRuntime finishes the runtime domain once all CPUs are up.
+//
+//go:nosplit
+func bootInitRuntime() uintptr {
+	blob, _ := fdt.Open(physOff+uintptr(bi(biDTBPA)), 1<<20)
 	// Drop the stub's identity mapping from TTBR0 (2 MiB blocks).
 	if !unmapIdentity(uintptr(bi(biIdentStart)), uintptr(bi(biIdentEnd))) {
 		logs("FATAL: identity map removal failed")
@@ -223,9 +245,15 @@ func bootInitPlatform() uintptr {
 	t.tid = runtimePID
 	t.state = tsRunning
 	t.altFlags = 2 // SS_DISABLE
+	t.cpu = 0
 	cur = 0
 	liveThreads, maxLive = 1, 1
 	arm64.SetTPIDREL1(uint64(uintptr(unsafe.Pointer(t))))
+	now := monoTicks()
+	cpuAt(0).cur, cpuAt(0).curAcct, cpuAt(0).runStart, cpuAt(0).sliceEnd = 0, true, now, now+sliceTicks
+	arm64.DSBSY()
+	*(*uint32)(unsafe.Pointer(&schedReady)) = 1
+	arm64.DSBSY()
 
 	logHex("entering stock Go runtime at ELF entry ", uint64(elfEntry))
 	return 0
@@ -435,4 +463,52 @@ func put(v uint64) {
 func auxv(tag, val uint64) {
 	put(tag)
 	put(val)
+}
+
+// checkReserved verifies that no firmware reservation (/memreserve/ entries,
+// /reserved-memory children) and not the DTB itself lies in the frame
+// allocator's range [bumpNext, memEnd). Carving holes out of the allocator is
+// not implemented, so an overlap is a reported boot failure, never ignored.
+//
+//go:nosplit
+func checkReserved(blob fdt.Blob) uintptr {
+	lo, hi := uint64(bumpNext), uint64(memEnd)
+	overlap := func(a, s uint64) bool { return s != 0 && a < hi && a+s > lo }
+	n := 0
+	for i := 0; i < 64; i++ {
+		a, sz, ok := blob.MemReserve(i)
+		if !ok {
+			break
+		}
+		n++
+		if overlap(a, sz) {
+			logHex("FATAL: /memreserve/ inside allocatable RAM at ", a)
+			return 12
+		}
+	}
+	for i := 0; i < 64; i++ {
+		node, ok := blob.NthChild("/reserved-memory", i)
+		if !ok {
+			break
+		}
+		p, ok := blob.Prop(node, "reg")
+		if !ok {
+			continue // dynamically placed pool: nothing allocated yet
+		}
+		a, sz, ok := fdt.Reg(p, 0)
+		if !ok {
+			continue
+		}
+		n++
+		if overlap(a, sz) {
+			logHex("FATAL: /reserved-memory region inside allocatable RAM at ", a)
+			return 12
+		}
+	}
+	if overlap(bi(biDTBPA), bi(biDTBSize)) {
+		logs("FATAL: DTB lies inside allocatable RAM")
+		return 12
+	}
+	logDec("firmware memory reservations checked: ", uint64(n))
+	return 0
 }

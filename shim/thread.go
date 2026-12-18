@@ -7,9 +7,11 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Shim threads = Linux threads of the runtime domain (Go Ms). M00: one CPU,
-// switching happens only at blocking syscalls / sched_yield / exit (no
-// timer-driven M preemption yet; see docs/m00/REPORT.md "Known gaps").
+// Shim threads = Linux threads of the runtime domain (Go Ms). One CPU:
+// switching happens at blocking syscalls / sched_yield / exit and, since M01,
+// when the virtual-timer time slice of the running thread expires while
+// another thread is runnable (irq.go). This is OS-level M preemption; Go's
+// own async goroutine preemption needs signal delivery (M02).
 // ---------------------------------------------------------------------------
 
 const (
@@ -38,7 +40,9 @@ type thread struct {
 	clearTID uintptr // CLONE_CHILD_CLEARTID address
 	readBuf  uintptr // pending console read
 	readLen  uintptr
-	waitFD   int // eventfd / epoll fd while blocked on it
+	waitFD   int    // eventfd / epoll fd while blocked on it
+	cpuTicks uint64 // CNTVCT ticks spent running (CLOCK_THREAD_CPUTIME_ID)
+	cpu      int    // CPU index while tsRunning
 }
 
 var (
@@ -63,8 +67,12 @@ func switchTo(i int) {
 	if i != cur {
 		ctxSwitches++
 	}
+	accountCur(monoTicks())
 	cur = i
 	th(i).state = tsRunning
+	th(i).cpu = thisCPU
+	curAcct = true
+	sliceEnd = runStart + sliceTicks
 	arm64.SetTPIDREL1(uint64(uintptr(unsafe.Pointer(th(i)))))
 }
 
@@ -120,7 +128,7 @@ func schedule() {
 		for k := 1; k <= maxThreads; k++ {
 			i := (cur + k) & (maxThreads - 1)
 			t := th(i)
-			if t.state == tsRunnable || (i == cur && t.state == tsRunning) {
+			if t.state == tsRunnable || (i == cur && t.state == tsRunning && t.cpu == thisCPU) {
 				switchTo(i)
 				return
 			}
@@ -129,11 +137,10 @@ func schedule() {
 	}
 }
 
-// idle waits (polling; interrupts are masked in M00) for the earliest event:
-// a deadline of a sleeping/waiting thread or console input for a reader.
+// earliestDeadline returns the earliest CNTVCT deadline of a timed waiter.
 //
 //go:nosplit
-func idle() {
+func earliestDeadline() uint64 {
 	var earliest uint64
 	for i := 0; i < maxThreads; i++ {
 		t := th(i)
@@ -143,37 +150,119 @@ func idle() {
 			}
 		}
 	}
-	console := anyConsoleWaiter()
-	if earliest == 0 && !console {
-		fatalMsg("all runtime-domain threads blocked with no wakeup source (deadlock)", uint64(liveThreads))
-	}
-	idleEntries++
-	start := monoTicks()
-	for {
-		if console && consoleRxReady() && wakeWaiters() {
-			break
-		}
-		now := monoTicks()
-		if earliest != 0 && now >= earliest {
-			for i := 0; i < maxThreads; i++ {
-				t := th(i)
-				if (t.state == tsFutex || t.state == tsSleep || t.state == tsEpollWait) && t.deadline != 0 && now >= t.deadline {
-					if t.state == tsFutex {
-						futexTimeouts++
-						ctxSetReg(uintptr(unsafe.Pointer(t)), 0, negErrno(ETIMEDOUT))
-					}
-					// nanosleep / epoll_pwait: x0 already holds 0.
-					t.state = tsRunnable
-					t.deadline = 0
-				}
-			}
-			break
-		}
-	}
-	idleTicks += monoTicks() - start
+	return earliest
 }
 
-var idleEntries, idleTicks uint64
+// expireDeadlines makes every timed waiter whose deadline has passed runnable.
+//
+//go:nosplit
+func expireDeadlines(now uint64) {
+	for i := 0; i < maxThreads; i++ {
+		t := th(i)
+		if (t.state == tsFutex || t.state == tsSleep || t.state == tsEpollWait) && t.deadline != 0 && now >= t.deadline {
+			if t.state == tsFutex {
+				futexTimeouts++
+				ctxSetReg(uintptr(unsafe.Pointer(t)), 0, negErrno(ETIMEDOUT))
+			}
+			// nanosleep / epoll_pwait: x0 already holds 0.
+			t.state = tsRunnable
+			t.deadline = 0
+		}
+	}
+}
+
+// otherRunnable reports whether a thread other than cur could run.
+//
+//go:nosplit
+func otherRunnable() bool {
+	for i := 0; i < maxThreads; i++ {
+		if i != cur && th(i).state == tsRunnable {
+			return true
+		}
+	}
+	return false
+}
+
+// accountCur charges the CPU time since runStart to the current thread.
+//
+//go:nosplit
+func accountCur(now uint64) {
+	if curAcct && now > runStart {
+		th(cur).cpuTicks += now - runStart
+	}
+	runStart = now
+}
+
+// anyState reports whether some thread is in state st.
+//
+//go:nosplit
+func anyState(st uint32) bool {
+	for i := 0; i < maxThreads; i++ {
+		if th(i).state == st {
+			return true
+		}
+	}
+	return false
+}
+
+// idle sleeps this CPU until a thread becomes runnable. It releases the shim
+// lock around WFI; it is woken by its virtual timer (earliest deadline), the
+// console RX interrupt or a wake-up SGI from another CPU. Without a console
+// interrupt it polls while a console reader waits.
+//
+//go:nosplit
+func idle() {
+	start := monoTicks()
+	accountCur(start)
+	curAcct = false
+	idleEntries++
+	for {
+		earliest := earliestDeadline()
+		console := anyConsoleWaiter()
+		if earliest == 0 && !console && !anyState(tsRunning) && !anyState(tsRunnable) {
+			fatalMsg("all runtime-domain threads blocked with no wakeup source (deadlock)", uint64(liveThreads))
+		}
+		if earliest != 0 {
+			arm64.TimerArm(earliest)
+		} else {
+			arm64.TimerDisarm()
+		}
+		consoleIRQ(console)
+		rx := console && consoleRxReady()
+		if !rx && (earliest == 0 || monoTicks() < earliest) && (!console || uartINTID != 0) {
+			cpuAt(thisCPU).idle = true
+			unlockShim()
+			arm64.WFI()
+			lockShim()
+			cpuAt(thisCPU).idle = false
+			idleWFIs++
+		}
+		ackIRQs()
+		if wakePending {
+			wakePending = false
+			wakeWaiters()
+		}
+		if console && consoleRxReady() {
+			wakeWaiters()
+		}
+		if now := monoTicks(); earliest != 0 && now >= earliest {
+			expireDeadlines(now)
+		}
+		if anyState(tsRunnable) {
+			break
+		}
+	}
+	end := monoTicks()
+	idleTicks += end - start
+	runStart = end
+}
+
+var idleEntries, idleTicks, idleWFIs uint64
+
+var (
+	runStart     uint64 // CNTVCT when cur started its current run
+	deadCPUTicks uint64 // CPU time of exited threads (process CPU clock)
+)
 
 // ---------------------------------------------------------------------------
 // futex (private and shared keys are identical: one address space)
@@ -342,6 +431,7 @@ func sysClone(ctx uintptr) {
 	child.sigmask = parent.sigmask
 	child.altSP, child.altSize, child.altFlags = 0, 0, 2 // SS_DISABLE: CLONE_VM clears the altstack
 	child.futex, child.deadline = 0, 0
+	child.cpuTicks = 0
 	child.clearTID = 0
 	if flags&cloneChildCleartid != 0 {
 		child.clearTID = ctid
@@ -379,6 +469,9 @@ func sysExitThread(ctx uintptr) {
 			}
 		}
 	}
+	accountCur(monoTicks())
+	curAcct = false
+	deadCPUTicks += t.cpuTicks
 	liveThreads--
 	if liveThreads == 0 {
 		shutdown(int(int32(ctxReg(ctx, 0))), "last thread exited")
