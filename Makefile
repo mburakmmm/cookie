@@ -10,7 +10,7 @@ verify-goroot:
 build:
 	./scripts/build.sh
 
-test-host:
+test-host: build # kernel/m00 embeds the user ELFs that build compiles
 	. ./scripts/common.sh && go vet -unsafeptr=false ./platform/... ./arch/... ./cmd/... \
 	  && GOOS=linux GOARCH=arm64 go vet -unsafeptr=false -framepointer=false ./shim/ ./kernel/... \
 	  && go test ./platform/... ./arch/... ./shim/... ./kernel/linux/...
