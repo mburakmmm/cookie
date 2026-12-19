@@ -20,7 +20,8 @@ var (
 	vpool     uintptr // VA of the last device-filled buffer
 	vpoolLen  int
 	vpoolOff  int
-	rngSource int // 1 = FEAT_RNG, 2 = virtio-rng (an int: no pointer stores in trap code)
+	vrngPA    uintptr // the virtio-rng window the shim owns
+	rngSource int     // 1 = FEAT_RNG, 2 = virtio-rng (an int: no pointer stores in trap code)
 )
 
 //go:nosplit
@@ -60,6 +61,7 @@ func entropyInit(blob fdt.Blob) uintptr {
 			continue
 		}
 		rngSource = 2
+		vrngPA = uintptr(pa)
 		logHex("entropy: virtio-rng (virtio-mmio v2) at ", pa)
 		return 0
 	}

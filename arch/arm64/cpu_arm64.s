@@ -427,3 +427,20 @@ TEXT ·EnableEL0Access(SB),NOSPLIT|NOFRAME,$0-0
 	MSR	R0, SCTLR_EL1
 	ISB	$15
 	RET
+
+// func MMIORead32(va uintptr) uint32  -- one 32-bit device load.
+TEXT ·MMIORead32(SB),NOSPLIT|NOFRAME,$0-12
+	MOVD	va+0(FP), R0
+	MOVWU	(R0), R1
+	DMB	$0x9	// ld: the load completes before later accesses
+	MOVW	R1, ret+8(FP)
+	RET
+
+// func MMIOWrite32(va uintptr, v uint32)  -- one 32-bit device store after
+// all earlier memory accesses (descriptor rings) are visible.
+TEXT ·MMIOWrite32(SB),NOSPLIT|NOFRAME,$0-12
+	MOVD	va+0(FP), R0
+	MOVWU	v+8(FP), R1
+	DSB	$0xe	// st
+	MOVW	R1, (R0)
+	RET

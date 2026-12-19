@@ -146,6 +146,8 @@ func SpinLock(p *uint32) uint64
 // M03: address spaces, PAN, user copies (cpu_arm64.s).
 func SetTTBR0(v uint64)
 func ICacheInvalidateAll()
+func MMIORead32(va uintptr) uint32
+func MMIOWrite32(va uintptr, v uint32)
 func TLBIASID(asid uint64)
 func TLBIVAASID(va, asid uint64)
 func ReadIDAA64MMFR1() uint64

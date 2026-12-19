@@ -180,6 +180,8 @@ func ackIRQs() {
 			uartIRQs++
 			consoleIRQ(false)
 			wakePending = true
+		case devIRQ(id):
+			wakePending = true
 		default:
 			fatalMsg("interrupt from a source the shim never enabled, INTID", uint64(id))
 		}

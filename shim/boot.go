@@ -163,6 +163,7 @@ func bootInitPlatform() uintptr {
 	if rc := irqInit(blob); rc != 0 {
 		return rc
 	}
+	devInit(blob) // virtio-mmio devices for kernel drivers (M06)
 	if n, ok := blob.FindCompatible("arm,pl031"); ok {
 		if p, ok := blob.Prop(n, "reg"); ok {
 			if pa, _, ok := fdt.Reg(p, 0); ok {

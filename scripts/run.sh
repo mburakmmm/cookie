@@ -2,14 +2,19 @@
 # Boot the M00 image on QEMU virt (TCG). Extra args are passed as kernel bootargs.
 # Env: TIMEOUT (seconds, default 120), LOG (raw serial log path), SMP, ACCEL,
 #      MACHINE (-M override), CPU (-cpu override), RNG=1 (virtio-rng device), QEMU_ARGS,
-#      MEM (guest RAM), INPUT (file fed to the serial console after INPUT_DELAY s).
+#      MEM (guest RAM), INPUT (file fed to the serial console after INPUT_DELAY s),
+#      DISK (raw image: virtio-blk), NET=1 (virtio-net on QEMU user networking;
+#      NETFWD extra ",guestfwd=..." / ",hostfwd=..." options).
 . "$(dirname "$0")/common.sh"
 img="${IMG:-$BUILD/cookie-m00.img}"
 timeout_s="${TIMEOUT:-120}"
 log="${LOG:-$BUILD/last-run.log}"
 args=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-$QEMU_ACCEL}" -m "${MEM:-$QEMU_MEM}" -smp "${SMP:-$QEMU_SMP}"
        -nographic -monitor none -serial stdio -no-reboot -kernel "$img" )
-[ "${RNG:-0}" = 1 ] && args+=( -device virtio-rng-device -global virtio-mmio.force-legacy=false )
+[ "${RNG:-0}" = 1 ] && args+=( -device virtio-rng-device )
+[ -n "${DISK:-}" ] && args+=( -drive "file=$DISK,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-device,drive=d0 )
+[ "${NET:-0}" = 1 ] && args+=( -netdev "user,id=n0,net=10.0.2.0/24,restrict=on${NETFWD:-}" -device virtio-net-device,netdev=n0,mac=52:54:00:12:34:56 )
+args+=( -global virtio-mmio.force-legacy=false ) # modern (v2) transport for every virtio device
 # shellcheck disable=SC2206
 [ -n "${QEMU_ARGS:-}" ] && args+=( $QEMU_ARGS )
 [ $# -gt 0 ] && args+=( -append "$*" )
