@@ -5,7 +5,7 @@ cookie-boot: MMU on, entering shim
 [shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
 [shim] boot EL=1
 [shim] PSCI version=0x0000000000010001
-[shim] free frames at handoff=228478
+[shim] free frames at handoff=228476
 [shim] firmware memory reservations checked: 0
 [shim] entropy: FEAT_RNG (RNDR)
 [shim] AT_HWCAP=0x00000000212209fb
@@ -16,7 +16,7 @@ cookie-boot: MMU on, entering shim
 [shim] GICv3 boot redistributor=0x00000000080a0000
 [shim] virtual timer INTID=27
 [shim] PL011 RX INTID=33
-[shim] RTC epoch seconds=1797635335
+[shim] RTC epoch seconds=1797639592
 [shim] CPUs online=2
 [shim] bootargs: sigterm
 [shim] initial stack argc=2
@@ -25,31 +25,31 @@ cookie-boot: MMU on, entering shim
 [shim] openat ENOENT: /proc/self/cgroup
 [shim] UNSUPPORTED syscall nr=261 detail=0x000000000001d250
 COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=sigterm
-COOKIE-M00 shim: syscalls=351 clones=3 frames_used=188/228478 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M00 shim: syscalls=384 clones=3 frames_used=195/228476 hwcap=0x212209fb cntfrq=1000000000
 COOKIE-M02 sigterm: raising SIGTERM without os/signal (runtime dieFromSignal, PID 1)
 [shim] EXIT code=143 reason=exit_group
-[shim] STATS uptime_us=28046 traps=589 syscalls=412 ctx_switches=32 clones=3 threads_peak=4 futex_waits=12 futex_wakes=10 sleeps=52
-[shim] STATS demand_faults=140 frames_total=228478 frames_used=194 frames_peak=194 pt_frames=22 vmas=20 mmaps=23 munmaps=0 madvises=2 idle_us=20954
-[shim] STATS signals_sent=4 signals_delivered=4 signals_dropped=2 sigreturns=2 sig_restarts=0 sig_eintr=0 fault_signals=0 sig_kicks=2
-[shim] STATS lock_acquires=630 lock_contended=59 lock_spins=15545 lock_wait_us=594 tlbi_all=0 tlbi_va=0 rng_bytes=0
-[shim] STATS irqs=96 timer_irqs=54 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=42 cpus=2 preemptions=2 idle_wfi=40
+[shim] STATS uptime_us=28439 traps=625 syscalls=436 ctx_switches=33 clones=3 threads_peak=4 futex_waits=12 futex_wakes=10 sleeps=59
+[shim] STATS demand_faults=147 frames_total=228476 frames_used=201 frames_peak=201 pt_frames=22 vmas=19 mmaps=23 munmaps=0 madvises=2 idle_us=21293
+[shim] STATS signals_sent=5 signals_delivered=5 signals_dropped=2 sigreturns=3 sig_restarts=0 sig_eintr=0 fault_signals=0 sig_kicks=2
+[shim] STATS lock_acquires=673 lock_contended=60 lock_spins=16431 lock_wait_us=578 tlbi_all=0 tlbi_va=0 rng_bytes=0
+[shim] STATS irqs=108 timer_irqs=59 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=49 cpus=2 preemptions=2 idle_wfi=47
 [shim] SYSCALL nr=25 count=6
 [shim] SYSCALL nr=56 count=2
 [shim] SYSCALL nr=64 count=3
 [shim] SYSCALL nr=94 count=1
-[shim] SYSCALL nr=98 count=24
-[shim] SYSCALL nr=101 count=52
-[shim] SYSCALL nr=113 count=118
+[shim] SYSCALL nr=98 count=22
+[shim] SYSCALL nr=101 count=59
+[shim] SYSCALL nr=113 count=133
 [shim] SYSCALL nr=123 count=1
-[shim] SYSCALL nr=124 count=14
+[shim] SYSCALL nr=124 count=15
 [shim] SYSCALL nr=129 count=1
-[shim] SYSCALL nr=131 count=5
+[shim] SYSCALL nr=131 count=6
 [shim] SYSCALL nr=132 count=8
 [shim] SYSCALL nr=134 count=116
 [shim] SYSCALL nr=135 count=13
-[shim] SYSCALL nr=139 count=2
+[shim] SYSCALL nr=139 count=3
 [shim] SYSCALL nr=167 count=1
-[shim] SYSCALL nr=172 count=6
+[shim] SYSCALL nr=172 count=7
 [shim] SYSCALL nr=178 count=10
 [shim] SYSCALL nr=220 count=3
 [shim] SYSCALL nr=222 count=23

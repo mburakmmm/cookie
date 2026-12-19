@@ -459,17 +459,21 @@ func setupFrame(t *thread, sig int64, code int32, addr, esr uint64, fault bool) 
 	return true
 }
 
-// sysRtSigreturnImpl restores the context saved by setupFrame. A frame that
-// does not parse is a fault of the runtime domain: SIGSEGV is forced.
+// sysRtSigreturnImpl restores the context saved by setupFrame. It returns ""
+// or why the frame does not parse; the caller then forces SIGSEGV (kept out
+// of this function to bound the nosplit stack depth).
 //
 //go:nosplit
-func sysRtSigreturnImpl(ctx uintptr) {
+func sysRtSigreturnImpl(ctx uintptr) string {
 	t := th(cur)
 	frame := ctxField(ctx, ctxSP)
 	sigreturns++
-	if frame&15 != 0 || !accessOK(uintptr(frame), sfReserved+reservedLen, false) {
-		forceSignal(sigSEGV, siKernel, 0, "rt_sigreturn: unreadable signal frame")
-		return
+	// Only the fixed part is required up front; the __reserved records are
+	// validated one by one (Linux parse_user_sigframe). A delivered frame
+	// uses only the records it holds, so the full 4096-byte __reserved area
+	// may extend past the top of the stack it was written on.
+	if frame&15 != 0 || !accessOK(uintptr(frame), sfReserved, false) {
+		return "rt_sigreturn: unreadable signal frame"
 	}
 	uc := frame + sfUC
 	mc := uc + ucMcontext
@@ -478,31 +482,31 @@ func sysRtSigreturnImpl(ctx uintptr) {
 	end := rec + reservedLen
 	var fp uint64
 	for rec+8 <= end {
+		if !accessOK(uintptr(rec), 8, false) {
+			return "rt_sigreturn: unreadable context record"
+		}
 		magic, sz := get32(rec), uint64(get32(rec+4))
 		if magic == 0 && sz == 0 {
 			break
 		}
-		if sz < 8 || sz&15 != 0 || rec+sz > end {
+		if sz < 8 || sz&15 != 0 || rec+sz > end || !accessOK(uintptr(rec), uintptr(sz), false) {
 			fp = 0
 			break
 		}
 		switch magic {
 		case fpsimdMagic:
 			if sz != fpsimdSize || fp != 0 {
-				forceSignal(sigSEGV, siKernel, 0, "rt_sigreturn: bad fpsimd_context")
-				return
+				return "rt_sigreturn: bad fpsimd_context"
 			}
 			fp = rec
 		case esrMagic: // informational, ignored on return (as Linux)
 		default:
-			forceSignal(sigSEGV, siKernel, 0, "rt_sigreturn: unknown context record")
-			return
+			return "rt_sigreturn: unknown context record"
 		}
 		rec += sz
 	}
 	if fp == 0 {
-		forceSignal(sigSEGV, siKernel, 0, "rt_sigreturn: missing fpsimd_context")
-		return
+		return "rt_sigreturn: missing fpsimd_context"
 	}
 	for r := 0; r < 31; r++ {
 		ctxSetReg(ctx, r, get64(mc+mcRegs+uint64(r)*8))
@@ -526,6 +530,7 @@ func sysRtSigreturnImpl(ctx uintptr) {
 			t.altSP, t.altSize, t.altFlags = ssp, ssz, sfl&ssAutodisarm
 		}
 	}
+	return ""
 }
 
 const minSigStkSz = 5120

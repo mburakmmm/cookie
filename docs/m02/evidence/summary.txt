@@ -34,4 +34,4 @@ PASS sigterm-pid1
 PASS hvf-secondary-smp2 (separate profile)
 PASS hvf-secondary-smp4 (separate profile)
 PASS hvf-secondary-stress-smp4-120s (separate profile)
-TOTAL pass=33 fail=0 skip=0 logs=artifacts/logs/m02-20261218T225631Z
+TOTAL pass=33 fail=0 skip=0 logs=artifacts/logs/m02-20261219T000723Z

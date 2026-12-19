@@ -40,6 +40,7 @@ const (
 	sysRtSigaction   = 134
 	sysSigaltstack   = 132
 	sysNanosleep     = 101
+	sysTgkill        = 131
 	sigBlock         = 0
 	sigUnblock       = 1
 	sigRT40          = syscall.Signal(40)
@@ -474,11 +475,46 @@ func testMemoryHighWater() {
 	runtime.KeepAlive(big)
 }
 
+// testFrameAtStackTop: a signal frame written at the top of an alternate
+// stack whose next page is unmapped must still return (rt_sigreturn reads
+// only the records the frame holds).
+func testFrameAtStackTop() {
+	pid := os.Getpid()
+	c := make(chan os.Signal, 8)
+	signal.Notify(c, syscall.SIGUSR1)
+	defer signal.Stop(c)
+	mem, err := syscall.Mmap(-1, 0, 3*4096, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
+	if err != nil {
+		check("sigframe-at-stack-top", false, err.Error())
+		return
+	}
+	base := uintptr(unsafe.Pointer(&mem[0]))
+	// The page above the alt stack becomes a hole (raw munmap: the syscall
+	// package only unmaps whole slices it mapped itself).
+	if _, e := raw(syscall.SYS_MUNMAP, base+2*4096, 4096); e != 0 {
+		check("sigframe-at-stack-top", false, "munmap: "+e.Error())
+		return
+	}
+	var e syscall.Errno
+	var got bool
+	<-onThread(func(tid int) {
+		var old [3]uint64
+		ss := [3]uint64{uint64(base), 0, 2 * 4096}
+		raw(sysSigaltstack, uintptr(unsafe.Pointer(&ss)), uintptr(unsafe.Pointer(&old)))
+		_, e = raw(sysTgkill, uintptr(pid), uintptr(tid), uintptr(syscall.SIGUSR1))
+		got = waitSig(c, 2*time.Second)
+		raw(sysSigaltstack, uintptr(unsafe.Pointer(&old)), 0) // restore the runtime's gsignal stack
+	})
+	raw(syscall.SYS_MUNMAP, base, 2*4096)
+	check("sigframe-at-stack-top", e == 0 && got, fmt.Sprintf("tgkill=%v delivered_and_returned=%v", e, got))
+}
+
 func runM02() {
 	testAsyncPreempt()
 	testFaultSignals()
 	testSignalSemantics()
 	testStateAcrossSignals()
+	testFrameAtStackTop()
 	testMemoryHighWater()
 	st := shim.Snapshot()
 	fmt.Printf("COOKIE-M02 signals sent=%d delivered=%d sigreturns=%d restarts=%d eintr=%d fault=%d lock acquires=%d contended=%d wait=%v\n",

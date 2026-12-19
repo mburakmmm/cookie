@@ -5,7 +5,7 @@ cookie-boot: MMU on, entering shim
 [shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
 [shim] boot EL=1
 [shim] PSCI version=0x0000000000010001
-[shim] free frames at handoff=228478
+[shim] free frames at handoff=228476
 [shim] firmware memory reservations checked: 0
 [shim] entropy: FEAT_RNG (RNDR)
 [shim] AT_HWCAP=0x00000000212209fb
@@ -16,7 +16,7 @@ cookie-boot: MMU on, entering shim
 [shim] GICv3 boot redistributor=0x00000000080a0000
 [shim] virtual timer INTID=27
 [shim] PL011 RX INTID=33
-[shim] RTC epoch seconds=1797634592
+[shim] RTC epoch seconds=1797638843
 [shim] CPUs online=2
 [shim] bootargs: stress 600
 [shim] initial stack argc=3
@@ -25,109 +25,109 @@ cookie-boot: MMU on, entering shim
 [shim] openat ENOENT: /proc/self/cgroup
 [shim] UNSUPPORTED syscall nr=261 detail=0x000000000001d250
 COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=stress
-COOKIE-M00 shim: syscalls=372 clones=3 frames_used=193/228478 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M00 shim: syscalls=317 clones=3 frames_used=186/228476 hwcap=0x212209fb cntfrq=1000000000
 COOKIE-M02 stress: 10m0s, GOMAXPROCS=2, GOGC=default, async preemption on
-M02 STRESS t= 10s gc=417 heap_alloc=2MiB heap_sys=9MiB frames=2214 threads=9 sigs=204/714 preempt_sig=3249 lock_wait=322ms stalled=[]
-M02 STRESS t= 20s gc=810 heap_alloc=3MiB heap_sys=10MiB frames=2432 threads=9 sigs=421/1463 preempt_sig=6331 lock_wait=721ms stalled=[]
-M02 STRESS t= 30s gc=1207 heap_alloc=4MiB heap_sys=10MiB frames=2508 threads=9 sigs=618/2213 preempt_sig=9400 lock_wait=1.116s stalled=[]
-M02 STRESS t= 40s gc=1599 heap_alloc=2MiB heap_sys=9MiB frames=2163 threads=9 sigs=833/2972 preempt_sig=12560 lock_wait=1.491s stalled=[]
-M02 STRESS t= 50s gc=1992 heap_alloc=1MiB heap_sys=9MiB frames=2483 threads=9 sigs=1046/3790 preempt_sig=15725 lock_wait=1.891s stalled=[]
-M02 STRESS t= 60s gc=2357 heap_alloc=2MiB heap_sys=10MiB frames=2816 threads=9 sigs=1262/4653 preempt_sig=18816 lock_wait=2.291s stalled=[]
-M02 STRESS t= 70s gc=2693 heap_alloc=2MiB heap_sys=14MiB frames=3124 threads=9 sigs=1459/5433 preempt_sig=21634 lock_wait=2.638s stalled=[]
-M02 STRESS t= 80s gc=3024 heap_alloc=3MiB heap_sys=14MiB frames=2351 threads=9 sigs=1645/6174 preempt_sig=24422 lock_wait=3.019s stalled=[]
-M02 STRESS t= 90s gc=3365 heap_alloc=3MiB heap_sys=13MiB frames=2250 threads=9 sigs=1831/6909 preempt_sig=27204 lock_wait=3.394s stalled=[]
-M02 STRESS t=100s gc=3664 heap_alloc=2MiB heap_sys=14MiB frames=2375 threads=9 sigs=2015/7722 preempt_sig=30006 lock_wait=3.825s stalled=[]
-M02 STRESS t=110s gc=3968 heap_alloc=4MiB heap_sys=13MiB frames=2347 threads=9 sigs=2202/8584 preempt_sig=32853 lock_wait=4.243s stalled=[]
-M02 STRESS t=120s gc=4250 heap_alloc=3MiB heap_sys=13MiB frames=2422 threads=9 sigs=2376/9401 preempt_sig=35543 lock_wait=4.66s stalled=[]
-M02 STRESS t=130s gc=4534 heap_alloc=3MiB heap_sys=14MiB frames=2368 threads=9 sigs=2564/10202 preempt_sig=38204 lock_wait=5.038s stalled=[]
-M02 STRESS t=140s gc=4827 heap_alloc=4MiB heap_sys=14MiB frames=2398 threads=9 sigs=2736/11012 preempt_sig=40956 lock_wait=5.443s stalled=[]
-M02 STRESS t=150s gc=5101 heap_alloc=2MiB heap_sys=14MiB frames=2440 threads=9 sigs=2911/11808 preempt_sig=43554 lock_wait=5.821s stalled=[]
-M02 STRESS t=160s gc=5394 heap_alloc=2MiB heap_sys=13MiB frames=2596 threads=9 sigs=3089/12549 preempt_sig=46138 lock_wait=6.139s stalled=[]
-M02 STRESS t=170s gc=5670 heap_alloc=2MiB heap_sys=14MiB frames=2560 threads=9 sigs=3274/13455 preempt_sig=48939 lock_wait=6.562s stalled=[]
-M02 STRESS t=180s gc=5956 heap_alloc=3MiB heap_sys=14MiB frames=2446 threads=9 sigs=3444/14195 preempt_sig=51561 lock_wait=6.939s stalled=[]
-M02 STRESS t=190s gc=6242 heap_alloc=3MiB heap_sys=13MiB frames=2434 threads=9 sigs=3629/15022 preempt_sig=54216 lock_wait=7.321s stalled=[]
-M02 STRESS t=200s gc=6524 heap_alloc=2MiB heap_sys=13MiB frames=2331 threads=9 sigs=3811/15806 preempt_sig=56837 lock_wait=7.71s stalled=[]
-M02 STRESS t=210s gc=6814 heap_alloc=3MiB heap_sys=13MiB frames=2348 threads=9 sigs=3987/16573 preempt_sig=59460 lock_wait=8.14s stalled=[]
-M02 STRESS t=220s gc=7085 heap_alloc=2MiB heap_sys=13MiB frames=2432 threads=9 sigs=4165/17404 preempt_sig=62114 lock_wait=8.606s stalled=[]
-M02 STRESS t=230s gc=7396 heap_alloc=2MiB heap_sys=13MiB frames=2518 threads=9 sigs=4361/18089 preempt_sig=64842 lock_wait=8.955s stalled=[]
-M02 STRESS t=240s gc=7704 heap_alloc=3MiB heap_sys=13MiB frames=2448 threads=9 sigs=4546/18868 preempt_sig=67596 lock_wait=9.323s stalled=[]
-M02 STRESS t=250s gc=7992 heap_alloc=3MiB heap_sys=13MiB frames=2514 threads=9 sigs=4730/19603 preempt_sig=70259 lock_wait=9.73s stalled=[]
-M02 STRESS t=260s gc=8276 heap_alloc=3MiB heap_sys=13MiB frames=2771 threads=9 sigs=4915/20435 preempt_sig=72995 lock_wait=10.171s stalled=[]
-M02 STRESS t=270s gc=8572 heap_alloc=2MiB heap_sys=14MiB frames=2805 threads=9 sigs=5090/21264 preempt_sig=75656 lock_wait=10.564s stalled=[]
-M02 STRESS t=280s gc=8890 heap_alloc=3MiB heap_sys=14MiB frames=2726 threads=9 sigs=5282/22013 preempt_sig=78362 lock_wait=10.948s stalled=[]
-M02 STRESS t=290s gc=9190 heap_alloc=2MiB heap_sys=14MiB frames=2625 threads=9 sigs=5450/22723 preempt_sig=80965 lock_wait=11.305s stalled=[]
-M02 STRESS t=300s gc=9476 heap_alloc=2MiB heap_sys=14MiB frames=2616 threads=9 sigs=5617/23608 preempt_sig=83642 lock_wait=11.742s stalled=[]
-M02 STRESS t=310s gc=9767 heap_alloc=3MiB heap_sys=13MiB frames=2406 threads=9 sigs=5802/24418 preempt_sig=86344 lock_wait=12.156s stalled=[]
-M02 STRESS t=320s gc=10062 heap_alloc=3MiB heap_sys=14MiB frames=2315 threads=9 sigs=5983/25140 preempt_sig=88961 lock_wait=12.551s stalled=[]
-M02 STRESS t=330s gc=10350 heap_alloc=3MiB heap_sys=13MiB frames=2617 threads=9 sigs=6169/25982 preempt_sig=91747 lock_wait=13.016s stalled=[]
-M02 STRESS t=340s gc=10655 heap_alloc=4MiB heap_sys=14MiB frames=2434 threads=9 sigs=6346/26714 preempt_sig=94411 lock_wait=13.411s stalled=[]
-M02 STRESS t=350s gc=10976 heap_alloc=3MiB heap_sys=13MiB frames=2403 threads=9 sigs=6539/27554 preempt_sig=97313 lock_wait=13.772s stalled=[]
-M02 STRESS t=360s gc=11273 heap_alloc=4MiB heap_sys=14MiB frames=2489 threads=9 sigs=6716/28324 preempt_sig=100111 lock_wait=14.21s stalled=[]
-M02 STRESS t=370s gc=11554 heap_alloc=3MiB heap_sys=14MiB frames=2399 threads=9 sigs=6903/29171 preempt_sig=102807 lock_wait=14.626s stalled=[]
-M02 STRESS t=380s gc=11861 heap_alloc=3MiB heap_sys=14MiB frames=2501 threads=9 sigs=7081/29936 preempt_sig=105475 lock_wait=14.984s stalled=[]
-M02 STRESS t=390s gc=12174 heap_alloc=4MiB heap_sys=14MiB frames=2561 threads=9 sigs=7266/30781 preempt_sig=108375 lock_wait=15.385s stalled=[]
-M02 STRESS t=400s gc=12474 heap_alloc=4MiB heap_sys=13MiB frames=2688 threads=9 sigs=7448/31545 preempt_sig=111123 lock_wait=15.783s stalled=[]
-M02 STRESS t=410s gc=12780 heap_alloc=2MiB heap_sys=13MiB frames=2603 threads=9 sigs=7632/32293 preempt_sig=113816 lock_wait=16.117s stalled=[]
-M02 STRESS t=420s gc=13073 heap_alloc=4MiB heap_sys=14MiB frames=2695 threads=9 sigs=7812/33097 preempt_sig=116487 lock_wait=16.525s stalled=[]
-M02 STRESS t=430s gc=13362 heap_alloc=3MiB heap_sys=14MiB frames=2793 threads=9 sigs=7991/33883 preempt_sig=119090 lock_wait=16.935s stalled=[]
-M02 STRESS t=440s gc=13655 heap_alloc=3MiB heap_sys=13MiB frames=2632 threads=9 sigs=8167/34701 preempt_sig=121784 lock_wait=17.385s stalled=[]
-M02 STRESS t=450s gc=13954 heap_alloc=3MiB heap_sys=14MiB frames=2934 threads=9 sigs=8368/35511 preempt_sig=124532 lock_wait=17.76s stalled=[]
-M02 STRESS t=460s gc=14248 heap_alloc=4MiB heap_sys=13MiB frames=2601 threads=9 sigs=8543/36291 preempt_sig=127170 lock_wait=18.131s stalled=[]
-M02 STRESS t=470s gc=14560 heap_alloc=4MiB heap_sys=13MiB frames=2676 threads=9 sigs=8718/37030 preempt_sig=129798 lock_wait=18.476s stalled=[]
-M02 STRESS t=480s gc=14859 heap_alloc=3MiB heap_sys=13MiB frames=3050 threads=9 sigs=8907/37795 preempt_sig=132552 lock_wait=18.857s stalled=[]
-M02 STRESS t=490s gc=15159 heap_alloc=3MiB heap_sys=14MiB frames=2312 threads=9 sigs=9086/38584 preempt_sig=135226 lock_wait=19.253s stalled=[]
-M02 STRESS t=500s gc=15461 heap_alloc=3MiB heap_sys=13MiB frames=2602 threads=9 sigs=9263/39345 preempt_sig=137924 lock_wait=19.653s stalled=[]
-M02 STRESS t=510s gc=15750 heap_alloc=5MiB heap_sys=13MiB frames=2736 threads=9 sigs=9441/40082 preempt_sig=140615 lock_wait=20.031s stalled=[]
-M02 STRESS t=520s gc=16042 heap_alloc=3MiB heap_sys=14MiB frames=2755 threads=9 sigs=9607/40845 preempt_sig=143300 lock_wait=20.407s stalled=[]
-M02 STRESS t=530s gc=16333 heap_alloc=6MiB heap_sys=14MiB frames=2940 threads=9 sigs=9790/41651 preempt_sig=145902 lock_wait=20.742s stalled=[]
-M02 STRESS t=540s gc=16608 heap_alloc=2MiB heap_sys=13MiB frames=2726 threads=9 sigs=9967/42483 preempt_sig=148566 lock_wait=21.126s stalled=[]
-M02 STRESS t=550s gc=16891 heap_alloc=4MiB heap_sys=14MiB frames=2812 threads=9 sigs=10143/43319 preempt_sig=151214 lock_wait=21.513s stalled=[]
-M02 STRESS t=560s gc=17154 heap_alloc=3MiB heap_sys=14MiB frames=2636 threads=9 sigs=10323/44095 preempt_sig=153877 lock_wait=21.953s stalled=[]
-M02 STRESS t=570s gc=17452 heap_alloc=2MiB heap_sys=13MiB frames=2978 threads=9 sigs=10486/44844 preempt_sig=156516 lock_wait=22.315s stalled=[]
-M02 STRESS t=580s gc=17719 heap_alloc=5MiB heap_sys=14MiB frames=3410 threads=9 sigs=10673/45698 preempt_sig=159193 lock_wait=22.756s stalled=[]
-M02 STRESS t=590s gc=17985 heap_alloc=3MiB heap_sys=13MiB frames=2623 threads=9 sigs=10854/46556 preempt_sig=161811 lock_wait=23.223s stalled=[]
-M00 TEST stress-integrity       PASS workers=12 violations=0 [t=600.6s]
-M00 TEST stress-liveness        PASS windows=10s stalled_worker_windows=0 [t=600.6s]
-M00 TEST stress-signals         PASS sent=47394 received=11040 (standard signals coalesce) [t=600.6s]
-M00 TEST stress-memory-bounded  PASS frames_peak first_half=3124 second_half=3410 heap_sys_peak=14MiB [t=600.6s]
-M02 BASELINE duration=10m1s cpus=2 gc_cycles=18275 gc_pauses n=36550 p50<=393µs p99<=2.097ms max<=10.486ms
-M02 BASELINE timer_overshoot_1ms n=134903 p50=119µs p99=45.211ms max=141.849ms
-M02 BASELINE throughput alloc0=25.4/s alloc1=25.6/s chan=4.9/s sync=294.6/s spawn=13.7/s stack=1683.7/s spin0=40.7/s timer=224.6/s regs0=24.9/s regs1=24.9/s signal=78.9/s gc=0.5/s
-M02 BASELINE memory heap_sys_peak=14MiB frames_peak=3652 frames_end=2530 total_alloc=38752MiB
-M02 BASELINE shim signals_delivered=164614 sigreturns=164614 preemptions=150178 lock_acquires=22242909 lock_contended=2307948 (10.38%) lock_wait=23.616s
-COOKIE-M00 shim after tests: syscalls=20518753 ctxsw=567154 clones=8 faults=1131332 frames_peak=3652 signals_requested=164619 irqs=606243 preemptions=150180
+M02 STRESS t= 10s gc=428 heap_alloc=3MiB heap_sys=13MiB frames=2405 threads=9 sigs=221/778 preempt_sig=3467 lock_wait=426ms stalled=[]
+M02 STRESS t= 20s gc=820 heap_alloc=3MiB heap_sys=12MiB frames=2357 threads=9 sigs=426/1602 preempt_sig=6716 lock_wait=877ms stalled=[]
+M02 STRESS t= 30s gc=1190 heap_alloc=3MiB heap_sys=12MiB frames=2386 threads=9 sigs=640/2440 preempt_sig=9878 lock_wait=1.299s stalled=[]
+M02 STRESS t= 40s gc=1564 heap_alloc=3MiB heap_sys=14MiB frames=2116 threads=9 sigs=833/3224 preempt_sig=12921 lock_wait=1.706s stalled=[]
+M02 STRESS t= 50s gc=1939 heap_alloc=2MiB heap_sys=14MiB frames=2052 threads=9 sigs=1034/4006 preempt_sig=16008 lock_wait=2.098s stalled=[]
+M02 STRESS t= 60s gc=2309 heap_alloc=2MiB heap_sys=13MiB frames=2253 threads=9 sigs=1241/4797 preempt_sig=19177 lock_wait=2.502s stalled=[]
+M02 STRESS t= 70s gc=2691 heap_alloc=2MiB heap_sys=13MiB frames=2465 threads=9 sigs=1438/5545 preempt_sig=22148 lock_wait=2.859s stalled=[]
+M02 STRESS t= 80s gc=3070 heap_alloc=2MiB heap_sys=14MiB frames=2202 threads=9 sigs=1652/6282 preempt_sig=25177 lock_wait=3.209s stalled=[]
+M02 STRESS t= 90s gc=3437 heap_alloc=2MiB heap_sys=13MiB frames=2473 threads=9 sigs=1862/7073 preempt_sig=28285 lock_wait=3.613s stalled=[]
+M02 STRESS t=100s gc=3803 heap_alloc=3MiB heap_sys=13MiB frames=2379 threads=9 sigs=2064/7879 preempt_sig=31335 lock_wait=3.989s stalled=[]
+M02 STRESS t=110s gc=4163 heap_alloc=2MiB heap_sys=13MiB frames=2553 threads=9 sigs=2270/8688 preempt_sig=34408 lock_wait=4.399s stalled=[]
+M02 STRESS t=120s gc=4537 heap_alloc=2MiB heap_sys=13MiB frames=2743 threads=9 sigs=2469/9471 preempt_sig=37499 lock_wait=4.796s stalled=[]
+M02 STRESS t=130s gc=4896 heap_alloc=3MiB heap_sys=17MiB frames=2460 threads=9 sigs=2660/10232 preempt_sig=40412 lock_wait=5.171s stalled=[]
+M02 STRESS t=140s gc=5250 heap_alloc=3MiB heap_sys=18MiB frames=2265 threads=9 sigs=2853/11023 preempt_sig=43399 lock_wait=5.596s stalled=[]
+M02 STRESS t=150s gc=5604 heap_alloc=3MiB heap_sys=17MiB frames=2537 threads=9 sigs=3050/11793 preempt_sig=46361 lock_wait=5.99s stalled=[]
+M02 STRESS t=160s gc=5944 heap_alloc=4MiB heap_sys=17MiB frames=2661 threads=9 sigs=3240/12537 preempt_sig=49254 lock_wait=6.344s stalled=[]
+M02 STRESS t=170s gc=6271 heap_alloc=2MiB heap_sys=18MiB frames=2936 threads=9 sigs=3451/13357 preempt_sig=52188 lock_wait=6.762s stalled=[]
+M02 STRESS t=180s gc=6588 heap_alloc=3MiB heap_sys=18MiB frames=2267 threads=9 sigs=3634/14135 preempt_sig=54998 lock_wait=7.209s stalled=[]
+M02 STRESS t=190s gc=6920 heap_alloc=2MiB heap_sys=17MiB frames=2484 threads=9 sigs=3807/14902 preempt_sig=57796 lock_wait=7.581s stalled=[]
+M02 STRESS t=200s gc=7242 heap_alloc=3MiB heap_sys=17MiB frames=2365 threads=9 sigs=4001/15706 preempt_sig=60610 lock_wait=7.986s stalled=[]
+M02 STRESS t=210s gc=7561 heap_alloc=3MiB heap_sys=18MiB frames=2375 threads=9 sigs=4191/16458 preempt_sig=63462 lock_wait=8.375s stalled=[]
+M02 STRESS t=220s gc=7898 heap_alloc=3MiB heap_sys=17MiB frames=2462 threads=9 sigs=4368/17196 preempt_sig=66290 lock_wait=8.752s stalled=[]
+M02 STRESS t=230s gc=8203 heap_alloc=3MiB heap_sys=17MiB frames=2806 threads=9 sigs=4563/17988 preempt_sig=69081 lock_wait=9.188s stalled=[]
+M02 STRESS t=240s gc=8510 heap_alloc=2MiB heap_sys=17MiB frames=2177 threads=9 sigs=4744/18800 preempt_sig=71864 lock_wait=9.652s stalled=[]
+M02 STRESS t=250s gc=8811 heap_alloc=3MiB heap_sys=18MiB frames=2486 threads=9 sigs=4921/19570 preempt_sig=74535 lock_wait=10.063s stalled=[]
+M02 STRESS t=260s gc=9132 heap_alloc=3MiB heap_sys=18MiB frames=2527 threads=9 sigs=5104/20286 preempt_sig=77221 lock_wait=10.431s stalled=[]
+M02 STRESS t=270s gc=9453 heap_alloc=3MiB heap_sys=18MiB frames=2982 threads=9 sigs=5288/21067 preempt_sig=79992 lock_wait=10.84s stalled=[]
+M02 STRESS t=280s gc=9763 heap_alloc=3MiB heap_sys=17MiB frames=2410 threads=9 sigs=5484/21928 preempt_sig=82870 lock_wait=11.279s stalled=[]
+M02 STRESS t=290s gc=10091 heap_alloc=3MiB heap_sys=18MiB frames=2445 threads=9 sigs=5666/22694 preempt_sig=85772 lock_wait=11.688s stalled=[]
+M02 STRESS t=300s gc=10405 heap_alloc=3MiB heap_sys=18MiB frames=2361 threads=9 sigs=5839/23464 preempt_sig=88508 lock_wait=12.098s stalled=[]
+M02 STRESS t=310s gc=10719 heap_alloc=2MiB heap_sys=18MiB frames=2284 threads=9 sigs=6026/24266 preempt_sig=91241 lock_wait=12.5s stalled=[]
+M02 STRESS t=320s gc=11037 heap_alloc=3MiB heap_sys=18MiB frames=2641 threads=9 sigs=6221/25109 preempt_sig=94142 lock_wait=12.906s stalled=[]
+M02 STRESS t=330s gc=11362 heap_alloc=3MiB heap_sys=17MiB frames=2693 threads=9 sigs=6411/25864 preempt_sig=96919 lock_wait=13.309s stalled=[]
+M02 STRESS t=340s gc=11689 heap_alloc=3MiB heap_sys=17MiB frames=2414 threads=9 sigs=6594/26632 preempt_sig=99738 lock_wait=13.713s stalled=[]
+M02 STRESS t=350s gc=12005 heap_alloc=3MiB heap_sys=17MiB frames=2649 threads=9 sigs=6777/27394 preempt_sig=102446 lock_wait=14.096s stalled=[]
+M02 STRESS t=360s gc=12323 heap_alloc=3MiB heap_sys=18MiB frames=2374 threads=9 sigs=6965/28241 preempt_sig=105310 lock_wait=14.527s stalled=[]
+M02 STRESS t=370s gc=12648 heap_alloc=2MiB heap_sys=17MiB frames=2765 threads=9 sigs=7140/28941 preempt_sig=108025 lock_wait=14.898s stalled=[]
+M02 STRESS t=380s gc=12963 heap_alloc=2MiB heap_sys=18MiB frames=2372 threads=9 sigs=7339/29747 preempt_sig=110806 lock_wait=15.297s stalled=[]
+M02 STRESS t=390s gc=13278 heap_alloc=3MiB heap_sys=18MiB frames=2346 threads=9 sigs=7530/30533 preempt_sig=113586 lock_wait=15.703s stalled=[]
+M02 STRESS t=400s gc=13575 heap_alloc=4MiB heap_sys=18MiB frames=2481 threads=9 sigs=7716/31306 preempt_sig=116276 lock_wait=16.138s stalled=[]
+M02 STRESS t=410s gc=13892 heap_alloc=4MiB heap_sys=17MiB frames=2458 threads=9 sigs=7898/32077 preempt_sig=119054 lock_wait=16.532s stalled=[]
+M02 STRESS t=420s gc=14196 heap_alloc=3MiB heap_sys=17MiB frames=2544 threads=9 sigs=8082/32841 preempt_sig=121763 lock_wait=16.927s stalled=[]
+M02 STRESS t=430s gc=14507 heap_alloc=3MiB heap_sys=17MiB frames=2917 threads=9 sigs=8259/33548 preempt_sig=124391 lock_wait=17.319s stalled=[]
+M02 STRESS t=440s gc=14801 heap_alloc=4MiB heap_sys=18MiB frames=2671 threads=9 sigs=8457/34299 preempt_sig=127086 lock_wait=17.724s stalled=[]
+M02 STRESS t=450s gc=15111 heap_alloc=3MiB heap_sys=17MiB frames=2584 threads=9 sigs=8642/35145 preempt_sig=129899 lock_wait=18.152s stalled=[]
+M02 STRESS t=460s gc=15412 heap_alloc=4MiB heap_sys=17MiB frames=2734 threads=9 sigs=8826/35976 preempt_sig=132715 lock_wait=18.547s stalled=[]
+M02 STRESS t=470s gc=15706 heap_alloc=3MiB heap_sys=17MiB frames=2720 threads=9 sigs=9015/36788 preempt_sig=135460 lock_wait=18.98s stalled=[]
+M02 STRESS t=480s gc=16000 heap_alloc=6MiB heap_sys=18MiB frames=2802 threads=9 sigs=9189/37595 preempt_sig=138151 lock_wait=19.416s stalled=[]
+M02 STRESS t=490s gc=16307 heap_alloc=4MiB heap_sys=18MiB frames=2828 threads=9 sigs=9375/38359 preempt_sig=140801 lock_wait=19.787s stalled=[]
+M02 STRESS t=500s gc=16615 heap_alloc=3MiB heap_sys=18MiB frames=2478 threads=9 sigs=9551/39157 preempt_sig=143531 lock_wait=20.155s stalled=[]
+M02 STRESS t=510s gc=16910 heap_alloc=4MiB heap_sys=18MiB frames=2719 threads=9 sigs=9727/39968 preempt_sig=146196 lock_wait=20.561s stalled=[]
+M02 STRESS t=520s gc=17190 heap_alloc=3MiB heap_sys=17MiB frames=2632 threads=9 sigs=9903/40718 preempt_sig=148839 lock_wait=21.015s stalled=[]
+M02 STRESS t=530s gc=17477 heap_alloc=3MiB heap_sys=17MiB frames=2768 threads=9 sigs=10087/41518 preempt_sig=151481 lock_wait=21.421s stalled=[]
+M02 STRESS t=540s gc=17786 heap_alloc=4MiB heap_sys=17MiB frames=2698 threads=9 sigs=10275/42302 preempt_sig=154212 lock_wait=21.793s stalled=[]
+M02 STRESS t=550s gc=18076 heap_alloc=3MiB heap_sys=18MiB frames=2987 threads=9 sigs=10438/43061 preempt_sig=156857 lock_wait=22.166s stalled=[]
+M02 STRESS t=560s gc=18343 heap_alloc=5MiB heap_sys=17MiB frames=2900 threads=9 sigs=10612/43876 preempt_sig=159416 lock_wait=22.598s stalled=[]
+M02 STRESS t=570s gc=18624 heap_alloc=3MiB heap_sys=17MiB frames=2681 threads=9 sigs=10781/44674 preempt_sig=162017 lock_wait=23.014s stalled=[]
+M02 STRESS t=580s gc=18896 heap_alloc=3MiB heap_sys=17MiB frames=2805 threads=9 sigs=10958/45491 preempt_sig=164671 lock_wait=23.452s stalled=[]
+M02 STRESS t=590s gc=19182 heap_alloc=3MiB heap_sys=17MiB frames=2743 threads=9 sigs=11144/46288 preempt_sig=167330 lock_wait=23.893s stalled=[]
+M00 TEST stress-integrity       PASS workers=12 violations=0 [t=601.3s]
+M00 TEST stress-liveness        PASS windows=10s stalled_worker_windows=0 [t=601.3s]
+M00 TEST stress-signals         PASS sent=47069 received=11325 (standard signals coalesce) [t=601.3s]
+M00 TEST stress-memory-bounded  PASS frames_peak first_half=2982 second_half=2987 heap_sys_peak=18MiB [t=601.3s]
+M02 BASELINE duration=10m1s cpus=2 gc_cycles=19447 gc_pauses n=38894 p50<=393µs p99<=2.097ms max<=10.486ms
+M02 BASELINE timer_overshoot_1ms n=130052 p50=126µs p99=45.302ms max=149.273ms
+M02 BASELINE throughput alloc0=27.1/s alloc1=27.4/s chan=4.9/s sync=318.7/s spawn=13.5/s stack=1861.9/s spin0=4.7/s timer=216.3/s regs0=25.5/s regs1=25.6/s signal=78.3/s gc=0.5/s
+M02 BASELINE memory heap_sys_peak=18MiB frames_peak=3879 frames_end=2442 total_alloc=41359MiB
+M02 BASELINE shim signals_delivered=169994 sigreturns=169994 preemptions=150800 lock_acquires=22967829 lock_contended=2331195 (10.15%) lock_wait=24.344s
+COOKIE-M00 shim after tests: syscalls=21177143 ctxsw=600799 clones=8 faults=1166067 frames_peak=3879 signals_requested=170000 irqs=639250 preemptions=150805
 COOKIE-M00 RESULT: PASS
 [shim] EXIT code=0 reason=exit_group
-[shim] STATS uptime_us=600741542 traps=22132031 syscalls=20518756 ctx_switches=567154 clones=8 threads_peak=9 futex_waits=248089 futex_wakes=202442 sleeps=194427
-[shim] STATS demand_faults=1131332 frames_total=228478 frames_used=1650 frames_peak=3652 pt_frames=42 vmas=20 mmaps=34 munmaps=0 madvises=105828 idle_us=16980101
-[shim] STATS signals_sent=164619 signals_delivered=164616 signals_dropped=0 sigreturns=164616 sig_restarts=24847 sig_eintr=397 fault_signals=0 sig_kicks=95911
-[shim] STATS lock_acquires=22243210 lock_contended=2307963 lock_spins=287460396 lock_wait_us=23615954 tlbi_all=0 tlbi_va=1129756 rng_bytes=0
-[shim] STATS irqs=606243 timer_irqs=404645 uart_irqs=0 spurious_irqs=0 tables_freed=748 rng_source=1 sgi_irqs=201598 cpus=2 preemptions=150180 idle_wfi=111178
+[shim] STATS uptime_us=601421700 traps=22850090 syscalls=21177146 ctx_switches=600799 clones=8 threads_peak=9 futex_waits=261628 futex_wakes=212750 sleeps=210638
+[shim] STATS demand_faults=1166067 frames_total=228476 frames_used=2442 frames_peak=3879 pt_frames=42 vmas=20 mmaps=38 munmaps=0 madvises=107250 idle_us=19707104
+[shim] STATS signals_sent=170000 signals_delivered=169997 signals_dropped=0 sigreturns=169997 sig_restarts=24776 sig_eintr=373 fault_signals=0 sig_kicks=100717
+[shim] STATS lock_acquires=22967910 lock_contended=2331218 lock_spins=323152977 lock_wait_us=24344035 tlbi_all=0 tlbi_va=1163699 rng_bytes=0
+[shim] STATS irqs=639250 timer_irqs=426694 uart_irqs=0 spurious_irqs=0 tables_freed=516 rng_source=1 sgi_irqs=212556 cpus=2 preemptions=150805 idle_wfi=117819
 [shim] SYSCALL nr=19 count=1
 [shim] SYSCALL nr=20 count=1
 [shim] SYSCALL nr=21 count=1
-[shim] SYSCALL nr=22 count=88493
+[shim] SYSCALL nr=22 count=90735
 [shim] SYSCALL nr=25 count=6
 [shim] SYSCALL nr=56 count=2
-[shim] SYSCALL nr=63 count=2
-[shim] SYSCALL nr=64 count=75
+[shim] SYSCALL nr=63 count=1
+[shim] SYSCALL nr=64 count=74
 [shim] SYSCALL nr=94 count=1
-[shim] SYSCALL nr=98 count=493722
-[shim] SYSCALL nr=101 count=194427
-[shim] SYSCALL nr=113 count=19117590
+[shim] SYSCALL nr=98 count=521111
+[shim] SYSCALL nr=101 count=210638
+[shim] SYSCALL nr=113 count=19707702
 [shim] SYSCALL nr=123 count=599
-[shim] SYSCALL nr=124 count=71323
-[shim] SYSCALL nr=129 count=23553
-[shim] SYSCALL nr=131 count=141066
+[shim] SYSCALL nr=124 count=75867
+[shim] SYSCALL nr=129 count=23437
+[shim] SYSCALL nr=131 count=146563
 [shim] SYSCALL nr=132 count=18
 [shim] SYSCALL nr=134 count=114
 [shim] SYSCALL nr=135 count=29
-[shim] SYSCALL nr=139 count=164616
+[shim] SYSCALL nr=139 count=169997
 [shim] SYSCALL nr=167 count=1
-[shim] SYSCALL nr=172 count=117226
+[shim] SYSCALL nr=172 count=122932
 [shim] SYSCALL nr=178 count=19
 [shim] SYSCALL nr=220 count=8
-[shim] SYSCALL nr=222 count=34
-[shim] SYSCALL nr=233 count=105828
+[shim] SYSCALL nr=222 count=38
+[shim] SYSCALL nr=233 count=107250
 [shim] SYSCALL nr=261 count=1 unsupported=1
 [shim] POWEROFF

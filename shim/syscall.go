@@ -151,7 +151,9 @@ func handleSyscall(ctx uintptr) {
 	case sysPrctl:
 		sysPrctlImpl(ctx)
 	case sysRtSigreturn:
-		sysRtSigreturnImpl(ctx)
+		if why := sysRtSigreturnImpl(ctx); why != "" {
+			forceSignal(sigSEGV, siKernel, 0, why)
+		}
 	default:
 		setRet(ctx, negErrno(ENOSYS))
 		noteUnsupported(nr, ctxField(ctx, ctxELR))

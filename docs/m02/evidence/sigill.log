@@ -5,7 +5,7 @@ cookie-boot: MMU on, entering shim
 [shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
 [shim] boot EL=1
 [shim] PSCI version=0x0000000000010001
-[shim] free frames at handoff=228478
+[shim] free frames at handoff=228476
 [shim] firmware memory reservations checked: 0
 [shim] entropy: FEAT_RNG (RNDR)
 [shim] AT_HWCAP=0x00000000212209fb
@@ -16,7 +16,7 @@ cookie-boot: MMU on, entering shim
 [shim] GICv3 boot redistributor=0x00000000080a0000
 [shim] virtual timer INTID=27
 [shim] PL011 RX INTID=33
-[shim] RTC epoch seconds=1797635335
+[shim] RTC epoch seconds=1797639592
 [shim] CPUs online=2
 [shim] bootargs: sigill
 [shim] initial stack argc=2
@@ -25,85 +25,85 @@ cookie-boot: MMU on, entering shim
 [shim] openat ENOENT: /proc/self/cgroup
 [shim] UNSUPPORTED syscall nr=261 detail=0x000000000001d250
 COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=sigill
-COOKIE-M00 shim: syscalls=372 clones=3 frames_used=209/228478 hwcap=0x212209fb cntfrq=1000000000
+COOKIE-M00 shim: syscalls=355 clones=3 frames_used=188/228476 hwcap=0x212209fb cntfrq=1000000000
 COOKIE-M02 sigill: executing an undefined instruction
 SIGILL: illegal instruction
-PC=0xe6a40 m=0 sigcode=1
+PC=0xe7770 m=0 sigcode=1
 instruction bytes: 0x0 0x0 0x0 0x0 0xc0 0x3 0x5f 0xd6 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0
 
-goroutine 1 gp=0x6296a5fec1e0 m=0 mp=0x21e6e0 [running]:
+goroutine 1 gp=0x32a90307e1e0 m=0 mp=0x21e6e0 [running]:
 main.udf()
-	cookie/kernel/m00/tls_arm64.s:110 fp=0x6296a608cae0 sp=0x6296a608cae0 pc=0xe6a40
+	cookie/kernel/m00/tls_arm64.s:110 fp=0x32a90310cae0 sp=0x32a90310cae0 pc=0xe7770
 main.runSigill()
-	cookie/kernel/m00/m02.go:491 +0x50 fp=0x6296a608cb40 sp=0x6296a608cae0 pc=0xde800
+	cookie/kernel/m00/m02.go:539 +0x50 fp=0x32a90310cb40 sp=0x32a90310cae0 pc=0xdf3e0
 main.main()
-	cookie/kernel/m00/main.go:313 +0x41c fp=0x6296a608cea0 sp=0x6296a608cb40 pc=0xe262c
+	cookie/kernel/m00/main.go:313 +0x41c fp=0x32a90310cea0 sp=0x32a90310cb40 pc=0xe320c
 runtime.main()
-	runtime/proc.go:302 +0x380 fp=0x6296a608cfd0 sp=0x6296a608cea0 pc=0x58320
+	runtime/proc.go:302 +0x380 fp=0x32a90310cfd0 sp=0x32a90310cea0 pc=0x58320
 runtime.goexit({})
-	runtime/asm_arm64.s:1039 +0x4 fp=0x6296a608cfd0 sp=0x6296a608cfd0 pc=0x92a34
+	runtime/asm_arm64.s:1039 +0x4 fp=0x32a90310cfd0 sp=0x32a90310cfd0 pc=0x92a34
 
-goroutine 2 gp=0x6296a5fec780 m=nil [force gc (idle)]:
+goroutine 2 gp=0x32a90307e780 m=nil [force gc (idle)]:
 runtime.gopark(0x0?, 0x0?, 0x0?, 0x0?, 0x0?)
-	runtime/proc.go:474 +0xb8 fp=0x6296a601af90 sp=0x6296a601af70 pc=0x8c6b8
+	runtime/proc.go:474 +0xb8 fp=0x32a9030acf90 sp=0x32a9030acf70 pc=0x8c6b8
 runtime.goparkunlock(...)
 	runtime/proc.go:480
 runtime.forcegchelper()
-	runtime/proc.go:387 +0xb4 fp=0x6296a601afd0 sp=0x6296a601af90 pc=0x58604
+	runtime/proc.go:387 +0xb4 fp=0x32a9030acfd0 sp=0x32a9030acf90 pc=0x58604
 runtime.goexit({})
-	runtime/asm_arm64.s:1039 +0x4 fp=0x6296a601afd0 sp=0x6296a601afd0 pc=0x92a34
+	runtime/asm_arm64.s:1039 +0x4 fp=0x32a9030acfd0 sp=0x32a9030acfd0 pc=0x92a34
 created by runtime.init.7 in goroutine 1
 	runtime/proc.go:375 +0x24
 
-goroutine 17 gp=0x6296a6084000 m=nil [GC sweep wait]:
+goroutine 17 gp=0x32a903104000 m=nil [GC sweep wait]:
 runtime.gopark(0x0?, 0x0?, 0x0?, 0x0?, 0x0?)
-	runtime/proc.go:474 +0xb8 fp=0x6296a6016770 sp=0x6296a6016750 pc=0x8c6b8
+	runtime/proc.go:474 +0xb8 fp=0x32a9030a8770 sp=0x32a9030a8750 pc=0x8c6b8
 runtime.goparkunlock(...)
 	runtime/proc.go:480
-runtime.bgsweep(0x6296a6080000)
-	runtime/mgcsweep.go:279 +0x9c fp=0x6296a60167b0 sp=0x6296a6016770 pc=0x43d2c
+runtime.bgsweep(0x32a903100000)
+	runtime/mgcsweep.go:279 +0x9c fp=0x32a9030a87b0 sp=0x32a9030a8770 pc=0x43d2c
 runtime.gcenable.gowrap1()
-	runtime/mgc.go:214 +0x20 fp=0x6296a60167d0 sp=0x6296a60167b0 pc=0x84130
+	runtime/mgc.go:214 +0x20 fp=0x32a9030a87d0 sp=0x32a9030a87b0 pc=0x84130
 runtime.goexit({})
-	runtime/asm_arm64.s:1039 +0x4 fp=0x6296a60167d0 sp=0x6296a60167d0 pc=0x92a34
+	runtime/asm_arm64.s:1039 +0x4 fp=0x32a9030a87d0 sp=0x32a9030a87d0 pc=0x92a34
 created by runtime.gcenable in goroutine 1
 	runtime/mgc.go:214 +0x6c
 
-goroutine 18 gp=0x6296a60841e0 m=nil [GC scavenge wait]:
-runtime.gopark(0x6296a6080000?, 0x100050?, 0x1?, 0x0?, 0x6296a60841e0?)
-	runtime/proc.go:474 +0xb8 fp=0x6296a6016f60 sp=0x6296a6016f40 pc=0x8c6b8
+goroutine 18 gp=0x32a9031041e0 m=nil [GC scavenge wait]:
+runtime.gopark(0x32a903100000?, 0x1000d0?, 0x1?, 0x0?, 0x32a9031041e0?)
+	runtime/proc.go:474 +0xb8 fp=0x32a9030a8f60 sp=0x32a9030a8f40 pc=0x8c6b8
 runtime.goparkunlock(...)
 	runtime/proc.go:480
 runtime.(*scavengerState).park(0x21d9a0)
-	runtime/mgcscavenge.go:425 +0x5c fp=0x6296a6016f90 sp=0x6296a6016f60 pc=0x419ac
-runtime.bgscavenge(0x6296a6080000)
-	runtime/mgcscavenge.go:653 +0x44 fp=0x6296a6016fb0 sp=0x6296a6016f90 pc=0x41eb4
+	runtime/mgcscavenge.go:425 +0x5c fp=0x32a9030a8f90 sp=0x32a9030a8f60 pc=0x419ac
+runtime.bgscavenge(0x32a903100000)
+	runtime/mgcscavenge.go:653 +0x44 fp=0x32a9030a8fb0 sp=0x32a9030a8f90 pc=0x41eb4
 runtime.gcenable.gowrap2()
-	runtime/mgc.go:215 +0x20 fp=0x6296a6016fd0 sp=0x6296a6016fb0 pc=0x840f0
+	runtime/mgc.go:215 +0x20 fp=0x32a9030a8fd0 sp=0x32a9030a8fb0 pc=0x840f0
 runtime.goexit({})
-	runtime/asm_arm64.s:1039 +0x4 fp=0x6296a6016fd0 sp=0x6296a6016fd0 pc=0x92a34
+	runtime/asm_arm64.s:1039 +0x4 fp=0x32a9030a8fd0 sp=0x32a9030a8fd0 pc=0x92a34
 created by runtime.gcenable in goroutine 1
 	runtime/mgc.go:215 +0xac
 
-goroutine 3 gp=0x6296a5fed0e0 m=nil [GOMAXPROCS updater (idle)]:
+goroutine 3 gp=0x32a90307f0e0 m=nil [GOMAXPROCS updater (idle)]:
 runtime.gopark(0x0?, 0x0?, 0x0?, 0x0?, 0x0?)
-	runtime/proc.go:474 +0xb8 fp=0x6296a601b770 sp=0x6296a601b750 pc=0x8c6b8
+	runtime/proc.go:474 +0xb8 fp=0x32a9030ad770 sp=0x32a9030ad750 pc=0x8c6b8
 runtime.goparkunlock(...)
 	runtime/proc.go:480
 runtime.updateMaxProcsGoroutine()
-	runtime/proc.go:7146 +0xf4 fp=0x6296a601b7d0 sp=0x6296a601b770 pc=0x65f44
+	runtime/proc.go:7146 +0xf4 fp=0x32a9030ad7d0 sp=0x32a9030ad770 pc=0x65f44
 runtime.goexit({})
-	runtime/asm_arm64.s:1039 +0x4 fp=0x6296a601b7d0 sp=0x6296a601b7d0 pc=0x92a34
+	runtime/asm_arm64.s:1039 +0x4 fp=0x32a9030ad7d0 sp=0x32a9030ad7d0 pc=0x92a34
 created by runtime.defaultGOMAXPROCSUpdateEnable in goroutine 1
 	runtime/proc.go:7134 +0x48
 
-goroutine 4 gp=0x6296a5fed2c0 m=nil [finalizer wait]:
+goroutine 4 gp=0x32a90307f2c0 m=nil [finalizer wait]:
 runtime.gopark(0x0?, 0x0?, 0x0?, 0x0?, 0x0?)
-	runtime/proc.go:474 +0xb8 fp=0x6296a601bd80 sp=0x6296a601bd60 pc=0x8c6b8
+	runtime/proc.go:474 +0xb8 fp=0x32a9030add80 sp=0x32a9030add60 pc=0x8c6b8
 runtime.runFinalizers()
-	runtime/mfinal.go:210 +0x100 fp=0x6296a601bfd0 sp=0x6296a601bd80 pc=0x34fe0
+	runtime/mfinal.go:210 +0x100 fp=0x32a9030adfd0 sp=0x32a9030add80 pc=0x34fe0
 runtime.goexit({})
-	runtime/asm_arm64.s:1039 +0x4 fp=0x6296a601bfd0 sp=0x6296a601bfd0 pc=0x92a34
+	runtime/asm_arm64.s:1039 +0x4 fp=0x32a9030adfd0 sp=0x32a9030adfd0 pc=0x92a34
 created by runtime.createfing in goroutine 1
 	runtime/mfinal.go:172 +0x78
 
@@ -114,7 +114,7 @@ r3      0x0
 r4      0x36
 r5      0x0
 r6      0x0
-r7      0x6296a5fea040
+r7      0x32a90307c040
 r8      0x0
 r9      0x1
 r10     0x20676e6974756365
@@ -123,49 +123,49 @@ r12     0x736e692064656e69
 r13     0x6e6f697463757274
 r14     0x61
 r15     0x0
-r16     0x6296a608c3a0
-r17     0x6296a608c9c0
+r16     0x32a90310c3a0
+r17     0x32a90310c9c0
 r18     0x0
-r19     0xc530
-r20     0x6296a608c9e0
+r19     0x6558
+r20     0x32a90310c9e0
 r21     0x21e6e0
-r22     0x40000200
+r22     0x0
 r23     0x0
 r24     0x0
 r25     0x0
-r26     0x6296a608ca10
+r26     0x32a90310ca10
 r27     0x244000
-r28     0x6296a5fec1e0
-r29     0x6296a608cad8
-lr      0xde800
-sp      0x6296a608cae0
-pc      0xe6a40
-fault   0xe6a40
+r28     0x32a90307e1e0
+r29     0x32a90310cad8
+lr      0xdf3e0
+sp      0x32a90310cae0
+pc      0xe7770
+fault   0xe7770
 [shim] EXIT code=2 reason=exit_group
-[shim] STATS uptime_us=45063 traps=1360 syscalls=1161 ctx_switches=38 clones=3 threads_peak=4 futex_waits=14 futex_wakes=11 sleeps=56
-[shim] STATS demand_faults=160 frames_total=228478 frames_used=215 frames_peak=215 pt_frames=23 vmas=20 mmaps=24 munmaps=0 madvises=2 idle_us=24433
-[shim] STATS signals_sent=3 signals_delivered=4 signals_dropped=0 sigreturns=3 sig_restarts=0 sig_eintr=0 fault_signals=1 sig_kicks=2
-[shim] STATS lock_acquires=1405 lock_contended=55 lock_spins=16171 lock_wait_us=611 tlbi_all=0 tlbi_va=0 rng_bytes=0
-[shim] STATS irqs=102 timer_irqs=59 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=43 cpus=2 preemptions=2 idle_wfi=44
+[shim] STATS uptime_us=45576 traps=1321 syscalls=1147 ctx_switches=35 clones=3 threads_peak=4 futex_waits=13 futex_wakes=10 sleeps=53
+[shim] STATS demand_faults=140 frames_total=228476 frames_used=194 frames_peak=194 pt_frames=22 vmas=20 mmaps=23 munmaps=0 madvises=2 idle_us=24664
+[shim] STATS signals_sent=2 signals_delivered=3 signals_dropped=0 sigreturns=2 sig_restarts=0 sig_eintr=0 fault_signals=1 sig_kicks=2
+[shim] STATS lock_acquires=1364 lock_contended=48 lock_spins=11214 lock_wait_us=469 tlbi_all=0 tlbi_va=0 rng_bytes=0
+[shim] STATS irqs=97 timer_irqs=56 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=41 cpus=2 preemptions=2 idle_wfi=42
 [shim] SYSCALL nr=25 count=6
 [shim] SYSCALL nr=56 count=2
 [shim] SYSCALL nr=64 count=759
 [shim] SYSCALL nr=94 count=1
-[shim] SYSCALL nr=98 count=25
-[shim] SYSCALL nr=101 count=56
-[shim] SYSCALL nr=113 count=123
+[shim] SYSCALL nr=98 count=23
+[shim] SYSCALL nr=101 count=53
+[shim] SYSCALL nr=113 count=117
 [shim] SYSCALL nr=123 count=1
-[shim] SYSCALL nr=124 count=8
-[shim] SYSCALL nr=131 count=3
+[shim] SYSCALL nr=124 count=9
+[shim] SYSCALL nr=131 count=2
 [shim] SYSCALL nr=132 count=8
 [shim] SYSCALL nr=134 count=114
 [shim] SYSCALL nr=135 count=11
-[shim] SYSCALL nr=139 count=3
+[shim] SYSCALL nr=139 count=2
 [shim] SYSCALL nr=167 count=1
-[shim] SYSCALL nr=172 count=3
+[shim] SYSCALL nr=172 count=2
 [shim] SYSCALL nr=178 count=7
 [shim] SYSCALL nr=220 count=3
-[shim] SYSCALL nr=222 count=24
+[shim] SYSCALL nr=222 count=23
 [shim] SYSCALL nr=233 count=2
 [shim] SYSCALL nr=261 count=1 unsupported=1
 [shim] POWEROFF

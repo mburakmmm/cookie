@@ -5,7 +5,7 @@ cookie-boot: MMU on, entering shim
 [shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
 [shim] boot EL=1
 [shim] PSCI version=0x0000000000010001
-[shim] free frames at handoff=228478
+[shim] free frames at handoff=228476
 [shim] firmware memory reservations checked: 0
 [shim] entropy: FEAT_RNG (RNDR)
 [shim] AT_HWCAP=0x00000000212209fb
@@ -16,7 +16,7 @@ cookie-boot: MMU on, entering shim
 [shim] GICv3 boot redistributor=0x00000000080a0000
 [shim] virtual timer INTID=27
 [shim] PL011 RX INTID=33
-[shim] RTC epoch seconds=1797635264
+[shim] RTC epoch seconds=1797639501
 [shim] CPUs online=4
 [shim] bootargs: m02
 [shim] initial stack argc=2
@@ -25,64 +25,65 @@ cookie-boot: MMU on, entering shim
 [shim] openat ENOENT: /proc/self/cgroup
 [shim] UNSUPPORTED syscall nr=261 detail=0x000000000001d250
 COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=4 NumCPU=4 mode=m02
-COOKIE-M00 shim: syscalls=443 clones=4 frames_used=272/228478 hwcap=0x212209fb cntfrq=1000000000
-M00 TEST async-preempt          PASS procs=4 20x1ms_sleeps=495ms preempt_signals=106 [t=0.5s]
-M00 TEST gc-stw-preempts-loops  PASS runtime.GC with 4 call-free loops took 35.97ms (measurement) [t=0.5s]
-M00 TEST goroutine-fairness     PASS goroutines=16 bursts min=1891 max=3607 (measurement) [t=1.6s]
-M00 TEST sigsegv-nil-panic      PASS recovered: runtime error: invalid memory address or nil pointer dereference [t=1.6s]
-M00 TEST sigsegv-maperr-addr    PASS recovered: runtime error: invalid memory address or nil pointer dereference [t=1.6s]
-M00 TEST sigsegv-accerr-addr    PASS write to PROT_READ: runtime error: invalid memory address or nil pointer dereference (mmap <nil>) [t=1.6s]
-M00 TEST sigbus-align-addr      PASS misaligned atomic: runtime error: invalid memory address or nil pointer dereference [t=1.6s]
-M00 TEST fault-signal-count     PASS fault_signals=4 [t=1.6s]
-M00 TEST kill-tgkill-notify     PASS kill=<nil> recv=true tgkill=<nil> recv=true [t=1.6s]
-M00 TEST kill-errors            PASS kill(-1)=no such process sig65=invalid argument tgkill(bad tid)=no such process probe=<nil> [t=1.6s]
-M00 TEST sigmask-pending        PASS early=false after_unblock=true rt_first=<nil> rt_second=resource temporarily unavailable rt_recv=true rt_dup=false [t=1.8s]
-M00 TEST rt-signal-queue        PASS early=false after_unblock=true rt_first=<nil> rt_second=resource temporarily unavailable rt_recv=true rt_dup=false [t=1.8s]
-M00 TEST sigaltstack-query      PASS sp=0x28e6af39e000 flags=0 size=32768 [t=1.8s]
-M00 TEST nanosleep-eintr        PASS err=interrupted system call rem=2.978066s [t=1.8s]
-M00 TEST futex-sa-restart       PASS restarts=1 blocked_after_handler=true result=0/errno 0 [t=1.9s]
-M00 TEST futex-timed-eintr      PASS err=interrupted system call [t=1.9s]
-M00 TEST epoll-pwait-sigmask    PASS err=interrupted system call delivered=true mask_restored=true [t=2.0s]
-M00 TEST gpr-across-signals     PASS mismatches=0 tgkills=821 delivered=821 [t=4.0s]
-M00 TEST fpsimd-across-signals  PASS mismatches=0 [t=4.0s]
-M00 TEST tls-across-signals     PASS mismatches=0 sigreturns=821 [t=4.0s]
-M00 TEST memory-returned        PASS frames before=494 touched=16971 after_free=1180 (64 MiB = 16384 frames) [t=4.1s]
-COOKIE-M02 signals sent=1145 delivered=1149 sigreturns=1149 restarts=216 eintr=4 fault=4 lock acquires=78769 contended=12429 wait=126.783ms
-COOKIE-M00 shim after tests: syscalls=59244 ctxsw=23150 clones=12 faults=16948 frames_peak=16971 signals_requested=1145 irqs=2663 preemptions=505
+COOKIE-M00 shim: syscalls=493 clones=5 frames_used=248/228476 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST async-preempt          PASS procs=4 20x1ms_sleeps=503ms preempt_signals=106 [t=0.5s]
+M00 TEST gc-stw-preempts-loops  PASS runtime.GC with 4 call-free loops took 28.809ms (measurement) [t=0.5s]
+M00 TEST goroutine-fairness     PASS goroutines=16 all_progressed_after=195ms bursts min=191 max=859 (measurement) [t=0.7s]
+M00 TEST sigsegv-nil-panic      PASS recovered: runtime error: invalid memory address or nil pointer dereference [t=0.7s]
+M00 TEST sigsegv-maperr-addr    PASS recovered: runtime error: invalid memory address or nil pointer dereference [t=0.7s]
+M00 TEST sigsegv-accerr-addr    PASS write to PROT_READ: runtime error: invalid memory address or nil pointer dereference (mmap <nil>) [t=0.7s]
+M00 TEST sigbus-align-addr      PASS misaligned atomic: runtime error: invalid memory address or nil pointer dereference [t=0.7s]
+M00 TEST fault-signal-count     PASS fault_signals=4 [t=0.7s]
+M00 TEST kill-tgkill-notify     PASS kill=<nil> recv=true tgkill=<nil> recv=true [t=0.8s]
+M00 TEST kill-errors            PASS kill(-1)=no such process sig65=invalid argument tgkill(bad tid)=no such process probe=<nil> [t=0.8s]
+M00 TEST sigmask-pending        PASS early=false after_unblock=true rt_first=<nil> rt_second=resource temporarily unavailable rt_recv=true rt_dup=false [t=1.0s]
+M00 TEST rt-signal-queue        PASS early=false after_unblock=true rt_first=<nil> rt_second=resource temporarily unavailable rt_recv=true rt_dup=false [t=1.0s]
+M00 TEST sigaltstack-query      PASS sp=0x101dfa9f2000 flags=0 size=32768 [t=1.0s]
+M00 TEST nanosleep-eintr        PASS err=interrupted system call rem=2.976749s [t=1.0s]
+M00 TEST futex-sa-restart       PASS restarts=1 blocked_after_handler=true result=0/errno 0 [t=1.1s]
+M00 TEST futex-timed-eintr      PASS err=interrupted system call [t=1.1s]
+M00 TEST epoll-pwait-sigmask    PASS err=interrupted system call delivered=true mask_restored=true [t=1.2s]
+M00 TEST gpr-across-signals     PASS mismatches=0 tgkills=858 delivered=858 [t=3.2s]
+M00 TEST fpsimd-across-signals  PASS mismatches=0 [t=3.2s]
+M00 TEST tls-across-signals     PASS mismatches=0 sigreturns=858 [t=3.2s]
+M00 TEST sigframe-at-stack-top  PASS tgkill=errno 0 delivered_and_returned=true [t=3.2s]
+M00 TEST memory-returned        PASS frames before=490 touched=16968 after_free=544 (64 MiB = 16384 frames) [t=3.3s]
+COOKIE-M02 signals sent=1063 delivered=1067 sigreturns=1067 restarts=236 eintr=3 fault=4 lock acquires=84592 contended=14007 wait=133.238ms
+COOKIE-M00 shim after tests: syscalls=65248 ctxsw=25532 clones=12 faults=16953 frames_peak=16968 signals_requested=1063 irqs=2498 preemptions=325
 COOKIE-M00 RESULT: PASS
 [shim] EXIT code=0 reason=exit_group
-[shim] STATS uptime_us=4112882 traps=78212 syscalls=59247 ctx_switches=23150 clones=12 threads_peak=13 futex_waits=22251 futex_wakes=22011 sleeps=576
-[shim] STATS demand_faults=16948 frames_total=228478 frames_used=1190 frames_peak=16971 pt_frames=25 vmas=20 mmaps=47 munmaps=1 madvises=30 idle_us=1965766
-[shim] STATS signals_sent=1145 signals_delivered=1149 signals_dropped=0 sigreturns=1149 sig_restarts=216 sig_eintr=4 fault_signals=4 sig_kicks=854
-[shim] STATS lock_acquires=78775 lock_contended=12429 lock_spins=1716044 lock_wait_us=126783 tlbi_all=31 tlbi_va=95 rng_bytes=0
-[shim] STATS irqs=2663 timer_irqs=1338 uart_irqs=0 spurious_irqs=0 tables_freed=31 rng_source=1 sgi_irqs=1325 cpus=4 preemptions=505 idle_wfi=560
+[shim] STATS uptime_us=3312114 traps=83831 syscalls=65251 ctx_switches=25532 clones=12 threads_peak=13 futex_waits=24846 futex_wakes=24584 sleeps=666
+[shim] STATS demand_faults=16953 frames_total=228476 frames_used=554 frames_peak=16968 pt_frames=25 vmas=20 mmaps=50 munmaps=3 madvises=33 idle_us=1996618
+[shim] STATS signals_sent=1063 signals_delivered=1067 signals_dropped=0 sigreturns=1067 sig_restarts=236 sig_eintr=3 fault_signals=4 sig_kicks=785
+[shim] STATS lock_acquires=84598 lock_contended=14007 lock_spins=1987849 lock_wait_us=133238 tlbi_all=32 tlbi_va=120 rng_bytes=0
+[shim] STATS irqs=2498 timer_irqs=1136 uart_irqs=0 spurious_irqs=0 tables_freed=32 rng_source=1 sgi_irqs=1362 cpus=4 preemptions=325 idle_wfi=764
 [shim] SYSCALL nr=19 count=1
 [shim] SYSCALL nr=20 count=2
 [shim] SYSCALL nr=21 count=1
-[shim] SYSCALL nr=22 count=367
+[shim] SYSCALL nr=22 count=300
 [shim] SYSCALL nr=25 count=6
 [shim] SYSCALL nr=56 count=2
 [shim] SYSCALL nr=57 count=1
-[shim] SYSCALL nr=63 count=8
-[shim] SYSCALL nr=64 count=34
+[shim] SYSCALL nr=63 count=5
+[shim] SYSCALL nr=64 count=32
 [shim] SYSCALL nr=94 count=1
-[shim] SYSCALL nr=98 count=44950
-[shim] SYSCALL nr=101 count=576
-[shim] SYSCALL nr=113 count=10236
-[shim] SYSCALL nr=123 count=5
-[shim] SYSCALL nr=124 count=118
+[shim] SYSCALL nr=98 count=50231
+[shim] SYSCALL nr=101 count=666
+[shim] SYSCALL nr=113 count=11166
+[shim] SYSCALL nr=123 count=4
+[shim] SYSCALL nr=124 count=163
 [shim] SYSCALL nr=129 count=4
-[shim] SYSCALL nr=131 count=1146
-[shim] SYSCALL nr=132 count=27
+[shim] SYSCALL nr=131 count=1064
+[shim] SYSCALL nr=132 count=30
 [shim] SYSCALL nr=134 count=114
-[shim] SYSCALL nr=135 count=53
-[shim] SYSCALL nr=139 count=1149
+[shim] SYSCALL nr=135 count=55
+[shim] SYSCALL nr=139 count=1067
 [shim] SYSCALL nr=167 count=1
-[shim] SYSCALL nr=172 count=318
-[shim] SYSCALL nr=178 count=36
-[shim] SYSCALL nr=215 count=1
+[shim] SYSCALL nr=172 count=199
+[shim] SYSCALL nr=178 count=37
+[shim] SYSCALL nr=215 count=3
 [shim] SYSCALL nr=220 count=12
-[shim] SYSCALL nr=222 count=47
-[shim] SYSCALL nr=233 count=30
+[shim] SYSCALL nr=222 count=50
+[shim] SYSCALL nr=233 count=33
 [shim] SYSCALL nr=261 count=1 unsupported=1
 [shim] POWEROFF
