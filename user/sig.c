@@ -26,6 +26,11 @@ static void h_badframe(int sig, ksiginfo *si, struct kucontext *uc) {
 	(void)sig; (void)si; uc->mc.pstate = 0x3c5; /* EL1h, DAIF masked: must be refused */
 }
 static void h_noop(int sig) { (void)sig; hits++; }
+/* Faulting accesses as fixed single instructions without writeback: the
+ * fault handler skips exactly this instruction (pc += 4), so the compiler
+ * must not fold address arithmetic into it (e.g. "strb w, [x0, #100]!"). */
+static void poke8(u64 a) { __asm__ volatile("strb wzr, [%0]" :: "r"(a) : "memory"); }
+static void peek64(u64 a) { u64 v; __asm__ volatile("ldr %0, [%1]" : "=r"(v) : "r"(a) : "memory"); (void)v; }
 
 int main(int argc, char **argv, char **envp, u64 *auxv) {
 	(void)argc; (void)argv; (void)envp; (void)auxv;
@@ -76,13 +81,13 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	sigact(SIGILL, h_fault, SA_SIGINFO, 0, 1);
 	sigact(SIGTRAP, h_fault, SA_SIGINFO, 0, 1);
 	sigact(SIGBUS, h_fault, SA_SIGINFO, 0, 1);
-	hits = 0; *(volatile int *)0x18 = 1;
+	hits = 0; poke8(0x18);
 	check("sigsegv-null-maperr", hits == 1 && last_code == 1 && last_addr == 0x18, "code", last_code);
 	i64 ro = mmap_(0, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	(void)*(volatile u8 *)ro;
-	hits = 0; *(volatile u8 *)(ro + 100) = 1;
+	hits = 0; poke8((u64)ro + 100);
 	check("sigsegv-readonly-accerr", hits == 1 && last_code == 2 && last_addr == (u64)ro + 100, "code", last_code);
-	hits = 0; (void)*(volatile u64 *)KERNEL_VA;
+	hits = 0; peek64(KERNEL_VA);
 	check("sigsegv-kernel-va", hits == 1 && last_addr == KERNEL_VA, 0, 0);
 	hits = 0; __asm__ volatile("udf #0");
 	check("sigill-udf", hits == 1 && last_code == 1, "code", last_code);

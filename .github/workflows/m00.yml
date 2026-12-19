@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
-      - run: brew install qemu lld dtc
+      - run: brew install qemu lld dtc llvm
       - run: ./scripts/toolchain.sh
       - run: ./scripts/verify-goroot.sh
       - run: make test-host
