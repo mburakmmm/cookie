@@ -1,0 +1,152 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000094070
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=215892
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=4
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] RTC epoch seconds=1797691118
+[shim] CPUs online=4
+[shim] bootargs: m05
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x0000800000094070
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001d420
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=4 NumCPU=4 mode=m05
+COOKIE-M00 shim: syscalls=613 clones=5 frames_used=248/215892 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST initramfs-unpack       PASS 4134136 bytes [t=0.0s]
+[linux] pid 2: unsupported syscall 198 -> ENOSYS
+[linux] pid 2: unsupported syscall 206 -> ENOSYS
+== RUN 10-dynamic.sh
+busybox is dynamic: 177ELF
+[linux] pid 12: unsupported syscall 283 -> ENOSYS
+dynhello: add=5 counter=41 ctor=1 tls_main=3/7 thread=21 plugin=1234
+gocgo: strlen=19 sums=[19 38 57 76] args=[a b]
+Error loading shared library libmissing.so: No such file or directory (needed by /tests/bin/needmissing)
+Error relocating /tests/bin/needmissing: missing_fn: symbol not found
+needmissing=127
+/tests/10-dynamic.sh: line 7: /tests/bin/badinterp: not found
+badinterp=127
+ld_library_path=0
+maps-shows-loader
+== STATUS 10-dynamic.sh status=0
+== RUN 20-procfs.sh
+cat
+cat /proc/self/cmdline 
+Name: grep
+State: R (running)
+Uid: 0 0 0 0
+Gid: 0 0 0 0
+init
+/bin/busybox
+0
+1
+2
+proc /proc proc
+sysfs /sys sysfs
+tmpfs /tmp tmpfs
+4
+0-3
+Linux
+ total used free shared buff/cache available
+root     init
+root     ps
+uptime-ok
+/tests/20-procfs.sh: line 17: can't create /proc/nope: nonexistent directory
+create-in-proc=1
+== STATUS 20-procfs.sh status=0
+== RUN 30-mount.sh
+data
+tmpfs /mnt/t tmpfs
+umount: can't unmount /mnt/t: Resource busy
+umount-busy=1
+umount=0
+gone-after-umount
+mount: permission denied (are you root?)
+user-mount=1
+mount: mounting none on /mnt/t failed: No such device
+unknown-fs=255
+second-proc
+== STATUS 30-mount.sh status=0
+== RUN 40-init.sh
+1
+kill-init=0
+init-alive
+cookie-m05
+cookie-m05
+== STATUS 40-init.sh status=0
+== RUN 50-isolation.sh
+T mmap-file-private PASS
+T contents PASS
+T zero-past-eof PASS
+T private-write-not-in-file PASS
+T sigbus-beyond-eof PASS
+T mmap-offset PASS
+T mmap-unaligned-offset-einval PASS
+T mmap-wronly-eacces PASS
+T mmap-dir-enodev PASS
+T fork-keeps-file-mapping PASS
+T proc-environ-other-eacces PASS
+T proc-fd-dir-other-eacces PASS
+T proc-self-environ-after-setuid-eacces PASS
+T proc-write-ro-eacces PASS
+FMAP DONE fails=0
+== STATUS 50-isolation.sh status=0
+== END
+== SHUTDOWN
+The system is going down NOW!
+Sent SIGTERM to all processes
+Sent SIGKILL to all processes
+Requesting system poweroff
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 5.117s [t=5.1s]
+COOKIE-M05 syscalls served: 17:2 24:49 25:56 29:38 34:6 39:3 40:7 48:1 49:3 56:77 57:204 59:16 61:6 62:4 63:86 64:44 65:2 66:67 67:1 71:14 78:8 79:130 80:4 81:3 93:2 94:72 96:136 98:38 101:49 113:116 123:1 124:16 129:4 131:4 132:12 134:235 135:487 137:1 139:69 142:2 144:2 146:2 157:3 159:1 160:12 161:1 166:4 167:1 172:16 173:8 174:69 175:7 176:1 178:6 179:3 198:9 206:3 214:134 215:61 220:80 221:78 222:229 226:145 233:2 260:181 261:1 283:3
+COOKIE-M05 upcalls=3699 syscalls=3137 faults=560 tasks=81
+COOKIE-M00 shim after tests: syscalls=68423 ctxsw=16684 clones=7 faults=4739 frames_peak=7082 signals_requested=632 irqs=26423 preemptions=184
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=5160473 traps=82149 syscalls=68433 ctx_switches=16684 clones=7 threads_peak=8 futex_waits=10510 futex_wakes=7212 sleeps=6041
+[shim] STATS demand_faults=4739 frames_total=215892 frames_used=4074 frames_peak=7082 pt_frames=38 vmas=20 mmaps=100 munmaps=66 madvises=74 idle_us=16217134
+[shim] STATS signals_sent=632 signals_delivered=632 signals_dropped=0 sigreturns=632 sig_restarts=24 sig_eintr=0 fault_signals=0 sig_kicks=615
+[shim] STATS lock_acquires=101727 lock_contended=59116 lock_spins=31195851 lock_wait_us=1748796 tlbi_all=0 tlbi_va=1152 rng_bytes=1088
+[shim] STATS irqs=26428 timer_irqs=7112 uart_irqs=0 spurious_irqs=0 tables_freed=3 rng_source=1 sgi_irqs=19316 cpus=4 preemptions=184 idle_wfi=19575
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=89
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=39
+[shim] SYSCALL nr=64 count=236
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=17845
+[shim] SYSCALL nr=101 count=6041
+[shim] SYSCALL nr=113 count=40618
+[shim] SYSCALL nr=123 count=6
+[shim] SYSCALL nr=124 count=1166
+[shim] SYSCALL nr=131 count=632
+[shim] SYSCALL nr=132 count=16
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=23
+[shim] SYSCALL nr=139 count=632
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=632
+[shim] SYSCALL nr=178 count=15
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=7
+[shim] SYSCALL nr=222 count=100
+[shim] SYSCALL nr=233 count=74
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=68
+[shim] POWEROFF

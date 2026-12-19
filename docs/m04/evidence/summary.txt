@@ -14,7 +14,7 @@ PASS m04-smp4-3
 PASS m04-smp4-4
 PASS m04-smp4-5
 PASS tcg-single-smp4
-PASS linux-differential (DIFF-LINUX programs=7 compared_lines=226 differences=0)
+PASS linux-differential (DIFF-LINUX programs=7 compared_lines=224 differences=0)
 PASS hvf-secondary-smp2 (separate profile)
 PASS hvf-secondary-smp4 (separate profile)
-TOTAL pass=17 fail=0 skip=0 logs=artifacts/logs/m04-20261219T111024Z
+TOTAL pass=17 fail=0 skip=0 logs=artifacts/logs/m04-20261219T142723Z

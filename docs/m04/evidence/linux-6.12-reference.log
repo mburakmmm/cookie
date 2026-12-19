@@ -79,10 +79,8 @@ sum=1+2+3
 == STATUS 30-pipeline.sh status=0
 == RUN 40-procs.sh
 wait=0
-Terminated
 killed=143
 exit=7
-Killed
 self-kill=137
 trapped USR1
 Terminated
@@ -234,4 +232,4 @@ session-child status=0
 == STATUS 70-ttyinput.sh status=0
 == INIT sh status=0
 == END
-[    3.212085] reboot: Power down
+[    3.238308] reboot: Power down

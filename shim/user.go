@@ -272,6 +272,9 @@ func NewMM() int {
 func FreeMM(id int) bool {
 	d := apiLock()
 	ok := id > 0 && id < maxMMs && mmAt(id).used && !mmInUse(id)
+	if ok && arm64.ReadTTBR0()&arm64.PTEAddrMask == uint64(mmAt(id).root) {
+		arm64.SetTTBR0(uint64(ttbr0Root)) // this CPU must not keep a root it frees
+	}
 	if ok {
 		m := mmAt(id)
 		arm64.TLBIASID(uint64(id)) // no CPU may walk or cache it before frames are reused

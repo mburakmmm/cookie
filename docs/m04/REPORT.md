@@ -43,7 +43,7 @@ Exit condition:   PASS (scripts/test-m04.sh; M00–M03 regresyon yeşil) — M05
 
 ## 3. Test sonuçları
 
-Ham kanıt yerelde `artifacts/logs/m04-20261219T111024Z/` (`make full`, 2216 s); seçili log'lar `docs/m04/evidence/`.
+Ham kanıt yerelde `artifacts/logs/m04-20261219T142723Z/` (tam gate, M05'teki shim düzeltmesinden sonra yeniden alındı; serileştirilmiş TCG 484 s, HVF 2.4–2.6 s); seçili log'lar `docs/m04/evidence/`.
 
 | Profil | Sonuç |
 |---|---|
@@ -66,6 +66,10 @@ Ham kanıt yerelde `artifacts/logs/m04-20261219T111024Z/` (`make full`, 2216 s);
 | Kullanıcı `rm` onay sorusuyla konsolu bekliyordu; `perms` uyuyan bir root çocuğu bırakıyordu | Gate takıldı (Linux'ta da takılırdı) | `rm -f`; ebeveyn root kalıp çocuğu temizliyor |
 | M03 sinyal testi Apple clang ile düşüyordu | CI'da; Linux 6.12'de de düştü | Fault eden komut writeback'li (`strb …]!`) üretiliyordu; testte sabit asm erişimleri; CI LLVM clang kullanıyor |
 | M01 testleri M02 sinyallerini hesaba katmıyordu | CI | Zamanlı futex EINTR'de yeniden deniyor; `smp-parallel` işçi payı yalnız ilerleme istiyor |
+
+## 4a. Sonradan bulunan hata
+
+M05 kanıt koşusunda, M03'ten beri var olan bir shim hatası bulundu: boştaki CPU'nun TTBR0'ı bitmiş bir sürecin serbest bırakılmış kök tablosunu gösteriyordu. Bu hata HVF'de abort ve takılma, serileştirilmiş TCG'de aşırı yavaşlık yapıyordu. Düzeltme ve ölçümler M05 raporunda (§4). M04 kanıtı düzeltmeden sonra yeniden alındı (17/17).
 
 ## 5. Kısıtlar ve uygulanmayanlar
 

@@ -2,7 +2,7 @@
 
 **Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux/arm64 binaries run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
 
-> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes) and **M04** (static musl/BusyBox userland) have **passed**; **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) is implemented and in its evidence run. An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
+> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes), **M04** (static musl/BusyBox userland) and **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) have **passed** locally; their CI full runs gate the `m04-pass`/`m05-pass` tags. Next is **M06** (persistent I/O and networking). An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
 
 [![m00](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml/badge.svg)](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml)
 
@@ -88,8 +88,9 @@ Written in Turkish. These are the binding specifications:
 | M02 | Full Go runtime maturity (signals, async preemption, stress) | ✅ passed |
 | M03 | Protected EL0, processes, Linux syscall dispatch | ✅ passed |
 | M04 | Static musl/BusyBox userland: VFS, initramfs, execve, pipes, TTY | ✅ passed |
-| M05 | Dynamic ELF, musl loader, procfs/sysfs, PID 1 init | in progress (evidence run) |
-| M06–M07 | Persistent I/O, networking, VirtIO, Alpine ARM64 | planned |
+| M05 | Dynamic ELF, musl loader, procfs/sysfs, PID 1 init | ✅ passed |
+| M06 | Persistent I/O, networking (VirtIO, ext2, page cache, sockets) | next |
+| M07 | Alpine ARM64 rootfs | planned |
 | M08+ | Cookie OS, packages, glibc, desktop, x86-64 | planned |
 
 See [ROADMAP.md](ROADMAP.md) for each milestone's exit criteria.

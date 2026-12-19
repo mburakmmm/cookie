@@ -1,11 +1,11 @@
 cookie-boot: stub entered (FDT ok)
 cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
-cookie-boot: Go ELF loaded, entry 0x0000800000093d20
+cookie-boot: Go ELF loaded, entry 0x0000800000094070
 cookie-boot: MMU on, entering shim
 [shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
 [shim] boot EL=1
 [shim] PSCI version=0x0000000000010001
-[shim] free frames at handoff=216920
+[shim] free frames at handoff=215892
 [shim] firmware memory reservations checked: 0
 [shim] entropy: FEAT_RNG (RNDR)
 [shim] AT_HWCAP=0x00000000212209fb
@@ -16,17 +16,17 @@ cookie-boot: MMU on, entering shim
 [shim] GICv3 boot redistributor=0x00000000080a0000
 [shim] virtual timer INTID=27
 [shim] PL011 RX INTID=33
-[shim] RTC epoch seconds=1797678682
+[shim] RTC epoch seconds=1797690506
 [shim] CPUs online=2
 [shim] bootargs: m04
 [shim] initial stack argc=2
-[shim] entering stock Go runtime at ELF entry 0x0000800000093d20
+[shim] entering stock Go runtime at ELF entry 0x0000800000094070
 [shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
 [shim] openat ENOENT: /proc/self/cgroup
-[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001d380
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001d420
 COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=m04
-COOKIE-M00 shim: syscalls=543 clones=3 frames_used=199/216920 hwcap=0x212209fb cntfrq=1000000000
-M00 TEST initramfs-unpack       PASS 10820548 bytes [t=0.0s]
+COOKIE-M00 shim: syscalls=514 clones=3 frames_used=197/215892 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST initramfs-unpack       PASS 10821672 bytes [t=0.0s]
 == RUN 10-shell.sh
 busybox sh at EL0
 arith 42
@@ -108,10 +108,8 @@ sum=1+2+3
 == STATUS 30-pipeline.sh status=0
 == RUN 40-procs.sh
 wait=0
-Terminated
 killed=143
 exit=7
-Killed
 self-kill=137
 trapped USR1
 Terminated
@@ -263,43 +261,43 @@ session-child status=0
 == STATUS 70-ttyinput.sh status=0
 == INIT sh status=0
 == END
-M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 5.619s [t=5.6s]
-COOKIE-M04 syscalls served: 17:3 19:1 20:1 21:1 22:9 23:1 24:106 25:131 29:80 33:2 34:19 35:23 36:4 37:3 38:7 46:1 48:16 49:5 51:1 52:1 53:8 54:1 55:1 56:122 57:413 59:42 61:54 62:20 63:2443 64:158 65:48 66:335 67:2 68:1 71:22 73:8 78:3 79:182 80:7 81:1 88:2 93:1 94:128 96:244 98:157 101:257 113:1064 123:3 124:41 129:6 131:57 132:10 133:4 134:328 135:924 139:177 142:1 144:15 146:16 157:3 159:7 160:16 166:13 167:1 172:77 173:17 174:105 175:3 176:9 177:2 178:14 214:134 215:70 220:138 221:119 222:285 226:1 233:16 260:325 261:1
-COOKIE-M04 upcalls=11098 syscalls=9077 faults=2009 tasks=139
-COOKIE-M00 shim after tests: syscalls=110342 ctxsw=37494 clones=6 faults=9110 frames_peak=10331 signals_requested=855 irqs=26323 preemptions=187
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 5.408s [t=5.4s]
+COOKIE-M04 syscalls served: 17:3 19:1 20:1 21:1 22:10 23:1 24:112 25:135 29:81 33:2 34:19 35:23 36:4 37:3 38:7 46:1 48:16 49:5 51:1 52:1 53:8 54:1 55:1 56:125 57:422 59:43 61:54 62:20 63:2451 64:158 65:44 66:338 67:2 68:1 71:22 73:8 78:3 79:183 80:7 81:1 88:2 93:1 94:130 96:247 98:152 101:133 113:744 123:3 124:47 129:6 131:32 132:8 133:4 134:333 135:933 139:154 142:1 144:15 146:16 157:3 159:7 160:16 166:13 167:1 172:52 173:17 174:106 175:3 176:9 177:2 178:12 214:136 215:70 220:139 221:120 222:286 226:1 233:7 260:333 261:1
+COOKIE-M04 upcalls=10569 syscalls=8614 faults=1945 tasks=140
+COOKIE-M00 shim after tests: syscalls=101926 ctxsw=35000 clones=6 faults=8909 frames_peak=10724 signals_requested=829 irqs=24547 preemptions=178
 COOKIE-M00 RESULT: PASS
 [shim] EXIT code=0 reason=exit_group
-[shim] STATS uptime_us=5665354 traps=140462 syscalls=110362 ctx_switches=37496 clones=6 threads_peak=7 futex_waits=19008 futex_wakes=9308 sleeps=11248
-[shim] STATS demand_faults=9110 frames_total=216920 frames_used=8860 frames_peak=10331 pt_frames=38 vmas=20 mmaps=105 munmaps=67 madvises=22 idle_us=5420608
-[shim] STATS signals_sent=856 signals_delivered=856 signals_dropped=0 sigreturns=856 sig_restarts=20 sig_eintr=0 fault_signals=0 sig_kicks=840
-[shim] STATS lock_acquires=155808 lock_contended=60212 lock_spins=16724794 lock_wait_us=613794 tlbi_all=0 tlbi_va=320 rng_bytes=1904
-[shim] STATS irqs=26330 timer_irqs=11021 uart_irqs=3 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=15306 cpus=2 preemptions=187 idle_wfi=15345
+[shim] STATS uptime_us=5448672 traps=129718 syscalls=101935 ctx_switches=35000 clones=6 threads_peak=7 futex_waits=18699 futex_wakes=9250 sleeps=9252
+[shim] STATS demand_faults=8909 frames_total=215892 frames_used=8546 frames_peak=10724 pt_frames=37 vmas=19 mmaps=101 munmaps=66 madvises=29 idle_us=5461243
+[shim] STATS signals_sent=829 signals_delivered=829 signals_dropped=0 sigreturns=829 sig_restarts=15 sig_eintr=0 fault_signals=0 sig_kicks=816
+[shim] STATS lock_acquires=145113 lock_contended=53340 lock_spins=13526029 lock_wait_us=493486 tlbi_all=0 tlbi_va=432 rng_bytes=1920
+[shim] STATS irqs=24551 timer_irqs=8922 uart_irqs=3 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=15626 cpus=2 preemptions=178 idle_wfi=15394
 [shim] SYSCALL nr=19 count=1
 [shim] SYSCALL nr=20 count=1
 [shim] SYSCALL nr=21 count=1
-[shim] SYSCALL nr=22 count=271
+[shim] SYSCALL nr=22 count=180
 [shim] SYSCALL nr=25 count=6
 [shim] SYSCALL nr=56 count=2
-[shim] SYSCALL nr=63 count=202
-[shim] SYSCALL nr=64 count=685
+[shim] SYSCALL nr=63 count=121
+[shim] SYSCALL nr=64 count=604
 [shim] SYSCALL nr=94 count=1
-[shim] SYSCALL nr=98 count=28440
-[shim] SYSCALL nr=101 count=11248
-[shim] SYSCALL nr=113 count=65060
+[shim] SYSCALL nr=98 count=28073
+[shim] SYSCALL nr=101 count=9252
+[shim] SYSCALL nr=113 count=59517
 [shim] SYSCALL nr=123 count=6
-[shim] SYSCALL nr=124 count=1388
-[shim] SYSCALL nr=131 count=856
+[shim] SYSCALL nr=124 count=1198
+[shim] SYSCALL nr=131 count=829
 [shim] SYSCALL nr=132 count=14
 [shim] SYSCALL nr=134 count=114
 [shim] SYSCALL nr=135 count=20
-[shim] SYSCALL nr=139 count=856
+[shim] SYSCALL nr=139 count=829
 [shim] SYSCALL nr=167 count=1
-[shim] SYSCALL nr=172 count=856
+[shim] SYSCALL nr=172 count=829
 [shim] SYSCALL nr=178 count=13
-[shim] SYSCALL nr=215 count=67
+[shim] SYSCALL nr=215 count=66
 [shim] SYSCALL nr=220 count=6
-[shim] SYSCALL nr=222 count=105
-[shim] SYSCALL nr=233 count=22
+[shim] SYSCALL nr=222 count=101
+[shim] SYSCALL nr=233 count=29
 [shim] SYSCALL nr=261 count=1 unsupported=1
-[shim] SYSCALL nr=278 count=119
+[shim] SYSCALL nr=278 count=120
 [shim] POWEROFF

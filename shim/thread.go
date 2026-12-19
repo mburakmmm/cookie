@@ -241,6 +241,10 @@ func idle() {
 	start := monoTicks()
 	accountCur(start)
 	curAcct = false
+	// Leave the last task's address space: once that task exits, its root
+	// table is freed and reused, and every IRQ taken while idle would walk
+	// kernel VAs through it (M05 finding: HVF stage-2 aborts on kernel text).
+	arm64.SetTTBR0(uint64(ttbr0Root))
 	idleEntries++
 	for {
 		earliest := earliestDeadline()

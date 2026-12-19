@@ -1,0 +1,81 @@
+== RUN 10-dynamic.sh
+busybox is dynamic: 177ELF
+dynhello: add=5 counter=41 ctor=1 tls_main=3/7 thread=21 plugin=1234
+gocgo: strlen=19 sums=[19 38 57 76] args=[a b]
+Error loading shared library libmissing.so: No such file or directory (needed by /tests/bin/needmissing)
+Error relocating /tests/bin/needmissing: missing_fn: symbol not found
+needmissing=127
+/tests/10-dynamic.sh: line 7: /tests/bin/badinterp: not found
+badinterp=127
+ld_library_path=0
+maps-shows-loader
+== STATUS 10-dynamic.sh status=0
+== RUN 20-procfs.sh
+cat
+cat /proc/self/cmdline 
+Name: grep
+State: R (running)
+Uid: 0 0 0 0
+Gid: 0 0 0 0
+init
+/bin/busybox
+0
+1
+2
+proc /proc proc
+sysfs /sys sysfs
+tmpfs /tmp tmpfs
+2
+0-1
+Linux
+ total used free shared buff/cache available
+root     init
+root     ps
+uptime-ok
+/tests/20-procfs.sh: line 17: can't create /proc/nope: nonexistent directory
+create-in-proc=1
+== STATUS 20-procfs.sh status=0
+== RUN 30-mount.sh
+data
+tmpfs /mnt/t tmpfs
+umount: can't unmount /mnt/t: Resource busy
+umount-busy=1
+umount=0
+gone-after-umount
+mount: permission denied (are you root?)
+user-mount=1
+mount: mounting none on /mnt/t failed: No such device
+unknown-fs=255
+second-proc
+== STATUS 30-mount.sh status=0
+== RUN 40-init.sh
+1
+kill-init=0
+init-alive
+cookie-m05
+cookie-m05
+== STATUS 40-init.sh status=0
+== RUN 50-isolation.sh
+T mmap-file-private PASS
+T contents PASS
+T zero-past-eof PASS
+T private-write-not-in-file PASS
+T sigbus-beyond-eof PASS
+T mmap-offset PASS
+T mmap-unaligned-offset-einval PASS
+T mmap-wronly-eacces PASS
+T mmap-dir-enodev PASS
+T fork-keeps-file-mapping PASS
+T proc-environ-other-eacces PASS
+T proc-fd-dir-other-eacces PASS
+T proc-self-environ-after-setuid-eacces PASS
+T proc-write-ro-eacces PASS
+FMAP DONE fails=0
+== STATUS 50-isolation.sh status=0
+== END
+== SHUTDOWN
+The system is going down NOW!
+Sent SIGTERM to all processes
+Sent SIGKILL to all processes
+Requesting system poweroff
+[    3.417805] reboot: Power down

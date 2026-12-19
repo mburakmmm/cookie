@@ -8,7 +8,7 @@ Userland inputs:  Alpine 3.21 aarch64, sha256 sabitli: busybox 1.37.0-r15 (dinam
                   musl 1.2.5-r12 (ld-musl-aarch64.so.1), compiler-rt 19.1.4
 QEMU / profiles:  11.1.4; -M virt,gic-version=3 -cpu max -accel tcg -m 1G, -smp 1/2/4; serileştirilmiş TCG; HVF
 Linux reference:  6.12.107 (M03'teki sabitli paket), aynı initramfs, rdinit=/sbin/init
-Exit condition:   bkz. §3 (kanıt koşusu make full)
+Exit condition:   PASS (scripts/test-m05.sh 17/17; M00–M04 regresyon yeşil) — M06 proje sahibi onayıyla
 ```
 
 ## 1. Mimari (ADR-0006)
@@ -34,10 +34,10 @@ Exit condition:   bkz. §3 (kanıt koşusu make full)
 
 | Profil | Sonuç |
 |---|---|
-| M05 gate (gate katmanı: 1/2/4 CPU × 2, paralel) | 7/7 PASS |
+| M05 tam gate: 1/2/4 CPU × 5, serileştirilmiş TCG (550 s), HVF 2/4 CPU (2.6 s) | **17/17 PASS** |
 | Linux 6.12 diferansiyeli (aynı initramfs, BusyBox init PID 1) | **5 senaryo, 69 satır, 0 fark** |
-| M00–M04 regresyonu (gate katmanı) | PASS |
-| `make full` (milestone kanıtı) | koşuluyor: bu bölüm sonuçla güncellenecek |
+| M00–M03 tam gate (make full) ve M04 tam gate, shim düzeltmesinden sonra | M00 13/13, M01 32/32, M02 33/33, M03 17/17, M04 17/17 |
+| Ham kanıt | yerelde `artifacts/logs/m05-20261219T143739Z/`; seçili log'lar `docs/m05/evidence/` |
 
 ## 4. Bulunan ve düzeltilen hatalar
 
@@ -45,6 +45,7 @@ Exit condition:   bkz. §3 (kanıt koşusu make full)
 |---|---|---|
 | vfork kopyası BusyBox `mount` hatasında farklı çıkış kodu veriyordu (111/255) | Diferansiyel | Gerçek CLONE_VM, adres alanı referans sayımı |
 | vfork çocuğu exec edince paylaşılan adres alanının futex beklemeleri siliniyordu | M04 4 CPU'da seyrek takılma (yaklaşık 60 boot'ta 2); düzeltmeden sonra 84 boot'ta 0 | Futex beklemeleri yalnız adres alanı gerçekten serbest kalınca düşürülüyor. Teşhis için çekirdek, 60 s içinde poweroff gelmezse süreç tablosunu döküyor (`DumpProcs`). |
+| **Boştaki CPU'nun TTBR0'ı bitmiş sürecin serbest bırakılmış kök tablosunu gösteriyordu** (M03'ten beri) | Kanıt koşusu: HVF'de QEMU "unhandled exception ec=0x20" (stage-2 abort, çekirdek metninde), takılmalar; serileştirilmiş M04 55 dakikada bitmedi. Düzeltmesiz 10 HVF boot'undan 6'sı başarısız, düzeltmeli 20/20 geçti; serileştirilmiş M04 8 dk 50 s | Shim boşa geçerken ve bir adres alanını serbest bırakırken TTBR0'ı çekirdek köküne çeviriyor |
 | Engellenmiş sinyal PID 1'de yanlışlıkla düşürülüyordu | BusyBox init `poweroff`'u görmedi | Engellenmiş sinyal hiçbir zaman üretimde atılmaz (sigtimedwait alır) |
 | `/proc/1/exe` sembolik bağ adını gösteriyordu | Diferansiyel (`/sbin/init` / `/bin/busybox`) | realpath ile gerçek dosya |
 | setuid sonrası `/proc/self/environ` okunabiliyordu | Diferansiyel | Linux dumpable kuralı |
