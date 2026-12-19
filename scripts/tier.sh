@@ -44,6 +44,7 @@ run() { # milestone
   [ $r = PASS ] || grep -E '^FAIL' "$BUILD/tier-$m.out" | head -5 | sed "s/^/  $m: /"
 }
 
+mkdir -p "$BUILD"
 t0=$SECONDS
 "$ROOT/scripts/build.sh" > "$BUILD/tier-build.out" 2>&1 || { tail -20 "$BUILD/tier-build.out"; exit 1; }
 ( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (build/tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
