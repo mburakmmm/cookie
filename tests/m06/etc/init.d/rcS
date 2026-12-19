@@ -1,0 +1,19 @@
+#!/bin/sh
+# M06 start: virtual file systems, the disk (/dev/vda, ext2) and the
+# network; run the scenarios; unmount cleanly; power off.
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /tmp
+mount -t devtmpfs devtmpfs /dev
+case "$(uname -r)" in
+*cookie*) ;;
+*) for m in virtio_mmio failover net_failover virtio_net virtio_blk; do insmod /lib/modules/linux/$m.ko; done
+   n=0; while [ ! -b /dev/vda ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done ;;
+esac
+mkdir -p /mnt/disk
+mount -t ext2 /dev/vda /mnt/disk || echo "== DISK MOUNT FAILED"
+sh /tests/run.sh
+sync
+umount /mnt/disk || echo "== DISK UMOUNT FAILED"
+echo "== END"
+poweroff

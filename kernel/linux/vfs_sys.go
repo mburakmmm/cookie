@@ -63,7 +63,10 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			if !permitted(p.cred, res.parent, mayWrite|mayExec, false) {
 				return -EACCES
 			}
-			ino = k.newChildLocked(p, res.parent, res.last, sIFREG|(mode&07777&^uint32(p.umask)))
+			var e int64
+			if ino, e = k.newChildLocked(p, res.parent, res.last, sIFREG|(mode&07777&^uint32(p.umask))); e != 0 {
+				return e
+			}
 			flags &^= oTrunc
 		} else if ino.isLink() {
 			return -ELOOP // O_NOFOLLOW (or O_EXCL) on a symlink
@@ -110,6 +113,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if !permitted(p.cred, ino, mask, false) {
 		return -EACCES
 	}
+	if mask&mayWrite != 0 && ino.isReg() && roFS(ino) {
+		return -EROFS
+	}
 	switch ino.mode & sIFMT {
 	case sIFCHR:
 		d, e := k.openDevice(t, ino)
@@ -132,10 +138,16 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		return -ENXIO
 	}
 	if flags&oTrunc != 0 && ino.isReg() {
-		k.resizeLocked(ino, 0)
+		if e := k.setSize(ino, 0); e != 0 {
+			return e
+		}
 		ino.mtime, ino.ctime = time.Now(), time.Now()
 	}
-	return p.fds.install(f, flags&oCloexec != 0)
+	fd := p.fds.install(f, flags&oCloexec != 0)
+	if fd >= 0 {
+		ino.openCount++
+	}
+	return fd
 }
 
 // ---------------------------------------------------------------------------
@@ -195,15 +207,22 @@ func statBytes(i *inode) []byte {
 	put32(b[28:], i.gid)
 	put64(b[32:], uint64(newEncodeDev(i.rdev)))
 	size := int64(len(i.data))
+	if i.x != nil {
+		size = i.x.size
+	}
 	if i.isLink() {
 		size = int64(len(i.target))
 	}
-	if i.isDir() {
+	if i.isDir() && i.x == nil {
 		size = int64(40 + 20*len(i.ents)) // tmpfs reports a small directory size
 	}
 	put64(b[48:], uint64(size))
 	put32(b[56:], pageSize)
 	put64(b[64:], uint64((len(i.data)+511)/512))
+	if i.x != nil {
+		put64(b[0:], uint64(fsKey(i)))
+		put64(b[64:], uint64(i.x.blocks512))
+	}
 	ts(b[72:], i.atime)
 	ts(b[88:], i.mtime)
 	ts(b[104:], i.ctime)
@@ -304,10 +323,25 @@ func (k *Kernel) sysGetdents64(t *Thread, fd int, buf, n uint64) int64 {
 		return -ENOTDIR
 	}
 	d := f.ino
+	// Positions are stable cookies ("." 1, ".." 2, entries their creation
+	// sequence), so entries removed or added during a listing do not make
+	// it skip others (rm -r of a large directory).
 	names := append([]string{".", ".."}, k.dirNames(t.p, d)...)
+	pos := func(i int) int {
+		if i < 2 {
+			return i + 1
+		}
+		if s := d.seq[names[i]]; s != 0 {
+			return s
+		}
+		return i + 1 // generated directories (procfs): their list order
+	}
 	var out []byte
-	for f.dpos < len(names) {
-		name := names[f.dpos]
+	for i := 0; i < len(names); i++ {
+		if pos(i) <= f.dpos {
+			continue
+		}
+		name := names[i]
 		var child *inode
 		switch name {
 		case ".":
@@ -318,7 +352,7 @@ func (k *Kernel) sysGetdents64(t *Thread, fd int, buf, n uint64) int64 {
 			child = crossMounts(k.child(t.p, d, name))
 		}
 		if child == nil {
-			f.dpos++
+			f.dpos = pos(i)
 			continue
 		}
 		reclen := (19 + len(name) + 1 + 7) &^ 7
@@ -330,12 +364,12 @@ func (k *Kernel) sysGetdents64(t *Thread, fd int, buf, n uint64) int64 {
 		}
 		rec := make([]byte, reclen)
 		put64(rec[0:], child.ino)
-		put64(rec[8:], uint64(f.dpos+1))
+		put64(rec[8:], uint64(pos(i)))
 		rec[16], rec[17] = byte(reclen), byte(reclen>>8)
 		rec[18] = byte((child.mode & sIFMT) >> 12) // DT_* = S_IFMT >> 12
 		copy(rec[19:], name)
 		out = append(out, rec...)
-		f.dpos++
+		f.dpos = pos(i)
 	}
 	if len(out) > 0 && k.copyOutLocked(t.p, buf, out) != nil {
 		return -EFAULT
@@ -398,7 +432,10 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 	if dir {
 		perm = mode & 01777
 	}
-	i := k.newChildLocked(p, res.parent, res.last, typ|(perm&^uint32(p.umask)))
+	i, e := k.newChildLocked(p, res.parent, res.last, typ|(perm&^uint32(p.umask)))
+	if e != 0 {
+		return e
+	}
 	if typ == sIFCHR || typ == sIFBLK {
 		major, minor := uint32(dev>>8)&0xfff, uint32(dev&0xff|dev>>12&0xfff00)
 		i.rdev = major<<8 | minor&0xff
@@ -453,9 +490,15 @@ func (k *Kernel) sysUnlinkat(t *Thread, dirfd int, pathVA uint64, flags int) int
 	} else if v.isDir() {
 		return -EISDIR
 	}
+	if roFS(res.parent) {
+		return -EROFS
+	}
 	k.fs.unlink(res.parent, res.last)
-	if v.unlinked && v.isReg() {
+	if v.unlinked && v.isReg() && v.x == nil {
 		k.fs.used -= int64(len(v.data)) // freed when the last open file closes (Go GC)
+	}
+	if v.unlinked {
+		k.linkGone(v)
 	}
 	return 0
 }
@@ -478,8 +521,16 @@ func (k *Kernel) sysSymlinkat(t *Thread, targetVA uint64, dirfd int, pathVA uint
 	if !permitted(t.p.cred, res.parent, mayWrite|mayExec, false) {
 		return -EACCES
 	}
-	i := k.newChildLocked(t.p, res.parent, res.last, sIFLNK|0777)
+	i, e := k.newChildLocked(t.p, res.parent, res.last, sIFLNK|0777)
+	if e != 0 {
+		return e
+	}
 	i.target = target
+	if i.x != nil && len(target) >= 60 { // slow symlink: target in a data block
+		if err := i.x.fs.writeFile(i.x, 0, []byte(target)); err != nil {
+			return ext2Errno(err)
+		}
+	}
 	return 0
 }
 
@@ -499,6 +550,12 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 		return -EPERM
 	}
 	res, e := k.parentFor(t, newdir, newVA)
+	if e == 0 && fsKey(res.parent) != fsKey(src.ino) {
+		return -EXDEV
+	}
+	if e == 0 && roFS(res.parent) {
+		return -EROFS
+	}
 	if e != 0 {
 		return e
 	}
@@ -539,6 +596,12 @@ func (k *Kernel) sysRenameat2(t *Thread, olddir int, oldVA uint64, newdir int, n
 	src := o.parent.ents[o.last]
 	if src == nil {
 		return -ENOENT
+	}
+	if fsKey(o.parent) != fsKey(n.parent) {
+		return -EXDEV
+	}
+	if roFS(o.parent) {
+		return -EROFS
 	}
 	dst := n.parent.ents[n.last]
 	c := t.p.cred
@@ -586,7 +649,9 @@ func (k *Kernel) sysRenameat2(t *Thread, olddir int, oldVA uint64, newdir int, n
 		case dst.isDir() && len(dst.ents) > 0:
 			return -ENOTEMPTY
 		}
-		k.fs.unlink(n.parent, n.last)
+		if gone := k.fs.unlink(n.parent, n.last); gone.unlinked {
+			k.linkGone(gone)
+		}
 	}
 	k.fs.unlink(o.parent, o.last)
 	if !src.isDir() {
@@ -794,10 +859,10 @@ func (k *Kernel) truncateLocked(t *Thread, i *inode, size int64) int64 {
 	if !i.isReg() {
 		return -EINVAL
 	}
-	if size > tmpfsLimit {
+	if size > tmpfsLimit && i.x == nil {
 		return -EFBIG
 	}
-	if e := k.resizeLocked(i, size); e != 0 {
+	if e := k.setSize(i, size); e != 0 {
 		return e
 	}
 	i.mtime, i.ctime = time.Now(), time.Now()
@@ -909,8 +974,15 @@ func (k *Kernel) statfsBytes() []byte {
 }
 
 func (k *Kernel) sysStatfs(t *Thread, pathVA, buf uint64) int64 {
-	if _, e := k.inodeAt(t, atFDCWD, pathVA, true); e != 0 {
+	i, e := k.inodeAt(t, atFDCWD, pathVA, true)
+	if e != 0 {
 		return e
+	}
+	if i.x != nil {
+		if k.copyOutLocked(t.p, buf, i.x.fs.statfs()) != nil {
+			return -EFAULT
+		}
+		return 0
 	}
 	if k.copyOutLocked(t.p, buf, k.statfsBytes()) != nil {
 		return -EFAULT
@@ -951,12 +1023,14 @@ func (k *Kernel) sysSendfile(t *Thread, outfd, infd int, offp, count uint64) int
 			return -EINVAL
 		}
 	}
-	data := in.f.ino.data
-	if off >= int64(len(data)) {
+	chunk, e := k.readAt(in.f.ino, off, int64(min(count, ioMax)))
+	if e != 0 {
+		return e
+	}
+	if len(chunk) == 0 {
 		return 0
 	}
-	end := min(int64(len(data)), off+int64(min(count, ioMax)))
-	chunk := append([]byte(nil), data[off:end]...)
+	chunk = append([]byte(nil), chunk...)
 	// Stage through a kernel-owned user page? The data is kernel memory:
 	// write it with the writer's in-kernel path.
 	w := k.writeKernelBytes(t, out.f, chunk)
@@ -983,10 +1057,9 @@ func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
 			return -EINVAL
 		}
 		end := f.off + int64(len(b))
-		if e := k.resizeLocked(f.ino, max(end, int64(len(f.ino.data)))); e != 0 {
+		if e := k.writeAt(f.ino, f.off, b); e != 0 {
 			return e
 		}
-		copy(f.ino.data[f.off:], b)
 		f.off = end
 		f.ino.mtime = time.Now()
 		return int64(len(b))

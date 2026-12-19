@@ -14,7 +14,14 @@ def entry(out, name, mode, data=b"", rdev=(0, 0), ino=[1]):
 with open(sys.argv[1], "wb") as out:
     entry(out, "dev", 0o040755)
     entry(out, "dev/console", 0o020600, rdev=(5, 1))
+    made = {"dev"}
     for a in sys.argv[2:]:
         dst, src = a.split("=", 1)
+        parts = dst.strip("/").split("/")
+        for i in range(1, len(parts)):  # parent directories first
+            d = "/".join(parts[:i])
+            if d not in made:
+                made.add(d)
+                entry(out, d, 0o040755)
         entry(out, dst.lstrip("/"), 0o100755, open(src, "rb").read())
     entry(out, "TRAILER!!!", 0)

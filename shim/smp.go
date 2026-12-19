@@ -95,6 +95,7 @@ func lockShim() {
 		lockWaitTicks += arm64.ReadCNTVCT() - t0
 	}
 	thisCPU = cpuIndex()
+	lockOwner = int32(thisCPU) + 1
 	c := cpuAt(thisCPU)
 	cur, sliceEnd, runStart, curAcct = c.cur, c.sliceEnd, c.runStart, c.curAcct
 }
@@ -104,6 +105,7 @@ func unlockShim() {
 	c := cpuAt(thisCPU)
 	c.cur, c.sliceEnd, c.runStart, c.curAcct = cur, sliceEnd, runStart, curAcct
 	kickIdle()
+	lockOwner = 0
 	arm64.SpinUnlock(&bigLock)
 }
 

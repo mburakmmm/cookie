@@ -38,6 +38,8 @@ type vma struct {
 	file       *inode // MAP_PRIVATE file mapping (nil: anonymous)
 	off        uint64 // file offset of start
 	name       string // what /proc/<pid>/maps shows for loader-mapped images
+	shared     bool   // MAP_SHARED file mapping (page-cache frames)
+	mayWrite   bool   // the file was open for writing (mprotect PROT_WRITE)
 }
 
 // sub returns the part [s, e) of v, keeping the file offset consistent.
@@ -171,14 +173,34 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 	}
 	var src unsafe.Pointer
 	var n uintptr
-	if v.file != nil { // private file page: a copy of the file's bytes
+	if v.file != nil { // file page
 		fo := v.off + uint64(pageDown(va)-v.start)
 		size := uint64(len(v.file.data))
+		if v.file.x != nil {
+			size = uint64(v.file.x.size)
+		}
 		if fo >= (size+pageSize-1)&^(pageSize-1) {
 			return sigBUS, busAdrerr // the whole page lies beyond EOF
 		}
 		var page [pageSize]byte
-		copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
+		if x := v.file.x; x != nil {
+			c, err := x.fs.page(x, int64(fo/pageSize))
+			if err != nil {
+				return sigBUS, busObjerr // the page could not be read (I/O error)
+			}
+			if v.shared { // MAP_SHARED: the page-cache frame itself
+				switch shim.MapFrame(m.id, pageDown(va), c.pa, v.prot) {
+				case 0, 2:
+					return 0, 0
+				case 3:
+					return sigKILL, 0
+				}
+				return sigSEGV, segvMaperr
+			}
+			copy(page[:], pageBytes(c)[:min(size-fo, pageSize)])
+		} else {
+			copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
+		}
 		src, n = unsafe.Pointer(&page[0]), pageSize
 	}
 	switch shim.Map(m.id, pageDown(va), v.prot, src, n) {
@@ -332,12 +354,22 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		}
 		file = e.f.ino
 	}
+	shared, mayWrite := false, false
 	switch flags & mapSharedValidate {
 	case mapPrivate:
 	case mapShared, mapSharedValidate:
-		// Shared mappings need pages shared across processes (fork) and
-		// with the file (page cache, M06): refused, not imitated.
-		return -ENODEV
+		// Shared mappings use page-cache frames: ext2 files only. Anonymous
+		// and tmpfs shared mappings are refused (no shared anonymous pages).
+		if file == nil || file.x == nil {
+			return -ENODEV
+		}
+		e := t.p.fds.fd[int(fd)]
+		mayWrite = e.f.writable() && !roFS(file)
+		if prot&shim.ProtWrite != 0 && !mayWrite {
+			return -EACCES
+		}
+		shared = true
+		file.x.shared = true
 	default:
 		return -EINVAL
 	}
@@ -375,7 +407,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 			return -ENOMEM
 		}
 	}
-	m.insert(vma{start: at, end: at + n, prot: prot, kind: vmaAnon, file: file, off: off})
+	m.insert(vma{start: at, end: at + n, prot: prot, kind: vmaAnon, file: file, off: off, shared: shared, mayWrite: mayWrite})
 	if flags&mapPopulate != 0 && prot != 0 {
 		for p := at; p < at+n; p += pageSize {
 			if sig, _ := m.faultIn(p, false, false); sig != 0 {
@@ -420,6 +452,9 @@ func (k *Kernel) sysMprotect(t *Thread, addr, length uint64, prot int) int64 {
 		i := m.find(p)
 		if i < 0 {
 			return -ENOMEM
+		}
+		if v := m.vmas[i]; v.shared && !v.mayWrite && prot&shim.ProtWrite != 0 {
+			return -EACCES
 		}
 		p = m.vmas[i].end
 	}
@@ -507,3 +542,33 @@ func (k *Kernel) sysMadvise(t *Thread, addr, length uint64, advice int) int64 {
 }
 
 func ptr(b *byte) unsafe.Pointer { return unsafe.Pointer(b) }
+
+// msync: write back shared file mappings in [addr, addr+len).
+func (k *Kernel) sysMsync(t *Thread, addr, length uint64, flags int) int64 {
+	const msAsync, msInvalidate, msSync = 1, 2, 4
+	a := uintptr(addr)
+	if a&(pageSize-1) != 0 || flags&^(msAsync|msInvalidate|msSync) != 0 || flags&(msAsync|msSync) == msAsync|msSync {
+		return -EINVAL
+	}
+	n, ok := pageUp(uintptr(length))
+	if !ok || a+n < a {
+		return -ENOMEM
+	}
+	m := t.p.mm
+	seen := map[*ext2FS]bool{}
+	for p := a; p < a+n; {
+		i := m.find(p)
+		if i < 0 {
+			return -ENOMEM
+		}
+		v := m.vmas[i]
+		if v.shared && v.file != nil && v.file.x != nil && !seen[v.file.x.fs] {
+			seen[v.file.x.fs] = true
+			if e := ext2Errno(v.file.x.fs.sync()); e != 0 {
+				return e
+			}
+		}
+		p = v.end
+	}
+	return 0
+}

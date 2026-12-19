@@ -45,6 +45,7 @@ type Kernel struct {
 
 	nrCount  map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
 	mounts   []*mount
+	disks    []BlockDevice
 	hostname string
 
 	upcalls, syscalls, faults atomic.Uint64
@@ -75,6 +76,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 	k.console = newTTY(k, console)
 	go k.dispatch()
 	go k.readInput(k.stdin)
+	go k.writeback()
 	return k
 }
 

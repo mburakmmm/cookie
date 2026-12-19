@@ -10,7 +10,8 @@ grep egrep sed awk sort uniq wc head tail cut tr printf env sleep id pwd basenam
 stat readlink realpath seq expr yes tee dd od md5sum sha256sum kill date uname mkfifo sync poweroff
 mktemp diff cmp gzip gunzip zcat tar sh mount umount whoami hostname nproc timeout nice nohup
 printenv rev fold paste nl comm split du df truncate install which time usleep setsid hexdump xxd
-free ps uptime pidof pgrep pkill killall mountpoint""".split()
+free ps uptime pidof pgrep pkill killall mountpoint
+insmod nc wget ping ifconfig route ip nslookup telnet logger syslogd df""".split()
 
 ino = [1]
 entries = []
@@ -61,6 +62,8 @@ for n in sorted(os.listdir(tests)):
     p = os.path.join(tests, n)
     if os.path.isfile(p):
         f("tests/" + n, open(p, "rb").read(), 0o755 if n.endswith(".sh") else 0o644)
+if profile == "m06":
+    d("lib/modules")
 if profile == "m04":
     d("sbin")
 # permission fixtures

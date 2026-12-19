@@ -200,7 +200,10 @@ func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64,
 		if !res.ino.isReg() || !permitted(p.cred, res.ino, mayExec, false) {
 			return 0, 0, fmt.Errorf("%w: interpreter %q is not an executable file", ErrNoInterp, im.interp)
 		}
-		iimg := append([]byte(nil), res.ino.data...)
+		iimg, e := k.fileBytes(res.ino)
+		if e != 0 {
+			return 0, 0, fmt.Errorf("%w: interpreter %q: read errno %d", ErrNoInterp, im.interp, -e)
+		}
 		ii, err := parseELF(iimg)
 		if err != nil || !ii.dyn || ii.interp != "" {
 			return 0, 0, fmt.Errorf("%w: interpreter %q is not a static ET_DYN image", ErrNoExec, im.interp)

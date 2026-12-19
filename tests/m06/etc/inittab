@@ -1,0 +1,3 @@
+# M06: BusyBox init as PID 1 with a persistent ext2 disk (same file on Linux).
+::sysinit:/etc/init.d/rcS
+::shutdown:/bin/echo "== SHUTDOWN"

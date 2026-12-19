@@ -17,6 +17,8 @@ const (
 	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY    = 6, 16, 18, 21, 27, 28, 29, 32, 39
 	ELOOP                                                                   = 40
 	ELIBBAD                                                                 = 80
+	EROFS, EUCLEAN                                                          = 30, 117
+	ENOTBLK                                                                 = 15
 	ERESTARTSYS                                                             = 512 // internal: restart or EINTR
 )
 
@@ -47,6 +49,7 @@ const (
 	nrClockNanosleep, nrRtSigsuspend, nrRtSigpending                      = 115, 133, 136
 	nrMount, nrUmount2, nrSethostname                                     = 40, 39, 161
 	nrRtSigtimedwait                                                      = 137
+	nrMsync                                                               = 227
 )
 
 // syscall services one SVC from EL0. k.mu is held; blocking handlers
@@ -135,13 +138,18 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrFsync, nrFdatasync:
 		set(k.sysFsync(t, int(int32(a[0]))))
 	case nrSync:
+		k.syncAll()
 		set(0)
 	case nrSyncfs:
-		if !t.p.fds.valid(int(int32(a[0]))) {
+		if e := t.p.fds.fd[int(int32(a[0]))]; e == nil {
 			set(-EBADF)
+		} else if i := k.fileInode(e.f); i.x != nil {
+			set(ext2Errno(i.x.fs.sync()))
 		} else {
 			set(0)
 		}
+	case nrMsync:
+		set(k.sysMsync(t, a[0], a[1], int(int32(a[2]))))
 	case nrChdir:
 		set(k.sysChdir(t, a[0]))
 	case nrFchdir:

@@ -49,12 +49,16 @@ type inode struct {
 	fifo                *pipe             // FIFOs
 	unlinked            bool              // removed from its directory
 	// M05: synthetic file systems and mounts (procfs.go)
-	dyn     *dynDir                            // generated directory (procfs)
-	gen     func(k *Kernel, p *Process) string // generated file content (on open)
-	genLink func(k *Kernel, p *Process) string // generated symlink target
-	mounted *mount                             // the mount covering this directory
-	mntOf   *mount                             // set on the root of a mounted fs
-	synth   bool                               // part of procfs/sysfs: no creation or removal
+	dyn       *dynDir                            // generated directory (procfs)
+	gen       func(k *Kernel, p *Process) string // generated file content (on open)
+	genLink   func(k *Kernel, p *Process) string // generated symlink target
+	mounted   *mount                             // the mount covering this directory
+	mntOf     *mount                             // set on the root of a mounted fs
+	synth     bool                               // part of procfs/sysfs: no creation or removal
+	x         *extInode                          // ext2 backing (nil: tmpfs/proc/sys), M06
+	openCount int                                // open file descriptions referring to it
+	seq       map[string]int                     // stable getdents position of each entry
+	nextSeq   int
 }
 
 // linkTarget is the target of symlink l as seen by p.
@@ -104,8 +108,12 @@ func (v *vfs) newInode(mode uint32, uid, gid uint32) *inode {
 
 // link adds name -> child in dir (the caller checked that name is free).
 func (v *vfs) link(dir *inode, name string, child *inode) {
+	dirChanged(dir)
+	if child.isDir() && child.x != nil {
+		dirChanged(child) // ".." may now point elsewhere
+	}
 	dir.ents[name] = child
-	dir.order = append(dir.order, name)
+	dirAppend(dir, name)
 	if child.isDir() {
 		child.parent = dir
 		dir.nlink++
@@ -114,8 +122,10 @@ func (v *vfs) link(dir *inode, name string, child *inode) {
 }
 
 func (v *vfs) unlink(dir *inode, name string) *inode {
+	dirChanged(dir)
 	child := dir.ents[name]
 	delete(dir.ents, name)
+	delete(dir.seq, name)
 	for i, n := range dir.order {
 		if n == name {
 			dir.order = append(dir.order[:i:i], dir.order[i+1:]...)
@@ -360,7 +370,10 @@ func (k *Kernel) pathOf(p *Process, d *inode) (string, bool) {
 
 // newChildLocked creates name in dir with the creating process's ids
 // (BSD group semantics when the directory is setgid).
-func (k *Kernel) newChildLocked(p *Process, dir *inode, name string, mode uint32) *inode {
+func (k *Kernel) newChildLocked(p *Process, dir *inode, name string, mode uint32) (*inode, int64) {
+	if roFS(dir) {
+		return nil, -EROFS
+	}
 	gid := p.cred.EGID
 	if dir.mode&sISGID != 0 {
 		gid = dir.gid
@@ -369,8 +382,13 @@ func (k *Kernel) newChildLocked(p *Process, dir *inode, name string, mode uint32
 		}
 	}
 	i := k.fs.newInode(mode, p.cred.EUID, gid)
+	if dir.x != nil {
+		if err := dir.x.fs.adopt(dir, i); err != nil {
+			return nil, ext2Errno(err)
+		}
+	}
 	k.fs.link(dir, name, i)
-	return i
+	return i, 0
 }
 
 // realpathLocked resolves path (all symlinks) to an absolute name, using the
@@ -405,4 +423,15 @@ func (k *Kernel) realpathLocked(t *Thread, path string) (string, bool) {
 		return strings.TrimSuffix(dir, "/") + "/" + res.last, true
 	}
 	return "", false
+}
+
+// dirAppend adds name at the end of d's listing with a fresh position.
+func dirAppend(d *inode, name string) {
+	d.order = append(d.order, name)
+	if d.seq == nil {
+		d.seq = map[string]int{}
+		d.nextSeq = 3
+	}
+	d.seq[name] = d.nextSeq
+	d.nextSeq++
 }

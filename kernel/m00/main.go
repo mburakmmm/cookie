@@ -316,6 +316,9 @@ func main() {
 	case "m05":
 		runM05()
 		finish()
+	case "m06":
+		runM06()
+		finish()
 	case "m06blk":
 		runM06Blk()
 		finish()

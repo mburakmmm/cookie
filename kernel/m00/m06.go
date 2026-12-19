@@ -6,10 +6,12 @@ package main
 //	m06blk verify SEED  read it back after a reboot (persistence)
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"time"
 
+	"cookie/kernel/linux"
 	"cookie/kernel/virtio"
 	"cookie/shim"
 )
@@ -83,4 +85,30 @@ func devFeatures(b *virtio.Blk) uint64 {
 		return 0
 	}
 	return b.Features()
+}
+
+//go:embed initramfs/m06.cpio
+var initramfsM06 []byte
+
+// runM06 attaches the virtio disks and boots the M06 rootfs (BusyBox init).
+func runM06() {
+	disks := virtio.Find(virtio.DeviceBlock)
+	var blks []*virtio.Blk
+	for _, d := range disks {
+		b, err := virtio.OpenBlk(d)
+		if err != nil {
+			check("virtio-blk-open", false, err.Error())
+			return
+		}
+		blks = append(blks, b)
+	}
+	check("virtio-blk-open", len(blks) > 0, fmt.Sprintf("disks=%d", len(blks)))
+	runRootfsWith("M06", initramfsM06, "/sbin/init", func(k *linux.Kernel) {
+		for _, b := range blks {
+			k.AddDisk(b)
+		}
+	})
+	for i, b := range blks {
+		fmt.Printf("COOKIE-M06 disk%d reads=%d writes=%d flushes=%d dma_pages=%d\n", i, b.Reads, b.Writes, b.Flushes, shim.DMAPages())
+	}
 }

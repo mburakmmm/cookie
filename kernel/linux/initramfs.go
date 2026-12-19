@@ -169,7 +169,8 @@ func (k *Kernel) SpawnInit(path string, argv, envp []string) (*Process, error) {
 	if abs, ok := k.realpathLocked(tmp, path); ok {
 		p.exePath = abs // /proc/<pid>/exe names the file, not the symlink used
 	}
-	entry, sp, err := k.loadELF(p, append([]byte(nil), res.ino.data...), argv, envp)
+	img, _ := k.fileBytes(res.ino)
+	entry, sp, err := k.loadELF(p, img, argv, envp)
 	if err != nil {
 		mm.free()
 		k.dropProcessLocked(p)

@@ -106,12 +106,22 @@ func (t *fdTable) close(fd int) int64 {
 	return 0
 }
 
+func (f *openFile) closeInode() {
+	if f.ino != nil && f.kind == fileInode && f.ino.openCount > 0 {
+		f.ino.openCount--
+		if f.ino.openCount == 0 {
+			f.k.fileClosed(f.ino)
+		}
+	}
+}
+
 // release drops one reference to the open file description.
 func (f *openFile) release() {
 	f.refs--
 	if f.refs > 0 {
 		return
 	}
+	f.closeInode()
 	switch f.kind {
 	case filePipe:
 		m := f.flags & oAccmode
@@ -271,7 +281,7 @@ func (k *Kernel) sysWrite(t *Thread, fd int, buf, n uint64) int64 {
 		return k.pipeWrite(t, f.pipe, f, buf, n)
 	case fileInode:
 		if f.flags&oAppend != 0 {
-			f.off = int64(len(f.ino.data))
+			f.off = k.isize(f.ino)
 		}
 		r := k.writeInodeLocked(t, f.ino, f.off, buf, n)
 		if r > 0 {
@@ -290,18 +300,18 @@ func (k *Kernel) readInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64
 	if !ino.isReg() {
 		return -EINVAL
 	}
-	if off >= int64(len(ino.data)) {
+	b, e := k.readAt(ino, off, int64(n))
+	if e != 0 {
+		return e
+	}
+	if len(b) == 0 {
 		return 0
 	}
-	end := off + int64(n)
-	if end > int64(len(ino.data)) || end < off {
-		end = int64(len(ino.data))
-	}
-	if k.copyOutLocked(t.p, buf, ino.data[off:end]) != nil {
+	if k.copyOutLocked(t.p, buf, b) != nil {
 		return -EFAULT
 	}
 	ino.atime = time.Now()
-	return end - off
+	return int64(len(b))
 }
 
 func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64) int64 {
@@ -312,17 +322,19 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 		return 0
 	}
 	end := off + int64(n)
-	if end < off || end > tmpfsLimit {
+	if end < off || end > tmpfsLimit && ino.x == nil {
 		return -EFBIG
+	}
+	if roFS(ino) {
+		return -EROFS
 	}
 	b := make([]byte, n)
 	if k.copyInLocked(t.p, buf, b) != nil {
 		return -EFAULT
 	}
-	if e := k.resizeLocked(ino, max(end, int64(len(ino.data)))); e != 0 {
+	if e := k.writeAt(ino, off, b); e != 0 {
 		return e
 	}
-	copy(ino.data[off:], b)
 	ino.mtime, ino.ctime = time.Now(), time.Now()
 	if t.p.cred.EUID != 0 && ino.mode&(sISUID|sISGID) != 0 {
 		ino.mode &^= sISUID // a write by a non-root user drops setuid (and setgid-exec)
@@ -445,13 +457,13 @@ func (k *Kernel) sysLseek(t *Thread, fd int, off int64, whence int) int64 {
 	case 1:
 		base = f.off
 	case 2:
-		base = int64(len(f.ino.data))
-	case 3, 4: // SEEK_DATA / SEEK_HOLE: tmpfs files here have no holes
-		if off < 0 || off >= int64(len(f.ino.data)) {
+		base = k.isize(f.ino)
+	case 3, 4: // SEEK_DATA / SEEK_HOLE: holes are not reported (all data)
+		if off < 0 || off >= k.isize(f.ino) {
 			return -ENXIO
 		}
 		if whence == 4 {
-			off = int64(len(f.ino.data))
+			off = k.isize(f.ino)
 		}
 	default:
 		return -EINVAL

@@ -22,6 +22,7 @@ type mount struct {
 	root           *inode
 	point          *inode // the directory it covers
 	under          *mount // an earlier mount on the same point
+	ext            *ext2FS
 }
 
 const (
@@ -71,6 +72,7 @@ func (k *Kernel) child(p *Process, d *inode, name string) *inode {
 		}
 		return nil
 	}
+	k.dirLoad(d)
 	return d.ents[name]
 }
 
@@ -79,6 +81,7 @@ func (k *Kernel) dirNames(p *Process, d *inode) []string {
 	if d.dyn != nil {
 		return d.dyn.list(k, p)
 	}
+	k.dirLoad(d)
 	return d.order
 }
 
@@ -103,9 +106,18 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		return -ENOTDIR
 	}
 	if flags&msRemount != 0 {
-		m := target.mountedHere()
-		if m == nil {
+		m := target.mntOf // the path resolves to the root of the mount
+		if m == nil || target != m.root {
 			return -EINVAL
+		}
+		if m.ext != nil {
+			ro := flags&msRdonly != 0
+			if ro && !m.ext.readOnly {
+				if err := m.ext.sync(); err != nil {
+					return -EIO
+				}
+			}
+			m.ext.readOnly = ro
 		}
 		m.flags = flags &^ msRemount
 		return 0
@@ -124,11 +136,30 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		return e
 	}
 	var root *inode
+	var mExt *ext2FS
 	switch fstype {
 	case "proc":
 		root = k.procRoot()
 	case "sysfs":
 		root = k.sysRoot()
+	case "ext2":
+		dev, e := k.blockSource(t, src)
+		if e != 0 {
+			return e
+		}
+		for _, x := range k.mounts {
+			if x.ext != nil && x.ext.dev == dev {
+				return -EBUSY
+			}
+		}
+		fs, r, err := k.mountExt2(dev, k.diskID(dev), flags&msRdonly != 0)
+		if err != nil {
+			fmt.Fprintf(k.log, "[linux] mount ext2 %s: %v\n", src, err)
+			return -EINVAL
+		}
+		root = r
+		root.parent = root
+		mExt = fs
 	case "tmpfs", "devtmpfs":
 		root = k.fs.newInode(sIFDIR|01777, 0, 0)
 		if fstype == "devtmpfs" {
@@ -139,7 +170,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 	default:
 		return -ENODEV
 	}
-	m := &mount{fstype: fstype, source: src, flags: flags, root: root, point: target}
+	m := &mount{fstype: fstype, source: src, flags: flags, root: root, point: target, ext: mExt}
 	if target.mounted != nil {
 		m.under = target.mounted
 	}
@@ -171,8 +202,14 @@ func (k *Kernel) sysUmount2(t *Thread, dirVA uint64, flags int) int64 {
 	if m == nil || res.ino != m.root {
 		return -EINVAL // not a mount point
 	}
-	if flags&mntDetach == 0 && k.mountBusy(m) {
-		return -EBUSY
+	if (flags&mntDetach == 0 || m.ext != nil) && k.mountBusy(m) {
+		return -EBUSY // ext2: never detached while in use (its cache would go)
+	}
+	if m.ext != nil {
+		if err := m.ext.unmount(); err != nil {
+			fmt.Fprintf(k.log, "[linux] umount ext2: %v\n", err)
+			return -EIO
+		}
 	}
 	m.point.mounted = m.under
 	for i, x := range k.mounts {
@@ -207,6 +244,13 @@ func (k *Kernel) mountBusy(m *mount) bool {
 		for _, e := range p.fds.fd {
 			if e.f.ino != nil && inside(e.f.ino) {
 				return true
+			}
+		}
+		if m.ext != nil && p.mm != nil {
+			for _, v := range p.mm.vmas {
+				if v.file != nil && v.file.x != nil && v.file.x.fs == m.ext {
+					return true // a mapping still reads its page cache
+				}
 			}
 		}
 	}
@@ -258,6 +302,11 @@ func (k *Kernel) populateDev(d *inode) {
 		i.rdev = n.major<<8 | n.minor
 		k.fs.link(d, n.name, i)
 	}
+	for idx := range k.disks { // virtio-blk: vda, vdb... (major 254, 16 minors each)
+		i := k.fs.newInode(sIFBLK|0600, 0, 0) // as devtmpfs on Linux: brw------- root root
+		i.rdev = 254<<8 | uint32(idx*16)
+		k.fs.link(d, "vd"+string(rune('a'+idx)), i)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -272,16 +321,18 @@ func (k *Kernel) procRoot() *inode {
 		"pid_max":   k.dynFile(func(*Kernel, *Process) string { return "4194304\n" }, 0644),
 	}
 	fixed := map[string]*inode{
-		"self":        k.dynLink(func(k *Kernel, p *Process) string { return strconv.Itoa(p.pid) }),
-		"meminfo":     k.dynFile(procMeminfo, 0444),
-		"cpuinfo":     k.dynFile(procCpuinfo, 0444),
-		"uptime":      k.dynFile(procUptime, 0444),
-		"loadavg":     k.dynFile(procLoadavg, 0444),
-		"version":     k.dynFile(func(*Kernel, *Process) string { return procVersion }, 0444),
-		"stat":        k.dynFile(procStat, 0444),
-		"mounts":      k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
-		"filesystems": k.dynFile(func(*Kernel, *Process) string { return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\n" }, 0444),
-		"sys":         k.staticDir(map[string]*inode{"kernel": k.staticDir(sys)}),
+		"self":    k.dynLink(func(k *Kernel, p *Process) string { return strconv.Itoa(p.pid) }),
+		"meminfo": k.dynFile(procMeminfo, 0444),
+		"cpuinfo": k.dynFile(procCpuinfo, 0444),
+		"uptime":  k.dynFile(procUptime, 0444),
+		"loadavg": k.dynFile(procLoadavg, 0444),
+		"version": k.dynFile(func(*Kernel, *Process) string { return procVersion }, 0444),
+		"stat":    k.dynFile(procStat, 0444),
+		"mounts":  k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
+		"filesystems": k.dynFile(func(*Kernel, *Process) string {
+			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\n\text2\n"
+		}, 0444),
+		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys)}),
 	}
 	root := k.fs.newInode(sIFDIR|0555, 0, 0)
 	root.synth = true
@@ -630,4 +681,42 @@ func (k *Kernel) sysRoot() *inode {
 	})
 	root.parent = root
 	return root
+}
+
+// blockSource resolves a mount source path to a disk.
+func (k *Kernel) blockSource(t *Thread, src string) (BlockDevice, int64) {
+	if src == "" {
+		return nil, -ENOTBLK
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: src, follow: true})
+	if e != 0 {
+		return nil, e
+	}
+	if res.ino.mode&sIFMT != sIFBLK {
+		return nil, -ENOTBLK
+	}
+	if !permitted(t.p.cred, res.ino, mayRead, false) {
+		return nil, -EACCES
+	}
+	major, minor := res.ino.rdev>>8, res.ino.rdev&0xff
+	if major != 254 || minor%16 != 0 || int(minor/16) >= len(k.disks) {
+		return nil, -ENXIO
+	}
+	return k.disks[minor/16], 0
+}
+
+func (k *Kernel) diskID(d BlockDevice) uint32 {
+	for i, x := range k.disks {
+		if x == d {
+			return 254<<8 | uint32(i*16)
+		}
+	}
+	return 0
+}
+
+// AddDisk registers a block device (vda, vdb... in devtmpfs).
+func (k *Kernel) AddDisk(d BlockDevice) {
+	k.mu.Lock()
+	k.disks = append(k.disks, d)
+	k.mu.Unlock()
 }

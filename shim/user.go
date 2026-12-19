@@ -202,18 +202,43 @@ func threadIndex(t *thread) int {
 
 //go:nosplit
 func apiLock() uint64 {
+	probeStack()
 	d := arm64.IRQSave()
+	me := cpuIndex() // before the lock: nothing that can fault runs while it is held
 	arm64.SpinLock(&bigLock)
-	thisCPU = cpuIndex()
+	thisCPU = me
+	lockOwner = int32(me) + 1
 	return d
 }
 
 //go:nosplit
 func apiUnlock(d uint64) {
 	kickIdle()
+	lockOwner = 0
 	arm64.SpinUnlock(&bigLock)
 	arm64.IRQRestore(d)
 }
+
+// probeStack touches the kilobyte of goroutine stack below the caller
+// before bigLock is taken. Go stacks are demand-paged like the rest of the
+// runtime domain; a first touch of a stack page by the nosplit chain inside
+// the locked region would fault, and the fault handler would wait for the
+// lock this CPU holds (M06 finding: a layout-dependent hang of both CPUs in
+// lockShim). The nosplit chain below an API frame is bounded (< 800 bytes).
+//
+//go:nosplit
+func probeStack() {
+	var here byte
+	sp := uintptr(unsafe.Pointer(&here))
+	for off := uintptr(0); off <= 1024; off += 256 {
+		stackProbeSink += *(*byte)(unsafe.Pointer(sp - off))
+	}
+}
+
+var (
+	stackProbeSink byte
+	lockOwner      int32 // CPU+1 holding bigLock, 0 if free (diagnostics)
+)
 
 // touch faults in [p, p+n) (writing zero bytes back when write is set).
 //
@@ -324,8 +349,8 @@ func freeUserTables(root uintptr) {
 				}
 				t3 := uintptr(*e2 & arm64.PTEAddrMask)
 				for i3 := uintptr(0); i3 < 512; i3++ {
-					if e3 := pteAt(t3, i3); *e3&arm64.PTEValid != 0 {
-						freeFrame(uintptr(*e3 & arm64.PTEAddrMask))
+					if e3 := pteAt(t3, i3); *e3&arm64.PTEValid != 0 && *e3&pteShared == 0 {
+						freeFrame(uintptr(*e3 & arm64.PTEAddrMask)) // shared frames belong to the page cache
 					}
 				}
 				freeFrame(t3)
@@ -413,12 +438,15 @@ func Unmap(id int, va, n uintptr) {
 			if !ok || *slot&arm64.PTEValid == 0 {
 				continue
 			}
-			pa := uintptr(*slot & arm64.PTEAddrMask)
+			desc := *slot
+			pa := uintptr(desc & arm64.PTEAddrMask)
 			*slot = 0
 			arm64.TLBIVAASID(uint64(p), uint64(id))
-			freeFrame(pa)
-			m.pages--
-			userPages--
+			if desc&pteShared == 0 {
+				freeFrame(pa)
+				m.pages--
+				userPages--
+			}
 		}
 	}
 	apiUnlock(d)
@@ -440,11 +468,11 @@ func Protect(id int, va, n uintptr, prot int) {
 			if !ok || *slot&arm64.PTEValid == 0 {
 				continue
 			}
-			pa := *slot & arm64.PTEAddrMask
+			pa := *slot & (arm64.PTEAddrMask | pteShared)
 			*slot = 0 // break-before-make
 			arm64.TLBIVAASID(uint64(p), uint64(id))
 			if prot&ProtExec != 0 {
-				arm64.DCCleanRange(uint64(p2v(uintptr(pa))), arm64.PageSize)
+				arm64.DCCleanRange(uint64(p2v(uintptr(pa&arm64.PTEAddrMask))), arm64.PageSize)
 			}
 			*slot = pa | attrUser(prot)
 			arm64.PTEStoreBarrier()
@@ -518,6 +546,14 @@ func forkCopy(dm *mmState, root uintptr) bool {
 						continue
 					}
 					va := i0<<39 | i1<<30 | i2<<21 | i3<<12
+					if desc&pteShared != 0 { // MAP_SHARED page: the child maps the same frame
+						slot, ok, _ := walk(dm.root, va, true)
+						if !ok {
+							return false
+						}
+						*slot = desc
+						continue
+					}
 					if framesTotal-framesUsed < userReserveFrames {
 						userOOM++
 						return false
@@ -813,4 +849,43 @@ func SetTaskMM(task, id int) bool {
 	}
 	apiUnlock(d)
 	return ok
+}
+
+// pteShared is a software bit (ignored by the MMU) marking a user PTE that
+// maps a frame owned by the kernel's page cache (MAP_SHARED): unmapping it
+// does not free the frame and fork maps the same frame.
+const pteShared = 1 << 55
+
+// MapFrame maps frame pa (from DMAAlloc, owned by the caller) at user va of
+// mm, shared. 0, 1 = bad argument, 2 = already mapped, 3 = out of memory.
+//
+//go:nosplit
+func MapFrame(id int, va, pa uintptr, prot int) int {
+	if va&(arm64.PageSize-1) != 0 || pa&(arm64.PageSize-1) != 0 || va >= rtVABase || va < arm64.PageSize || id <= 0 || id >= maxMMs {
+		return 1
+	}
+	if pa < memBase || pa >= memEnd {
+		return 1
+	}
+	d := apiLock()
+	r := 0
+	m := mmAt(id)
+	if !m.used {
+		r = 1
+	} else if slot, ok, _ := walk(m.root, va, true); !ok {
+		r = 3
+	} else if *slot&arm64.PTEValid != 0 {
+		r = 2
+	} else {
+		if prot&ProtExec != 0 {
+			arm64.DCCleanRange(uint64(p2v(pa)), arm64.PageSize)
+		}
+		*slot = uint64(pa) | attrUser(prot) | pteShared
+		arm64.PTEStoreBarrier()
+		if prot&ProtExec != 0 {
+			arm64.ICacheInvalidateAll()
+		}
+	}
+	apiUnlock(d)
+	return r
 }

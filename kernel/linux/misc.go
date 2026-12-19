@@ -228,7 +228,7 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 	case fileInode:
 		if cmd == fionread && e.f.ino.isReg() {
 			var b [4]byte
-			put32(b[:], uint32(max(0, int64(len(e.f.ino.data))-e.f.off)))
+			put32(b[:], uint32(max(0, k.isize(e.f.ino)-e.f.off)))
 			if k.copyOutLocked(t.p, arg, b[:]) != nil {
 				return -EFAULT
 			}
@@ -245,6 +245,9 @@ func (k *Kernel) sysFsync(t *Thread, fd int) int64 {
 	}
 	if e.f.kind != fileInode {
 		return -EINVAL
+	}
+	if x := e.f.ino.x; x != nil {
+		return ext2Errno(x.fs.sync())
 	}
 	return 0 // tmpfs: nothing to write back
 }

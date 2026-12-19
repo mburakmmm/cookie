@@ -23,6 +23,11 @@ func trapDispatch(kind, ctx uintptr) {
 		}
 		fatalCtx("nested exception inside the shim (SPx vector)", ctx)
 	}
+	if lockOwner == int32(cpuIndex())+1 {
+		// A fault while this CPU holds bigLock (inside the shim or a shim
+		// API): waiting for the lock would hang both CPUs silently.
+		fatalCtx("exception while this CPU holds the shim lock", ctx)
+	}
 	lockShim()
 	trapsTaken++
 	switch kind {

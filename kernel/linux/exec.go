@@ -80,7 +80,10 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	if !permitted(p.cred, ino, mayExec, false) {
 		return -EACCES, false
 	}
-	data := ino.data
+	data, de := k.fileBytes(ino)
+	if de != 0 {
+		return de, false
+	}
 	if len(data) >= 2 && data[0] == '#' && data[1] == '!' {
 		if depth >= interpDepth {
 			return -ELOOP, false
@@ -119,7 +122,8 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		if !ir.ino.isReg() || !permitted(p.cred, ir.ino, mayExec, false) {
 			return -EACCES, false
 		}
-		if ii, err := parseELF(ir.ino.data); err != nil || !ii.dyn || ii.interp != "" {
+		idata, _ := k.fileBytes(ir.ino)
+		if ii, err := parseELF(idata); err != nil || !ii.dyn || ii.interp != "" {
 			return -ELIBBAD, false
 		}
 	}

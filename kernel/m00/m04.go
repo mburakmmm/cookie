@@ -9,7 +9,9 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
+	"syscall"
 	"time"
 
 	"cookie/kernel/linux"
@@ -29,14 +31,35 @@ func runM04() { runRootfs("M04", initramfs, "/init") }
 func runM05() { runRootfs("M05", initramfsM05, "/sbin/init") }
 
 // runRootfs unpacks an initramfs, starts init and waits for its poweroff.
-func runRootfs(tag string, cpio []byte, initPath string) {
+func runRootfs(tag string, cpio []byte, initPath string) { runRootfsWith(tag, cpio, initPath, nil) }
+
+func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.Kernel)) {
 	k := linux.New(os.Stdout, os.Stdout)
+	if setup != nil {
+		setup(k)
+	}
 	t0 := time.Now()
 	if err := k.LoadInitramfs(cpio); err != nil {
 		check("initramfs-unpack", false, err.Error())
 		return
 	}
 	check("initramfs-unpack", true, fmt.Sprintf("%d bytes", len(cpio)))
+	// Watchdog: if init has not powered off after 60 s, dump every
+	// goroutine with a raw write(1) (independent of the kernel lock and of
+	// os.Stdout's own lock), then the process table.
+	finished := make(chan struct{})
+	defer close(finished)
+	go func() {
+		select {
+		case <-finished:
+			return
+		case <-time.After(60 * time.Second):
+		}
+		buf := make([]byte, 1<<20)
+		syscall.Write(1, []byte("[linux] no poweroff after 60 s: goroutines\n"))
+		syscall.Write(1, buf[:runtime.Stack(buf, true)])
+		k.DumpProcs(os.Stdout)
+	}()
 	reboot := make(chan uint32, 1)
 	k.OnReboot = func(cmd uint32) { reboot <- cmd }
 	p, err := k.SpawnInit(initPath, []string{initPath}, []string{"HOME=/", "TERM=linux"})
@@ -46,13 +69,7 @@ func runRootfs(tag string, cpio []byte, initPath string) {
 	}
 	done := make(chan linux.Status, 1)
 	go func() { done <- k.Wait(p) }()
-	dump := time.After(60 * time.Second) // a healthy run powers off long before
-wait:
 	select {
-	case <-dump:
-		fmt.Println("[linux] no poweroff after 60 s: process table")
-		k.DumpProcs(os.Stdout)
-		goto wait
 	case cmd := <-reboot:
 		check("init-poweroff", cmd == 0x4321fedc, fmt.Sprintf("reboot cmd=%#x after %v", cmd, time.Since(t0).Round(time.Millisecond)))
 	case st := <-done:

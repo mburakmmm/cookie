@@ -52,10 +52,19 @@ MCC="$ROOT/scripts/musl-cc"
 ( cd "$ROOT" && CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC="$MCC" \
   go build -buildvcs=false -trimpath -ldflags=-buildid= -o "$D/userbin/gocgo" ./user/gocgo )
 cp "$BUILD/m04/userbin/runas" "$D/userbin/runas"
+# M06 programs and rootfs (dynamic, like M05; the disk image is made per run
+# by scripts/mkdisk.sh).
+D6="$BUILD/m06"; mkdir -p "$D6/userbin"
+for src in "$ROOT"/userland/m06/*.c; do
+  "$MCC" -O2 -Wall -fPIE "$src" -o "$D6/userbin/$(basename "$src" .c)"
+done
+cp "$D/userbin/runas" "$D6/userbin/runas"
 python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/initramfs.cpio" \
   "$S/bin/busybox.static" "$BUILD/m04/userbin" "$ROOT/tests/m04"
 python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m05.cpio" \
   "$S/bin/busybox" "$D/userbin" "$ROOT/tests/m05" m05 "$S/lib/ld-musl-aarch64.so.1" "$D/lib"
+python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m06.cpio" \
+  "$S/bin/busybox" "$D6/userbin" "$ROOT/tests/m06" m06 "$S/lib/ld-musl-aarch64.so.1" "$D/lib"
 ( cd "$ROOT" && GOOS=$GOOS GOARCH=$GOARCH GOARM64=$GOARM64 CGO_ENABLED=$CGO_ENABLED \
   go build -buildvcs=false -ldflags="-buildid= -T 0x800000011000" -o "$BUILD/kernel-m00.elf" ./kernel/m00 )
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/mkimage" ./cmd/mkimage \
