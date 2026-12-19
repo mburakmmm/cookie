@@ -23,15 +23,21 @@ type Process struct {
 	parent          *Process            // nil: the kernel (init) is the parent
 	children        map[int]*Process
 
-	cwd, root *inode
-	umask     int
-	sid       int
-	ctty      *tty
-	secure    bool // AT_SECURE: started through a set-user/group-ID image
-	execed    bool // has called execve (setpgid by the parent: EACCES)
-	execTime  time.Time
-	deadCPU   time.Duration // CPU time of exited threads
-	childCPU  time.Duration // of reaped children
+	cwd, root  *inode
+	umask      int
+	sid        int
+	ctty       *tty
+	secure     bool // AT_SECURE: started through a set-user/group-ID image
+	execed     bool // has called execve (setpgid by the parent: EACCES)
+	execTime   time.Time
+	startTime  time.Time
+	inProcRead bool // reading its own /proc entry (shown as running)
+	undumpable bool // credentials changed (or set-id exec): /proc entries owned by root
+	argv       []string
+	envp       []string
+	exePath    string
+	deadCPU    time.Duration // CPU time of exited threads
+	childCPU   time.Duration // of reaped children
 
 	exiting  bool
 	zombie   bool
@@ -47,22 +53,24 @@ type Process struct {
 
 // Thread is one Linux thread: a shim EL0 task plus its servicing goroutine.
 type Thread struct {
-	tid       int
-	task      int
-	p         *Process
-	ev        chan struct{} // upcall arrived
-	intr      chan struct{} // a signal may need attention (wakes blocking syscalls)
-	regs      shim.UserRegs
-	mask      uint64
-	pending   uint64
-	info      [nsig + 1]sigInfo
-	rtq       [nsig + 1][]sigInfo
-	alt       altStack
-	clearTID  uint64
-	exit      bool // thread leaves after the current kernel entry
-	name      [16]byte
-	exited    bool
-	savedMask *uint64 // mask to restore after a temporary one (none in M03 syscalls)
+	tid        int
+	task       int
+	p          *Process
+	ev         chan struct{} // upcall arrived
+	intr       chan struct{} // a signal may need attention (wakes blocking syscalls)
+	regs       shim.UserRegs
+	mask       uint64
+	pending    uint64
+	info       [nsig + 1]sigInfo
+	rtq        [nsig + 1][]sigInfo
+	alt        altStack
+	clearTID   uint64
+	exit       bool // thread leaves after the current kernel entry
+	name       [16]byte
+	sigWaiters []chan struct{} // rt_sigtimedwait sleepers (woken on any new signal)
+	inSys      int64           // syscall being served (-1: none), for DumpProcs
+	exited     bool
+	savedMask  *uint64 // mask to restore after a temporary one (none in M03 syscalls)
 }
 
 var errNoTask = errors.New("no free task slot")
@@ -72,6 +80,7 @@ func (k *Kernel) Spawn(name string, image []byte, argv, envp []string, cred Cred
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	p := k.newProcessLocked(name, cred, nil)
+	p.argv, p.envp, p.exePath = argv, envp, "/"+name
 	mm, err := newAddrSpace()
 	if err != nil {
 		k.dropProcessLocked(p)
@@ -104,6 +113,7 @@ func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Proc
 		children: map[int]*Process{}, done: make(chan struct{}), parent: parent,
 	}
 	k.nextPID++
+	p.startTime = time.Now()
 	p.pgid = p.pid
 	p.ppid = 1
 	if parent != nil {
@@ -133,7 +143,7 @@ func (k *Kernel) newThreadLocked(p *Process, r *shim.UserRegs) (*Thread, error) 
 	if task < 0 {
 		return nil, errNoTask
 	}
-	t := &Thread{task: task, p: p, ev: make(chan struct{}, 1), intr: make(chan struct{}, 1)}
+	t := &Thread{task: task, p: p, ev: make(chan struct{}, 1), intr: make(chan struct{}, 1), inSys: -1}
 	if len(p.threads) == 0 {
 		t.tid = p.pid
 	} else {
@@ -261,9 +271,21 @@ func (k *Kernel) processDeadLocked(p *Process) {
 		p.ctty.signalPgrp(sigCONT)
 		k.detachTTYLocked(p.ctty)
 	}
-	for _, c := range p.children { // reparent to init
-		c.parent = nil
+	init := k.procs[1]
+	if init == p || init != nil && (init.zombie || init.exiting) {
+		init = nil
+	}
+	for _, c := range p.children { // reparent to init (the PID 1 process, else the kernel)
 		c.ppid = 1
+		if init != nil {
+			c.parent = init
+			init.children[c.pid] = c
+			if c.zombie {
+				k.sendProcessSignalLocked(init, sigCHLD, sigInfo{code: cldExited, pid: c.pid, status: c.status.Code})
+			}
+			continue
+		}
+		c.parent = nil
 		if c.zombie {
 			c.reaped = true
 			delete(k.procs, c.pid)

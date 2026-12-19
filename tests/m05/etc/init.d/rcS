@@ -1,0 +1,9 @@
+#!/bin/sh
+# M05 system start: mount the virtual file systems, run the scenarios,
+# then ask init to power off (SIGUSR2 to PID 1).
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /tmp
+sh /tests/run.sh
+echo "== END"
+poweroff

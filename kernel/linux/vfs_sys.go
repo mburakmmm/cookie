@@ -57,6 +57,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			if res.parent.unlinked {
 				return -ENOENT
 			}
+			if res.parent.synth {
+				return -ENOENT // procfs/sysfs have no create operation (Linux: ENOENT)
+			}
 			if !permitted(p.cred, res.parent, mayWrite|mayExec, false) {
 				return -EACCES
 			}
@@ -78,7 +81,18 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if flags&oDirectory != 0 && !ino.isDir() {
 		return -ENOTDIR
 	}
+	if ino.gen != nil { // procfs/sysfs file: contents generated now (seq_file style)
+		if acc != oRDONLY {
+			return -EACCES
+		}
+		snap := *ino
+		snap.data, snap.gen = []byte(ino.gen(k, p)), nil
+		ino = &snap
+	}
 	f := &openFile{k: k, kind: fileInode, ino: ino, flags: acc | flags&(oAppend|oNonblock|oDsync|oDirect|oNoatime|oLargefile)}
+	if dirfd == atFDCWD || strings.HasPrefix(path, "/") {
+		f.path, _ = k.realpathLocked(t, path)
+	}
 	if flags&oPath != 0 {
 		f.pathOnly = true
 		return p.fds.install(f, flags&oCloexec != 0)
@@ -290,7 +304,7 @@ func (k *Kernel) sysGetdents64(t *Thread, fd int, buf, n uint64) int64 {
 		return -ENOTDIR
 	}
 	d := f.ino
-	names := append([]string{".", ".."}, d.order...)
+	names := append([]string{".", ".."}, k.dirNames(t.p, d)...)
 	var out []byte
 	for f.dpos < len(names) {
 		name := names[f.dpos]
@@ -301,7 +315,7 @@ func (k *Kernel) sysGetdents64(t *Thread, fd int, buf, n uint64) int64 {
 		case "..":
 			child = k.dotdot(t.p, d)
 		default:
-			child = d.ents[name]
+			child = crossMounts(k.child(t.p, d, name))
 		}
 		if child == nil {
 			f.dpos++
@@ -341,6 +355,9 @@ func (k *Kernel) parentFor(t *Thread, dirfd int, pathVA uint64) (lookupRes, int6
 	}
 	if res.parent.unlinked {
 		return lookupRes{}, -ENOENT
+	}
+	if res.parent.synth {
+		return lookupRes{}, -EACCES // procfs/sysfs: nothing is created or removed here
 	}
 	return res, 0
 }
@@ -607,7 +624,7 @@ func (k *Kernel) sysReadlinkat(t *Thread, dirfd int, pathVA, buf, size uint64) i
 	if !res.ino.isLink() {
 		return -EINVAL
 	}
-	tg := res.ino.target
+	tg := k.linkTarget(t.p, res.ino)
 	if uint64(len(tg)) > size {
 		tg = tg[:size]
 	}

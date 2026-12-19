@@ -38,8 +38,24 @@ for src in "$ROOT"/userland/*.cpp; do
     "$S/usr/lib/crtn.o" -Wl,--build-id=none -o "$BUILD/m04/userbin/$n"
 done
 cp "$ROOT/kernel/m00/userbin/gohello.elf" "$BUILD/m04/userbin/gohello"
+# M05 dynamic programs (scripts/musl-cc: PIE + /lib/ld-musl-aarch64.so.1).
+export MUSL_SYSROOT="$S"
+D="$BUILD/m05"; mkdir -p "$D/userbin" "$D/lib" "$D/stub"
+MCC="$ROOT/scripts/musl-cc"
+"$MCC" -O2 -fPIC -shared -Wl,-soname,libcookie.so "$ROOT/userland/dyn/libcookie.c" -o "$D/lib/libcookie.so"
+"$MCC" -O2 -fPIC -shared "$ROOT/userland/dyn/plugin.c" -o "$D/lib/libplugin.so"
+"$MCC" -O2 -fPIC -shared -Wl,-soname,libmissing.so "$ROOT/userland/dyn/missing.c" -o "$D/stub/libmissing.so"
+"$MCC" -O2 -fPIE "$ROOT/userland/dyn/dynhello.c" -L"$D/lib" -lcookie -o "$D/userbin/dynhello"
+"$MCC" -O2 -fPIE "$ROOT/userland/dyn/needmissing.c" -L"$D/stub" -lmissing -o "$D/userbin/needmissing"
+"$MCC" -O2 -fPIE "$ROOT/userland/dyn/fmap.c" -o "$D/userbin/fmap"
+"$MCC" -O2 -fPIE "$ROOT/userland/dyn/needmissing.c" -L"$D/stub" -lmissing -Wl,-dynamic-linker,/lib/ld-missing.so.1 -o "$D/userbin/badinterp"
+( cd "$ROOT" && CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC="$MCC" \
+  go build -buildvcs=false -trimpath -ldflags=-buildid= -o "$D/userbin/gocgo" ./user/gocgo )
+cp "$BUILD/m04/userbin/runas" "$D/userbin/runas"
 python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/initramfs.cpio" \
   "$S/bin/busybox.static" "$BUILD/m04/userbin" "$ROOT/tests/m04"
+python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m05.cpio" \
+  "$S/bin/busybox" "$D/userbin" "$ROOT/tests/m05" m05 "$S/lib/ld-musl-aarch64.so.1" "$D/lib"
 ( cd "$ROOT" && GOOS=$GOOS GOARCH=$GOARCH GOARM64=$GOARM64 CGO_ENABLED=$CGO_ENABLED \
   go build -buildvcs=false -ldflags="-buildid= -T 0x800000011000" -o "$BUILD/kernel-m00.elf" ./kernel/m00 )
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/mkimage" ./cmd/mkimage \

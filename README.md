@@ -2,7 +2,7 @@
 
 **Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux/arm64 binaries run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
 
-> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes) and **M04** (static musl/BusyBox userland) have **passed**. An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Next is **M05** (dynamic ELF, musl loader, procfs).
+> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes) and **M04** (static musl/BusyBox userland) have **passed**; **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) is implemented and in its evidence run. An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
 
 [![m00](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml/badge.svg)](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml)
 
@@ -21,6 +21,7 @@
 - **M02:** Linux/arm64 signal delivery for the runtime: `tgkill`/`kill`, real `rt_sigframe` frames, `rt_sigreturn`, masks, alternate stacks, SA_RESTART/EINTR for interrupted syscalls. Faults become signals (SIGSEGV/SIGBUS/SIGILL/SIGTRAP). The stock runtime's async goroutine preemption works unmodified, nil dereferences are recoverable Go panics, and register, FP/SIMD and TLS state survive signal frames. Gate: 25 clean boots, 10-minute stress on 1/2/4 CPUs with default GC (zero violations), baseline GC-pause, latency, throughput and lock-contention measurements. See [`docs/m02/`](docs/m02/REPORT.md).
 - **M03:** EL0 processes. Each process has its own address space: the kernel runs in the upper half of TTBR0, process pages are ASID-tagged and never executable from EL1, and PAN is on. Every EL0 exception becomes an upcall to normal Go kernel code (`kernel/linux`), which provides the L1 Linux ABI: static ELF loading with argv/envp/auxv, mmap/brk/mprotect with demand paging, fork/vfork/threads, futex, wait4, signals with Linux frames, credentials and permission checks, eventfd/epoll. Hostile processes (kernel reads/writes/jumps, privileged instructions, PSCI calls, forged signal frames, bad syscall pointers, memory hogs, fork bombs) die or get EFAULT/EAGAIN while a victim process and the kernel stay correct. A differential run of the same ELFs on Linux 6.12 matches line for line. See [`docs/m03/`](docs/m03/REPORT.md).
 - **M04:** a VFS in Go: tmpfs filled from an embedded initramfs, Linux path resolution and permission rules, `/dev` nodes, file syscalls, `execve` (incl. `#!` and setuid), pipes/FIFOs, `ppoll`/`pselect6`, a console TTY with termios, line editing, echo, `^C` signals, sessions and controlling terminals. Userland inputs are pinned Alpine 3.21 packages (busybox-static 1.37.0, musl 1.2.5, libc++ 19), downloaded at build time. The same initramfs boots Linux 6.12 for a line-by-line differential (7 scenarios, 0 differences). See [`docs/m04/`](docs/m04/REPORT.md).
+- **M05:** `PT_INTERP` loading with the unmodified musl `ld.so`, private file mappings, real `vfork`, `mount` with procfs/sysfs/tmpfs/devtmpfs, PID 1 semantics for a user init. BusyBox init boots the dynamic Alpine busybox; shared libraries, TLS, `dlopen` and a cgo Go binary work; the same initramfs on Linux 6.12 matches line for line. See [`docs/m05/`](docs/m05/REPORT.md).
 
 ## Quick start (macOS, Apple Silicon)
 
@@ -37,7 +38,7 @@ make build                     # boot stub + stock Go kernel ELF + bootable imag
 ```
 
 ```bash
-make test-host test-m00 test-m01 test-m02 test-m03 test-m04   # host unit tests and the QEMU boot gates
+make test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05   # host unit tests and the QEMU boot gates
 ```
 
 `./scripts/run.sh` boots the image on the serial console. Arguments after it go to the kernel command line, for example `./scripts/run.sh m01` or `./scripts/run.sh shim.trace=1`. Environment variables select the profile: `SMP=4`, `ACCEL=hvf CPU=host RNG=1`, or `MACHINE=virt,gic-version=3,virtualization=on`.
@@ -87,7 +88,7 @@ Written in Turkish. These are the binding specifications:
 | M02 | Full Go runtime maturity (signals, async preemption, stress) | ✅ passed |
 | M03 | Protected EL0, processes, Linux syscall dispatch | ✅ passed |
 | M04 | Static musl/BusyBox userland: VFS, initramfs, execve, pipes, TTY | ✅ passed |
-| M05 | Dynamic ELF, musl loader, procfs/sysfs | next |
+| M05 | Dynamic ELF, musl loader, procfs/sysfs, PID 1 init | in progress (evidence run) |
 | M06–M07 | Persistent I/O, networking, VirtIO, Alpine ARM64 | planned |
 | M08+ | Cookie OS, packages, glibc, desktop, x86-64 | planned |
 

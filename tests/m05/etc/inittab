@@ -1,0 +1,3 @@
+# M05: BusyBox init as PID 1 (same file on Linux 6.12 and Cookie)
+::sysinit:/etc/init.d/rcS
+::shutdown:/bin/echo "== SHUTDOWN"

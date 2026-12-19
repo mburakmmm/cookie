@@ -59,7 +59,7 @@ for cpus in $CPU_PROFILES; do
 done
 
 if [ "$SERIAL" = 1 ]; then
-  spawn boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 TIMEOUT=1800
+  spawn boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 TIMEOUT=3300
   later check_m04 tcg-single-smp4 "$out/tcg-single-smp4.log"
 fi
 

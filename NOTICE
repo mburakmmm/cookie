@@ -7,7 +7,7 @@ Build-time inputs that are downloaded, verified by sha256 and never
 committed (scripts/userland.sh, scripts/linux-ref.sh):
 
   Alpine Linux 3.21 aarch64 packages (https://alpinelinux.org)
-    busybox-static 1.37.0-r15        GPL-2.0-only   (unmodified binary; end up only
+    busybox-static, busybox 1.37.0-r15  GPL-2.0-only (unmodified binaries; end up only
                                                      in the locally built initramfs)
     musl, musl-dev 1.2.5-r12         MIT
     compiler-rt, libc++, libc++abi,

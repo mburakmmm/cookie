@@ -35,6 +35,19 @@ type vma struct {
 	start, end uintptr
 	prot       int
 	kind       vmaKind
+	file       *inode // MAP_PRIVATE file mapping (nil: anonymous)
+	off        uint64 // file offset of start
+	name       string // what /proc/<pid>/maps shows for loader-mapped images
+}
+
+// sub returns the part [s, e) of v, keeping the file offset consistent.
+func (v vma) sub(s, e uintptr) vma {
+	w := v
+	if w.file != nil {
+		w.off += uint64(s - v.start)
+	}
+	w.start, w.end = s, e
+	return w
 }
 
 // addrSpace is the kernel-side view of a process address space: VMAs plus
@@ -44,6 +57,7 @@ type addrSpace struct {
 	vmas             []vma // sorted, non-overlapping
 	brkStart, brkCur uintptr
 	freed            bool
+	users            int // processes sharing it (vfork: parent and child)
 	pagesMapped      uint64
 	maxPages         uint64 // resident page quota (0: none)
 }
@@ -55,11 +69,14 @@ func newAddrSpace() (*addrSpace, error) {
 	if id == 0 {
 		return nil, errNoMM
 	}
-	return &addrSpace{id: id}, nil
+	return &addrSpace{id: id, users: 1}, nil
 }
 
 func (m *addrSpace) free() {
 	if m != nil && !m.freed {
+		if m.users--; m.users > 0 {
+			return // still used by a vfork parent or child
+		}
 		m.freed = true
 		shim.FreeMM(m.id)
 	}
@@ -105,10 +122,10 @@ func (m *addrSpace) carve(start, end uintptr) {
 			continue
 		}
 		if v.start < start {
-			out = append(out, vma{v.start, start, v.prot, v.kind})
+			out = append(out, v.sub(v.start, start))
 		}
 		if v.end > end {
-			out = append(out, vma{end, v.end, v.prot, v.kind})
+			out = append(out, v.sub(end, v.end))
 		}
 	}
 	m.vmas = out
@@ -152,7 +169,19 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 	if m.maxPages != 0 && m.pagesMapped >= m.maxPages {
 		return sigKILL, 0 // quota exhausted: the process is OOM-killed
 	}
-	switch shim.Map(m.id, pageDown(va), v.prot, nil, 0) {
+	var src unsafe.Pointer
+	var n uintptr
+	if v.file != nil { // private file page: a copy of the file's bytes
+		fo := v.off + uint64(pageDown(va)-v.start)
+		size := uint64(len(v.file.data))
+		if fo >= (size+pageSize-1)&^(pageSize-1) {
+			return sigBUS, busAdrerr // the whole page lies beyond EOF
+		}
+		var page [pageSize]byte
+		copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
+		src, n = unsafe.Pointer(&page[0]), pageSize
+	}
+	switch shim.Map(m.id, pageDown(va), v.prot, src, n) {
 	case 0:
 		m.pagesMapped++
 	case 2: // mapped meanwhile (another thread)
@@ -289,23 +318,31 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 	if !ok || n > userLimit {
 		return -ENOMEM
 	}
+	var file *inode
+	if flags&mapAnonymous == 0 {
+		e := t.p.fds.fd[int(fd)]
+		if e == nil || e.f.pathOnly {
+			return -EBADF
+		}
+		if e.f.kind != fileInode || !e.f.ino.isReg() {
+			return -ENODEV // pipes, devices, directories: no mmap
+		}
+		if !e.f.readable() {
+			return -EACCES
+		}
+		file = e.f.ino
+	}
 	switch flags & mapSharedValidate {
 	case mapPrivate:
 	case mapShared, mapSharedValidate:
-		// Shared anonymous memory needs page sharing across fork, which the
-		// M03 eager-copy fork cannot provide: refused, not imitated.
-		if flags&mapAnonymous != 0 {
-			return -ENODEV
-		}
-		return -EBADF
+		// Shared mappings need pages shared across processes (fork) and
+		// with the file (page cache, M06): refused, not imitated.
+		return -ENODEV
 	default:
 		return -EINVAL
 	}
 	if flags&mapSharedValidate == mapSharedValidate && flags&^mapKnown != 0 {
 		return -EOPNOTSUPP
-	}
-	if flags&mapAnonymous == 0 {
-		return -EBADF // no files before M04
 	}
 	if prot&shim.ProtWrite != 0 && prot&shim.ProtExec != 0 {
 		// SCTLR_EL1.WXN: a writable page is never executable. Refused
@@ -338,7 +375,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 			return -ENOMEM
 		}
 	}
-	m.insert(vma{at, at + n, prot, vmaAnon})
+	m.insert(vma{start: at, end: at + n, prot: prot, kind: vmaAnon, file: file, off: off})
 	if flags&mapPopulate != 0 && prot != 0 {
 		for p := at; p < at+n; p += pageSize {
 			if sig, _ := m.faultIn(p, false, false); sig != 0 {
@@ -393,11 +430,13 @@ func (k *Kernel) sysMprotect(t *Thread, addr, length uint64, prot int) int64 {
 			continue
 		}
 		if v.start < a {
-			out = append(out, vma{v.start, a, v.prot, v.kind})
+			out = append(out, v.sub(v.start, a))
 		}
-		out = append(out, vma{max(v.start, a), min(v.end, a+n), prot, v.kind})
+		mid := v.sub(max(v.start, a), min(v.end, a+n))
+		mid.prot = prot
+		out = append(out, mid)
 		if v.end > a+n {
-			out = append(out, vma{a + n, v.end, v.prot, v.kind})
+			out = append(out, v.sub(a+n, v.end))
 		}
 	}
 	m.vmas = out
@@ -425,7 +464,7 @@ func (k *Kernel) sysBrk(t *Thread, want uint64) int64 {
 		if i := m.find(oldEnd - 1); i >= 0 && m.vmas[i].kind == vmaHeap {
 			m.vmas[i].end = newEnd
 		} else {
-			m.insert(vma{oldEnd, newEnd, shim.ProtRead | shim.ProtWrite, vmaHeap})
+			m.insert(vma{start: oldEnd, end: newEnd, prot: shim.ProtRead | shim.ProtWrite, kind: vmaHeap})
 		}
 	case newEnd < oldEnd:
 		m.carve(newEnd, oldEnd)

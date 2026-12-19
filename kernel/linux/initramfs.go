@@ -143,7 +143,15 @@ func (v *vfs) mkParents(path string) (*inode, string) {
 func (k *Kernel) SpawnInit(path string, argv, envp []string) (*Process, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.procs[1] != nil {
+		return nil, fmt.Errorf("init already running")
+	}
+	saved := k.nextPID
+	k.nextPID = 1 // the user init is PID 1 (the runtime domain has its own ids)
 	p := k.newProcessLocked(baseName(path), Cred{}, nil)
+	k.nextPID = max(saved, 2)
+	p.ppid = 0
+	p.argv, p.envp, p.exePath = argv, envp, path
 	mm, err := newAddrSpace()
 	if err != nil {
 		k.dropProcessLocked(p)
@@ -157,6 +165,9 @@ func (k *Kernel) SpawnInit(path string, argv, envp []string) (*Process, error) {
 		mm.free()
 		k.dropProcessLocked(p)
 		return nil, fmt.Errorf("init %q: not found (%d)", path, e)
+	}
+	if abs, ok := k.realpathLocked(tmp, path); ok {
+		p.exePath = abs // /proc/<pid>/exe names the file, not the symlink used
 	}
 	entry, sp, err := k.loadELF(p, append([]byte(nil), res.ino.data...), argv, envp)
 	if err != nil {

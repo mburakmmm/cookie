@@ -48,6 +48,29 @@ type inode struct {
 	parent              *inode            // directories
 	fifo                *pipe             // FIFOs
 	unlinked            bool              // removed from its directory
+	// M05: synthetic file systems and mounts (procfs.go)
+	dyn     *dynDir                            // generated directory (procfs)
+	gen     func(k *Kernel, p *Process) string // generated file content (on open)
+	genLink func(k *Kernel, p *Process) string // generated symlink target
+	mounted *mount                             // the mount covering this directory
+	mntOf   *mount                             // set on the root of a mounted fs
+	synth   bool                               // part of procfs/sysfs: no creation or removal
+}
+
+// linkTarget is the target of symlink l as seen by p.
+func (k *Kernel) linkTarget(p *Process, l *inode) string {
+	if l.genLink != nil {
+		return l.genLink(k, p)
+	}
+	return l.target
+}
+
+// crossMounts returns the root of the topmost mount covering i (or i).
+func crossMounts(i *inode) *inode {
+	for i != nil && i.mounted != nil {
+		i = i.mounted.root
+	}
+	return i
 }
 
 func (i *inode) isDir() bool  { return i.mode&sIFMT == sIFDIR }
@@ -229,7 +252,7 @@ func (k *Kernel) walkLocked(t *Thread, cur *inode, path string, rq lookupReq, de
 			case "..":
 				res.ino = k.dotdot(p, cur)
 			default:
-				res.ino = cur.ents[c]
+				res.ino = crossMounts(k.child(p, cur, c))
 			}
 			if res.ino != nil && res.ino.isLink() && (rq.follow || slashed) {
 				r, e := k.followLocked(t, cur, res.ino, "", rq, depth)
@@ -247,7 +270,7 @@ func (k *Kernel) walkLocked(t *Thread, cur *inode, path string, rq lookupReq, de
 		case "..":
 			next = k.dotdot(p, cur)
 		default:
-			next = cur.ents[c]
+			next = crossMounts(k.child(p, cur, c))
 		}
 		if next == nil {
 			return lookupRes{}, -ENOENT
@@ -273,7 +296,7 @@ func (k *Kernel) followLocked(t *Thread, dir, l *inode, rest string, rq lookupRe
 		return lookupRes{}, -ELOOP
 	}
 	l.atime = time.Now()
-	np := l.target
+	np := k.linkTarget(t.p, l)
 	if rest != "" {
 		np = strings.TrimSuffix(np, "/") + "/" + rest
 	}
@@ -284,10 +307,16 @@ func (k *Kernel) followLocked(t *Thread, dir, l *inode, rest string, rq lookupRe
 }
 
 func (k *Kernel) dotdot(p *Process, cur *inode) *inode {
-	if cur == p.root {
-		return cur // ".." of the (ch)root is itself
+	for {
+		if cur == p.root {
+			return cur // ".." of the (ch)root is itself
+		}
+		if cur.mntOf != nil && cur == cur.mntOf.root {
+			cur = cur.mntOf.point // leave the mount, then go up from its point
+			continue
+		}
+		return crossMounts(cur.parent)
 	}
-	return cur.parent
 }
 
 // pathOf rebuilds the absolute path of directory d (getcwd).
@@ -297,13 +326,17 @@ func (k *Kernel) pathOf(p *Process, d *inode) (string, bool) {
 	}
 	var parts []string
 	for d != p.root {
+		if d.mntOf != nil && d == d.mntOf.root {
+			d = d.mntOf.point
+			continue
+		}
 		par := d.parent
 		if par == nil || par == d {
 			return "", false // outside the (ch)root
 		}
 		name := ""
 		for _, n := range par.order {
-			if par.ents[n] == d {
+			if par.ents[n] == d || crossMounts(par.ents[n]) == d {
 				name = n
 				break
 			}
@@ -338,4 +371,38 @@ func (k *Kernel) newChildLocked(p *Process, dir *inode, name string, mode uint32
 	i := k.fs.newInode(mode, p.cred.EUID, gid)
 	k.fs.link(dir, name, i)
 	return i
+}
+
+// realpathLocked resolves path (all symlinks) to an absolute name, using the
+// directory tree for the final directory (regular files have no parent
+// link: hard links make the name ambiguous, so the name walked is used).
+func (k *Kernel) realpathLocked(t *Thread, path string) (string, bool) {
+	cur := path
+	for i := 0; i < symlinkMax; i++ {
+		res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: cur, wantParent: true})
+		if e != 0 || res.ino == nil {
+			return "", false
+		}
+		if res.ino.isLink() {
+			tg := k.linkTarget(t.p, res.ino)
+			if !strings.HasPrefix(tg, "/") {
+				dir, ok := k.pathOf(t.p, res.parent)
+				if !ok {
+					return "", false
+				}
+				tg = strings.TrimSuffix(dir, "/") + "/" + tg
+			}
+			cur = tg
+			continue
+		}
+		if res.ino.isDir() {
+			return k.pathOf(t.p, res.ino)
+		}
+		dir, ok := k.pathOf(t.p, res.parent)
+		if !ok {
+			return "", false
+		}
+		return strings.TrimSuffix(dir, "/") + "/" + res.last, true
+	}
+	return "", false
 }

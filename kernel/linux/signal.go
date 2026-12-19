@@ -26,6 +26,7 @@ const (
 	cldExited, cldKilled, cldDumped, cldStopped, cldContinued = 1, 2, 3, 5, 6
 	segvMaperr, segvAccerr                                    = 1, 2
 	busAdraln, busObjerr                                      = 1, 3
+	busAdrerr                                                 = 2
 	illIllopc, illPrvopc                                      = 1, 5
 	trapBrkpt                                                 = 1
 
@@ -83,10 +84,15 @@ func sigCore(sig int) bool {
 
 // ignoredLocked: generation would be discarded (Linux sig_ignored).
 func (p *Process) ignoredLocked(sig int, mask uint64) bool {
-	if mask&bit(sig) != 0 {
-		return false
-	}
 	h := p.sig.act[sig].handler
+	if mask&bit(sig) != 0 {
+		return false // blocked signals are never discarded (sigtimedwait may take them)
+	}
+	if p.pid == 1 && h == sigDFL {
+		// init is SIGNAL_UNKILLABLE: signals it has no handler for are
+		// dropped, SIGKILL and SIGSTOP included (faults are forced).
+		return true
+	}
 	return h == sigIGN || h == sigDFL && sigDefaultIgnore(sig)
 }
 
@@ -121,6 +127,9 @@ func (k *Kernel) sendProcessSignalLocked(p *Process, sig int, info sigInfo) int6
 		p.info[sig] = info // standard signals coalesce: the first one's info stays
 	}
 	p.pending |= bit(sig)
+	for _, t := range p.threads {
+		t.wakeSigWaiters()
+	}
 	for _, t := range p.threads { // complete_signal: a thread that does not block it
 		if t.mask&bit(sig) == 0 || sig == sigKILL {
 			k.notifyLocked(t)
@@ -161,8 +170,16 @@ func (k *Kernel) sendThreadSignalLocked(t *Thread, sig int, info sigInfo) int64 
 		t.info[sig] = info
 	}
 	t.pending |= bit(sig)
+	t.wakeSigWaiters()
 	k.notifyLocked(t)
 	return 0
+}
+
+func (t *Thread) wakeSigWaiters() {
+	for _, c := range t.sigWaiters {
+		close(c)
+	}
+	t.sigWaiters = nil
 }
 
 func (k *Kernel) continueLocked(p *Process) {
@@ -578,8 +595,9 @@ func (k *Kernel) sysKill(t *Thread, pid int, sig int) int64 {
 	var targets []*Process
 	switch {
 	case pid > 0:
-		if pid == 1 {
-			// init (the runtime domain) has no handlers for user signals.
+		if pid == 1 && k.procs[1] == nil {
+			// No user init: PID 1 is the runtime domain, which takes no
+			// user signals.
 			if t.p.cred.EUID != 0 {
 				return -EPERM
 			}

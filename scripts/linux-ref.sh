@@ -14,8 +14,11 @@ if [ ! -f "$ref/Image" ]; then
   ( cd "$ref" && ar x k.deb data.tar.xz && tar -xf data.tar.xz ./boot && cp boot/vmlinuz-* Image && rm -rf boot data.tar.xz )
 fi
 initrd="$ref/initramfs.cpio"
+rdinit=/init
 if [ "${1:-}" = m04 ]; then
   initrd="$ROOT/kernel/m00/initramfs/initramfs.cpio" # the M04 userland, unchanged
+elif [ "${1:-}" = m05 ]; then
+  initrd="$ROOT/kernel/m00/initramfs/m05.cpio" rdinit=/sbin/init # BusyBox init as PID 1
 else
 python3 -I "$ROOT/scripts/mkcpio.py" "$ref/initramfs.cpio" \
   /init="$ROOT/kernel/m00/userbin/refinit.elf" /hello="$ROOT/kernel/m00/userbin/hello.elf" \
@@ -26,7 +29,7 @@ fi
 out="$ROOT/artifacts/linux-ref"; mkdir -p "$out"
 log="$out/${1:-m03}-$(date -u +%Y%m%dT%H%M%SZ).log"
 qargs=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel tcg -m 1G -smp "${SMP:-2}" -nographic -monitor none
-  -serial stdio -no-reboot -kernel "$ref/Image" -initrd "$initrd" -append "console=ttyAMA0 rdinit=/init quiet" )
+  -serial stdio -no-reboot -kernel "$ref/Image" -initrd "$initrd" -append "console=ttyAMA0 rdinit=$rdinit quiet" )
 if [ -n "${FEED:-}" ]; then
   rm -f "$log.fifo"; mkfifo "$log.fifo"; : > "$log"
   python3 -I "$ROOT/scripts/feed.py" "$log.fifo" "$log" "$FEED" & feeder=$!

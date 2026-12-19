@@ -44,20 +44,22 @@ func TestParseELF(t *testing.T) {
 		t.Fatalf("valid ELF: %v %+v", err, im)
 	}
 	bad := map[string][]byte{
-		"magic":       append([]byte("\x7fELX"), good[4:]...),
-		"machine":     mkELF(62, 2, []phdr{text}, 0x2000),
-		"type":        mkELF(emAArch64, 1, []phdr{text}, 0x2000),
-		"interp":      mkELF(emAArch64, 2, []phdr{{ptInterp, pfR, 0x100, 0, 10, 10}, text}, 0x2000),
-		"wx":          mkELF(emAArch64, 2, []phdr{{ptLoad, pfR | pfW | pfX, 0, 0x400000, 0x100, 0x100}}, 0x2000),
-		"filesz>mem":  mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0, 0x400000, 0x200, 0x100}}, 0x2000),
-		"outside":     mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0x1800, 0x401800, 0x1000, 0x1000}}, 0x2000),
-		"congruence":  mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0x10, 0x400000, 0x100, 0x100}}, 0x2000),
-		"kernel-half": mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0, 0x800000000000, 0x100, 0x100}}, 0x2000),
-		"wrap":        mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0, 0xfffffffffffff000, 0x100, 0x2000}}, 0x2000),
-		"overlap":     mkELF(emAArch64, 2, []phdr{text, {ptLoad, pfR, 0x1000, 0x400800, 0x100, 0x100}}, 0x2000),
-		"no-load":     mkELF(emAArch64, 2, []phdr{{ptGNUStack, pfR | pfW, 0, 0, 0, 0}}, 0x2000),
-		"short":       good[:40],
-		"phnum":       mkELF(emAArch64, 2, nil, 0x2000),
+		"magic":          append([]byte("\x7fELX"), good[4:]...),
+		"machine":        mkELF(62, 2, []phdr{text}, 0x2000),
+		"type":           mkELF(emAArch64, 1, []phdr{text}, 0x2000),
+		"interp-no-nul":  withBytes(mkELF(emAArch64, 2, []phdr{{ptInterp, pfR, 0x100, 0, 7, 7}, text}, 0x2000), 0x100, "/lib/ld"),
+		"interp-twice":   withBytes(mkELF(emAArch64, 2, []phdr{{ptInterp, pfR, 0x100, 0, 8, 8}, {ptInterp, pfR, 0x100, 0, 8, 8}, text}, 0x2000), 0x100, "/lib/ld\x00"),
+		"interp-outside": mkELF(emAArch64, 2, []phdr{{ptInterp, pfR, 0x1ffc, 0, 8, 8}, text}, 0x2000),
+		"wx":             mkELF(emAArch64, 2, []phdr{{ptLoad, pfR | pfW | pfX, 0, 0x400000, 0x100, 0x100}}, 0x2000),
+		"filesz>mem":     mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0, 0x400000, 0x200, 0x100}}, 0x2000),
+		"outside":        mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0x1800, 0x401800, 0x1000, 0x1000}}, 0x2000),
+		"congruence":     mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0x10, 0x400000, 0x100, 0x100}}, 0x2000),
+		"kernel-half":    mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0, 0x800000000000, 0x100, 0x100}}, 0x2000),
+		"wrap":           mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0, 0xfffffffffffff000, 0x100, 0x2000}}, 0x2000),
+		"overlap":        mkELF(emAArch64, 2, []phdr{text, {ptLoad, pfR, 0x1000, 0x400800, 0x100, 0x100}}, 0x2000),
+		"no-load":        mkELF(emAArch64, 2, []phdr{{ptGNUStack, pfR | pfW, 0, 0, 0, 0}}, 0x2000),
+		"short":          good[:40],
+		"phnum":          mkELF(emAArch64, 2, nil, 0x2000),
 	}
 	for name, b := range bad {
 		if _, err := parseELF(b); !errors.Is(err, ErrNoExec) {
@@ -67,13 +69,17 @@ func TestParseELF(t *testing.T) {
 	if im, err := parseELF(mkELF(emAArch64, 3, []phdr{text}, 0x2000)); err != nil || !im.dyn {
 		t.Errorf("static-pie ET_DYN: %v", err)
 	}
+	dyn := withBytes(mkELF(emAArch64, 3, []phdr{{ptInterp, pfR, 0x100, 0, 8, 8}, text}, 0x2000), 0x100, "/lib/ld\x00")
+	if im, err := parseELF(dyn); err != nil || im.interp != "/lib/ld" {
+		t.Errorf("PT_INTERP path: %v %+v", err, im)
+	}
 }
 
 func TestVMAs(t *testing.T) {
 	m := &addrSpace{}
-	m.insert(vma{0x400000, 0x402000, 5, vmaImage})
-	m.insert(vma{0x10000000, 0x10004000, 3, vmaAnon})
-	m.insert(vma{0x200000, 0x201000, 1, vmaImage})
+	m.insert(vma{start: 0x400000, end: 0x402000, prot: 5, kind: vmaImage})
+	m.insert(vma{start: 0x10000000, end: 0x10004000, prot: 3, kind: vmaAnon})
+	m.insert(vma{start: 0x200000, end: 0x201000, prot: 1, kind: vmaImage})
 	if m.vmas[0].start != 0x200000 || m.vmas[2].start != 0x10000000 {
 		t.Fatalf("not sorted: %+v", m.vmas)
 	}
@@ -152,4 +158,9 @@ func TestEpollReadiness(t *testing.T) {
 	if len(set.collect(8)) != 0 || len(set.items) != 0 {
 		t.Error("closed file stays in the set")
 	}
+}
+
+func withBytes(b []byte, off int, s string) []byte {
+	copy(b[off:], s)
+	return b
 }

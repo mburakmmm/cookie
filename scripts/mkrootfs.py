@@ -4,11 +4,13 @@ Usage: mkrootfs.py OUT BUSYBOX USERBIN_DIR TESTS_DIR"""
 import os, sys
 
 out_path, busybox, userbin, tests = sys.argv[1:5]
+profile = sys.argv[5] if len(sys.argv) > 5 else "m04"  # m05: dynamic busybox, ld.so, BusyBox init
 APPLETS = """sh ash echo cat ls cp mv rm mkdir rmdir ln chmod chown chgrp touch test [ [[ true false
 grep egrep sed awk sort uniq wc head tail cut tr printf env sleep id pwd basename dirname find xargs
 stat readlink realpath seq expr yes tee dd od md5sum sha256sum kill date uname mkfifo sync poweroff
 mktemp diff cmp gzip gunzip zcat tar sh mount umount whoami hostname nproc timeout nice nohup
-printenv rev fold paste nl comm split du df truncate install which time usleep setsid hexdump xxd""".split()
+printenv rev fold paste nl comm split du df truncate install which time usleep setsid hexdump xxd
+free ps uptime pidof pgrep pkill killall mountpoint""".split()
 
 ino = [1]
 entries = []
@@ -21,7 +23,7 @@ def f(name, data, perm=0o644, uid=0, gid=0): add(name, 0o100000 | perm, uid, gid
 def l(name, target): add(name, 0o120000 | 0o777, data=target.encode())
 def c(name, major, minor, perm, uid=0, gid=0): add(name, 0o020000 | perm, uid, gid, rdev=(major, minor))
 
-for x in ["bin", "sbin", "usr", "usr/bin", "etc", "dev", "root", "home", "tests", "tests/bin", "var"]:
+for x in ["bin", "usr", "usr/bin", "etc", "dev", "root", "home", "tests", "tests/bin", "var"]:
     d(x, 0o700 if x == "root" else 0o755)
 d("tmp", 0o1777)
 d("home/user", 0o700, 1000, 1000)
@@ -38,13 +40,29 @@ f("etc/hostname", b"cookie\n")
 f("bin/busybox", open(busybox, "rb").read(), 0o755)
 for a in sorted(set(APPLETS)):
     l("bin/" + a, "busybox")
-f("init", open(os.path.join(userbin, "init"), "rb").read(), 0o755)
+if profile == "m04":
+    f("init", open(os.path.join(userbin, "init"), "rb").read(), 0o755)
+else:  # m05: the dynamic loader and libraries, BusyBox init as PID 1
+    ldso, libdir = sys.argv[6], sys.argv[7]
+    for x in ["lib", "usr/lib", "sbin", "proc", "sys", "mnt", "run", "etc/init.d"]:
+        d(x)
+    f("lib/ld-musl-aarch64.so.1", open(ldso, "rb").read(), 0o755)
+    l("lib/libc.musl-aarch64.so.1", "ld-musl-aarch64.so.1")
+    for n in sorted(os.listdir(libdir)):
+        f("usr/lib/" + n, open(os.path.join(libdir, n), "rb").read(), 0o755)
+    for a in ["init", "poweroff", "reboot", "halt"]:
+        l("sbin/" + a, "/bin/busybox")
+    for e in ["inittab", "init.d/rcS"]:
+        f("etc/" + e, open(os.path.join(tests, "etc", e), "rb").read(), 0o755 if e.endswith("rcS") else 0o644)
 for n in sorted(os.listdir(userbin)):
     if n != "init":
         f("tests/bin/" + n, open(os.path.join(userbin, n), "rb").read(), 0o755)
 for n in sorted(os.listdir(tests)):
     p = os.path.join(tests, n)
-    f("tests/" + n, open(p, "rb").read(), 0o755 if n.endswith(".sh") else 0o644)
+    if os.path.isfile(p):
+        f("tests/" + n, open(p, "rb").read(), 0o755 if n.endswith(".sh") else 0o644)
+if profile == "m04":
+    d("sbin")
 # permission fixtures
 f("root/secret", b"root only\n", 0o600)
 f("tests/noexec.sh", b"#!/bin/sh\necho should-not-run\n", 0o644)

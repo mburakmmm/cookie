@@ -19,29 +19,45 @@ import (
 //go:embed initramfs/initramfs.cpio
 var initramfs []byte
 
-func runM04() {
+// m05.cpio: the dynamic userland with BusyBox init as PID 1 (M05).
+//
+//go:embed initramfs/m05.cpio
+var initramfsM05 []byte
+
+func runM04() { runRootfs("M04", initramfs, "/init") }
+
+func runM05() { runRootfs("M05", initramfsM05, "/sbin/init") }
+
+// runRootfs unpacks an initramfs, starts init and waits for its poweroff.
+func runRootfs(tag string, cpio []byte, initPath string) {
 	k := linux.New(os.Stdout, os.Stdout)
 	t0 := time.Now()
-	if err := k.LoadInitramfs(initramfs); err != nil {
+	if err := k.LoadInitramfs(cpio); err != nil {
 		check("initramfs-unpack", false, err.Error())
 		return
 	}
-	check("initramfs-unpack", true, fmt.Sprintf("%d bytes", len(initramfs)))
+	check("initramfs-unpack", true, fmt.Sprintf("%d bytes", len(cpio)))
 	reboot := make(chan uint32, 1)
 	k.OnReboot = func(cmd uint32) { reboot <- cmd }
-	p, err := k.SpawnInit("/init", []string{"/init"}, []string{"HOME=/", "TERM=linux"})
+	p, err := k.SpawnInit(initPath, []string{initPath}, []string{"HOME=/", "TERM=linux"})
 	if err != nil {
 		check("init-spawn", false, err.Error())
 		return
 	}
 	done := make(chan linux.Status, 1)
 	go func() { done <- k.Wait(p) }()
+	dump := time.After(60 * time.Second) // a healthy run powers off long before
+wait:
 	select {
+	case <-dump:
+		fmt.Println("[linux] no poweroff after 60 s: process table")
+		k.DumpProcs(os.Stdout)
+		goto wait
 	case cmd := <-reboot:
 		check("init-poweroff", cmd == 0x4321fedc, fmt.Sprintf("reboot cmd=%#x after %v", cmd, time.Since(t0).Round(time.Millisecond)))
 	case st := <-done:
 		check("init-poweroff", false, fmt.Sprintf("init exited without poweroff: %v", st))
-	case <-time.After(20 * time.Minute):
+	case <-time.After(55 * time.Minute): // the outer QEMU timeout normally ends a hang first
 		check("init-poweroff", false, "timeout")
 	}
 	cnt := k.SyscallCounts()
@@ -50,12 +66,12 @@ func runM04() {
 		nrs = append(nrs, int(nr))
 	}
 	sort.Ints(nrs)
-	fmt.Print("COOKIE-M04 syscalls served:")
+	fmt.Printf("COOKIE-%s syscalls served:", tag)
 	for _, nr := range nrs {
 		fmt.Printf(" %d:%d", nr, cnt[uint64(nr)])
 	}
 	fmt.Println()
 	up, sc, fl := k.Stats()
 	us := shim.ReadUserStats()
-	fmt.Printf("COOKIE-M04 upcalls=%d syscalls=%d faults=%d tasks=%d\n", up, sc, fl, us.Tasks)
+	fmt.Printf("COOKIE-%s upcalls=%d syscalls=%d faults=%d tasks=%d\n", tag, up, sc, fl, us.Tasks)
 }

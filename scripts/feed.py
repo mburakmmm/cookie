@@ -1,7 +1,7 @@
 """Feed console input to QEMU in step with the guest: wait until the serial
 log contains a marker, then send bytes. Usage: feed.py FIFO LOG SCRIPT.
 Script lines: "wait TEXT" or "send BYTES" (Python escapes, e.g. \\x03)."""
-import sys, time
+import os, sys, time
 fifo, log, script = sys.argv[1:4]
 out = open(fifo, "wb", buffering=0)
 seen = 0
@@ -10,7 +10,7 @@ for line in open(script).read().splitlines():
         continue
     op, arg = line.split(" ", 1)
     if op == "wait":
-        deadline = time.time() + 600
+        deadline = time.time() + float(os.environ.get("FEED_WAIT", "3600"))  # serialised CI runs are slow
         while time.time() < deadline:
             try:
                 data = open(log, "rb").read()

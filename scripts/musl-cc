@@ -1,0 +1,26 @@
+#!/bin/sh
+# Cross C compiler for aarch64-linux-musl over the pinned Alpine sysroot
+# (scripts/userland.sh), used by build.sh and as CC for cgo. Compiles with the
+# Homebrew LLVM clang; links with lld, giving start files, compiler-rt and
+# libc explicitly (clang's driver does not know Alpine's compiler-rt layout).
+# MUSL_SYSROOT must point at build/userland/sysroot.
+S="${MUSL_SYSROOT:?MUSL_SYSROOT not set}"
+CLANG="${MUSL_CLANG:-/opt/homebrew/opt/llvm/bin/clang}"
+RTD="$S/usr/lib/llvm19/lib/clang/19/lib/aarch64-alpine-linux-musl"
+link=1 static=0 shared=0
+for a in "$@"; do
+  case "$a" in -c|-S|-E|-M|-MM) link=0 ;; -static) static=1 ;; -shared) shared=1 ;; esac
+done
+base="--target=aarch64-linux-musl --sysroot=$S -Wno-unused-command-line-argument"
+if [ $link = 0 ]; then exec "$CLANG" $base "$@"; fi
+if [ $shared = 1 ]; then
+  start="$S/usr/lib/crti.o $RTD/clang_rt.crtbegin-aarch64.o"; dyn=""
+elif [ $static = 1 ]; then
+  start="$S/usr/lib/crt1.o $S/usr/lib/crti.o $RTD/clang_rt.crtbegin-aarch64.o"; dyn=""
+else
+  start="$S/usr/lib/Scrt1.o $S/usr/lib/crti.o $RTD/clang_rt.crtbegin-aarch64.o"
+  dyn="-pie -Wl,-dynamic-linker,/lib/ld-musl-aarch64.so.1"
+fi
+libc="$S/usr/lib/libc.so"; [ $static = 1 ] && libc="$S/usr/lib/libc.a"
+exec "$CLANG" $base -fuse-ld=lld -nostdlib $dyn $start "$@" -L"$S/usr/lib" "$libc" \
+  "$RTD/libclang_rt.builtins-aarch64.a" "$RTD/clang_rt.crtend-aarch64.o" "$S/usr/lib/crtn.o"

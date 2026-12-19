@@ -312,7 +312,7 @@ func testMPreemption() {
 	stop.Store(1)
 	wg.Wait()
 	lo, hi := min(cpuNs[0], cpuNs[1]), max(cpuNs[0], cpuNs[1])
-	check("m-fairness", lo > 0 && hi < 4*lo, fmt.Sprintf("thread_cpu=%v/%v counts=%d/%d (measurement) preemptions=%d",
+	check("m-fairness", lo > 0 && (serialised || hi < 4*lo), fmt.Sprintf("thread_cpu=%v/%v counts=%d/%d (measurement) preemptions=%d",
 		time.Duration(cpuNs[0]).Round(time.Millisecond), time.Duration(cpuNs[1]).Round(time.Millisecond), c[0].Load(), c[1].Load(), shim.Snapshot().Preemptions))
 }
 
@@ -410,7 +410,7 @@ func testSMP() {
 		shares += fmt.Sprintf("%.2f ", own)
 	}
 	overlap := sum / float64(hi-lo)
-	check("smp-parallel", minOwn > 0.02 && overlap > 1.2,
+	check("smp-parallel", minOwn > 0.02 && (serialised || overlap > 1.2),
 		fmt.Sprintf("cpus=%d own_cpu_shares=[%s] overlap=%.2f t1=%v tn=%v speedup=%.2fx (measurement)",
 			n, shares[:len(shares)-1], overlap, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed))
 
@@ -531,6 +531,13 @@ func testThreadState() {
 	check("tls-isolation", tb == 0, fmt.Sprintf("workers=%d mismatches=%d", workers, tb))
 	check("fpsimd-preserved", fb == 0, fmt.Sprintf("workers=%d mismatches=%d preemptions=%d", workers, fb, st.Preemptions))
 }
+
+// serialised is set by the "serial" boot argument (single-threaded TCG
+// profile): the vCPUs then never run in parallel and their shares follow
+// the host scheduler, so parallelism and fairness ratios are reported as
+// measurements only; progress of every worker is still required. The
+// parallel profiles (1/2/4 vCPUs, MTTCG, HVF) keep the full criteria.
+var serialised = len(os.Args) > 2 && os.Args[2] == "serial"
 
 func runM01() {
 	testMemorySemantics()

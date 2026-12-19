@@ -66,7 +66,7 @@ done
 # Serialised vCPUs (single-threaded TCG): SMP correctness must not depend on
 # host parallelism (a loaded CI runner behaves like this).
 if [ "$SERIAL" = 1 ]; then
-  spawn boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 -- m01
+  spawn boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 -- m01 serial
   later expect tcg-single-smp4 "$out/tcg-single-smp4.log" "${OK[@]}" "[shim] CPUs online=4"
 fi
 

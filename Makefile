@@ -1,5 +1,5 @@
 # Cookie developer entry points (macOS Apple Silicon host).
-.PHONY: quick gate full host-tests toolchain verify-goroot build test-host test-m00 test-m01 test-m02 test-m03 test-m04 env clean graph
+.PHONY: quick gate full host-tests toolchain verify-goroot build test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05 env clean graph
 
 toolchain:
 	./scripts/toolchain.sh
@@ -43,6 +43,9 @@ test-m03: build
 
 test-m04: build
 	./scripts/test-m04.sh
+
+test-m05: build
+	./scripts/test-m05.sh
 
 env:
 	./scripts/env-record.sh

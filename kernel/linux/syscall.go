@@ -16,6 +16,7 @@ const (
 	ERANGE, ENOSYS, ENAMETOOLONG, EOPNOTSUPP, ENODEV, ETIMEDOUT             = 34, 38, 36, 95, 19, 110
 	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY    = 6, 16, 18, 21, 27, 28, 29, 32, 39
 	ELOOP                                                                   = 40
+	ELIBBAD                                                                 = 80
 	ERESTARTSYS                                                             = 512 // internal: restart or EINTR
 )
 
@@ -44,6 +45,8 @@ const (
 	nrSetreuid, nrSetregid, nrGetgroups, nrSetgroups                      = 145, 143, 158, 159
 	nrSysinfo, nrTimes, nrGetrusage, nrReboot, nrMremap                   = 179, 153, 165, 142, 216
 	nrClockNanosleep, nrRtSigsuspend, nrRtSigpending                      = 115, 133, 136
+	nrMount, nrUmount2, nrSethostname                                     = 40, 39, 161
+	nrRtSigtimedwait                                                      = 137
 )
 
 // syscall services one SVC from EL0. k.mu is held; blocking handlers
@@ -56,6 +59,16 @@ func (k *Kernel) syscall(t *Thread) {
 	}
 	a := r.X
 	set := func(v int64) { r.X[0] = uint64(v) }
+	t.inSys = int64(nr)
+	defer func() { t.inSys = -1 }()
+	credBefore := t.p.cred
+	defer func() {
+		c := t.p.cred
+		if c.UID != credBefore.UID || c.EUID != credBefore.EUID || c.SUID != credBefore.SUID ||
+			c.GID != credBefore.GID || c.EGID != credBefore.EGID || c.SGID != credBefore.SGID {
+			t.p.undumpable = true // commit_creds: suid_dumpable = 0
+		}
+	}()
 	switch nr {
 	case nrWrite:
 		set(k.sysWrite(t, int(int32(a[0])), a[1], a[2]))
@@ -290,6 +303,14 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysEpollCtl(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3]))
 	case nrEpollPwait:
 		set(k.sysEpollPwait(t, int(int32(a[0])), a[1], int(int32(a[2])), int(int32(a[3])), a[4], a[5]))
+	case nrRtSigtimedwait:
+		set(k.sysRtSigtimedwait(t, a[0], a[1], a[2], a[3]))
+	case nrMount:
+		set(k.sysMount(t, a[0], a[1], a[2], a[3], a[4]))
+	case nrUmount2:
+		set(k.sysUmount2(t, a[0], int(int32(a[1]))))
+	case nrSethostname:
+		set(k.sysSethostname(t, a[0], int64(a[1])))
 	case nrPrctl:
 		set(k.sysPrctl(t, int(a[0]), a[1]))
 	case nrGetrandom:
@@ -319,7 +340,7 @@ func errno(err error) int64 {
 
 func (k *Kernel) sysUname(t *Thread, buf uint64) int64 {
 	var u [6 * 65]byte
-	for i, s := range []string{"Linux", "cookie", "6.12.0-cookie-m03", "#1 SMP Cookie M03", "aarch64", "(none)"} {
+	for i, s := range []string{"Linux", k.hostname, unameRelease, "#1 SMP PREEMPT Cookie", "aarch64", "(none)"} {
 		copy(u[i*65:], s)
 	}
 	if k.copyOutLocked(t.p, buf, u[:]) != nil {
@@ -580,4 +601,19 @@ func (k *Kernel) sysPrctl(t *Thread, op int, arg uint64) int64 {
 		return 0
 	}
 	return -EINVAL
+}
+
+func (k *Kernel) sysSethostname(t *Thread, name uint64, n int64) int64 {
+	if t.p.cred.EUID != 0 {
+		return -EPERM
+	}
+	if n < 0 || n > 64 {
+		return -EINVAL
+	}
+	b := make([]byte, n)
+	if k.copyInLocked(t.p, name, b) != nil {
+		return -EFAULT
+	}
+	k.hostname = string(b)
+	return 0
 }

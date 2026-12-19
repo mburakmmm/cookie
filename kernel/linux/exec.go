@@ -107,8 +107,21 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		}
 		return k.execLocked(t, interp, nargv, envp, depth+1)
 	}
-	if _, err := parseELF(data); err != nil {
+	im, err := parseELF(data)
+	if err != nil {
 		return -ENOEXEC, false
+	}
+	if im.interp != "" { // checked before the point of no return, as Linux
+		ir, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: im.interp, follow: true})
+		if e != 0 {
+			return e, false
+		}
+		if !ir.ino.isReg() || !permitted(p.cred, ir.ino, mayExec, false) {
+			return -EACCES, false
+		}
+		if ii, err := parseELF(ir.ino.data); err != nil || !ii.dyn || ii.interp != "" {
+			return -ELIBBAD, false
+		}
 	}
 	image := append([]byte(nil), data...)
 	name := baseName(path)
@@ -139,6 +152,10 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		p.cred.EGID, p.cred.SGID = ino.gid, ino.gid
 	}
 	p.secure = ino.mode&(sISUID|sISGID) != 0
+	p.undumpable = p.secure || p.cred.UID != p.cred.EUID || p.cred.GID != p.cred.EGID
+	if abs, ok := k.realpathLocked(t, path); ok {
+		p.exePath = abs
+	}
 	entry, sp, err := k.loadELF(p, image, argv, envp)
 	// The task still runs in the old mm until SetRegs+Resume: switch it.
 	if err != nil {
@@ -151,8 +168,14 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		k.terminateLocked(p, sigKILL, "execve: task address space switch failed")
 		return 0, true
 	}
-	old.free()
-	k.futexDropMMLocked(old.id)
+	old.free()                     // a vfork parent keeps the old space alive
+	for _, v := range p.vforkers { // exec releases the vfork parent
+		close(v)
+	}
+	p.vforkers = nil
+	if old.freed { // a vfork parent still uses it: its waiters stay
+		k.futexDropMMLocked(old.id)
+	}
 	p.fds.closeOnExec()
 	for s := 1; s <= nsig; s++ {
 		a := &p.sig.act[s]
@@ -165,6 +188,10 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	t.alt = altStack{flags: ssDisable}
 	t.savedMask = nil
 	p.name, p.execed = name, true
+	p.argv, p.envp = argv, envp
+	if abs, ok := k.realpathLocked(t, path); ok {
+		p.exePath = abs
+	}
 	t.regs = shim.UserRegs{PC: entry, SP: sp}
 	p.execTime = time.Now()
 	return 0, true

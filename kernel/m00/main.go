@@ -313,6 +313,9 @@ func main() {
 	case "m04":
 		runM04()
 		finish()
+	case "m05":
+		runM05()
+		finish()
 	case "m03diff":
 		runM03Diff()
 		finish()

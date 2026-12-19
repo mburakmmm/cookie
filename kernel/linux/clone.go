@@ -131,10 +131,11 @@ func (k *Kernel) sysClone(t *Thread, flags, newsp, ptid, tls, ctid uint64) int64
 	}
 	exitSig := int(flags & 0xff)
 	rest := flags &^ 0xff
-	// fork: no sharing flags; vfork: CLONE_VM|CLONE_VFORK. Namespaces,
+	// fork: no sharing flags; vfork: CLONE_VM|CLONE_VFORK (shared address
+	// space, parent suspended). Namespaces,
 	// pidfd, ptrace and partial sharing (CLONE_FILES alone...) are refused.
 	switch rest &^ (cloneParentSettid | cloneChildSettid | cloneChildCleartid | cloneSettls) {
-	case 0, cloneVM | cloneVfork:
+	case 0, cloneVM | cloneVfork, cloneVM:
 	default:
 		return -EINVAL
 	}
@@ -178,17 +179,25 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 
 func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ctid uint64) int64 {
 	p := t.p
-	mm, err := newAddrSpace()
-	if err != nil {
-		return -EAGAIN
+	var mm *addrSpace
+	if flags&cloneVM != 0 {
+		// vfork / CLONE_VM process: the child runs in the parent's address
+		// space (the parent sleeps until the child execs or exits).
+		mm = p.mm
+		mm.users++
+	} else {
+		var err error
+		if mm, err = newAddrSpace(); err != nil {
+			return -EAGAIN
+		}
+		if !shim.ForkMM(mm.id, p.mm.id) {
+			mm.free()
+			return -ENOMEM
+		}
+		mm.vmas = append([]vma(nil), p.mm.vmas...)
+		mm.maxPages, mm.pagesMapped = p.mm.maxPages, p.mm.pagesMapped
+		mm.brkStart, mm.brkCur = p.mm.brkStart, p.mm.brkCur
 	}
-	if !shim.ForkMM(mm.id, p.mm.id) {
-		mm.free()
-		return -ENOMEM
-	}
-	mm.vmas = append([]vma(nil), p.mm.vmas...)
-	mm.maxPages, mm.pagesMapped = p.mm.maxPages, p.mm.pagesMapped
-	mm.brkStart, mm.brkCur = p.mm.brkStart, p.mm.brkCur
 	c := k.newProcessLocked(p.name, p.cred, p)
 	c.mm = mm
 	c.fds = p.fds.clone()

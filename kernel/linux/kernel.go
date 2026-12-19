@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -42,7 +43,9 @@ type Kernel struct {
 
 	rtQueued int // queued real-time signal instances (all processes)
 
-	nrCount map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
+	nrCount  map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
+	mounts   []*mount
+	hostname string
 
 	upcalls, syscalls, faults atomic.Uint64
 
@@ -64,6 +67,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 		log:      log,
 		enosys:   map[uint64]bool{},
 		nrCount:  map[uint64]uint64{},
+		hostname: "cookie",
 
 		MaxProcessPages: 65536, // 256 MiB
 	}
@@ -168,4 +172,31 @@ func (k *Kernel) SyscallCounts() map[uint64]uint64 {
 		out[nr] = c
 	}
 	return out
+}
+
+// DumpProcs writes every process and thread with the syscall it is in
+// (diagnostics for hangs; takes k.mu, so it shows only a consistent state).
+func (k *Kernel) DumpProcs(w io.Writer) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	pids := make([]int, 0, len(k.procs))
+	for pid := range k.procs {
+		pids = append(pids, pid)
+	}
+	sort.Ints(pids)
+	for _, pid := range pids {
+		p := k.procs[pid]
+		fmt.Fprintf(w, "[linux] proc pid=%d ppid=%d pgid=%d name=%s zombie=%v stopped=%v exiting=%v pending=%#x vforkers=%d mmusers=%d\n",
+			p.pid, p.ppid, p.pgid, p.name, p.zombie, p.stopped, p.exiting, p.pending, len(p.vforkers), mmUsers(p.mm))
+		for _, t := range p.threads {
+			fmt.Fprintf(w, "[linux]   tid=%d task=%d in_syscall=%d mask=%#x pending=%#x pc=%#x\n", t.tid, t.task, t.inSys, t.mask, t.pending, t.regs.PC)
+		}
+	}
+}
+
+func mmUsers(m *addrSpace) int {
+	if m == nil {
+		return 0
+	}
+	return m.users
 }

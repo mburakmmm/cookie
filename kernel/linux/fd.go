@@ -42,6 +42,7 @@ type openFile struct {
 	dev      chardev
 	pipe     *pipe
 	pathOnly bool
+	path     string // resolved name at open (for /proc/<pid>/fd)
 }
 
 func (f *openFile) readable() bool { return !f.pathOnly && f.flags&oAccmode != oWRONLY }

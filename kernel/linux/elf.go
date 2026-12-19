@@ -8,9 +8,10 @@ import (
 	"cookie/shim"
 )
 
-// Static ELF loader (Linux binfmt_elf semantics for ET_EXEC and static-pie
-// ET_DYN without PT_INTERP). Dynamic executables need an interpreter and a
-// filesystem (M05): refused with ENOEXEC.
+// ELF loader (Linux binfmt_elf semantics): ET_EXEC and PIE ET_DYN images;
+// with PT_INTERP the interpreter (an ET_DYN without PT_INTERP, from the VFS)
+// is loaded too and runs first (M05, ADR-0006). Relocation, symbols, TLS and
+// shared libraries are the user-space loader's work.
 
 const (
 	ptLoad     = 1
@@ -35,10 +36,15 @@ type elfImage struct {
 	phnum  int
 	phdrVA uint64 // from PT_PHDR, 0 if absent
 	segs   []elfSeg
+	interp string // PT_INTERP path ("" for a static image)
 }
 
 // ErrNoExec is returned for images the loader rejects (Linux ENOEXEC).
 var ErrNoExec = errors.New("exec format error")
+
+// ErrNoInterp: the PT_INTERP file is missing or unusable (execve: ENOENT /
+// EACCES / ENOEXEC as on Linux).
+var ErrNoInterp = errors.New("no usable program interpreter")
 
 // parseELF validates image and returns its loadable layout. Pure function
 // (host-tested): every bound is checked before it is used.
@@ -74,7 +80,17 @@ func parseELF(b []byte) (*elfImage, error) {
 		s := elfSeg{off: le64(ph[8:]), vaddr: le64(ph[16:]), filesz: le64(ph[32:]), memsz: le64(ph[40:]), flags: flags}
 		switch ptype {
 		case ptInterp:
-			return bad("dynamically linked (PT_INTERP): needs an interpreter (M05)")
+			if s.filesz < 2 || s.filesz > pathMax || s.off > uint64(len(b)) || s.filesz > uint64(len(b))-s.off {
+				return bad("PT_INTERP outside the file or of a bad size")
+			}
+			path := b[s.off : s.off+s.filesz]
+			if path[len(path)-1] != 0 {
+				return bad("PT_INTERP not NUL-terminated")
+			}
+			if im.interp != "" {
+				return bad("more than one PT_INTERP")
+			}
+			im.interp = string(path[:len(path)-1])
 		case ptPhdr:
 			im.phdrVA = s.vaddr
 		case ptLoad:
@@ -123,6 +139,41 @@ func segProt(f uint32) int {
 }
 
 // loadELF maps image into p and builds the initial stack. Returns entry, sp.
+// mapSegments maps the PT_LOAD segments of im at bias; returns the end.
+func (k *Kernel) mapSegments(m *addrSpace, im *elfImage, image []byte, bias uint64, name string) (uintptr, error) {
+	var end uintptr
+	for _, s := range im.segs {
+		start := pageDown(uintptr(s.vaddr + bias))
+		stop, _ := pageUp(uintptr(s.vaddr + bias + s.memsz))
+		if !m.rangeFree(start, stop) {
+			return 0, fmt.Errorf("%w: PT_LOAD overlaps an existing mapping", ErrNoExec)
+		}
+		prot := segProt(s.flags)
+		m.insert(vma{start: start, end: stop, prot: prot, kind: vmaImage, off: s.off &^ (pageSize - 1), name: name})
+		// Every page that holds file bytes is mapped now with its contents;
+		// pure-bss pages are backed on first touch.
+		fileEnd := uintptr(s.vaddr + bias + s.filesz)
+		for pg := start; pg < stop && pg < fileEnd; pg += pageSize {
+			var page [pageSize]byte
+			for i := uintptr(0); i < pageSize; i++ {
+				va := pg + i
+				if va >= uintptr(s.vaddr+bias) && va < fileEnd {
+					page[i] = image[s.off+uint64(va-uintptr(s.vaddr+bias))]
+				}
+			}
+			if r := shim.Map(m.id, pg, prot, ptr(&page[0]), pageSize); r != 0 {
+				return 0, fmt.Errorf("map segment page %#x: shim error %d", pg, r)
+			}
+			m.pagesMapped++
+		}
+		end = max(end, stop)
+	}
+	return end, nil
+}
+
+// interpBase is where the program interpreter is loaded (no ASLR yet).
+const interpBase = 0x0000_7fff_b7f0_0000
+
 func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64, uint64, error) {
 	im, err := parseELF(image)
 	if err != nil {
@@ -136,29 +187,29 @@ func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64,
 	if im.segs[0].vaddr+bias < minAddr {
 		return 0, 0, fmt.Errorf("%w: PT_LOAD below mmap_min_addr", ErrNoExec)
 	}
-	var end uintptr
-	for _, s := range im.segs {
-		start := pageDown(uintptr(s.vaddr + bias))
-		stop, _ := pageUp(uintptr(s.vaddr + bias + s.memsz))
-		prot := segProt(s.flags)
-		m.insert(vma{start, stop, prot, vmaImage})
-		// Every page that holds file bytes is mapped now with its contents;
-		// pure-bss pages are backed on first touch.
-		fileEnd := uintptr(s.vaddr + bias + s.filesz)
-		for pg := start; pg < stop && pg < fileEnd; pg += pageSize {
-			var page [pageSize]byte
-			for i := uintptr(0); i < pageSize; i++ {
-				va := pg + i
-				if va >= uintptr(s.vaddr+bias) && va < fileEnd {
-					page[i] = image[s.off+uint64(va-uintptr(s.vaddr+bias))]
-				}
-			}
-			if r := shim.Map(m.id, pg, prot, ptr(&page[0]), pageSize); r != 0 {
-				return 0, 0, fmt.Errorf("map segment page %#x: shim error %d", pg, r)
-			}
-			m.pagesMapped++
+	end, err := k.mapSegments(m, im, image, bias, p.exePath)
+	if err != nil {
+		return 0, 0, err
+	}
+	entry, base := im.entry+bias, uint64(0)
+	if im.interp != "" {
+		res, e := k.lookupLocked(&Thread{p: p}, lookupReq{dirfd: atFDCWD, path: im.interp, follow: true})
+		if e != 0 {
+			return 0, 0, fmt.Errorf("%w: interpreter %q: errno %d", ErrNoInterp, im.interp, -e)
 		}
-		end = max(end, stop)
+		if !res.ino.isReg() || !permitted(p.cred, res.ino, mayExec, false) {
+			return 0, 0, fmt.Errorf("%w: interpreter %q is not an executable file", ErrNoInterp, im.interp)
+		}
+		iimg := append([]byte(nil), res.ino.data...)
+		ii, err := parseELF(iimg)
+		if err != nil || !ii.dyn || ii.interp != "" {
+			return 0, 0, fmt.Errorf("%w: interpreter %q is not a static ET_DYN image", ErrNoExec, im.interp)
+		}
+		ibias := interpBase - (ii.segs[0].vaddr &^ (pageSize - 1))
+		if _, err := k.mapSegments(m, ii, iimg, ibias, im.interp); err != nil {
+			return 0, 0, err
+		}
+		entry, base = ii.entry+ibias, ibias
 	}
 	m.brkStart, m.brkCur = end, end
 	// Program headers in memory (for AT_PHDR).
@@ -173,25 +224,25 @@ func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64,
 	if phdr != 0 {
 		phdr += bias
 	}
-	m.insert(vma{stackTop - stackSize, stackTop, shim.ProtRead | shim.ProtWrite, vmaStack})
+	m.insert(vma{start: stackTop - stackSize, end: stackTop, prot: shim.ProtRead | shim.ProtWrite, kind: vmaStack})
 	// Signal-return trampoline (the role of the vDSO's __kernel_rt_sigreturn
 	// for handlers installed without SA_RESTORER): mov x8, #139; svc #0.
 	var tramp [pageSize]byte
 	put32(tramp[0:], 0xd2801168)
 	put32(tramp[4:], 0xd4000001)
-	m.insert(vma{sigTrampVA, sigTrampVA + pageSize, shim.ProtRead | shim.ProtExec, vmaImage})
+	m.insert(vma{start: sigTrampVA, end: sigTrampVA + pageSize, prot: shim.ProtRead | shim.ProtExec, kind: vmaImage})
 	if r := shim.Map(m.id, sigTrampVA, shim.ProtRead|shim.ProtExec, ptr(&tramp[0]), 8); r != 0 {
 		return 0, 0, fmt.Errorf("map sigreturn trampoline: shim error %d", r)
 	}
-	sp, err := k.buildStack(p, argv, envp, im, bias, phdr)
+	sp, err := k.buildStack(p, argv, envp, im, bias, phdr, base)
 	if err != nil {
 		return 0, 0, err
 	}
-	return im.entry + bias, sp, nil
+	return entry, sp, nil
 }
 
 // buildStack lays out argc/argv/envp/auxv and the strings below stackTop.
-func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias, phdr uint64) (uint64, error) {
+func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias, phdr, base uint64) (uint64, error) {
 	sp := uint64(stackTop)
 	push := func(b []byte) (uint64, error) {
 		sp -= uint64(len(b))
@@ -229,7 +280,7 @@ func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias,
 		secure = 1
 	}
 	aux := []uint64{
-		3, phdr, 4, 56, 5, uint64(im.phnum), 6, pageSize, 7, 0, 8, 0, 9, im.entry + bias,
+		3, phdr, 4, 56, 5, uint64(im.phnum), 6, pageSize, 7, base, 8, 0, 9, im.entry + bias,
 		11, uint64(c.UID), 12, uint64(c.EUID), 13, uint64(c.GID), 14, uint64(c.EGID),
 		16, hw, 17, 100, 15, plat, 23, secure, 25, rndVA, 26, 0, 31, efn, 51, minSigStkSz,
 		0, 0,

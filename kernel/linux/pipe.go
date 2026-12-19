@@ -13,7 +13,10 @@ const (
 type pipe struct {
 	buf              []byte
 	readers, writers int
+	id               uint64 // for /proc/<pid>/fd links
 }
+
+var pipeIDs uint64
 
 func (k *Kernel) sysPipe2(t *Thread, fds uint64, flags int) int64 {
 	if flags&^(oCloexec|oNonblock|oDirect) != 0 {
@@ -22,7 +25,8 @@ func (k *Kernel) sysPipe2(t *Thread, fds uint64, flags int) int64 {
 	if flags&oDirect != 0 {
 		return -EINVAL // packet mode pipes are not provided
 	}
-	p := &pipe{readers: 1, writers: 1}
+	pipeIDs++
+	p := &pipe{readers: 1, writers: 1, id: pipeIDs}
 	r := &openFile{k: k, kind: filePipe, flags: oRDONLY | flags&oNonblock, pipe: p}
 	w := &openFile{k: k, kind: filePipe, flags: oWRONLY | flags&oNonblock, pipe: p}
 	rfd := t.p.fds.install(r, flags&oCloexec != 0)

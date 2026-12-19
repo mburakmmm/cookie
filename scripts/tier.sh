@@ -8,7 +8,7 @@
 #                           600 s stress, sequential boots (the evidence run)
 # gate picks by the files changed since origin/main (committed or not):
 #   shim/ arch/ cmd/ scripts/run.sh -> every milestone at gate depth
-#   kernel/linux, kernel/m00/m03*|m04*, user*, tests/ -> M03+M04 at gate
+#   kernel/linux, kernel/m00/m03-5*, user*, tests/ -> M03-M05 at gate
 #                                     depth, M00-M02 at quick depth
 #   anything else (docs...)           -> quick
 . "$(dirname "$0")/common.sh"
@@ -24,8 +24,8 @@ depth_for() { # milestone -> quick|gate|full
   local changed
   changed=$( { git -C "$ROOT" diff --name-only origin/main 2>/dev/null; git -C "$ROOT" diff --name-only; git -C "$ROOT" ls-files -o --exclude-standard; } | sort -u)
   if echo "$changed" | grep -qE '^(shim/|arch/|cmd/|scripts/run\.sh|scripts/build\.sh|platform/)'; then echo gate; return; fi
-  if echo "$changed" | grep -qE '^(kernel/linux/|kernel/m00/m0[34]|user/|userland/|tests/|scripts/(linux-ref|feed|mkrootfs|userland|diff-linux|mkcpio)\.)'; then
-    case "$1" in m03|m04) echo gate ;; *) echo quick ;; esac
+  if echo "$changed" | grep -qE '^(kernel/linux/|kernel/m00/m0[345]|user/|userland/|tests/|scripts/(linux-ref|feed|mkrootfs|userland|diff-linux|mkcpio)\.|scripts/musl-cc)'; then
+    case "$1" in m03|m04|m05) echo gate ;; *) echo quick ;; esac
     return
   fi
   echo quick
@@ -48,7 +48,7 @@ mkdir -p "$BUILD"
 t0=$SECONDS
 "$ROOT/scripts/build.sh" > "$BUILD/tier-build.out" 2>&1 || { tail -20 "$BUILD/tier-build.out"; exit 1; }
 ( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (build/tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
-for m in m00 m01 m02 m03 m04; do run $m; done
+for m in m00 m01 m02 m03 m04 m05; do run $m; done
 echo "tier=$tier  ($((SECONDS - t0)) s total)"
 printf '%s\n' "${summary[@]}"
 exit $status

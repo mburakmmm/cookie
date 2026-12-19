@@ -392,7 +392,9 @@ func (k *Kernel) sysMremap(t *Thread, old, oldSize, newSize uint64, flags int, n
 		}
 		dst = g
 	}
-	m.insert(vma{dst, dst + nn, v.prot, v.kind})
+	nv := v // a moved file mapping keeps its file offset
+	nv.start, nv.end = dst, dst+nn
+	m.insert(nv)
 	page := make([]byte, pageSize)
 	for off := uintptr(0); off < min(on, nn); off += pageSize {
 		if present, _ := shim.Present(m.id, a+off); !present {
@@ -481,4 +483,77 @@ func (k *Kernel) sysRtSigpending(t *Thread, set, size uint64) int64 {
 		return -EFAULT
 	}
 	return 0
+}
+
+// rt_sigtimedwait(set, info, timeout, size): wait for one of the signals in
+// set (normally blocked) and take it without running a handler. EAGAIN on
+// timeout, EINTR when a handled signal outside set arrives.
+func (k *Kernel) sysRtSigtimedwait(t *Thread, setVA, infoVA, tsVA, size uint64) int64 {
+	if size != 8 {
+		return -EINVAL
+	}
+	set, err := k.readU64(t.p, setVA)
+	if err != nil {
+		return -EFAULT
+	}
+	set &^= unblockable
+	d := time.Duration(-1)
+	if tsVA != 0 {
+		var e int64
+		if d, e = readTimespec(k, t.p, tsVA); e != 0 {
+			return e
+		}
+	}
+	deadline := time.Now().Add(d)
+	for {
+		if avail := (t.pending | t.p.pending) & set; avail != 0 {
+			sig := 1
+			for avail&1 == 0 {
+				avail >>= 1
+				sig++
+			}
+			var info sigInfo
+			if t.pending&bit(sig) != 0 {
+				info = k.dequeueLocked(&t.pending, &t.rtq, &t.info, sig)
+			} else {
+				info = k.dequeueLocked(&t.p.pending, &t.p.rtq, &t.p.info, sig)
+			}
+			if infoVA != 0 {
+				b := make([]byte, 128)
+				put32(b[0:], uint32(sig))
+				put32(b[8:], uint32(int32(info.code)))
+				put32(b[16:], uint32(info.pid))
+				put32(b[20:], info.uid)
+				if k.copyOutLocked(t.p, infoVA, b) != nil {
+					return -EFAULT
+				}
+			}
+			return int64(sig)
+		}
+		wait := time.Duration(-1)
+		if d >= 0 {
+			if wait = time.Until(deadline); wait <= 0 {
+				return -EAGAIN
+			}
+		}
+		// Wake on any new signal; a handled one outside set interrupts.
+		ch := make(chan struct{})
+		t.sigWaiters = append(t.sigWaiters, ch)
+		k.mu.Unlock()
+		var to <-chan time.Time
+		if wait >= 0 {
+			tm := time.NewTimer(wait)
+			to = tm.C
+			defer tm.Stop()
+		}
+		select {
+		case <-ch:
+		case <-t.intr:
+		case <-to:
+		}
+		k.mu.Lock()
+		if k.signalPendingLocked(t) && (t.pending|t.p.pending)&set == 0 {
+			return -EINTR
+		}
+	}
 }
