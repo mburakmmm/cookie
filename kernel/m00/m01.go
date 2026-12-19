@@ -108,12 +108,25 @@ func testFutexSemantics() {
 	_, e := raw(sysFutex, a, futexWaitPriv, 8, 0)
 	ok, d := errIs(e, syscall.EAGAIN)
 	check("futex-wait-mismatch", ok, d)
-	ts := syscall.Timespec{Nsec: 2_000_000}
+	// Since M02 a timed wait can be interrupted by the runtime's own
+	// preemption signal (EINTR, as on Linux): retry with the time left.
 	t0 := time.Now()
-	_, e = raw(sysFutex, a, futexWaitPriv, 7, uintptr(unsafe.Pointer(&ts)))
+	eintr := 0
+	for {
+		left := 2*time.Millisecond - time.Since(t0)
+		if left <= 0 {
+			left = 1
+		}
+		ts := syscall.Timespec{Nsec: int64(left)}
+		_, e = raw(sysFutex, a, futexWaitPriv, 7, uintptr(unsafe.Pointer(&ts)))
+		if e != syscall.EINTR {
+			break
+		}
+		eintr++
+	}
 	el := time.Since(t0)
 	ok, d = errIs(e, syscall.ETIMEDOUT)
-	check("futex-wait-timeout", ok && el >= 2*time.Millisecond, fmt.Sprintf("%s elapsed=%v", d, el))
+	check("futex-wait-timeout", ok && el >= 2*time.Millisecond, fmt.Sprintf("%s elapsed=%v eintr_retries=%d", d, el, eintr))
 	r, e := raw(sysFutex, a, futexWakePriv, 1)
 	check("futex-wake-none", e == 0 && r == 0, fmt.Sprintf("woken=%d", r))
 	_, e = raw(sysFutex, a+1, futexWaitPriv, 7, 0)
