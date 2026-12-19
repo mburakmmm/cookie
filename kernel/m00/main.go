@@ -307,6 +307,12 @@ func main() {
 	case "stress":
 		runStress(stressSecs())
 		finish()
+	case "m03":
+		runM03()
+		finish()
+	case "m03diff":
+		runM03Diff()
+		finish()
 	case "fault-dfl":
 		runFaultDFL()
 	case "sigill":

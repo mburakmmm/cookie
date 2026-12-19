@@ -48,6 +48,12 @@ type thread struct {
 	sysX0        uint64 // x0 at syscall entry (restart after a handler)
 	savedMask    uint64 // mask to restore after epoll_pwait's temporary one
 	hasSavedMask bool
+	// EL0 tasks (user.go)
+	user   bool   // runs at EL0 in process address space mm
+	mm     int    // address space of a user task
+	copyMM int    // runtime thread copying to/from this process (CopyIn/Out)
+	upKind uint32 // why the task waits for the kernel
+	kick   bool   // trap to the kernel before running EL0 code again
 }
 
 var (
@@ -79,6 +85,7 @@ func switchTo(i int) {
 	curAcct = true
 	sliceEnd = runStart + sliceTicks
 	arm64.SetTPIDREL1(uint64(uintptr(unsafe.Pointer(th(i)))))
+	arm64.SetTTBR0(threadTTBR(th(i))) // process address space or the runtime root
 }
 
 // ---------------------------------------------------------------------------

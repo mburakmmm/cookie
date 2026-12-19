@@ -1,0 +1,300 @@
+package linux
+
+import (
+	"errors"
+	"fmt"
+
+	"cookie/shim"
+)
+
+// Process is a Linux thread group with its own address space.
+type Process struct {
+	pid, ppid, pgid int
+	name            string
+	cred            Cred
+	mm              *addrSpace
+	threads         map[int]*Thread
+	fds             *fdTable
+	sig             *sigHand
+	pending         uint64 // process-directed signals, bit sig-1
+	info            [nsig + 1]sigInfo
+	rtq             [nsig + 1][]sigInfo // queued real-time instances
+	parent          *Process            // nil: the kernel (init) is the parent
+	children        map[int]*Process
+
+	exiting  bool
+	zombie   bool
+	reaped   bool
+	stopped  bool
+	stopSig  int // reported once by wait4(WUNTRACED)
+	contRep  bool
+	status   Status
+	done     chan struct{} // closed when the process becomes a zombie
+	vforkers []chan struct{}
+	syscalls uint64
+}
+
+// Thread is one Linux thread: a shim EL0 task plus its servicing goroutine.
+type Thread struct {
+	tid       int
+	task      int
+	p         *Process
+	ev        chan struct{} // upcall arrived
+	intr      chan struct{} // a signal may need attention (wakes blocking syscalls)
+	regs      shim.UserRegs
+	mask      uint64
+	pending   uint64
+	info      [nsig + 1]sigInfo
+	rtq       [nsig + 1][]sigInfo
+	alt       altStack
+	clearTID  uint64
+	exit      bool // thread leaves after the current kernel entry
+	name      [16]byte
+	exited    bool
+	savedMask *uint64 // mask to restore after a temporary one (none in M03 syscalls)
+}
+
+var errNoTask = errors.New("no free task slot")
+
+// Spawn starts a new process from a static ELF image, as a child of init.
+func (k *Kernel) Spawn(name string, image []byte, argv, envp []string, cred Cred) (*Process, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	p := k.newProcessLocked(name, cred, nil)
+	mm, err := newAddrSpace()
+	if err != nil {
+		k.dropProcessLocked(p)
+		return nil, err
+	}
+	p.mm = mm
+	mm.maxPages = k.MaxProcessPages
+	entry, sp, err := k.loadELF(p, image, argv, envp)
+	if err != nil {
+		mm.free()
+		k.dropProcessLocked(p)
+		return nil, err
+	}
+	var r shim.UserRegs
+	r.PC, r.SP = entry, sp
+	t, err := k.newThreadLocked(p, &r)
+	if err != nil {
+		mm.free()
+		k.dropProcessLocked(p)
+		return nil, err
+	}
+	t.tid = p.pid // the leader's TID is the PID
+	k.startThreadLocked(t)
+	return p, nil
+}
+
+func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Process {
+	p := &Process{
+		pid: k.nextPID, name: name, cred: cred, threads: map[int]*Thread{},
+		children: map[int]*Process{}, done: make(chan struct{}), parent: parent,
+	}
+	k.nextPID++
+	p.pgid = p.pid
+	p.ppid = 1
+	if parent != nil {
+		p.ppid = parent.pid
+		p.pgid = parent.pgid
+		parent.children[p.pid] = p
+	}
+	p.fds = newConsoleFDs(k)
+	p.sig = &sigHand{}
+	k.procs[p.pid] = p
+	return p
+}
+
+func (k *Kernel) dropProcessLocked(p *Process) {
+	delete(k.procs, p.pid)
+	if p.parent != nil {
+		delete(p.parent.children, p.pid)
+	}
+}
+
+func (k *Kernel) newThreadLocked(p *Process, r *shim.UserRegs) (*Thread, error) {
+	task := shim.NewTask(p.mm.id, r)
+	if task < 0 {
+		return nil, errNoTask
+	}
+	t := &Thread{task: task, p: p, ev: make(chan struct{}, 1), intr: make(chan struct{}, 1)}
+	if len(p.threads) == 0 {
+		t.tid = p.pid
+	} else {
+		t.tid = k.nextPID
+		k.nextPID++
+	}
+	p.threads[t.tid] = t
+	k.byTask[task&(shim.MaxTasks-1)] = t
+	return t, nil
+}
+
+func (k *Kernel) startThreadLocked(t *Thread) {
+	go k.serve(t)
+	shim.Resume(t.task)
+}
+
+// Wait blocks until p has exited (kernel-side parent) and reaps it.
+func (k *Kernel) Wait(p *Process) Status {
+	<-p.done
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !p.reaped {
+		p.reaped = true
+		delete(k.procs, p.pid)
+	}
+	st := p.status
+	st.Syscalls = p.syscalls
+	return st
+}
+
+// PID returns the process id.
+func (p *Process) PID() int { return p.pid }
+
+// serve is the kernel side of one thread: it waits for upcalls of the task,
+// services them and resumes the task.
+func (k *Kernel) serve(t *Thread) {
+	for range t.ev {
+		if !shim.GetRegs(t.task, &t.regs) {
+			fmt.Fprintf(k.log, "[linux] tid %d: task %d not waiting\n", t.tid, t.task)
+			continue
+		}
+		k.mu.Lock()
+		switch t.regs.Kind {
+		case shim.UpSyscall:
+			k.syscalls.Add(1)
+			t.p.syscalls++
+			k.syscall(t)
+		case shim.UpFault:
+			k.faults.Add(1)
+			k.fault(t)
+		case shim.UpAsync:
+			k.forceSignalLocked(t, sigBUS, busObjerr, 0, "SError from EL0")
+		case shim.UpInterrupt:
+		}
+		// Return to EL0: exit, stop, then signal delivery.
+		for !t.exit && !t.p.exiting && t.p.stopped {
+			k.waitq.Wait()
+		}
+		if !t.exit && !t.p.exiting {
+			k.deliverSignalsLocked(t)
+		}
+		if t.exit || t.p.exiting {
+			k.threadExitLocked(t)
+			k.mu.Unlock()
+			return
+		}
+		k.mu.Unlock()
+		shim.SetRegs(t.task, &t.regs)
+		shim.Resume(t.task)
+	}
+}
+
+// notifyLocked makes t look at its signals soon: a running task traps
+// (UpInterrupt), a goroutine blocked in a syscall wakes.
+func (k *Kernel) notifyLocked(t *Thread) {
+	select {
+	case t.intr <- struct{}{}:
+	default:
+	}
+	shim.Kick(t.task)
+}
+
+// threadExitLocked retires t; the last thread takes the process down.
+func (k *Kernel) threadExitLocked(t *Thread) {
+	p := t.p
+	if t.clearTID != 0 && !p.exiting {
+		var zero [4]byte
+		if k.copyOutLocked(p, t.clearTID, zero[:]) == nil {
+			k.futexWakeLocked(p, t.clearTID, 1)
+		}
+	}
+	shim.FreeTask(t.task)
+	k.byTask[t.task&(shim.MaxTasks-1)] = nil
+	delete(p.threads, t.tid)
+	t.exited = true
+	if len(p.threads) == 0 {
+		k.processDeadLocked(p)
+	}
+}
+
+// exitGroupLocked starts the termination of every thread of p.
+func (k *Kernel) exitGroupLocked(p *Process, st Status) {
+	if p.exiting {
+		return
+	}
+	p.exiting = true
+	p.status = st
+	for _, o := range p.threads {
+		k.notifyLocked(o)
+	}
+	k.changedLocked() // stopped threads and waits see exiting
+}
+
+func (k *Kernel) processDeadLocked(p *Process) {
+	if !p.exiting {
+		p.exiting = true
+		p.status = Status{Exited: true}
+	}
+	p.mm.free()
+	p.fds.closeAll()
+	for _, c := range p.children { // reparent to init
+		c.parent = nil
+		c.ppid = 1
+		if c.zombie {
+			c.reaped = true
+			delete(k.procs, c.pid)
+		}
+	}
+	p.children = map[int]*Process{}
+	for _, v := range p.vforkers {
+		close(v)
+	}
+	p.vforkers = nil
+	p.zombie = true
+	close(p.done)
+	if p.parent != nil {
+		ci := sigInfo{code: cldExited, pid: p.pid, uid: p.cred.UID, status: p.status.Code}
+		if !p.status.Exited {
+			ci.code, ci.status = cldKilled, p.status.Signal
+		}
+		k.sendProcessSignalLocked(p.parent, sigCHLD, ci)
+	}
+	k.changedLocked()
+}
+
+// ---------------------------------------------------------------------------
+// Credentials and identity
+// ---------------------------------------------------------------------------
+
+// mayKill: Linux check_kill_permission without capabilities beyond root.
+func mayKill(s, t Cred) bool {
+	return s.EUID == 0 || s.EUID == t.UID || s.EUID == t.SUID || s.UID == t.UID || s.UID == t.SUID
+}
+
+func (k *Kernel) sysSetuid(t *Thread, uid uint32) int64 {
+	c := &t.p.cred
+	switch {
+	case c.EUID == 0:
+		c.UID, c.EUID, c.SUID = uid, uid, uid
+	case uid == c.UID || uid == c.SUID:
+		c.EUID = uid
+	default:
+		return -EPERM
+	}
+	return 0
+}
+
+func (k *Kernel) sysSetgid(t *Thread, gid uint32) int64 {
+	c := &t.p.cred
+	switch {
+	case c.EUID == 0:
+		c.GID, c.EGID, c.SGID = gid, gid, gid
+	case gid == c.GID || gid == c.SGID:
+		c.EGID = gid
+	default:
+		return -EPERM
+	}
+	return 0
+}

@@ -69,7 +69,7 @@ func TestContextLayout(t *testing.T) {
 		"CTX_TPIDR0": ctxTPIDR0, "CTX_FPSR": ctxFPSR, "CTX_FPCR": ctxFPCR, "CTX_ESR": ctxESR,
 		"CTX_FAR": ctxFAR, "CTX_Q0": ctxQ0, "CTX_SIZE": ctxSize,
 		"KIND_SP0_SYNC": kindSP0Sync, "KIND_SP0_IRQ": kindSP0IRQ, "KIND_SP0_FIQ": kindSP0FIQ,
-		"KIND_SP0_SERROR": kindSP0SError, "KIND_SPX_SYNC": kindSPXSync, "KIND_LOWER": kindLower,
+		"KIND_SP0_SERROR": kindSP0SError, "KIND_SPX_SYNC": kindSPXSync, "KIND_LOWER_SYNC": kindLowerSync, "KIND_LOWER_IRQ": kindLowerIRQ, "KIND_LOWER_OTHER": kindLowerOther, "KIND_LOWER_A32": kindLowerA32,
 		"EMERG_STACK_SIZE": emergStackSize,
 	}
 	for k, v := range want {

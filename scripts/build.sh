@@ -6,8 +6,20 @@ mkdir -p "$BUILD"
 "$CLANG" --target=aarch64-none-elf -march=armv8-a -ffreestanding -c \
   "$ROOT/arch/arm64/boot/boot.S" -o "$BUILD/boot.o"
 "$LLD" -T "$ROOT/arch/arm64/boot/link.ld" --build-id=none -o "$BUILD/boot.elf" "$BUILD/boot.o"
+# M03 Go user program: the stock toolchain, unmodified static linux/arm64.
+( cd "$ROOT" && mkdir -p kernel/m00/userbin && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+  go build -buildvcs=false -trimpath -ldflags=-buildid= -o "$ROOT/kernel/m00/userbin/gohello.elf" ./user/gohello )
+# M03 user test programs: freestanding static Linux/arm64 ELFs (no libc),
+# embedded into the test kernel. The same binaries run on Linux (diff tests).
+mkdir -p "$BUILD/user" "$ROOT/kernel/m00/userbin"
+for src in "$ROOT"/user/*.c; do
+  n=$(basename "$src" .c)
+  "$CLANG" --target=aarch64-linux-gnu -march=armv8-a -O2 -ffreestanding -fno-builtin -fno-stack-protector \
+    -fno-pic -fno-asynchronous-unwind-tables -nostdlib -static -c "$src" -o "$BUILD/user/$n.o"
+  "$LLD" -static -e _start --build-id=none -o "$ROOT/kernel/m00/userbin/$n.elf" "$BUILD/user/$n.o"
+done
 ( cd "$ROOT" && GOOS=$GOOS GOARCH=$GOARCH GOARM64=$GOARM64 CGO_ENABLED=$CGO_ENABLED \
-  go build -buildvcs=false -ldflags=-buildid= -o "$BUILD/kernel-m00.elf" ./kernel/m00 )
+  go build -buildvcs=false -ldflags="-buildid= -T 0x800000011000" -o "$BUILD/kernel-m00.elf" ./kernel/m00 )
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/mkimage" ./cmd/mkimage \
   && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/shimcheck" ./cmd/shimcheck )
 "$BUILD/shimcheck" -go "$GOROOT/bin/go" "$BUILD/kernel-m00.elf"

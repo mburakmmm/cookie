@@ -1,0 +1,143 @@
+// Package linux is Cookie's Linux ABI adapter for EL0 processes (M03): the
+// process and thread model, address spaces (VMAs, demand paging, brk, mmap),
+// the static ELF loader, the syscall dispatcher, signals and credentials.
+//
+// It is ordinary Go kernel code running in the runtime domain. The shim
+// provides only mechanisms (shim/user.go, ADR-0004): address-space tables,
+// EL0 tasks, upcalls and user copies. Every EL0 exception reaches this
+// package as an upcall; a per-thread goroutine services it, blocking as a
+// goroutine when the syscall blocks, then resumes the task.
+package linux
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"unsafe"
+
+	"cookie/shim"
+)
+
+// Kernel is the Linux personality. One instance per boot.
+type Kernel struct {
+	mu       sync.Mutex
+	procs    map[int]*Process
+	byTask   [shim.MaxTasks]*Thread
+	nextPID  int
+	waitq    *sync.Cond // process state changes (exit, stop, continue)
+	gen      uint64     // bumped with every waitq broadcast
+	futex    map[futexKey][]*futexWaiter
+	fdChange chan struct{} // closed (and replaced) on every file readiness change
+	console  io.Writer
+	stdin    io.Reader
+	log      io.Writer
+	enosys   map[uint64]bool
+
+	rtQueued int // queued real-time signal instances (all processes)
+
+	upcalls, syscalls, faults atomic.Uint64
+
+	// MaxProcessPages is the resident-page quota of each new process (the
+	// role of a memory cgroup limit); exceeding it OOM-kills the process.
+	MaxProcessPages uint64
+}
+
+// New creates the kernel personality and starts its upcall dispatcher.
+func New(console io.Writer, log io.Writer) *Kernel {
+	k := &Kernel{
+		procs:    map[int]*Process{},
+		nextPID:  2, // 1 is init: the runtime domain itself
+		futex:    map[futexKey][]*futexWaiter{},
+		fdChange: make(chan struct{}),
+		console:  console,
+		stdin:    os.Stdin,
+		log:      log,
+		enosys:   map[uint64]bool{},
+
+		MaxProcessPages: 65536, // 256 MiB
+	}
+	k.waitq = sync.NewCond(&k.mu)
+	go k.dispatch()
+	return k
+}
+
+// dispatch waits on the shim's upcall futex word and routes every queued
+// task to its thread goroutine. The futex wait blocks this goroutine's M only
+// (the runtime hands its P to other goroutines).
+func (k *Kernel) dispatch() {
+	word := shim.UpcallWord()
+	var buf [shim.MaxTasks]int32
+	for {
+		seen := atomic.LoadUint32(word)
+		n := shim.TakeUpcalls(&buf)
+		if n == 0 {
+			syscall.Syscall6(98 /* futex (linux/arm64) */, uintptr(unsafe.Pointer(word)), 0|128, uintptr(seen), 0, 0, 0)
+			continue
+		}
+		for i := 0; i < n; i++ {
+			k.upcalls.Add(1)
+			task := int(buf[i])
+			k.mu.Lock()
+			t := k.byTask[task&(shim.MaxTasks-1)]
+			k.mu.Unlock()
+			if t == nil {
+				fmt.Fprintf(k.log, "[linux] upcall for unknown task %d\n", task)
+				continue
+			}
+			select {
+			case t.ev <- struct{}{}:
+			default: // already signalled; the goroutine re-reads the state
+			}
+		}
+	}
+}
+
+// Cred holds the credentials of a process.
+type Cred struct {
+	UID, EUID, SUID uint32
+	GID, EGID, SGID uint32
+}
+
+// Status describes how a process ended.
+type Status struct {
+	Exited   bool
+	Code     int // exit code when Exited
+	Signal   int // terminating signal otherwise
+	Core     bool
+	Detail   string
+	Upcalls  uint64
+	Syscalls uint64
+}
+
+func (s Status) String() string {
+	if s.Exited {
+		return fmt.Sprintf("exit=%d", s.Code)
+	}
+	c := ""
+	if s.Core {
+		c = " (core)"
+	}
+	return fmt.Sprintf("signal=%d%s %s", s.Signal, c, s.Detail)
+}
+
+// waitStatus encodes s as wait4's status word.
+func (s Status) waitStatus() int32 {
+	if s.Exited {
+		return int32(s.Code&0xff) << 8
+	}
+	return int32(s.Signal & 0x7f) // WCOREDUMP stays clear: no core file is ever written
+}
+
+// Stats summarises the personality for test reports.
+func (k *Kernel) Stats() (upcalls, syscalls, faults uint64) {
+	return k.upcalls.Load(), k.syscalls.Load(), k.faults.Load()
+}
+
+// changedLocked announces a process state change (exit, stop, continue).
+func (k *Kernel) changedLocked() {
+	k.gen++
+	k.waitq.Broadcast()
+}

@@ -2,7 +2,7 @@
 
 **Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux/arm64 binaries run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
 
-> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs) and **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs) have **passed**. Next is **M03** (EL0 and the Linux process model). Cookie does not run user programs yet.
+> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs) and **M03** (EL0 Linux processes) have **passed**. Unmodified static Linux/arm64 programs (freestanding C and a stock Go binary) run isolated at EL0 with output identical to Linux 6.12. Next is **M04** (static musl/BusyBox userland, initramfs, pipes, TTY).
 
 [![m00](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml/badge.svg)](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml)
 
@@ -19,6 +19,7 @@
 - **M00:** the stock Go runtime boots at EL1 under the shim on QEMU virt and runs these smoke tests: GC, goroutines, channels, mutexes, timers, `select`, stack growth and multiple OS threads. It then shuts down cleanly through PSCI. See [`docs/m00/`](docs/m00/REPORT.md).
 - **M01:** the Go runtime runs truly in parallel on 1, 2 or 4 CPUs (measured speedup of 3.3–3.7x on 4 vCPUs). It uses GICv3 interrupts, a one-shot virtual timer with time-slice preemption of OS threads, and WFI idle with IPI wake-ups. Other M01 features: TLB shootdown, page-table reclamation, CPU-time clocks, virtio-rng entropy for hosts without FEAT_RNG (including QEMU HVF on Apple Silicon), and EL2 entry. 38 guest tests check runtime syscall semantics against Linux errno behaviour. See [`docs/m01/`](docs/m01/REPORT.md).
 - **M02:** Linux/arm64 signal delivery for the runtime: `tgkill`/`kill`, real `rt_sigframe` frames, `rt_sigreturn`, masks, alternate stacks, SA_RESTART/EINTR for interrupted syscalls. Faults become signals (SIGSEGV/SIGBUS/SIGILL/SIGTRAP). The stock runtime's async goroutine preemption works unmodified, nil dereferences are recoverable Go panics, and register, FP/SIMD and TLS state survive signal frames. Gate: 25 clean boots, 10-minute stress on 1/2/4 CPUs with default GC (zero violations), baseline GC-pause, latency, throughput and lock-contention measurements. See [`docs/m02/`](docs/m02/REPORT.md).
+- **M03:** EL0 processes. Each process has its own address space: the kernel runs in the upper half of TTBR0, process pages are ASID-tagged and never executable from EL1, and PAN is on. Every EL0 exception becomes an upcall to normal Go kernel code (`kernel/linux`), which provides the L1 Linux ABI: static ELF loading with argv/envp/auxv, mmap/brk/mprotect with demand paging, fork/vfork/threads, futex, wait4, signals with Linux frames, credentials and permission checks, eventfd/epoll. Hostile processes (kernel reads/writes/jumps, privileged instructions, PSCI calls, forged signal frames, bad syscall pointers, memory hogs, fork bombs) die or get EFAULT/EAGAIN while a victim process and the kernel stay correct. A differential run of the same ELFs on Linux 6.12 matches line for line. See [`docs/m03/`](docs/m03/REPORT.md).
 
 ## Quick start (macOS, Apple Silicon)
 
@@ -35,7 +36,7 @@ make build                     # boot stub + stock Go kernel ELF + bootable imag
 ```
 
 ```bash
-make test-host test-m00 test-m01 test-m02   # host unit tests and the QEMU boot gates
+make test-host test-m00 test-m01 test-m02 test-m03   # host unit tests and the QEMU boot gates
 ```
 
 `./scripts/run.sh` boots the image on the serial console. Arguments after it go to the kernel command line, for example `./scripts/run.sh m01` or `./scripts/run.sh shim.trace=1`. Environment variables select the profile: `SMP=4`, `ACCEL=hvf CPU=host RNG=1`, or `MACHINE=virt,gic-version=3,virtualization=on`.
@@ -71,7 +72,7 @@ Written in Turkish. These are the binding specifications:
 | M00 | Stock Go ARM64 runtime feasibility | ✅ passed |
 | M01 | Shim foundations: memory, interrupts, timer, SMP | ✅ passed |
 | M02 | Full Go runtime maturity (signals, async preemption, stress) | ✅ passed |
-| M03 | Protected EL0, processes, Linux syscall dispatch | next |
+| M03 | Protected EL0, processes, Linux syscall dispatch | ✅ passed |
 | M04–M07 | static/dynamic musl, VFS, VirtIO, Alpine ARM64 | planned |
 | M08+ | Cookie OS, packages, glibc, desktop, x86-64 | planned |
 

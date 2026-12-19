@@ -15,46 +15,62 @@ var trapsTaken, inFatal uint64
 //
 //go:nosplit
 func trapDispatch(kind, ctx uintptr) {
-	if kind >= kindSPXSync {
-		// Nested fault inside the shim (this CPU may hold bigLock) or an
-		// exception from a lower EL: fatal without taking the lock.
-		if kind == kindLower {
-			fatalCtx("exception from lower EL (no EL0 before M03)", ctx)
+	if kind >= kindSPXSync && kind < kindLowerSync || kind == kindLowerA32 {
+		// Nested fault inside the shim (this CPU may hold bigLock), or an
+		// AArch32 EL0 exception that cannot exist: fatal without the lock.
+		if kind == kindLowerA32 {
+			fatalCtx("AArch32 exception from EL0 (AArch32 is never entered)", ctx)
 		}
 		fatalCtx("nested exception inside the shim (SPx vector)", ctx)
 	}
 	lockShim()
 	trapsTaken++
-	if kind != kindSP0Sync && kind != kindSP0IRQ {
-		switch kind {
-		case kindSP0FIQ:
-			fatalCtx("FIQ (unexpected)", ctx)
-		case kindSP0SError:
-			fatalCtx("SError from runtime domain", ctx)
-		case kindLower:
-			fatalCtx("exception from lower EL (no EL0 in M00)", ctx)
-		default:
-			fatalCtx("nested exception inside the shim (SPx vector)", ctx)
-		}
+	switch kind {
+	case kindSP0FIQ:
+		fatalCtx("FIQ (unexpected)", ctx)
+	case kindSP0SError:
+		fatalCtx("SError from runtime domain", ctx)
 	}
 	if ctx != curCtx() {
 		fatalCtx("trap context does not match current thread (TPIDR_EL1 corrupt)", ctx)
 	}
-	if kind == kindSP0IRQ {
+	switch kind {
+	case kindSP0IRQ, kindLowerIRQ:
 		handleIRQ()
-	} else {
+	case kindSP0Sync:
 		handleSync(ctx)
+	case kindLowerSync:
+		userTrap(ctx, false)
+	case kindLowerOther:
+		userTrap(ctx, true)
 	}
 	if wakePending {
 		wakePending = false
 		wakeWaiters()
 	}
-	if th(cur).state != tsRunning {
-		schedule() // the handler blocked, yielded, exited or preempted this thread
-	}
-	deliverPending() // signals become visible on return to the runtime domain
+	resumeNext()
 	armTimer()
 	unlockShim()
+}
+
+// resumeNext settles which thread this CPU resumes: the scheduler runs if
+// the current one stopped running; a kicked user task goes to the kernel
+// first; runtime threads get their pending signals.
+//
+//go:nosplit
+func resumeNext() {
+	for {
+		if th(cur).state != tsRunning {
+			schedule() // the handler blocked, yielded, exited or preempted this thread
+		}
+		if t := th(cur); t.user && t.kick {
+			t.kick = false
+			upcall(t, UpInterrupt)
+			continue
+		}
+		break
+	}
+	deliverPending() // signals become visible on return to the runtime domain
 }
 
 //go:nosplit
@@ -81,6 +97,9 @@ func handleSync(ctx uintptr) {
 
 //go:nosplit
 func handleDataAbort(ctx uintptr, esr uint64) {
+	if copyFaultFixup(ctx) {
+		return // CopyIn/CopyOut hit a bad or absent user address: EFAULT path
+	}
 	far := uintptr(ctxField(ctx, ctxFAR))
 	dfsc := esr & 0x3f
 	write := esr&(1<<6) != 0

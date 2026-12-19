@@ -22,7 +22,10 @@
 #define KIND_SPX_IRQ    5
 #define KIND_SPX_FIQ    6
 #define KIND_SPX_SERROR 7
-#define KIND_LOWER      8
+#define KIND_LOWER_SYNC  8
+#define KIND_LOWER_IRQ   9
+#define KIND_LOWER_OTHER 10
+#define KIND_LOWER_A32   11
 
 // Bootinfo fields consumed by bootEntry (see arch/arm64/boot/bootinfo.h).
 #define BI_ELF_ENTRY    128

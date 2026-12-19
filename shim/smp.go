@@ -258,7 +258,8 @@ func secondaryMain(cpu uintptr) {
 	cur = -1
 	curAcct = false
 	schedule()
-	deliverPending()
+	resumeNext()
+	userInit(false)
 	armTimer()
 	unlockShim()
 }

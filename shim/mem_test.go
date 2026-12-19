@@ -99,7 +99,12 @@ func TestMmapSemantics(t *testing.T) {
 	if r := call(sysMmapImpl, 0, 4096, protRead|protExec, anon, ^uint64(0), 0); r != neg(EPERM) {
 		t.Fatalf("PROT_EXEC policy: %d", r)
 	}
-	hint := uint64(0xc000000000)
+	// A hint in the process half (e.g. the Go runtime's arena hints) is
+	// ignored: runtime mmaps always land in the runtime-domain window.
+	if r := call(sysMmapImpl, 0xc000000000, 1<<20, 0, anon, ^uint64(0), 0); r < int64(rtVABase) {
+		t.Fatalf("hint below the runtime window must be ignored: %#x", r)
+	}
+	hint := uint64(rtVABase + 0xc000000000)
 	if r := call(sysMmapImpl, hint, 1<<26, 0, anon, ^uint64(0), 0); r != int64(hint) {
 		t.Fatalf("free hint must be honoured: %#x", r)
 	}

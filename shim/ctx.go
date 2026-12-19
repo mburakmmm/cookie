@@ -17,12 +17,15 @@ const (
 	ctxQ0     = 320
 	ctxSize   = 832
 
-	kindSP0Sync   = 0
-	kindSP0IRQ    = 1
-	kindSP0FIQ    = 2
-	kindSP0SError = 3
-	kindSPXSync   = 4
-	kindLower     = 8
+	kindSP0Sync    = 0
+	kindSP0IRQ     = 1
+	kindSP0FIQ     = 2
+	kindSP0SError  = 3
+	kindSPXSync    = 4
+	kindLowerSync  = 8  // synchronous exception from EL0 (AArch64)
+	kindLowerIRQ   = 9  // IRQ taken while EL0 ran
+	kindLowerOther = 10 // FIQ/SError from EL0
+	kindLowerA32   = 11 // AArch32 EL0 (never entered): fatal
 
 	emergStackSize = 16384 // 1<<14: entry_arm64.s indexes with a shift
 	nestedCtxSlot  = 1024  // 1<<10, >= ctxSize

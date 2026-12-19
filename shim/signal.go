@@ -197,7 +197,7 @@ func sendSignal(t *thread, sig int64) uint64 {
 	}
 	for k := 1; k <= maxThreads; k++ {
 		w := th((cur + k) & (maxThreads - 1))
-		if w.state != tsFree && w.sigmask&b == 0 {
+		if w.state != tsFree && !w.user && w.sigmask&b == 0 {
 			notifyTarget(w, sig)
 			break
 		}
@@ -276,7 +276,7 @@ func writeRemaining(t *thread) {
 //go:nosplit
 func deliverPending() {
 	t := th(cur)
-	if t.state != tsRunning {
+	if t.state != tsRunning || t.user {
 		return
 	}
 	for {
@@ -513,7 +513,7 @@ func sysRtSigreturnImpl(ctx uintptr) string {
 	}
 	ctxSetField(ctx, ctxSP, get64(mc+mcSP))
 	ctxSetField(ctx, ctxELR, get64(mc+mcPC))
-	ctxSetField(ctx, ctxSPSR, get64(mc+mcPstate)&pstateUserMask|runtimeSPSR)
+	ctxSetField(ctx, ctxSPSR, get64(mc+mcPstate)&pstateUserMask|runtimeSPSRv)
 	ctxSetField(ctx, ctxFPSR, uint64(get32(fp+8)))
 	ctxSetField(ctx, ctxFPCR, uint64(get32(fp+12)))
 	for q := uint64(0); q < 64; q++ {

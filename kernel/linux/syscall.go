@@ -1,0 +1,461 @@
+package linux
+
+import (
+	"crypto/rand"
+	"fmt"
+	"runtime"
+	"time"
+
+	"cookie/shim"
+)
+
+// Linux errno values.
+const (
+	EPERM, ENOENT, ESRCH, EINTR, EIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN = 1, 2, 3, 4, 5, 7, 8, 9, 10, 11
+	ENOMEM, EACCES, EFAULT, EEXIST, ENOTDIR, EINVAL, EMFILE, ENOTTY         = 12, 13, 14, 17, 20, 22, 24, 25
+	ERANGE, ENOSYS, ENAMETOOLONG, EOPNOTSUPP, ENODEV, ETIMEDOUT             = 34, 38, 36, 95, 19, 110
+)
+
+// Linux/arm64 syscall numbers (asm-generic/unistd.h).
+const (
+	nrGetcwd, nrDup, nrDup3, nrFcntl, nrIoctl, nrOpenat, nrClose          = 17, 23, 24, 25, 29, 56, 57
+	nrRead, nrWrite, nrReadv, nrWritev, nrExit, nrExitGroup, nrSetTIDAddr = 63, 64, 65, 66, 93, 94, 96
+	nrFutex, nrNanosleep, nrClockGettime, nrClockGetres                   = 98, 101, 113, 114
+	nrSchedGetaffinity, nrSchedYield, nrKill, nrTkill, nrTgkill           = 123, 124, 129, 130, 131
+	nrSigaltstack, nrRtSigaction, nrRtSigprocmask, nrRtSigreturn          = 132, 134, 135, 139
+	nrSetgid, nrSetuid, nrUname, nrGetrlimit                              = 144, 146, 160, 163
+	nrGetpid, nrGetppid, nrGetuid, nrGeteuid, nrGetgid, nrGetegid         = 172, 173, 174, 175, 176, 177
+	nrGettid, nrBrk, nrMunmap, nrClone, nrExecve, nrMmap, nrMprotect      = 178, 214, 215, 220, 221, 222, 226
+	nrMadvise, nrWait4, nrPrlimit64, nrGetrandom                          = 233, 260, 261, 278
+	nrGetpgid, nrSetpgid                                                  = 155, 154
+	nrPrctl                                                               = 167
+	nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait                  = 19, 20, 21, 22
+)
+
+// syscall services one SVC from EL0. k.mu is held; blocking handlers
+// release it while they wait.
+func (k *Kernel) syscall(t *Thread) {
+	r := &t.regs
+	nr := r.X[8]
+	a := r.X
+	set := func(v int64) { r.X[0] = uint64(v) }
+	switch nr {
+	case nrWrite:
+		set(k.sysWrite(t, int(int32(a[0])), a[1], a[2]))
+	case nrWritev:
+		set(k.sysWritev(t, int(int32(a[0])), a[1], int(int32(a[2]))))
+	case nrRead:
+		set(k.sysRead(t, int(int32(a[0])), a[1], a[2]))
+	case nrOpenat:
+		if _, err := k.readString(t.p, a[1], 4096); err != nil {
+			set(errno(err))
+		} else {
+			set(-ENOENT) // empty file namespace until M04 (initramfs)
+		}
+	case nrClose:
+		set(t.p.fds.close(int(int32(a[0]))))
+	case nrDup:
+		set(t.p.fds.dup(int(int32(a[0])), 0, false))
+	case nrDup3:
+		set(t.p.fds.dup3(int(int32(a[0])), int(int32(a[1])), int(a[2])))
+	case nrFcntl:
+		set(t.p.fds.fcntl(int(int32(a[0])), int(a[1]), a[2]))
+	case nrIoctl:
+		if !t.p.fds.valid(int(int32(a[0]))) {
+			set(-EBADF)
+		} else {
+			set(-ENOTTY) // the serial console has no TTY layer before M04
+		}
+	case nrGetcwd:
+		set(k.sysGetcwd(t, a[0], a[1]))
+	case nrExit:
+		t.exit = true
+		if len(t.p.threads) == 1 {
+			t.p.exiting = true
+			t.p.status = Status{Exited: true, Code: int(a[0] & 0xff)}
+		}
+	case nrExitGroup:
+		k.exitGroupLocked(t.p, Status{Exited: true, Code: int(a[0] & 0xff)})
+	case nrSetTIDAddr:
+		t.clearTID = a[0]
+		set(int64(t.tid))
+	case nrFutex:
+		set(k.sysFutex(t, a[0], int(a[1]), uint32(a[2]), a[3], a[4], uint32(a[5])))
+	case nrNanosleep:
+		set(k.sysNanosleep(t, a[0], a[1]))
+	case nrClockGettime:
+		set(k.sysClockGettime(t, int(int32(a[0])), a[1]))
+	case nrClockGetres:
+		set(k.sysClockGetres(t, int(int32(a[0])), a[1]))
+	case nrSchedYield:
+		set(0)
+	case nrSchedGetaffinity:
+		set(k.sysSchedGetaffinity(t, int(int32(a[0])), a[1], a[2]))
+	case nrKill:
+		set(k.sysKill(t, int(int32(a[0])), int(int32(a[1]))))
+	case nrTgkill:
+		set(k.sysTgkill(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2]))))
+	case nrTkill:
+		set(k.sysTgkill(t, -1, int(int32(a[0])), int(int32(a[1]))))
+	case nrSigaltstack:
+		set(k.sysSigaltstack(t, a[0], a[1]))
+	case nrRtSigaction:
+		set(k.sysRtSigaction(t, int(int32(a[0])), a[1], a[2], a[3]))
+	case nrRtSigprocmask:
+		set(k.sysRtSigprocmask(t, int(int32(a[0])), a[1], a[2], a[3]))
+	case nrRtSigreturn:
+		k.sysRtSigreturn(t) // restores every register, x0 included
+	case nrSetuid:
+		set(k.sysSetuid(t, uint32(a[0])))
+	case nrSetgid:
+		set(k.sysSetgid(t, uint32(a[0])))
+	case nrUname:
+		set(k.sysUname(t, a[0]))
+	case nrGetpid:
+		set(int64(t.p.pid))
+	case nrGetppid:
+		set(int64(t.p.ppid))
+	case nrGetpgid:
+		set(k.sysGetpgid(t, int(int32(a[0]))))
+	case nrGetuid:
+		set(int64(t.p.cred.UID))
+	case nrGeteuid:
+		set(int64(t.p.cred.EUID))
+	case nrGetgid:
+		set(int64(t.p.cred.GID))
+	case nrGetegid:
+		set(int64(t.p.cred.EGID))
+	case nrGettid:
+		set(int64(t.tid))
+	case nrBrk:
+		set(k.sysBrk(t, a[0]))
+	case nrMmap:
+		set(k.sysMmap(t, a[0], a[1], int(int32(a[2])), int(int32(a[3])), int64(int32(a[4])), a[5]))
+	case nrMunmap:
+		set(k.sysMunmap(t, a[0], a[1]))
+	case nrMprotect:
+		set(k.sysMprotect(t, a[0], a[1], int(int32(a[2]))))
+	case nrMadvise:
+		set(k.sysMadvise(t, a[0], a[1], int(int32(a[2]))))
+	case nrClone:
+		set(k.sysClone(t, a[0], a[1], a[2], a[3], a[4]))
+	case nrExecve:
+		if _, err := k.readString(t.p, a[0], 4096); err != nil {
+			set(errno(err))
+		} else {
+			set(-ENOENT) // empty file namespace until M04
+		}
+	case nrWait4:
+		set(k.sysWait4(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3]))
+	case nrEventfd2:
+		set(k.sysEventfd2(t, uint32(a[0]), int(int32(a[1]))))
+	case nrEpollCreate1:
+		set(k.sysEpollCreate1(t, int(int32(a[0]))))
+	case nrEpollCtl:
+		set(k.sysEpollCtl(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3]))
+	case nrEpollPwait:
+		set(k.sysEpollPwait(t, int(int32(a[0])), a[1], int(int32(a[2])), int(int32(a[3])), a[4], a[5]))
+	case nrPrctl:
+		set(k.sysPrctl(t, int(a[0]), a[1]))
+	case nrGetrandom:
+		set(k.sysGetrandom(t, a[0], a[1], uint32(a[2])))
+	case nrGetrlimit:
+		set(k.sysPrlimit(t, 0, int(a[0]), 0, a[1]))
+	case nrPrlimit64:
+		set(k.sysPrlimit(t, int(int32(a[0])), int(a[1]), a[2], a[3]))
+	default:
+		set(-ENOSYS)
+		if !k.enosys[nr] {
+			k.enosys[nr] = true
+			fmt.Fprintf(k.log, "[linux] pid %d: unsupported syscall %d -> ENOSYS\n", t.p.pid, nr)
+		}
+	}
+}
+
+func errno(err error) int64 {
+	switch err {
+	case errFault:
+		return -EFAULT
+	case errNameTooLong:
+		return -ENAMETOOLONG
+	}
+	return -EINVAL
+}
+
+func (k *Kernel) sysUname(t *Thread, buf uint64) int64 {
+	var u [6 * 65]byte
+	for i, s := range []string{"Linux", "cookie", "6.12.0-cookie-m03", "#1 SMP Cookie M03", "aarch64", "(none)"} {
+		copy(u[i*65:], s)
+	}
+	if k.copyOutLocked(t.p, buf, u[:]) != nil {
+		return -EFAULT
+	}
+	return 0
+}
+
+func (k *Kernel) sysGetcwd(t *Thread, buf, size uint64) int64 {
+	if size == 0 {
+		return -EINVAL
+	}
+	if size < 2 {
+		return -ERANGE
+	}
+	if k.copyOutLocked(t.p, buf, []byte("/\x00")) != nil {
+		return -EFAULT
+	}
+	return 2
+}
+
+func (k *Kernel) sysGetpgid(t *Thread, pid int) int64 {
+	if pid == 0 {
+		return int64(t.p.pgid)
+	}
+	p := k.procs[pid]
+	if p == nil || p.zombie && p.reaped {
+		return -ESRCH
+	}
+	return int64(p.pgid)
+}
+
+// blockLocked releases k.mu until wake fires, the timeout passes or a
+// deliverable signal arrives for t. It returns false when interrupted.
+func (k *Kernel) blockLocked(t *Thread, wake <-chan struct{}, timeout time.Duration) (woken, timedOut bool) {
+	if k.signalPendingLocked(t) {
+		return false, false
+	}
+	var tc <-chan time.Time
+	if timeout >= 0 {
+		tm := time.NewTimer(timeout)
+		defer tm.Stop()
+		tc = tm.C
+	}
+	for {
+		k.mu.Unlock()
+		select {
+		case <-wake:
+			k.mu.Lock()
+			return true, false
+		case <-tc:
+			k.mu.Lock()
+			return false, true
+		case <-t.intr:
+			k.mu.Lock()
+			if k.signalPendingLocked(t) || t.p.exiting || t.exit {
+				return false, false
+			}
+		}
+	}
+}
+
+// signalPendingLocked: a signal that would interrupt a wait (deliverable,
+// not discarded), or the process is going away.
+func (k *Kernel) signalPendingLocked(t *Thread) bool {
+	if t.p.exiting {
+		return true
+	}
+	avail := (t.pending | t.p.pending) &^ t.mask
+	for sig := 1; avail != 0; sig++ {
+		if avail&1 != 0 {
+			h := t.p.sig.act[sig].handler
+			if !(h == sigIGN || h == sigDFL && sigDefaultIgnore(sig)) {
+				return true
+			}
+		}
+		avail >>= 1
+	}
+	return false
+}
+
+// restartOrEINTR sets the result of a syscall a signal interrupted: with an
+// SA_RESTART handler the SVC is re-executed (ERESTARTSYS), else -EINTR.
+func (k *Kernel) restartOrEINTR(t *Thread, restartable bool, origX0 uint64) int64 {
+	if restartable {
+		avail := (t.pending | t.p.pending) &^ t.mask
+		sig := 1
+		for avail != 0 && avail&1 == 0 {
+			avail >>= 1
+			sig++
+		}
+		if sig <= nsig && t.p.sig.act[sig].handler > sigIGN && t.p.sig.act[sig].flags&saRestart != 0 {
+			t.regs.PC -= 4
+			return int64(origX0)
+		}
+	}
+	return -EINTR
+}
+
+func readTimespec(k *Kernel, p *Process, va uint64) (time.Duration, int64) {
+	var b [16]byte
+	if k.copyInLocked(p, va, b[:]) != nil {
+		return 0, -EFAULT
+	}
+	sec, nsec := int64(le64(b[:])), int64(le64(b[8:]))
+	if sec < 0 || nsec < 0 || nsec >= 1e9 {
+		return 0, -EINVAL
+	}
+	if sec > 1<<32 {
+		sec = 1 << 32
+	}
+	return time.Duration(sec)*time.Second + time.Duration(nsec), 0
+}
+
+func (k *Kernel) sysNanosleep(t *Thread, req, rem uint64) int64 {
+	d, e := readTimespec(k, t.p, req)
+	if e != 0 {
+		return e
+	}
+	start := time.Now()
+	if _, timedOut := k.blockLocked(t, nil, d); timedOut {
+		return 0
+	}
+	if rem != 0 {
+		left := d - time.Since(start)
+		if left < 0 {
+			left = 0
+		}
+		var b [16]byte
+		put64(b[:], uint64(left/time.Second))
+		put64(b[8:], uint64(left%time.Second))
+		if k.copyOutLocked(t.p, rem, b[:]) != nil {
+			return -EFAULT
+		}
+	}
+	return -EINTR // nanosleep is never restarted with SA_RESTART (restart_block)
+}
+
+var bootTime = time.Now()
+
+func (k *Kernel) sysClockGettime(t *Thread, clk int, ts uint64) int64 {
+	var ns int64
+	switch clk {
+	case 0, 5: // REALTIME, REALTIME_COARSE
+		ns = time.Now().UnixNano()
+	case 1, 4, 6, 7: // MONOTONIC, MONOTONIC_RAW, MONOTONIC_COARSE, BOOTTIME
+		ns = int64(time.Since(bootTime))
+	case 2: // PROCESS_CPUTIME_ID
+		for _, o := range t.p.threads {
+			ns += int64(shim.TaskCPUNs(o.task))
+		}
+	case 3: // THREAD_CPUTIME_ID
+		ns = int64(shim.TaskCPUNs(t.task))
+	default:
+		return -EINVAL
+	}
+	var b [16]byte
+	put64(b[:], uint64(ns/1e9))
+	put64(b[8:], uint64(ns%1e9))
+	if k.copyOutLocked(t.p, ts, b[:]) != nil {
+		return -EFAULT
+	}
+	return 0
+}
+
+func (k *Kernel) sysClockGetres(t *Thread, clk int, ts uint64) int64 {
+	if clk < 0 || clk > 7 {
+		return -EINVAL
+	}
+	if ts == 0 {
+		return 0
+	}
+	var b [16]byte
+	put64(b[8:], 1)
+	if clk == 5 || clk == 6 {
+		put64(b[8:], 4000000) // coarse clocks: one 4 ms tick
+	}
+	if k.copyOutLocked(t.p, ts, b[:]) != nil {
+		return -EFAULT
+	}
+	return 0
+}
+
+func (k *Kernel) sysSchedGetaffinity(t *Thread, pid int, size, mask uint64) int64 {
+	if pid != 0 && k.threadByTID(pid) == nil {
+		return -ESRCH
+	}
+	if size < 8 || size&7 != 0 {
+		return -EINVAL
+	}
+	var b [8]byte
+	n := runtime.NumCPU()
+	put64(b[:], uint64(1)<<uint(n)-1)
+	if k.copyOutLocked(t.p, mask, b[:]) != nil {
+		return -EFAULT
+	}
+	return 8
+}
+
+func (k *Kernel) sysGetrandom(t *Thread, buf, n uint64, flags uint32) int64 {
+	if flags&^7 != 0 || flags&6 == 6 {
+		return -EINVAL
+	}
+	if n > 33554431 {
+		n = 33554431
+	}
+	b := make([]byte, n)
+	rand.Read(b)
+	if k.copyOutLocked(t.p, buf, b) != nil {
+		return -EFAULT
+	}
+	return int64(n)
+}
+
+// prlimit64 (get only): the limits the kernel enforces.
+func (k *Kernel) sysPrlimit(t *Thread, pid, res int, newl, oldl uint64) int64 {
+	if pid != 0 && pid != t.p.pid {
+		if k.procs[pid] == nil {
+			return -ESRCH
+		}
+		return -EPERM
+	}
+	if newl != 0 {
+		return -EPERM // changing limits is not supported in M03
+	}
+	const inf = ^uint64(0)
+	var cur, max uint64
+	switch res {
+	case 3: // RLIMIT_STACK
+		cur, max = stackSize, stackSize
+	case 7: // RLIMIT_NOFILE
+		cur, max = maxFDs, maxFDs
+	case 0, 1, 2, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15:
+		cur, max = inf, inf
+	default:
+		return -EINVAL
+	}
+	if oldl != 0 {
+		var b [16]byte
+		put64(b[:], cur)
+		put64(b[8:], max)
+		if k.copyOutLocked(t.p, oldl, b[:]) != nil {
+			return -EFAULT
+		}
+	}
+	return 0
+}
+
+// prctl: thread names; PR_SET_VMA fails as with CONFIG_ANON_VMA_NAME=n;
+// every other option is EINVAL (unknown or not provided in M03).
+func (k *Kernel) sysPrctl(t *Thread, op int, arg uint64) int64 {
+	const prSetName, prGetName = 15, 16
+	switch op {
+	case prSetName:
+		var b [16]byte
+		for i := range b {
+			if k.copyInLocked(t.p, arg+uint64(i), b[i:i+1]) != nil {
+				return -EFAULT
+			}
+			if b[i] == 0 {
+				break
+			}
+		}
+		b[15] = 0
+		t.name = b
+		return 0
+	case prGetName:
+		if k.copyOutLocked(t.p, arg, t.name[:]) != nil {
+			return -EFAULT
+		}
+		return 0
+	}
+	return -EINVAL
+}

@@ -100,6 +100,9 @@ func walk(root, va uintptr, alloc bool) (slot *uint64, ok bool, block bool) {
 			*e = uint64(pa) | arm64.PTEValid | arm64.PTETable
 			arm64.PTEStoreBarrier()
 			d = *e
+			if level == 0 && root == ttbr0Root {
+				propagateKernelL0((va>>39)&511, d) // upper half shared by every process root
+			}
 		} else if d&arm64.PTETable == 0 {
 			return nil, false, true
 		}
@@ -252,10 +255,14 @@ const (
 	maxVMA = 1024
 
 	// Placement window for non-fixed mmap (top-down below mmapTop).
-	mmapTop     = 0x00007f0000000000
-	mmapBottom  = 0x0000100000000000
-	userVALimit = 0x0000800000000000 // runtime domain: 47-bit VA
-	mmapMinAddr = 0x10000            // like Linux vm.mmap_min_addr
+	// M03 VA split of TTBR0 (48-bit): the runtime domain (kernel ELF, Go
+	// heap, its mmaps and stack) owns the upper half, EL1-only and global;
+	// Linux processes own the lower half (ADR-0004).
+	rtVABase    = 0x0000800000000000
+	mmapTop     = 0x0000ff0000000000
+	mmapBottom  = 0x0000900000000000
+	userVALimit = 0x0001000000000000 // end of the runtime-domain window
+	mmapMinAddr = rtVABase           // runtime mmaps never land in the process half
 )
 
 type vma struct {
@@ -478,7 +485,7 @@ func accessOK(va, n uintptr, write bool) bool {
 		return true
 	}
 	end := va + n
-	if end < va || end > userVALimit {
+	if va < rtVABase || end < va || end > userVALimit {
 		return false
 	}
 	for p := va &^ (arm64.PageSize - 1); p < end; p += arm64.PageSize {
@@ -575,8 +582,8 @@ func pruneTables(start, end uintptr) {
 	for level := uintptr(2); ; level-- {
 		pruneLevel(start, end, level)
 		pruneFlush() // children must be gone before their parents are tested
-		if level == 0 {
-			return
+		if level == 1 {
+			return // L1 tables hang off L0 entries shared with process roots: kept
 		}
 	}
 }

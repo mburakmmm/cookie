@@ -8,6 +8,10 @@
 // allocation, verified by cmd/shimcheck) may switch TPIDR_EL1 to another
 // thread before the common restore path executes ERET.
 //
+// Exceptions from EL0 (M03 user processes) arrive at the "lower EL, AArch64"
+// group, also on SP_EL1, with TPIDR_EL1 = the user task's context, and use
+// the same save/restore path. AArch32 EL0 is never entered: fatal.
+//
 // Exceptions taken while already on SP_EL1 ("current EL, SPx") are nested
 // faults inside the shim: they switch to this CPU's emergency stack and
 // nested-context slot (indexed by MPIDR Aff0) and are fatal.
@@ -153,75 +157,31 @@ TEXT ·vec_spxSError(SB),NOSPLIT|NOFRAME,$0
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower0(SB),NOSPLIT|NOFRAME,$0
-	MSR	R0, TPIDRRO_EL0
-	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
-	MRS	MPIDR_EL1, R0
-	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
-	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
-	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
-	MOVD	R1, RSP
-	MOVD	$·nestedCtxs(SB), R1
-	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	MRS	TPIDRRO_EL0, R0
-	MOVD	R0, (RSP)
-	MRS	TPIDR_EL1, R0
-	MOVD	R0, 8(RSP)
-	MOVD	$KIND_LOWER, R0
+	STP	(R0, R1), (RSP)
+	MOVD	$KIND_LOWER_SYNC, R0
+	MRS	TPIDR_EL1, R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower1(SB),NOSPLIT|NOFRAME,$0
-	MSR	R0, TPIDRRO_EL0
-	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
-	MRS	MPIDR_EL1, R0
-	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
-	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
-	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
-	MOVD	R1, RSP
-	MOVD	$·nestedCtxs(SB), R1
-	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	MRS	TPIDRRO_EL0, R0
-	MOVD	R0, (RSP)
-	MRS	TPIDR_EL1, R0
-	MOVD	R0, 8(RSP)
-	MOVD	$KIND_LOWER, R0
+	STP	(R0, R1), (RSP)
+	MOVD	$KIND_LOWER_IRQ, R0
+	MRS	TPIDR_EL1, R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower2(SB),NOSPLIT|NOFRAME,$0
-	MSR	R0, TPIDRRO_EL0
-	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
-	MRS	MPIDR_EL1, R0
-	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
-	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
-	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
-	MOVD	R1, RSP
-	MOVD	$·nestedCtxs(SB), R1
-	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	MRS	TPIDRRO_EL0, R0
-	MOVD	R0, (RSP)
-	MRS	TPIDR_EL1, R0
-	MOVD	R0, 8(RSP)
-	MOVD	$KIND_LOWER, R0
+	STP	(R0, R1), (RSP)
+	MOVD	$KIND_LOWER_OTHER, R0
+	MRS	TPIDR_EL1, R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower3(SB),NOSPLIT|NOFRAME,$0
-	MSR	R0, TPIDRRO_EL0
-	MSR	R1, TPIDR_EL1	// fatal path: the thread pointer is not used again
-	MRS	MPIDR_EL1, R0
-	AND	$7, R0	// Aff0 = CPU slot (QEMU virt GICv3: unique for <= 8 CPUs)
-	MOVD	$·emergencyStacks+EMERG_STACK_SIZE(SB), R1
-	ADD	R0<<14, R1, R1	// + slot * EMERG_STACK_SIZE
-	MOVD	R1, RSP
-	MOVD	$·nestedCtxs(SB), R1
-	ADD	R0<<10, R1, R1	// + slot * NESTED_CTX_SLOT
 	SUB	$16, RSP
-	MRS	TPIDRRO_EL0, R0
-	MOVD	R0, (RSP)
-	MRS	TPIDR_EL1, R0
-	MOVD	R0, 8(RSP)
-	MOVD	$KIND_LOWER, R0
+	STP	(R0, R1), (RSP)
+	MOVD	$KIND_LOWER_OTHER, R0
+	MRS	TPIDR_EL1, R1
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower4(SB),NOSPLIT|NOFRAME,$0
@@ -239,7 +199,7 @@ TEXT ·vec_lower4(SB),NOSPLIT|NOFRAME,$0
 	MOVD	R0, (RSP)
 	MRS	TPIDR_EL1, R0
 	MOVD	R0, 8(RSP)
-	MOVD	$KIND_LOWER, R0
+	MOVD	$KIND_LOWER_A32, R0
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower5(SB),NOSPLIT|NOFRAME,$0
@@ -257,7 +217,7 @@ TEXT ·vec_lower5(SB),NOSPLIT|NOFRAME,$0
 	MOVD	R0, (RSP)
 	MRS	TPIDR_EL1, R0
 	MOVD	R0, 8(RSP)
-	MOVD	$KIND_LOWER, R0
+	MOVD	$KIND_LOWER_A32, R0
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower6(SB),NOSPLIT|NOFRAME,$0
@@ -275,7 +235,7 @@ TEXT ·vec_lower6(SB),NOSPLIT|NOFRAME,$0
 	MOVD	R0, (RSP)
 	MRS	TPIDR_EL1, R0
 	MOVD	R0, 8(RSP)
-	MOVD	$KIND_LOWER, R0
+	MOVD	$KIND_LOWER_A32, R0
 	JMP	·commonEntry(SB)
 
 TEXT ·vec_lower7(SB),NOSPLIT|NOFRAME,$0
@@ -293,7 +253,7 @@ TEXT ·vec_lower7(SB),NOSPLIT|NOFRAME,$0
 	MOVD	R0, (RSP)
 	MRS	TPIDR_EL1, R0
 	MOVD	R0, 8(RSP)
-	MOVD	$KIND_LOWER, R0
+	MOVD	$KIND_LOWER_A32, R0
 	JMP	·commonEntry(SB)
 
 // commonEntry: R0 = kind, R1 = context base, interrupted R0/R1 at (RSP).
@@ -403,7 +363,7 @@ TEXT ·bootEntry(SB),NOSPLIT|NOFRAME,$0
 	MSR	R1, SP_EL0
 	MOVD	BI_ELF_ENTRY(R19), R2
 	MSR	R2, ELR_EL1
-	MOVD	$0x344, R3	// EL1t; D, A, F masked; IRQ unmasked (timer/UART via GICv3)
+	MOVD	·runtimeSPSRv(SB), R3	// EL1t; D, A, F masked; IRQ unmasked; PAN if FEAT_PAN (M03)
 	MSR	R3, SPSR_EL1
 	MOVD	BI_OUT_TRAP_SP(R19), R4
 	MOVD	R4, RSP

@@ -1,0 +1,316 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000093bf0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=219602
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] RTC epoch seconds=1797666207
+[shim] CPUs online=2
+[shim] bootargs: m03diff
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x0000800000093bf0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001d310
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=m03diff
+COOKIE-M00 shim: syscalls=518 clones=3 frames_used=198/219602 hwcap=0x212209fb cntfrq=1000000000
+== RUN hello arg1
+hello from EL0: argc=2 argv[0]=hello argv[1]=arg1 env0=COOKIE=m03 pagesz=4096 pid=1
+== STATUS hello arg1 status=1792
+== RUN l1
+T write-zero PASS
+T write-ebadf PASS
+T write-null-efault PASS
+T write-kernel-efault PASS
+T write-physmap-efault PASS
+T write-wrap-efault PASS
+T getrandom-into-text-efault PASS
+T close-ebadf PASS
+T dup-lowest PASS fd=3
+T fcntl-cloexec PASS
+T dup3-same-einval PASS
+T dup3 PASS
+T writev PASS
+T writev-count PASS n=14
+T openat-enoent PASS
+T openat-path-efault PASS
+T execve-enoent PASS
+T getpid-is-tid PASS
+T getppid-positive PASS
+T set-tid-address PASS
+T uname PASS
+T uname-efault PASS
+[linux] pid 3: unsupported syscall 999 -> ENOSYS
+T enosys PASS
+T clock-monotonic PASS
+T clock-einval PASS
+T clock-efault PASS
+T nanosleep-einval PASS
+T nanosleep-10ms PASS
+T getrandom PASS
+T getrandom-flags-einval PASS
+T affinity-small-einval PASS
+T affinity PASS
+T mmap-anon-zero-rw PASS
+T mmap-len0-einval PASS
+T mmap-noflags-einval PASS
+T mmap-fixed-unaligned-einval PASS
+T mmap-badfd-ebadf PASS
+T mmap-noreplace-eexist PASS
+T mmap-fixed-replace-zero PASS
+T mmap-hint-honoured PASS
+T munmap-unaligned-einval PASS
+T munmap-len0-einval PASS
+T mprotect-unmapped-enomem PASS
+T mprotect-unaligned-einval PASS
+T madvise-dontneed-zeroes PASS
+T munmap PASS
+T brk-grow PASS
+T brk-shrink PASS
+T brk-below-start-ignored PASS
+T data-bss-rw PASS
+T sigaction-sigkill-einval PASS
+T sigaction-65-einval PASS
+T sigaction-efault PASS
+T sigprocmask-how-einval PASS
+T sigprocmask-size-einval PASS
+T kill-probe-self PASS
+T kill-esrch PASS
+T tgkill-esrch PASS
+T sched-yield PASS
+T prlimit-stack-8m PASS
+L1 DONE fails=0
+== STATUS l1 status=0
+== RUN sig
+T kill-handler PASS code=0
+T handler-masks-own-signal PASS
+T mask-restored-after-return PASS
+T tgkill-handler PASS code=-6
+T handler-without-restorer PASS
+T blocked-then-delivered PASS
+T sa-mask PASS
+T sa-nodefer-nesting PASS depth=3
+T sa-resethand PASS
+T sigaltstack-set PASS
+T sigaltstack-too-small PASS
+T sa-onstack PASS
+T sigaltstack-query PASS
+T sigsegv-null-maperr PASS code=1
+T sigsegv-readonly-accerr PASS code=2
+T sigsegv-kernel-va PASS
+T sigill-udf PASS code=1
+T sigtrap-brk PASS code=1
+T sigill-el1-register PASS
+T sigill-hvc PASS
+T sigill-smc PASS
+T sigreturn-el1-pstate-refused PASS status=11
+T sigterm-default-kills PASS status=15
+T sig-ign PASS
+T sigchld-info PASS code=1
+T nanosleep-eintr PASS ret=-4
+T rt-signals-queued PASS deliveries=3
+T sigstop-wuntraced PASS status=4991
+T sigcont-wcontinued PASS status=65535
+T sigkill-after-continue PASS status=9
+SIG DONE fails=0
+== STATUS sig status=0
+== RUN proc
+T fork-returns-pid PASS
+T wait4-exit-status PASS status=10752
+T fork-memory-isolated PASS
+T wait4-echild PASS
+T wait4-wnohang PASS
+T wait4-any PASS
+T child-segv-status PASS status=11
+T wait4-bad-options PASS
+T clone-thread-tids PASS
+T thread-shared-atomics PASS counter=300000
+T thread-tls-and-identity PASS
+T futex-eagain PASS
+T futex-etimedout PASS
+T futex-unaligned-einval PASS
+T futex-efault PASS
+T futex-wake-none PASS
+T vfork PASS
+T cred-setuid-kill-eperm PASS status=0
+T cred-root-sibling-alive PASS status=9
+PROC DONE fails=0
+== STATUS proc status=0
+== RUN evil ptrs
+T ptr-write PASS ret=-14
+T ptr-uname PASS ret=-14
+T ptr-clock PASS ret=-14
+T ptr-nanosleep PASS ret=-14
+T ptr-sigaction-act PASS ret=-14
+T ptr-sigaction-oact PASS ret=-14
+T ptr-sigprocmask PASS ret=-14
+T ptr-sigprocmask-old PASS ret=-14
+T ptr-sigaltstack PASS ret=-14
+T ptr-getrandom PASS ret=-14
+T ptr-futex PASS ret=-14
+T ptr-affinity PASS ret=-14
+T ptr-writev PASS ret=-14
+T ptr-openat PASS ret=-14
+T ptr-execve PASS ret=-14
+T ptr-getcwd PASS ret=-14
+T ptr-prlimit PASS ret=-14
+T ptr-writev-base PASS ret=-14
+T ptr-write PASS ret=-14
+T ptr-uname PASS ret=-14
+T ptr-clock PASS ret=-14
+T ptr-nanosleep PASS ret=-14
+T ptr-sigaction-act PASS ret=-14
+T ptr-sigaction-oact PASS ret=-14
+T ptr-sigprocmask PASS ret=-14
+T ptr-sigprocmask-old PASS ret=-14
+T ptr-sigaltstack PASS ret=-14
+T ptr-getrandom PASS ret=-14
+T ptr-futex PASS ret=-14
+T ptr-affinity PASS ret=-14
+T ptr-writev PASS ret=-14
+T ptr-openat PASS ret=-14
+T ptr-execve PASS ret=-14
+T ptr-getcwd PASS ret=-14
+T ptr-prlimit PASS ret=-14
+T ptr-writev-base PASS ret=-14
+T ptr-write PASS ret=-14
+T ptr-uname PASS ret=-14
+T ptr-clock PASS ret=-14
+T ptr-nanosleep PASS ret=-14
+T ptr-sigaction-act PASS ret=-14
+T ptr-sigaction-oact PASS ret=-14
+T ptr-sigprocmask PASS ret=-14
+T ptr-sigprocmask-old PASS ret=-14
+T ptr-sigaltstack PASS ret=-14
+T ptr-getrandom PASS ret=-14
+T ptr-futex PASS ret=-14
+T ptr-affinity PASS ret=-14
+T ptr-writev PASS ret=-14
+T ptr-openat PASS ret=-14
+T ptr-execve PASS ret=-14
+T ptr-getcwd PASS ret=-14
+T ptr-prlimit PASS ret=-14
+T ptr-writev-base PASS ret=-14
+T ptr-write PASS ret=-14
+T ptr-uname PASS ret=-14
+T ptr-clock PASS ret=-14
+T ptr-nanosleep PASS ret=-14
+T ptr-sigaction-act PASS ret=-14
+T ptr-sigaction-oact PASS ret=-14
+T ptr-sigprocmask PASS ret=-14
+T ptr-sigprocmask-old PASS ret=-14
+T ptr-sigaltstack PASS ret=-14
+T ptr-getrandom PASS ret=-14
+T ptr-futex PASS ret=-14
+T ptr-affinity PASS ret=-14
+T ptr-writev PASS ret=-14
+T ptr-openat PASS ret=-14
+T ptr-execve PASS ret=-14
+T ptr-getcwd PASS ret=-14
+T ptr-prlimit PASS ret=-14
+T ptr-writev-base PASS ret=-14
+T ptr-write PASS ret=-14
+T ptr-uname PASS ret=-14
+T ptr-clock PASS ret=-14
+T ptr-nanosleep PASS ret=-14
+T ptr-sigaction-act PASS ret=-14
+T ptr-sigaction-oact PASS ret=-14
+T ptr-sigprocmask PASS ret=-14
+T ptr-sigprocmask-old PASS ret=-14
+T ptr-sigaltstack PASS ret=-14
+T ptr-getrandom PASS ret=-14
+T ptr-futex PASS ret=-14
+T ptr-affinity PASS ret=-14
+T ptr-writev PASS ret=-14
+T ptr-openat PASS ret=-14
+T ptr-execve PASS ret=-14
+T ptr-getcwd PASS ret=-14
+T ptr-prlimit PASS ret=-14
+T ptr-writev-base PASS ret=-14
+T ptr-wait4-status PASS ret=-14
+EVIL PTRS checked=91 fails=0
+== STATUS evil ptrs status=0
+== RUN victim
+VICTIM hash=0xb41551d7eb360383
+== STATUS victim status=0
+== RUN evil rdkern
+evil rdkern
+== STATUS evil rdkern status=11
+== RUN evil wrkern
+evil wrkern
+== STATUS evil wrkern status=11
+== RUN evil physmap
+evil physmap
+== STATUS evil physmap status=11
+== RUN evil jmpkern
+evil jmpkern
+== STATUS evil jmpkern status=11
+== RUN evil stack
+evil stack
+== STATUS evil stack status=11
+== RUN evil daif
+evil daif
+== STATUS evil daif status=4
+== RUN evil ttbr
+evil ttbr
+== STATUS evil ttbr status=4
+== RUN evil psci
+evil psci
+== STATUS evil psci status=4
+== RUN evil sigreturn
+evil sigreturn
+== STATUS evil sigreturn status=11
+== RUN gohello x
+gohello: go1.27.5 linux/arm64 args=[x]
+gohello: sums=[199999 300000 400000 499996 599994 700000 799993 900000] sorted="at cookie el0 go on runtime stock" gc=true slept=true
+== STATUS gohello x status=768
+== END
+COOKIE-M00 shim after tests: syscalls=28186 ctxsw=10504 clones=4 faults=1007 frames_peak=2760 signals_requested=30 irqs=7157 preemptions=8
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=779332 traps=34771 syscalls=28192 ctx_switches=10504 clones=4 threads_peak=5 futex_waits=5600 futex_wakes=2748 sleeps=2447
+[shim] STATS demand_faults=1007 frames_total=219602 frames_used=1060 frames_peak=2760 pt_frames=21 vmas=20 mmaps=88 munmaps=66 madvises=2 idle_us=860058
+[shim] STATS signals_sent=30 signals_delivered=30 signals_dropped=0 sigreturns=30 sig_restarts=5 sig_eintr=0 fault_signals=0 sig_kicks=25
+[shim] STATS lock_acquires=39247 lock_contended=14461 lock_spins=1767615 lock_wait_us=73891 tlbi_all=0 tlbi_va=0 rng_bytes=372
+[shim] STATS irqs=7159 timer_irqs=2701 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=4458 cpus=2 preemptions=8 idle_wfi=4475
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=151
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=106
+[shim] SYSCALL nr=64 count=362
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=8382
+[shim] SYSCALL nr=101 count=2447
+[shim] SYSCALL nr=113 count=16121
+[shim] SYSCALL nr=123 count=1
+[shim] SYSCALL nr=124 count=188
+[shim] SYSCALL nr=131 count=30
+[shim] SYSCALL nr=132 count=10
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=14
+[shim] SYSCALL nr=139 count=30
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=30
+[shim] SYSCALL nr=178 count=9
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=4
+[shim] SYSCALL nr=222 count=88
+[shim] SYSCALL nr=233 count=2
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=23
+[shim] POWEROFF

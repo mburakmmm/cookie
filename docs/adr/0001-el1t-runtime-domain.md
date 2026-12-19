@@ -1,5 +1,7 @@
 # ADR-0001 — Stock Go runtime'ı EL1t'de barındırma ve Go-ABI köprüsü
 
+> **Güncelleme (M03, ADR-0004):** Runtime alanı artık TTBR0'ın üst yarısında (`0x8000_0000_0000`–`2^48`) çalışıyor. Kernel ELF'i stock linker'ın `-T 0x800000011000` seçeneğiyle bağlanıyor; FEAT_PAN varsa PAN açık. Bu ADR'deki EL1t / SP_EL0 / trap stack kararları aynen geçerli; alt yarı EL0 süreçlerine ayrıldı.
+
 - **Durum:** Kabul edildi: proje sahibi M00 sonucunu kabul edip M01'i başlattı (2026-12-18)
 - **Tarih:** 2026-12-18
 - **Kapsam:** SHIM.md §2 A planı, §3–§4, §8; ARCHITECTURE.md §1, §4

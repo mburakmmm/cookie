@@ -1,0 +1,21 @@
+PASS m03-smp1-1
+PASS m03-smp1-2
+PASS m03-smp1-3
+PASS m03-smp1-4
+PASS m03-smp1-5
+PASS m03-smp2-1
+PASS m03-smp2-2
+PASS m03-smp2-3
+PASS m03-smp2-4
+PASS m03-smp2-5
+PASS m03-smp4-1
+PASS m03-smp4-2
+PASS m03-smp4-3
+PASS m03-smp4-4
+PASS m03-smp4-5
+PASS tcg-single-smp4
+PASS linux-differential (DIFF-LINUX programs=16 compared_lines=233 differences=0)
+PASS no-pan-cortex-a72 (informational: PAN=false)
+PASS hvf-secondary-smp2 (separate profile)
+PASS hvf-secondary-smp4 (separate profile)
+TOTAL pass=17 fail=0 skip=0 logs=artifacts/logs/m03-20261219T073540Z

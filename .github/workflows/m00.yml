@@ -17,6 +17,8 @@ jobs:
       - run: make test-m01
       - run: make test-m02
         timeout-minutes: 90
+      - run: make test-m03
+        timeout-minutes: 60
       - if: always()
         uses: actions/upload-artifact@v4
         with:

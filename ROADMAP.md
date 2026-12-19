@@ -1,6 +1,6 @@
 # Cookie — Geliştirme roadmap'i (v0.2)
 
-**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`, 2026-12-19); sıradaki milestone **M03** (proje sahibi onayıyla). v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
+**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`), M03 PASS (`docs/m03/REPORT.md`, 2026-12-19); sıradaki milestone **M04** (proje sahibi onayıyla). v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
 
 **İlk aktif milestone: M00.** Süre tahmini değil; gözlemlenebilir çıkış kriterleri ve bağımlılıklarla ilerleme planı. Her milestone sonunda kullanıcıya kanıt, known gaps ve karar gerektiren riskler sunulur. Belge, gerçekleştirilmiş işlerin listesi değildir. Tüm fazlar başlangıçta NOT STARTED durumundadır.
 
@@ -62,6 +62,7 @@
 
 - Statik musl ELF C/C++ ve Go app testleri; tmpfs/initramfs/devfs, file/path/fd primitives, pipes, wait/child, terminal UART/TTY; minimum process semantics.
 - BusyBox ARM64 static binary, shell/file utilities/pipeline; Go pure binary goroutine/file/stdio smoke. Kısıtlar açık.
+- (v0.2 eki, M03'ten) execve ve dosya ad alanı (initramfs), TTY katmanı (ioctl/termios; konsol girdisinin kesilen okumada kaybolmaması), COW fork, MAP_SHARED anonim eşleme, futex BITSET/REQUEUE/WAKE_OP (glibc), rusage muhasebesi, setpgid/setsid; kullanıcı sayfa hatası yolu hızlandırması.
 - **Exit:** Unmodified selected static BusyBox/musl apps, CLI scenarios, Linux differential test, negative permissions. L2 status yalnızca doğrulanan kapsam.
 
 ## M05 — Dynamic ELF, musl, VFS

@@ -51,7 +51,7 @@ const (
 
 const (
 	// Runtime-domain main thread stack (grows down, demand paged).
-	stackTop  = 0x00007ffffff00000
+	stackTop  = 0x0000fffffff00000
 	stackSize = 8 << 20
 
 	// Per-CPU trap stack in TTBR1 with an unmapped guard page below it.
@@ -210,6 +210,7 @@ func bootInitPlatform() uintptr {
 //
 //go:nosplit
 func bootInitRuntime() uintptr {
+	userInit(true) // PAN + user-copy fixup PCs (M03); sets the runtime SPSR
 	blob, _ := fdt.Open(physOff+uintptr(bi(biDTBPA)), 1<<20)
 	// Drop the stub's identity mapping from TTBR0 (2 MiB blocks).
 	if !unmapIdentity(uintptr(bi(biIdentStart)), uintptr(bi(biIdentEnd))) {

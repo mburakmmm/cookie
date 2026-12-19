@@ -580,9 +580,12 @@ load_segment:
 	b.ne	fatal
 	adds	x5, x2, x4              /* vaddr + memsz */
 	b.cs	fatal
-	ldr	x6, =0x0000800000000000 /* kernel runtime domain: low 47-bit VA */
+	ldr	x6, =0x0001000000000000 /* kernel runtime domain: upper half of TTBR0 (ADR-0004) */
 	cmp	x5, x6
 	b.hi	fatal
+	ldr	x6, =0x0000800000000000
+	cmp	x2, x6
+	b.lo	fatal
 	and	x6, x16, #(PF_W | PF_X)
 	cmp	x6, #(PF_W | PF_X)
 	adr	x0, err_wx

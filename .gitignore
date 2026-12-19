@@ -3,9 +3,11 @@
 # Build outputs and raw evidence (regenerable)
 /build/
 /artifacts/logs/
+/artifacts/linux-ref/
 # Graphify generated output
 /graphify-out/
 *.o
 *.img
 *.elf
 .DS_Store
+kernel/m00/userbin/

@@ -301,3 +301,129 @@ TEXT ·IRQRestore(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	daif+0(FP), R0
 	MSR	R0, DAIF
 	RET
+
+// ---------------------------------------------------------------------------
+// M03: address spaces, PAN and user copies.
+// ---------------------------------------------------------------------------
+
+// func SetTTBR0(v uint64)  -- v = table PA | ASID<<48
+TEXT ·SetTTBR0(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	v+0(FP), R0
+	MSR	R0, TTBR0_EL1
+	ISB	$15
+	RET
+
+// func TLBIASID(asid uint64)  -- every entry of one ASID, inner shareable.
+TEXT ·TLBIASID(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	asid+0(FP), R0
+	LSL	$48, R0, R0
+	DSB	$0xa
+	TLBI	ASIDE1IS, R0
+	DSB	$0xb
+	ISB	$15
+	RET
+
+// func TLBIVAASID(va, asid uint64)  -- one VA of one ASID, inner shareable.
+TEXT ·TLBIVAASID(SB),NOSPLIT|NOFRAME,$0-16
+	MOVD	va+0(FP), R0
+	MOVD	asid+8(FP), R1
+	LSR	$12, R0, R0
+	ORR	R1<<48, R0, R0
+	DSB	$0xa
+	TLBI	VAE1IS, R0
+	DSB	$0xb
+	ISB	$15
+	RET
+
+// func ReadIDAA64MMFR1() uint64
+TEXT ·ReadIDAA64MMFR1(SB),NOSPLIT|NOFRAME,$0-8
+	MRS	ID_AA64MMFR1_EL1, R0
+	MOVD	R0, ret+0(FP)
+	RET
+
+// func EnablePAN()  -- SCTLR_EL1.SPAN=0 (PAN set on every exception to EL1)
+// and PSTATE.PAN=1 now. Only on CPUs with FEAT_PAN.
+TEXT ·EnablePAN(SB),NOSPLIT|NOFRAME,$0-0
+	MRS	SCTLR_EL1, R0
+	AND	$~(1<<23), R0, R0
+	MSR	R0, SCTLR_EL1
+	WORD	$0xd500419f	// msr pan, #1
+	ISB	$15
+	RET
+
+// func CopyFromUser(dst, src, n uintptr) (left uintptr)
+// Byte copy with LDTRB: the load uses EL0 permissions under the current
+// TTBR0, so a kernel or unmapped address faults. The shim redirects such a
+// fault (ELR inside this routine at an LDTRB/STTRB) to ·copyUserFault, which
+// returns the bytes not copied.
+TEXT ·CopyFromUser(SB),NOSPLIT|NOFRAME,$0-32
+	MOVD	dst+0(FP), R0
+	MOVD	src+8(FP), R1
+	MOVD	n+16(FP), R2
+	CBZ	R2, cfu_done
+cfu_loop:
+	WORD	$0x38400823	// ldtrb w3, [x1]
+	MOVB	R3, (R0)
+	ADD	$1, R0
+	ADD	$1, R1
+	SUB	$1, R2
+	CBNZ	R2, cfu_loop
+cfu_done:
+	MOVD	R2, left+24(FP)
+	RET
+
+// func CopyToUser(dst, src, n uintptr) (left uintptr)  -- STTRB, see above.
+TEXT ·CopyToUser(SB),NOSPLIT|NOFRAME,$0-32
+	MOVD	dst+0(FP), R0
+	MOVD	src+8(FP), R1
+	MOVD	n+16(FP), R2
+	CBZ	R2, ctu_done
+ctu_loop:
+	MOVBU	(R1), R3
+	WORD	$0x38000803	// sttrb w3, [x0]
+	ADD	$1, R0
+	ADD	$1, R1
+	SUB	$1, R2
+	CBNZ	R2, ctu_loop
+ctu_done:
+	MOVD	R2, left+24(FP)
+	RET
+
+// copyUserFault: fault fixup shared by both copies (same NOFRAME $0-32
+// frame, so left+24(FP) addresses the interrupted copy's result).
+TEXT ·copyUserFault(SB),NOSPLIT|NOFRAME,$0-32
+	MOVD	R2, left+24(FP)
+	RET
+
+// func CopyUserPCs() (fromStart, toStart, fault uintptr)
+TEXT ·CopyUserPCs(SB),NOSPLIT|NOFRAME,$0-24
+	MOVD	$·CopyFromUser(SB), R0
+	MOVD	R0, fromStart+0(FP)
+	MOVD	$·CopyToUser(SB), R0
+	MOVD	R0, toStart+8(FP)
+	MOVD	$·copyUserFault(SB), R0
+	MOVD	R0, fault+16(FP)
+	RET
+
+// func ICacheInvalidateAll()  -- IC IALLUIS after new code was written.
+TEXT ·ICacheInvalidateAll(SB),NOSPLIT|NOFRAME,$0-0
+	DSB	$0xb
+	WORD	$0xd508711f	// ic ialluis
+	DSB	$0xb
+	ISB	$15
+	RET
+
+// func EnableEL0Access()  -- what Linux grants EL0: virtual counter and
+// CNTFRQ (CNTKCTL_EL1.EL0VCTEN), CTR_EL0 (SCTLR.UCT), DC ZVA (SCTLR.DZE),
+// EL0 cache maintenance by VA (SCTLR.UCI).
+TEXT ·EnableEL0Access(SB),NOSPLIT|NOFRAME,$0-0
+	MRS	CNTKCTL_EL1, R0
+	ORR	$2, R0, R0
+	MSR	R0, CNTKCTL_EL1
+	MRS	SCTLR_EL1, R0
+	ORR	$(1<<15), R0, R0
+	ORR	$(1<<14), R0, R0
+	ORR	$(1<<26), R0, R0
+	MSR	R0, SCTLR_EL1
+	ISB	$15
+	RET

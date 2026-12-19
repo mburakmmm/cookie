@@ -143,6 +143,33 @@ const GICSpurious = 1023
 // SMP primitives (cpu_arm64.s).
 func SpinLock(p *uint32) uint64
 
+// M03: address spaces, PAN, user copies (cpu_arm64.s).
+func SetTTBR0(v uint64)
+func ICacheInvalidateAll()
+func TLBIASID(asid uint64)
+func TLBIVAASID(va, asid uint64)
+func ReadIDAA64MMFR1() uint64
+func EnablePAN()
+func EnableEL0Access()
+func CopyFromUser(dst, src, n uintptr) (left uintptr)
+func CopyToUser(dst, src, n uintptr) (left uintptr)
+func copyUserFault(dst, src, n uintptr) (left uintptr) // fault fixup target only, never called
+func CopyUserPCs() (fromStart, toStart, fault uintptr)
+
+// User (EL0) stage-1 descriptor bits.
+const (
+	PTEAPUser = 1 << 6  // AP[1]: EL0 access
+	PTENG     = 1 << 11 // not global: tagged with the ASID
+)
+
+// LDTRB/STTRB encodings with the base register field masked (fault fixup
+// recognises only these instructions inside the copy routines).
+const (
+	InsnLDTRBMask = 0xffe00c00
+	InsnLDTRB     = 0x38400800
+	InsnSTTRB     = 0x38000800
+)
+
 // IRQSave masks IRQs and returns the previous DAIF; IRQRestore restores it.
 func IRQSave() uint64
 func IRQRestore(daif uint64)

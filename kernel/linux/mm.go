@@ -1,0 +1,470 @@
+package linux
+
+import (
+	"errors"
+	"sort"
+	"unsafe"
+
+	"cookie/shim"
+)
+
+// Process address-space layout (ADR-0004: the lower 47 bits of TTBR0).
+const (
+	pageSize   = 4096
+	userLimit  = 0x0000_8000_0000_0000 // TASK_SIZE
+	minAddr    = 0x10000               // vm.mmap_min_addr
+	stackTop   = 0x0000_7fff_ffff_0000
+	stackSize  = 8 << 20 // RLIMIT_STACK; the whole range is a lazily backed VMA
+	stackGuard = 1 << 20
+	sigTrampVA = stackTop // one page above the stack: sigreturn trampoline
+	mmapTop    = stackTop - stackSize - stackGuard - (1 << 30)
+	dynBase    = 0x0000_5555_5555_0000 // ET_DYN (static-pie) load bias
+	brkLimit   = 1 << 30
+)
+
+type vmaKind int
+
+const (
+	vmaAnon vmaKind = iota
+	vmaImage
+	vmaHeap
+	vmaStack
+)
+
+type vma struct {
+	start, end uintptr
+	prot       int
+	kind       vmaKind
+}
+
+// addrSpace is the kernel-side view of a process address space: VMAs plus
+// the shim mm that holds its page tables.
+type addrSpace struct {
+	id               int
+	vmas             []vma // sorted, non-overlapping
+	brkStart, brkCur uintptr
+	freed            bool
+	pagesMapped      uint64
+	maxPages         uint64 // resident page quota (0: none)
+}
+
+var errNoMM = errors.New("no free address space")
+
+func newAddrSpace() (*addrSpace, error) {
+	id := shim.NewMM()
+	if id == 0 {
+		return nil, errNoMM
+	}
+	return &addrSpace{id: id}, nil
+}
+
+func (m *addrSpace) free() {
+	if m != nil && !m.freed {
+		m.freed = true
+		shim.FreeMM(m.id)
+	}
+}
+
+func pageDown(v uintptr) uintptr { return v &^ (pageSize - 1) }
+func pageUp(v uintptr) (uintptr, bool) {
+	r := (v + pageSize - 1) &^ (pageSize - 1)
+	return r, r >= v
+}
+
+// find returns the index of the VMA containing va or -1.
+func (m *addrSpace) find(va uintptr) int {
+	i := sort.Search(len(m.vmas), func(i int) bool { return m.vmas[i].end > va })
+	if i < len(m.vmas) && m.vmas[i].start <= va {
+		return i
+	}
+	return -1
+}
+
+// free reports whether [start, end) intersects no VMA.
+func (m *addrSpace) rangeFree(start, end uintptr) bool {
+	if start < minAddr || end > userLimit || end <= start {
+		return false
+	}
+	i := sort.Search(len(m.vmas), func(i int) bool { return m.vmas[i].end > start })
+	return i == len(m.vmas) || m.vmas[i].start >= end
+}
+
+func (m *addrSpace) insert(v vma) {
+	i := sort.Search(len(m.vmas), func(i int) bool { return m.vmas[i].start >= v.start })
+	m.vmas = append(m.vmas, vma{})
+	copy(m.vmas[i+1:], m.vmas[i:])
+	m.vmas[i] = v
+}
+
+// carve removes [start, end) from the VMAs (splitting them) and unmaps it.
+func (m *addrSpace) carve(start, end uintptr) {
+	var out []vma
+	for _, v := range m.vmas {
+		if v.end <= start || v.start >= end {
+			out = append(out, v)
+			continue
+		}
+		if v.start < start {
+			out = append(out, vma{v.start, start, v.prot, v.kind})
+		}
+		if v.end > end {
+			out = append(out, vma{end, v.end, v.prot, v.kind})
+		}
+	}
+	m.vmas = out
+	shim.Unmap(m.id, start, end-start)
+}
+
+// findGap returns a free, page-aligned range of n bytes, top-down below top.
+func (m *addrSpace) findGap(n, top uintptr) (uintptr, bool) {
+	hi := top
+	for i := len(m.vmas) - 1; i >= -1; i-- {
+		lo := uintptr(minAddr)
+		if i >= 0 {
+			lo = m.vmas[i].end
+		}
+		if i >= 0 && m.vmas[i].start >= hi {
+			continue
+		}
+		if hi > lo && hi-lo >= n {
+			return hi - n, true
+		}
+		if i >= 0 {
+			hi = min(hi, m.vmas[i].start)
+		}
+	}
+	return 0, false
+}
+
+// faultIn backs the page containing va if a VMA allows the access.
+// It returns 0, or the signal to raise: SIGSEGV (no VMA / no permission)
+// or SIGKILL (out of memory).
+func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
+	i := m.find(va)
+	if i < 0 {
+		return sigSEGV, segvMaperr
+	}
+	v := m.vmas[i]
+	if write && v.prot&shim.ProtWrite == 0 || exec && v.prot&shim.ProtExec == 0 ||
+		!write && !exec && v.prot&(shim.ProtRead|shim.ProtWrite|shim.ProtExec) == 0 {
+		return sigSEGV, segvAccerr
+	}
+	if m.maxPages != 0 && m.pagesMapped >= m.maxPages {
+		return sigKILL, 0 // quota exhausted: the process is OOM-killed
+	}
+	switch shim.Map(m.id, pageDown(va), v.prot, nil, 0) {
+	case 0:
+		m.pagesMapped++
+	case 2: // mapped meanwhile (another thread)
+	case 3:
+		return sigKILL, 0
+	default:
+		return sigSEGV, segvMaperr
+	}
+	return 0, 0
+}
+
+// copyIn copies len(dst) bytes from user va, backing absent pages that the
+// VMAs allow. EFAULT for any unmapped, forbidden or kernel address.
+func (k *Kernel) copyInLocked(p *Process, va uint64, dst []byte) error {
+	return k.userCopy(p, va, dst, false)
+}
+
+func (k *Kernel) copyOutLocked(p *Process, va uint64, src []byte) error {
+	return k.userCopy(p, va, src, true)
+}
+
+var errFault = errors.New("EFAULT")
+
+func (k *Kernel) userCopy(p *Process, va uint64, buf []byte, out bool) error {
+	n := uintptr(len(buf))
+	if n == 0 {
+		return nil
+	}
+	if va >= userLimit || uint64(n) > userLimit-va {
+		return errFault
+	}
+	done := uintptr(0)
+	for tries := 0; done < n; tries++ {
+		var c uintptr
+		if out {
+			c = shim.CopyOut(p.mm.id, uintptr(va)+done, unsafe.Pointer(&buf[done]), n-done)
+		} else {
+			c = shim.CopyIn(p.mm.id, unsafe.Pointer(&buf[done]), uintptr(va)+done, n-done)
+		}
+		done += c
+		if done == n {
+			return nil
+		}
+		if c == 0 && tries > 0 {
+			// Second failure at the same address after faulting it in: the
+			// page exists but forbids the access (e.g. a write to text).
+			return errFault
+		}
+		if sig, _ := p.mm.faultIn(uintptr(va)+done, out, false); sig != 0 {
+			return errFault
+		}
+		if c != 0 {
+			tries = 0
+		}
+	}
+	return nil
+}
+
+func (k *Kernel) readU64(p *Process, va uint64) (uint64, error) {
+	var b [8]byte
+	if err := k.copyInLocked(p, va, b[:]); err != nil {
+		return 0, err
+	}
+	return le64(b[:]), nil
+}
+
+func (k *Kernel) readString(p *Process, va uint64, max int) (string, error) {
+	var out []byte
+	var b [1]byte
+	for len(out) < max {
+		if err := k.copyInLocked(p, va+uint64(len(out)), b[:]); err != nil {
+			return "", err
+		}
+		if b[0] == 0 {
+			return string(out), nil
+		}
+		out = append(out, b[0])
+	}
+	return "", errNameTooLong
+}
+
+var errNameTooLong = errors.New("ENAMETOOLONG")
+
+func le64(b []byte) uint64 {
+	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
+		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
+}
+
+func le32(b []byte) uint32 {
+	return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24
+}
+
+func put64(b []byte, v uint64) {
+	for i := 0; i < 8; i++ {
+		b[i] = byte(v >> (8 * i))
+	}
+}
+
+func put32(b []byte, v uint32) {
+	for i := 0; i < 4; i++ {
+		b[i] = byte(v >> (8 * i))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// mmap / munmap / mprotect / brk / madvise
+// ---------------------------------------------------------------------------
+
+const (
+	mapShared         = 0x01
+	mapPrivate        = 0x02
+	mapSharedValidate = 0x03
+	mapFixed          = 0x10
+	mapAnonymous      = 0x20
+	mapNoreserve      = 0x4000
+	mapPopulate       = 0x8000
+	mapGrowsdown      = 0x0100
+	mapDenywrite      = 0x0800
+	mapExecutable     = 0x1000
+	mapLocked         = 0x2000
+	mapNonblock       = 0x10000
+	mapStack          = 0x20000
+	mapFixedNoreplace = 0x100000
+	mapKnown          = mapShared | mapPrivate | mapFixed | mapAnonymous | mapNoreserve | mapPopulate |
+		mapGrowsdown | mapDenywrite | mapExecutable | mapLocked | mapNonblock | mapStack | mapFixedNoreplace
+)
+
+func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int64, off uint64) int64 {
+	m := t.p.mm
+	if length == 0 || off&(pageSize-1) != 0 || prot&^(shim.ProtRead|shim.ProtWrite|shim.ProtExec) != 0 {
+		return -EINVAL
+	}
+	n, ok := pageUp(uintptr(length))
+	if !ok || n > userLimit {
+		return -ENOMEM
+	}
+	switch flags & mapSharedValidate {
+	case mapPrivate:
+	case mapShared, mapSharedValidate:
+		// Shared anonymous memory needs page sharing across fork, which the
+		// M03 eager-copy fork cannot provide: refused, not imitated.
+		if flags&mapAnonymous != 0 {
+			return -ENODEV
+		}
+		return -EBADF
+	default:
+		return -EINVAL
+	}
+	if flags&mapSharedValidate == mapSharedValidate && flags&^mapKnown != 0 {
+		return -EOPNOTSUPP
+	}
+	if flags&mapAnonymous == 0 {
+		return -EBADF // no files before M04
+	}
+	if prot&shim.ProtWrite != 0 && prot&shim.ProtExec != 0 {
+		// SCTLR_EL1.WXN: a writable page is never executable. Refused
+		// openly instead of silently mapping it non-executable.
+		return -EACCES
+	}
+	var at uintptr
+	switch {
+	case flags&(mapFixed|mapFixedNoreplace) != 0:
+		at = uintptr(addr)
+		if at&(pageSize-1) != 0 {
+			return -EINVAL
+		}
+		if at < minAddr || at+n > userLimit || at+n < at {
+			return -ENOMEM
+		}
+		if !m.rangeFree(at, at+n) {
+			if flags&mapFixedNoreplace != 0 {
+				return -EEXIST
+			}
+			m.carve(at, at+n)
+		}
+	default:
+		hint := pageDown(uintptr(addr))
+		if hint != 0 && m.rangeFree(hint, hint+n) {
+			at = hint
+		} else if g, ok := m.findGap(n, mmapTop); ok {
+			at = g
+		} else {
+			return -ENOMEM
+		}
+	}
+	m.insert(vma{at, at + n, prot, vmaAnon})
+	if flags&mapPopulate != 0 && prot != 0 {
+		for p := at; p < at+n; p += pageSize {
+			if sig, _ := m.faultIn(p, false, false); sig != 0 {
+				break // MAP_POPULATE is best effort, as on Linux
+			}
+		}
+	}
+	return int64(at)
+}
+
+func (k *Kernel) sysMunmap(t *Thread, addr, length uint64) int64 {
+	a := uintptr(addr)
+	if a&(pageSize-1) != 0 || length == 0 {
+		return -EINVAL
+	}
+	n, ok := pageUp(uintptr(length))
+	if !ok || a >= userLimit || n > userLimit-a {
+		return -EINVAL
+	}
+	t.p.mm.carve(a, a+n)
+	return 0
+}
+
+func (k *Kernel) sysMprotect(t *Thread, addr, length uint64, prot int) int64 {
+	m := t.p.mm
+	a := uintptr(addr)
+	if a&(pageSize-1) != 0 || prot&^(shim.ProtRead|shim.ProtWrite|shim.ProtExec) != 0 {
+		return -EINVAL
+	}
+	n, ok := pageUp(uintptr(length))
+	if !ok || a+n < a {
+		return -ENOMEM
+	}
+	if n == 0 {
+		return 0
+	}
+	if prot&shim.ProtWrite != 0 && prot&shim.ProtExec != 0 {
+		return -EACCES // WXN, see sysMmap
+	}
+	// Every page must be mapped (Linux: ENOMEM otherwise).
+	for p := a; p < a+n; {
+		i := m.find(p)
+		if i < 0 {
+			return -ENOMEM
+		}
+		p = m.vmas[i].end
+	}
+	var out []vma
+	for _, v := range m.vmas {
+		if v.end <= a || v.start >= a+n {
+			out = append(out, v)
+			continue
+		}
+		if v.start < a {
+			out = append(out, vma{v.start, a, v.prot, v.kind})
+		}
+		out = append(out, vma{max(v.start, a), min(v.end, a+n), prot, v.kind})
+		if v.end > a+n {
+			out = append(out, vma{a + n, v.end, v.prot, v.kind})
+		}
+	}
+	m.vmas = out
+	shim.Protect(m.id, a, n, prot)
+	return 0
+}
+
+func (k *Kernel) sysBrk(t *Thread, want uint64) int64 {
+	m := t.p.mm
+	cur := m.brkCur
+	w := uintptr(want)
+	if w < m.brkStart || w > m.brkStart+brkLimit {
+		return int64(cur)
+	}
+	oldEnd, _ := pageUp(cur)
+	newEnd, ok := pageUp(w)
+	if !ok {
+		return int64(cur)
+	}
+	switch {
+	case newEnd > oldEnd:
+		if !m.rangeFree(oldEnd, newEnd) {
+			return int64(cur)
+		}
+		if i := m.find(oldEnd - 1); i >= 0 && m.vmas[i].kind == vmaHeap {
+			m.vmas[i].end = newEnd
+		} else {
+			m.insert(vma{oldEnd, newEnd, shim.ProtRead | shim.ProtWrite, vmaHeap})
+		}
+	case newEnd < oldEnd:
+		m.carve(newEnd, oldEnd)
+	}
+	m.brkCur = w
+	return int64(w)
+}
+
+const (
+	madvNormal, madvRandom, madvSequential, madvWillneed = 0, 1, 2, 3
+	madvDontneed                                         = 4
+	madvFree                                             = 8
+)
+
+func (k *Kernel) sysMadvise(t *Thread, addr, length uint64, advice int) int64 {
+	a := uintptr(addr)
+	if a&(pageSize-1) != 0 {
+		return -EINVAL
+	}
+	n, ok := pageUp(uintptr(length))
+	if !ok || a+n < a {
+		return -EINVAL
+	}
+	m := t.p.mm
+	switch advice {
+	case madvNormal, madvRandom, madvSequential, madvWillneed:
+		return 0
+	case madvDontneed, madvFree:
+		for p := a; p < a+n; {
+			i := m.find(p)
+			if i < 0 {
+				return -ENOMEM
+			}
+			p = m.vmas[i].end
+		}
+		shim.Unmap(m.id, a, n) // VMAs stay: the next touch gets a zero page
+		return 0
+	}
+	return -EINVAL
+}
+
+func ptr(b *byte) unsafe.Pointer { return unsafe.Pointer(b) }
