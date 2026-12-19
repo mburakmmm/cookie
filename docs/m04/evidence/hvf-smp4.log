@@ -1,0 +1,305 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000093d20
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=216920
+[shim] firmware memory reservations checked: 0
+[shim] entropy: virtio-rng (virtio-mmio v2) at 0x000000000a003e00
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000610f0000
+[shim] CNTFRQ=24000000
+[shim] FDT cpus=4
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] RTC epoch seconds=1797679221
+[shim] CPUs online=4
+[shim] bootargs: m04
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x0000800000093d20
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001d380
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=4 NumCPU=4 mode=m04
+COOKIE-M00 shim: syscalls=396 clones=4 frames_used=248/216920 hwcap=0x212209fb cntfrq=24000000
+M00 TEST initramfs-unpack       PASS 10820548 bytes [t=0.0s]
+== RUN 10-shell.sh
+busybox sh at EL0
+arith 42
+1,2,3,
+fn a 2
+rc 4
+case-ok
+subst SUB
+subshell 5
+heredoc 6
+== STATUS 10-shell.sh status=0
+== RUN 20-files.sh
+one
+two
+x
+y
+a/b/copy
+one
+two
+-rw-r--r-- root root 8 2 f1
+-rw-r--r-- root root 8 2 hard
+drwxr-xr-x root root 80 3 a
+-rw-r--r-- root root 8 1 a/b/copy
+lrwxrwxrwx root root 8 1 link
+a:
+b
+moved
+
+a/b:
+c
+copy
+./a/b/copy
+./a/moved
+./f1
+./hard
+a2
+a2/b
+a2/b/c
+a2/b/copy
+a2/moved
+[1;34ma[m     [0;0mf1[m    [0;0mhard[m  [1;36mlink[m
+600 f1
+981173106
+        8 f1
+        8 hard
+       16 total
+4
+rmdir-ok
+one
+two
+cleanup-ok
+== STATUS 20-files.sh status=0
+== RUN 30-pipeline.sh
+997
+987
+979
+978
+977
+271
+      2 a 1
+      1 b 2
+      1 c 3
+fox 4 18
+2 4
+7 9
+12 14
+17 19
+cookie
+cookie
+cookie
+65536
+a5a208cd26b07cadade3450fe14d1d93  -
+2000
+cba
+abc
+sum=1+2+3
+0065536 00
+0065537
+== STATUS 30-pipeline.sh status=0
+== RUN 40-procs.sh
+wait=0
+Terminated
+killed=143
+exit=7
+Killed
+self-kill=137
+trapped USR1
+Terminated
+timeout=143
+got a
+got b
+nested=ok
+job 1
+job 2
+job 3
+nproc>0: yes
+== STATUS 40-procs.sh status=0
+== RUN 50-perms.sh
+T drop-privileges PASS
+T read-0600-root-file-eacces PASS
+T search-0700-root-dir-eacces PASS
+T write-0644-root-file-eacces PASS
+T create-in-0555-dir-eacces PASS
+T create-in-root-owned-0755-eacces PASS
+T unlink-others-in-sticky-tmp-eperm PASS
+T chmod-others-file-eperm PASS
+T chown-to-root-eperm PASS
+T exec-without-x-eacces PASS
+T kill-root-process-eperm PASS
+T setuid-back-to-root-eperm PASS
+T open-console-0600-eacces PASS
+T mknod-chr-eperm PASS
+T chroot-eperm PASS
+T rmdir-root-owned-in-sticky-eperm PASS
+T own-file-ok PASS
+T own-file-chmod PASS
+T chgrp-to-foreign-group-eperm PASS
+T home-writable PASS
+PERMS DONE fails=0
+sh: can't create /root/f: Permission denied
+redirect-into-root=1
+cat: can't open '/root/secret': Permission denied
+cat-secret=1
+rm: can't remove '/tests/run.sh': Permission denied
+rm-foreign=1
+ok
+1000
+runas: exec: Permission denied
+noexec=127
+== STATUS 50-perms.sh status=0
+== RUN 60-programs.sh
+T getcwd PASS
+T create PASS
+T umask-applied PASS
+T create-excl-eexist PASS
+T write PASS
+T lseek-set PASS
+T read-after-seek PASS
+T read-eof PASS
+T pwrite-pread PASS
+T lseek-end-hole PASS
+T size PASS
+T ftruncate PASS
+T lseek-negative-einval PASS
+T append PASS
+T write-rdonly-ebadf PASS
+T open-enoent PASS
+T open-file-as-dir-enotdir PASS
+T odirectory-enotdir PASS
+T open-dir-write-eisdir PASS
+T trailing-slash-enotdir PASS
+T enametoolong PASS
+T link PASS
+T unlink-keeps-other-name PASS
+T symlink-readlink PASS
+T lstat-symlink PASS
+T onofollow-eloop PASS
+T symlink-loop-eloop PASS
+T readlink-regular-einval PASS
+T link-dir-eperm PASS
+T unlinked-still-readable PASS
+T mkdir PASS
+T mkdir-eexist PASS
+T rmdir-enotempty PASS
+T rmdir-file-enotdir PASS
+T unlink-dir-eisdir PASS
+T dir-nlink PASS
+T readdir PASS
+T rename-replace PASS
+T rename-into-own-subdir-einval PASS
+T rename-dir-over-file-enotdir PASS
+T rename-file-over-dir-eisdir PASS
+T rename-over-nonempty-enotempty PASS
+T rename-dir PASS
+T chdir-dotdot PASS
+T chmod PASS
+T utimensat PASS
+T access PASS
+T fstatat-nofollow PASS
+T openat-dirfd PASS
+T dup-shares-offset PASS
+T cloexec-closed-after-exec PASS
+T inherited-fd-open PASS
+T exec-child-ok PASS
+T pipe PASS
+T pipe-write-read PASS
+T pipe-nonblock-eagain PASS
+T poll-pipe PASS
+T pipe-eof PASS
+T pipe-epipe PASS
+T sigpipe-kills PASS
+T pipe-64k-stream PASS
+T mkfifo PASS
+T fifo-rdwr PASS
+T fifo-wronly-nonblock-enxio PASS
+T dev-null PASS
+T dev-zero PASS
+T dev-full-enospc PASS
+T dev-urandom PASS
+T dev-tty-without-ctty-enxio PASS
+FSOPS DONE fails=0
+T isatty PASS
+T tcgetattr PASS
+T default-lflag PASS
+T default-iflag-icrnl PASS
+T default-oflag-onlcr PASS
+T default-cc PASS
+T tcsetattr-raw PASS
+T tcsetattr-restore PASS
+T tiocgwinsz PASS
+T tcgetattr-not-a-tty-enotty PASS
+T tcgetpgrp-not-ctty-enotty PASS
+T setsid PASS
+TTY DONE fails=0
+chello: sorted=13579 strtod=3.14 verbose=1 big=a user=user:1000:/home/user popen=POPEN-OK pst=0 time>0=1
+cxxhello: at cxx el0 stock map=4 exception=1 thread=499500 uptr=42
+gohello: go1.27.5 linux/arm64 args=[from-busybox]
+gohello: sums=[199999 300000 400000 499996 599994 700000 799993 900000] sorted="at cookie el0 go on runtime stock" gc=true slept=true
+gohello=3
+shebang args: /tmp/she.sh one two
+1000
+== STATUS 60-programs.sh status=0
+== RUN 70-ttyinput.sh
+READY1
+hello  p me
+line=[help me] n=7
+READY2
+raw=[abc] n=3
+ctty=0 pgrp-is-me=1
+READY3
+^C
+sigint=1 read=-1 errno=EINTR
+session-child status=0
+== STATUS 70-ttyinput.sh status=0
+== INIT sh status=0
+== END
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 2.271s [t=2.3s]
+COOKIE-M04 syscalls served: 17:3 19:1 20:1 21:1 22:2 23:1 24:106 25:131 29:80 33:2 34:19 35:23 36:4 37:3 38:7 46:1 48:16 49:5 51:1 52:1 53:8 54:1 55:1 56:122 57:413 59:42 61:54 62:20 63:2437 64:157 65:51 66:337 67:2 68:1 71:22 73:8 78:3 79:182 80:7 81:1 88:2 93:1 94:128 96:244 98:151 101:183 113:623 123:3 124:53 129:6 131:7 132:10 133:4 134:327 135:924 139:127 142:1 144:15 146:16 157:3 159:7 160:16 166:13 167:1 172:27 173:17 174:105 175:3 176:9 177:2 178:14 214:134 215:70 220:138 221:119 222:286 226:1 233:4 260:320 261:1
+COOKIE-M04 upcalls=10148 syscalls=8392 faults=1747 tasks=139
+COOKIE-M00 shim after tests: syscalls=96358 ctxsw=34204 clones=7 faults=8641 frames_peak=10446 signals_requested=159 irqs=11812 preemptions=3
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=2278612 traps=116134 syscalls=96365 ctx_switches=34204 clones=7 threads_peak=8 futex_waits=24129 futex_wakes=15826 sleeps=1066
+[shim] STATS demand_faults=8641 frames_total=216920 frames_used=8010 frames_peak=10446 pt_frames=39 vmas=20 mmaps=105 munmaps=66 madvises=57 idle_us=3286881
+[shim] STATS signals_sent=159 signals_delivered=159 signals_dropped=0 sigreturns=159 sig_restarts=1 sig_eintr=0 fault_signals=0 sig_kicks=159
+[shim] STATS lock_acquires=126434 lock_contended=40841 lock_spins=97170 lock_wait_us=63393 tlbi_all=0 tlbi_va=736 rng_bytes=1904
+[shim] STATS irqs=11814 timer_irqs=1830 uart_irqs=8 spurious_irqs=0 tables_freed=1 rng_source=2 sgi_irqs=9976 cpus=4 preemptions=3 idle_wfi=10297
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=70
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=29
+[shim] SYSCALL nr=64 count=509
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=39989
+[shim] SYSCALL nr=101 count=1066
+[shim] SYSCALL nr=113 count=52935
+[shim] SYSCALL nr=123 count=2
+[shim] SYSCALL nr=124 count=752
+[shim] SYSCALL nr=131 count=159
+[shim] SYSCALL nr=132 count=16
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=23
+[shim] SYSCALL nr=139 count=159
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=159
+[shim] SYSCALL nr=178 count=15
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=7
+[shim] SYSCALL nr=222 count=105
+[shim] SYSCALL nr=233 count=57
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=119
+[shim] POWEROFF

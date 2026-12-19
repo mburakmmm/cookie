@@ -43,7 +43,7 @@ Exit condition:   PASS (scripts/test-m04.sh; M00–M03 regresyon yeşil) — M05
 
 ## 3. Test sonuçları
 
-Ham kanıt yerelde `artifacts/logs/m04-…/`; seçili log'lar `docs/m04/evidence/`.
+Ham kanıt yerelde `artifacts/logs/m04-20261219T111024Z/` (`make full`, 2216 s); seçili log'lar `docs/m04/evidence/`.
 
 | Profil | Sonuç |
 |---|---|
@@ -51,11 +51,11 @@ Ham kanıt yerelde `artifacts/logs/m04-…/`; seçili log'lar `docs/m04/evidence
 | Tek iş parçacıklı TCG, 4 vCPU | PASS |
 | Linux 6.12 diferansiyeli (aynı initramfs ve konsol girdisi) | **7 senaryo, 226 satır, 0 fark** |
 | HVF ikincil, 2 ve 4 CPU | PASS / PASS |
-| Regresyon (yeni çekirdek ile) | M00 13/13, M01 32/32, M02 33/33, M03 17/17 (M03 diferansiyeli 0 fark) |
+| Regresyon (aynı `make full` koşusu) | M00 13/13, M01 32/32, M02 33/33 (3 × 600 s stres), M03 17/17 (M03 diferansiyeli 0 fark) |
 | Host: `make test-host` (yeni: initramfs + yol çözümü, izin kuralları, TTY satır disiplini) | PASS |
 
 Ölçümler (yerel MTTCG, eşik değil):
-- Senaryoların tamamı 2 CPU'da ~5 s sürüyor.
+- Bir boot (7 senaryo, init'ten poweroff'a): 1 CPU ~11 s, 2 CPU ~6–7.5 s, 4 CPU ~8 s; serileştirilmiş TCG 458 s; HVF 2.3–2.4 s.
 - Bir koşuda çekirdek ~7 bin syscall servis etti: en sık read, close, writev, rt_sigprocmask, clock_gettime, wait4. Tam histogram kanıt log'larında; ABI tablosundaki "tested" etiketleri bu histograma dayanıyor.
 
 ## 4. Bulunan ve düzeltilen hatalar
@@ -89,11 +89,23 @@ Ayrıntılar `ABI_STATUS.md`'de.
 2. Kullanıcı sayfa hatası ve syscall başına upcall maliyeti büyük programlarda baskın olacak (M03 riski sürüyor).
 3. tmpfs verisi Go heap'inde: büyük dosyalar GC baskısı yaratır. Sayfa önbelleği M05.
 
-## 7. Token ekonomisi
+## 7. Test süresi
+
+Proje sahibinin isteğiyle test düzeni üç katmana ayrıldı (README "Testing", `scripts/tier.sh`):
+
+| Katman | Süre (yerel) |
+|---|---|
+| `make quick` | 62 s (CI: 107 s) |
+| `make gate` | 135 s (shim değiştiği için bütün milestone'lar gate derinliğinde) |
+| `make full` | 2216 s (bu raporun kanıtı) |
+
+CI her push'ta `quick` koşar. `full` gece, `m*-pass` tag'lerinde ve elle tetiklemede koşar.
+
+## 8. Token ekonomisi
 
 - **Graphify:** M04 başında mevcut yapı için sorgulandı. Kod gezintisi oturum içinde yazılan dosyalarda doğrudan kaynakla yapıldı. Grafik kapanışta yerel olarak güncellendi (`GRAPHIFY_BACKEND=none`).
-- **RTK:** komutlar `rtk` önekiyle çalıştırıldı (rtk curl/grep/go test/proxy); özet handoff'ta.
+- **RTK:** komutlar `rtk` önekiyle çalıştırıldı (curl/grep/go test/proxy). Proje kapsamında 355 komut, ~27.6 K token tasarruf (%32.4).
 
-## 8. Sonraki adım
+## 9. Sonraki adım
 
 M05 (dinamik ELF ve musl yükleyicisi, paylaşılan kütüphane eşlemeleri, procfs/sysfs, PID 1 uyumlu init/rootfs) proje sahibi onayıyla.

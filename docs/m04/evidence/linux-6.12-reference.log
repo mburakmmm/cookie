@@ -1,0 +1,237 @@
+== RUN 10-shell.sh
+busybox sh at EL0
+arith 42
+1,2,3,
+fn a 2
+rc 4
+case-ok
+subst SUB
+subshell 5
+heredoc 6
+== STATUS 10-shell.sh status=0
+== RUN 20-files.sh
+one
+two
+x
+y
+a/b/copy
+one
+two
+-rw-r--r-- root root 8 2 f1
+-rw-r--r-- root root 8 2 hard
+drwxr-xr-x root root 80 3 a
+-rw-r--r-- root root 8 1 a/b/copy
+lrwxrwxrwx root root 8 1 link
+a:
+b
+moved
+
+a/b:
+c
+copy
+./a/b/copy
+./a/moved
+./f1
+./hard
+a2
+a2/b
+a2/b/c
+a2/b/copy
+a2/moved
+[1;34ma[m     [0;0mf1[m    [0;0mhard[m  [1;36mlink[m
+600 f1
+981173106
+        8 f1
+        8 hard
+       16 total
+4
+rmdir-ok
+one
+two
+cleanup-ok
+== STATUS 20-files.sh status=0
+== RUN 30-pipeline.sh
+997
+987
+979
+978
+977
+271
+      2 a 1
+      1 b 2
+      1 c 3
+fox 4 18
+2 4
+7 9
+12 14
+17 19
+cookie
+cookie
+cookie
+65536
+a5a208cd26b07cadade3450fe14d1d93  -
+2000
+cba
+abc
+sum=1+2+3
+0065536 00
+0065537
+== STATUS 30-pipeline.sh status=0
+== RUN 40-procs.sh
+wait=0
+Terminated
+killed=143
+exit=7
+Killed
+self-kill=137
+trapped USR1
+Terminated
+timeout=143
+got a
+got b
+nested=ok
+job 1
+job 2
+job 3
+nproc>0: yes
+== STATUS 40-procs.sh status=0
+== RUN 50-perms.sh
+T drop-privileges PASS
+T read-0600-root-file-eacces PASS
+T search-0700-root-dir-eacces PASS
+T write-0644-root-file-eacces PASS
+T create-in-0555-dir-eacces PASS
+T create-in-root-owned-0755-eacces PASS
+T unlink-others-in-sticky-tmp-eperm PASS
+T chmod-others-file-eperm PASS
+T chown-to-root-eperm PASS
+T exec-without-x-eacces PASS
+T kill-root-process-eperm PASS
+T setuid-back-to-root-eperm PASS
+T open-console-0600-eacces PASS
+T mknod-chr-eperm PASS
+T chroot-eperm PASS
+T rmdir-root-owned-in-sticky-eperm PASS
+T own-file-ok PASS
+T own-file-chmod PASS
+T chgrp-to-foreign-group-eperm PASS
+T home-writable PASS
+PERMS DONE fails=0
+sh: can't create /root/f: Permission denied
+redirect-into-root=1
+cat: can't open '/root/secret': Permission denied
+cat-secret=1
+rm: can't remove '/tests/run.sh': Permission denied
+rm-foreign=1
+ok
+1000
+runas: exec: Permission denied
+noexec=127
+== STATUS 50-perms.sh status=0
+== RUN 60-programs.sh
+T getcwd PASS
+T create PASS
+T umask-applied PASS
+T create-excl-eexist PASS
+T write PASS
+T lseek-set PASS
+T read-after-seek PASS
+T read-eof PASS
+T pwrite-pread PASS
+T lseek-end-hole PASS
+T size PASS
+T ftruncate PASS
+T lseek-negative-einval PASS
+T append PASS
+T write-rdonly-ebadf PASS
+T open-enoent PASS
+T open-file-as-dir-enotdir PASS
+T odirectory-enotdir PASS
+T open-dir-write-eisdir PASS
+T trailing-slash-enotdir PASS
+T enametoolong PASS
+T link PASS
+T unlink-keeps-other-name PASS
+T symlink-readlink PASS
+T lstat-symlink PASS
+T onofollow-eloop PASS
+T symlink-loop-eloop PASS
+T readlink-regular-einval PASS
+T link-dir-eperm PASS
+T unlinked-still-readable PASS
+T mkdir PASS
+T mkdir-eexist PASS
+T rmdir-enotempty PASS
+T rmdir-file-enotdir PASS
+T unlink-dir-eisdir PASS
+T dir-nlink PASS
+T readdir PASS
+T rename-replace PASS
+T rename-into-own-subdir-einval PASS
+T rename-dir-over-file-enotdir PASS
+T rename-file-over-dir-eisdir PASS
+T rename-over-nonempty-enotempty PASS
+T rename-dir PASS
+T chdir-dotdot PASS
+T chmod PASS
+T utimensat PASS
+T access PASS
+T fstatat-nofollow PASS
+T openat-dirfd PASS
+T dup-shares-offset PASS
+T cloexec-closed-after-exec PASS
+T inherited-fd-open PASS
+T exec-child-ok PASS
+T pipe PASS
+T pipe-write-read PASS
+T pipe-nonblock-eagain PASS
+T poll-pipe PASS
+T pipe-eof PASS
+T pipe-epipe PASS
+T sigpipe-kills PASS
+T pipe-64k-stream PASS
+T mkfifo PASS
+T fifo-rdwr PASS
+T fifo-wronly-nonblock-enxio PASS
+T dev-null PASS
+T dev-zero PASS
+T dev-full-enospc PASS
+T dev-urandom PASS
+T dev-tty-without-ctty-enxio PASS
+FSOPS DONE fails=0
+T isatty PASS
+T tcgetattr PASS
+T default-lflag PASS
+T default-iflag-icrnl PASS
+T default-oflag-onlcr PASS
+T default-cc PASS
+T tcsetattr-raw PASS
+T tcsetattr-restore PASS
+T tiocgwinsz PASS
+T tcgetattr-not-a-tty-enotty PASS
+T tcgetpgrp-not-ctty-enotty PASS
+T setsid PASS
+TTY DONE fails=0
+chello: sorted=13579 strtod=3.14 verbose=1 big=a user=user:1000:/home/user popen=POPEN-OK pst=0 time>0=1
+cxxhello: at cxx el0 stock map=4 exception=1 thread=499500 uptr=42
+gohello: go1.27.5 linux/arm64 args=[from-busybox]
+gohello: sums=[199999 300000 400000 499996 599994 700000 799993 900000] sorted="at cookie el0 go on runtime stock" gc=true slept=true
+gohello=3
+shebang args: /tmp/she.sh one two
+1000
+== STATUS 60-programs.sh status=0
+== RUN 70-ttyinput.sh
+READY1
+hello  p me
+line=[help me] n=7
+READY2
+raw=[abc] n=3
+ctty=0 pgrp-is-me=1
+READY3
+^C
+sigint=1 read=-1 errno=EINTR
+session-child status=0
+== STATUS 70-ttyinput.sh status=0
+== INIT sh status=0
+== END
+[    3.212085] reboot: Power down
