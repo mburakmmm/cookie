@@ -23,20 +23,26 @@ import (
 
 // Kernel is the Linux personality. One instance per boot.
 type Kernel struct {
-	mu       sync.Mutex
-	procs    map[int]*Process
-	byTask   [shim.MaxTasks]*Thread
-	nextPID  int
-	waitq    *sync.Cond // process state changes (exit, stop, continue)
-	gen      uint64     // bumped with every waitq broadcast
-	futex    map[futexKey][]*futexWaiter
-	fdChange chan struct{} // closed (and replaced) on every file readiness change
-	console  io.Writer
-	stdin    io.Reader
-	log      io.Writer
-	enosys   map[uint64]bool
+	mu        sync.Mutex
+	procs     map[int]*Process
+	byTask    [shim.MaxTasks]*Thread
+	nextPID   int
+	waitq     *sync.Cond // process state changes (exit, stop, continue)
+	gen       uint64     // bumped with every waitq broadcast
+	futex     map[futexKey][]*futexWaiter
+	fdChange  chan struct{} // closed (and replaced) on every file readiness change
+	out       io.Writer     // raw serial output
+	console   *tty          // the console TTY
+	fs        *vfs
+	OnReboot  func(cmd uint32)
+	rebootCmd uint32
+	stdin     io.Reader
+	log       io.Writer
+	enosys    map[uint64]bool
 
 	rtQueued int // queued real-time signal instances (all processes)
+
+	nrCount map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
 
 	upcalls, syscalls, faults atomic.Uint64
 
@@ -52,15 +58,19 @@ func New(console io.Writer, log io.Writer) *Kernel {
 		nextPID:  2, // 1 is init: the runtime domain itself
 		futex:    map[futexKey][]*futexWaiter{},
 		fdChange: make(chan struct{}),
-		console:  console,
+		out:      console,
+		fs:       newVFS(),
 		stdin:    os.Stdin,
 		log:      log,
 		enosys:   map[uint64]bool{},
+		nrCount:  map[uint64]uint64{},
 
 		MaxProcessPages: 65536, // 256 MiB
 	}
 	k.waitq = sync.NewCond(&k.mu)
+	k.console = newTTY(k, console)
 	go k.dispatch()
+	go k.readInput(k.stdin)
 	return k
 }
 
@@ -99,6 +109,7 @@ func (k *Kernel) dispatch() {
 type Cred struct {
 	UID, EUID, SUID uint32
 	GID, EGID, SGID uint32
+	Groups          []uint32 // supplementary groups
 }
 
 // Status describes how a process ended.
@@ -140,4 +151,21 @@ func (k *Kernel) Stats() (upcalls, syscalls, faults uint64) {
 func (k *Kernel) changedLocked() {
 	k.gen++
 	k.waitq.Broadcast()
+}
+
+// anyChangedLocked wakes every wait on file readiness.
+func (k *Kernel) anyChangedLocked() {
+	close(k.fdChange)
+	k.fdChange = make(chan struct{})
+}
+
+// SyscallCounts returns how often each syscall number was served.
+func (k *Kernel) SyscallCounts() map[uint64]uint64 {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	out := make(map[uint64]uint64, len(k.nrCount))
+	for nr, c := range k.nrCount {
+		out[nr] = c
+	}
+	return out
 }

@@ -11,3 +11,4 @@
 *.elf
 .DS_Store
 kernel/m00/userbin/
+kernel/m00/initramfs/

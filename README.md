@@ -2,7 +2,7 @@
 
 **Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux/arm64 binaries run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
 
-> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs) and **M03** (EL0 Linux processes) have **passed**. Unmodified static Linux/arm64 programs (freestanding C and a stock Go binary) run isolated at EL0 with output identical to Linux 6.12. Next is **M04** (static musl/BusyBox userland, initramfs, pipes, TTY).
+> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes) and **M04** (static musl/BusyBox userland) have **passed**. An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Next is **M05** (dynamic ELF, musl loader, procfs).
 
 [![m00](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml/badge.svg)](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml)
 
@@ -20,6 +20,7 @@
 - **M01:** the Go runtime runs truly in parallel on 1, 2 or 4 CPUs (measured speedup of 3.3–3.7x on 4 vCPUs). It uses GICv3 interrupts, a one-shot virtual timer with time-slice preemption of OS threads, and WFI idle with IPI wake-ups. Other M01 features: TLB shootdown, page-table reclamation, CPU-time clocks, virtio-rng entropy for hosts without FEAT_RNG (including QEMU HVF on Apple Silicon), and EL2 entry. 38 guest tests check runtime syscall semantics against Linux errno behaviour. See [`docs/m01/`](docs/m01/REPORT.md).
 - **M02:** Linux/arm64 signal delivery for the runtime: `tgkill`/`kill`, real `rt_sigframe` frames, `rt_sigreturn`, masks, alternate stacks, SA_RESTART/EINTR for interrupted syscalls. Faults become signals (SIGSEGV/SIGBUS/SIGILL/SIGTRAP). The stock runtime's async goroutine preemption works unmodified, nil dereferences are recoverable Go panics, and register, FP/SIMD and TLS state survive signal frames. Gate: 25 clean boots, 10-minute stress on 1/2/4 CPUs with default GC (zero violations), baseline GC-pause, latency, throughput and lock-contention measurements. See [`docs/m02/`](docs/m02/REPORT.md).
 - **M03:** EL0 processes. Each process has its own address space: the kernel runs in the upper half of TTBR0, process pages are ASID-tagged and never executable from EL1, and PAN is on. Every EL0 exception becomes an upcall to normal Go kernel code (`kernel/linux`), which provides the L1 Linux ABI: static ELF loading with argv/envp/auxv, mmap/brk/mprotect with demand paging, fork/vfork/threads, futex, wait4, signals with Linux frames, credentials and permission checks, eventfd/epoll. Hostile processes (kernel reads/writes/jumps, privileged instructions, PSCI calls, forged signal frames, bad syscall pointers, memory hogs, fork bombs) die or get EFAULT/EAGAIN while a victim process and the kernel stay correct. A differential run of the same ELFs on Linux 6.12 matches line for line. See [`docs/m03/`](docs/m03/REPORT.md).
+- **M04:** a VFS in Go: tmpfs filled from an embedded initramfs, Linux path resolution and permission rules, `/dev` nodes, file syscalls, `execve` (incl. `#!` and setuid), pipes/FIFOs, `ppoll`/`pselect6`, a console TTY with termios, line editing, echo, `^C` signals, sessions and controlling terminals. Userland inputs are pinned Alpine 3.21 packages (busybox-static 1.37.0, musl 1.2.5, libc++ 19), downloaded at build time. The same initramfs boots Linux 6.12 for a line-by-line differential (7 scenarios, 0 differences). See [`docs/m04/`](docs/m04/REPORT.md).
 
 ## Quick start (macOS, Apple Silicon)
 
@@ -36,10 +37,22 @@ make build                     # boot stub + stock Go kernel ELF + bootable imag
 ```
 
 ```bash
-make test-host test-m00 test-m01 test-m02 test-m03   # host unit tests and the QEMU boot gates
+make test-host test-m00 test-m01 test-m02 test-m03 test-m04   # host unit tests and the QEMU boot gates
 ```
 
 `./scripts/run.sh` boots the image on the serial console. Arguments after it go to the kernel command line, for example `./scripts/run.sh m01` or `./scripts/run.sh shim.trace=1`. Environment variables select the profile: `SMP=4`, `ACCEL=hvf CPU=host RNG=1`, or `MACHINE=virt,gic-version=3,virtualization=on`.
+
+## Testing
+
+Three tiers (`scripts/tier.sh`); each builds first and runs the host tests.
+
+| Tier | When | What | Time (M4 Mac) |
+|---|---|---|---|
+| `make quick` | every edit | each milestone suite once on 2 vCPUs, Linux 6.12 differentials (M03, M04), 30 s stress, parallel boots | ~1 min |
+| `make gate` | before a push | 1/2/4 vCPUs × 2 runs, 60 s stress, parallel; full depth only for what changed since `origin/main` (shim/arch/boot changes deepen every milestone, kernel/userland changes deepen M03/M04) | ~2–5 min |
+| `make full` | milestone close | the milestone gates as reported: 5 runs per profile, serialised TCG, HVF secondary, 3 × 600 s stress, sequential boots | ~1.5–2 h |
+
+CI runs `quick` on every push and `full` nightly, on `m*-pass` tags and on manual dispatch (`gh workflow run m00.yml -f tier=full`). A milestone is closed only on a green `full` run. Single gates stay available as `make test-m00` … `make test-m04`; their knobs are in `scripts/gatelib.sh`.
 
 ## Repository layout
 
@@ -73,7 +86,9 @@ Written in Turkish. These are the binding specifications:
 | M01 | Shim foundations: memory, interrupts, timer, SMP | ✅ passed |
 | M02 | Full Go runtime maturity (signals, async preemption, stress) | ✅ passed |
 | M03 | Protected EL0, processes, Linux syscall dispatch | ✅ passed |
-| M04–M07 | static/dynamic musl, VFS, VirtIO, Alpine ARM64 | planned |
+| M04 | Static musl/BusyBox userland: VFS, initramfs, execve, pipes, TTY | ✅ passed |
+| M05 | Dynamic ELF, musl loader, procfs/sysfs | next |
+| M06–M07 | Persistent I/O, networking, VirtIO, Alpine ARM64 | planned |
 | M08+ | Cookie OS, packages, glibc, desktop, x86-64 | planned |
 
 See [ROADMAP.md](ROADMAP.md) for each milestone's exit criteria.

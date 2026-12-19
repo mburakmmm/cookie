@@ -13,6 +13,7 @@
 # expected markers. Raw logs: artifacts/logs/m03-<stamp>/. Env: RUNS (m03
 # boots per CPU profile, default 5), TIMEOUT per boot (default 300 s).
 . "$(dirname "$0")/common.sh"
+. "$ROOT/scripts/gatelib.sh"
 runs="${RUNS:-5}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$ROOT/artifacts/logs/m03-$stamp"
@@ -23,6 +24,7 @@ cp "$BUILD/cookie-m00.manifest.json" "$out/"
 ( cd "$BUILD" && shasum -a 256 cookie-m00.img kernel-m00.elf boot.elf ) > "$out/sha256.txt"
 ( cd "$ROOT/kernel/m00/userbin" && shasum -a 256 *.elf ) > "$out/userbin.sha256"
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null
+tier_note "$out/env.txt"
 
 pass=0; fail=0; skip=0
 summary="$out/summary.txt"; : > "$summary"
@@ -56,18 +58,21 @@ boot() { # name [env assignments...] -- [kernel args...]
 OK=( "COOKIE-M00 RESULT: PASS" "[shim] EXIT code=0 reason=exit_group" "[shim] POWEROFF" '!FATAL' '!KILLED' )
 M03=( "COOKIE-M03 EL0 processes: PAN=true" "M00 TEST kernel-intact" "isolation-hostile-processes PASS" "el0-gohello            PASS" )
 
-for cpus in 1 2 4; do
+for cpus in $CPU_PROFILES; do
   for i in $(seq 1 "$runs"); do
-    boot "m03-smp$cpus-$i" SMP=$cpus -- m03
-    expect "m03-smp$cpus-$i" "$out/m03-smp$cpus-$i.log" "${OK[@]}" "${M03[@]}" "[shim] CPUs online=$cpus"
+    spawn boot "m03-smp$cpus-$i" SMP=$cpus -- m03
+    later expect "m03-smp$cpus-$i" "$out/m03-smp$cpus-$i.log" "${OK[@]}" "${M03[@]}" "[shim] CPUs online=$cpus"
   done
 done
 
-boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 TIMEOUT=1500 -- m03
-expect tcg-single-smp4 "$out/tcg-single-smp4.log" "${OK[@]}" "${M03[@]}"
+if [ "$SERIAL" = 1 ]; then
+  spawn boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 TIMEOUT=1500 -- m03
+  later expect tcg-single-smp4 "$out/tcg-single-smp4.log" "${OK[@]}" "${M03[@]}"
+fi
 
 # Linux differential (reference kernel downloaded once, hash pinned).
-boot m03diff-smp2 SMP=2 -- m03diff
+spawn boot m03diff-smp2 SMP=2 -- m03diff
+settle
 if ref=$("$ROOT/scripts/linux-ref.sh" 2>"$out/linux-ref.err"); then
   cp "$ref" "$out/linux-6.12-reference.log"
   if python3 -I "$ROOT/scripts/diff-linux.py" "$out/m03diff-smp2.log" "$out/linux-6.12-reference.log" > "$out/diff-linux.txt"; then
@@ -78,12 +83,13 @@ else
 fi
 
 # No FEAT_PAN: runs, but the isolation claim does not rest on it.
-boot no-pan-cortex-a72 CPU=cortex-a72 RNG=1 SMP=2 -- m03
+spawn boot no-pan-cortex-a72 CPU=cortex-a72 RNG=1 SMP=2 -- m03
+settle
 if grep -qF "COOKIE-M00 RESULT: PASS" "$out/no-pan-cortex-a72.log" && grep -qF "PAN=false" "$out/no-pan-cortex-a72.log"; then
   record "PASS no-pan-cortex-a72 (informational: PAN=false)"
 else record "FAIL no-pan-cortex-a72 (informational, not counted)"; fi
 
-if [ "$(uname -s)" = Darwin ] && sysctl -n kern.hv_support 2>/dev/null | grep -q 1; then
+if hvf_available; then
   for cpus in 2 4; do
     boot hvf-smp$cpus RNG=1 ACCEL=hvf CPU=host SMP=$cpus -- m03
     if grep -qF "COOKIE-M00 RESULT: PASS" "$out/hvf-smp$cpus.log" && [ "$(cat "$out/hvf-smp$cpus.rc")" = 0 ]; then
@@ -94,5 +100,6 @@ else
   skip=$((skip+1)); record "SKIP hvf-secondary (Hypervisor.framework unavailable)"
 fi
 
+settle
 record "TOTAL pass=$pass fail=$fail skip=$skip logs=$out"
 [ $fail = 0 ]

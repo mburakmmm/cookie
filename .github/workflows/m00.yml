@@ -1,24 +1,44 @@
-# Milestone gates on a hosted Apple Silicon runner (TCG only; the HVF profile
-# self-skips or is informational). Mirrors the local commands that produced
-# the milestone evidence; CI results do not replace local evidence.
+# Cookie CI on a hosted Apple Silicon runner (TCG only; HVF self-skips).
+# Test tiers (scripts/tier.sh, README "Testing"):
+#   push / pull request      quick  (host tests + each milestone suite once,
+#                                    Linux 6.12 differentials, short stress)
+#   nightly, m*-pass tags,   full   (the milestone gates: RUNS 5, serialised
+#   manual dispatch (input)          TCG, 600 s stress)
+# A milestone is closed on a green full run (dispatch it before tagging).
+# CI results complement, never replace, the local evidence runs.
 name: m00
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+    tags: ["m*-pass"]
+  pull_request:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: "quick | gate | full"
+        default: full
 jobs:
   m00:
     runs-on: macos-15
-    timeout-minutes: 150
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - run: brew install qemu lld dtc llvm
       - run: ./scripts/toolchain.sh
       - run: ./scripts/verify-goroot.sh
-      - run: make test-host
-      - run: make test-m00
-      - run: make test-m01
-      - run: make test-m02
-        timeout-minutes: 90
-      - run: make test-m03
-        timeout-minutes: 60
+      - name: select tier
+        run: |
+          t=quick
+          case "${{ github.event_name }}" in
+            schedule) t=full ;;
+            workflow_dispatch) t="${{ inputs.tier }}" ;;
+          esac
+          case "${{ github.ref }}" in refs/tags/*) t=full ;; esac
+          echo "TIER=$t" >> "$GITHUB_ENV"
+          echo "tier: $t"
+      - run: TIER_PAR=2 make "$TIER"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -1,6 +1,6 @@
 # Cookie — Geliştirme roadmap'i (v0.2)
 
-**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`), M03 PASS (`docs/m03/REPORT.md`, 2026-12-19); sıradaki milestone **M04** (proje sahibi onayıyla). v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
+**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`), M03 PASS (`docs/m03/REPORT.md`), M04 PASS (`docs/m04/REPORT.md`, 2026-12-19); sıradaki milestone **M05** (proje sahibi onayıyla). v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
 
 **İlk aktif milestone: M00.** Süre tahmini değil; gözlemlenebilir çıkış kriterleri ve bağımlılıklarla ilerleme planı. Her milestone sonunda kullanıcıya kanıt, known gaps ve karar gerektiren riskler sunulur. Belge, gerçekleştirilmiş işlerin listesi değildir. Tüm fazlar başlangıçta NOT STARTED durumundadır.
 
@@ -69,6 +69,7 @@
 
 - PT_INTERP/ET_DYN/TLS auxv/initial stack, musl loader, shared object mappings, permissions; richer threads/futex/signals, poll/epoll, procfs/sysfs/devfs; PID1 compatible init/rootfs.
 - Dynamic musl C/Go test, shared libs, threading/time, file/mount behavior. Kernel API compatibility manifest genişletilir.
+- (v0.2 eki, M04'ten) mmap ile dosya eşleme ve sayfa önbelleği, mount, flock/fcntl kilitleri, inotify/timerfd/signalfd, pty, times/getrusage'ta stime muhasebesi, çekirdek kilidinin ayrıştırılması (`k.mu`), M04'te uygulanıp gate'te tetiklenmeyen syscall'ların testleri (ABI_STATUS "untested").
 - **Exit:** Seçilen unmodified dynamic musl binary + loader, minimal rootfs working; runtime error handling ve isolation test. L3 henüz network/persistent FS olmadan partial.
 
 ## M06 — Kalıcı I/O ve networking

@@ -14,6 +14,9 @@ const (
 	EPERM, ENOENT, ESRCH, EINTR, EIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN = 1, 2, 3, 4, 5, 7, 8, 9, 10, 11
 	ENOMEM, EACCES, EFAULT, EEXIST, ENOTDIR, EINVAL, EMFILE, ENOTTY         = 12, 13, 14, 17, 20, 22, 24, 25
 	ERANGE, ENOSYS, ENAMETOOLONG, EOPNOTSUPP, ENODEV, ETIMEDOUT             = 34, 38, 36, 95, 19, 110
+	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY    = 6, 16, 18, 21, 27, 28, 29, 32, 39
+	ELOOP                                                                   = 40
+	ERESTARTSYS                                                             = 512 // internal: restart or EINTR
 )
 
 // Linux/arm64 syscall numbers (asm-generic/unistd.h).
@@ -30,6 +33,17 @@ const (
 	nrGetpgid, nrSetpgid                                                  = 155, 154
 	nrPrctl                                                               = 167
 	nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait                  = 19, 20, 21, 22
+	nrPread64, nrPwrite64, nrLseek, nrGetdents64, nrNewfstatat, nrFstat   = 67, 68, 62, 61, 79, 80
+	nrStatx, nrFaccessat, nrFaccessat2, nrMkdirat, nrMknodat, nrUnlinkat  = 291, 48, 439, 34, 33, 35
+	nrSymlinkat, nrLinkat, nrRenameat, nrRenameat2, nrReadlinkat          = 36, 37, 38, 276, 78
+	nrFchmod, nrFchmodat, nrFchownat, nrFchown, nrUtimensat               = 52, 53, 54, 55, 88
+	nrTruncate, nrFtruncate, nrFsync, nrFdatasync, nrSync, nrSyncfs       = 45, 46, 82, 83, 81, 267
+	nrChdir, nrFchdir, nrChroot, nrUmask, nrStatfs, nrFstatfs, nrSendfile = 49, 50, 51, 166, 43, 44, 71
+	nrPipe2, nrPpoll, nrPselect6, nrSetsid, nrGetsid                      = 59, 73, 72, 157, 156
+	nrSetresuid, nrSetresgid, nrGetresuid, nrGetresgid                    = 147, 149, 148, 150
+	nrSetreuid, nrSetregid, nrGetgroups, nrSetgroups                      = 145, 143, 158, 159
+	nrSysinfo, nrTimes, nrGetrusage, nrReboot, nrMremap                   = 179, 153, 165, 142, 216
+	nrClockNanosleep, nrRtSigsuspend, nrRtSigpending                      = 115, 133, 136
 )
 
 // syscall services one SVC from EL0. k.mu is held; blocking handlers
@@ -37,21 +51,148 @@ const (
 func (k *Kernel) syscall(t *Thread) {
 	r := &t.regs
 	nr := r.X[8]
+	if k.nrCount != nil {
+		k.nrCount[nr]++
+	}
 	a := r.X
 	set := func(v int64) { r.X[0] = uint64(v) }
 	switch nr {
 	case nrWrite:
 		set(k.sysWrite(t, int(int32(a[0])), a[1], a[2]))
 	case nrWritev:
-		set(k.sysWritev(t, int(int32(a[0])), a[1], int(int32(a[2]))))
+		set(k.sysReadv(t, int(int32(a[0])), a[1], int(int32(a[2])), true))
+	case nrReadv:
+		set(k.sysReadv(t, int(int32(a[0])), a[1], int(int32(a[2])), false))
+	case nrPread64:
+		set(k.sysPrw(t, int(int32(a[0])), a[1], a[2], int64(a[3]), false))
+	case nrPwrite64:
+		set(k.sysPrw(t, int(int32(a[0])), a[1], a[2], int64(a[3]), true))
+	case nrLseek:
+		set(k.sysLseek(t, int(int32(a[0])), int64(a[1]), int(int32(a[2]))))
+	case nrGetdents64:
+		set(k.sysGetdents64(t, int(int32(a[0])), a[1], a[2]))
+	case nrNewfstatat:
+		set(k.sysNewfstatat(t, int(int32(a[0])), a[1], a[2], int(int32(a[3]))))
+	case nrFstat:
+		set(k.sysFstat(t, int(int32(a[0])), a[1]))
+	case nrStatx:
+		set(k.sysStatx(t, int(int32(a[0])), a[1], int(int32(a[2])), uint32(a[3]), a[4]))
+	case nrFaccessat:
+		set(k.sysFaccessat(t, int(int32(a[0])), a[1], int(int32(a[2])), 0))
+	case nrFaccessat2:
+		set(k.sysFaccessat(t, int(int32(a[0])), a[1], int(int32(a[2])), int(int32(a[3]))))
+	case nrMkdirat:
+		set(k.sysMknodat(t, int(int32(a[0])), a[1], uint32(a[2]), 0, true))
+	case nrMknodat:
+		set(k.sysMknodat(t, int(int32(a[0])), a[1], uint32(a[2]), a[3], false))
+	case nrUnlinkat:
+		set(k.sysUnlinkat(t, int(int32(a[0])), a[1], int(int32(a[2]))))
+	case nrSymlinkat:
+		set(k.sysSymlinkat(t, a[0], int(int32(a[1])), a[2]))
+	case nrLinkat:
+		set(k.sysLinkat(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3], int(int32(a[4]))))
+	case nrRenameat:
+		set(k.sysRenameat2(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3], 0))
+	case nrRenameat2:
+		set(k.sysRenameat2(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3], int(int32(a[4]))))
+	case nrReadlinkat:
+		set(k.sysReadlinkat(t, int(int32(a[0])), a[1], a[2], a[3]))
+	case nrFchmod:
+		if i, e := k.fdInode(t, int(int32(a[0]))); e != 0 {
+			set(e)
+		} else {
+			set(k.chmodLocked(t, i, uint32(a[1])))
+		}
+	case nrFchmodat:
+		set(k.sysFchmodat(t, int(int32(a[0])), a[1], uint32(a[2])))
+	case nrFchownat:
+		set(k.sysFchownat(t, int(int32(a[0])), a[1], uint32(a[2]), uint32(a[3]), int(int32(a[4]))))
+	case nrFchown:
+		if i, e := k.fdInode(t, int(int32(a[0]))); e != 0 {
+			set(e)
+		} else {
+			set(k.chownLocked(t, i, uint32(a[1]), uint32(a[2])))
+		}
+	case nrUtimensat:
+		set(k.sysUtimensat(t, int(int32(a[0])), a[1], a[2], int(int32(a[3]))))
+	case nrTruncate:
+		set(k.sysTruncate(t, a[0], int64(a[1])))
+	case nrFtruncate:
+		set(k.sysFtruncate(t, int(int32(a[0])), int64(a[1])))
+	case nrFsync, nrFdatasync:
+		set(k.sysFsync(t, int(int32(a[0]))))
+	case nrSync:
+		set(0)
+	case nrSyncfs:
+		if !t.p.fds.valid(int(int32(a[0]))) {
+			set(-EBADF)
+		} else {
+			set(0)
+		}
+	case nrChdir:
+		set(k.sysChdir(t, a[0]))
+	case nrFchdir:
+		set(k.sysFchdir(t, int(int32(a[0]))))
+	case nrChroot:
+		set(k.sysChroot(t, a[0]))
+	case nrUmask:
+		old := t.p.umask
+		t.p.umask = int(a[0] & 0777)
+		set(int64(old))
+	case nrStatfs:
+		set(k.sysStatfs(t, a[0], a[1]))
+	case nrFstatfs:
+		set(k.sysFstatfs(t, int(int32(a[0])), a[1]))
+	case nrSendfile:
+		set(k.sysSendfile(t, int(int32(a[0])), int(int32(a[1])), a[2], a[3]))
+	case nrPipe2:
+		set(k.sysPipe2(t, a[0], int(int32(a[1]))))
+	case nrPpoll:
+		set(k.sysPpoll(t, a[0], a[1], a[2], a[3], a[4]))
+	case nrPselect6:
+		set(k.sysPselect6(t, int(int32(a[0])), a[1], a[2], a[3], a[4], a[5]))
+	case nrSetsid:
+		set(k.sysSetsid(t))
+	case nrGetsid:
+		set(k.sysGetsid(t, int(int32(a[0]))))
+	case nrSetpgid:
+		set(k.sysSetpgid(t, int(int32(a[0])), int(int32(a[1]))))
+	case nrSetresuid:
+		set(setres(&t.p.cred, uint32(a[0]), uint32(a[1]), uint32(a[2]), false))
+	case nrSetresgid:
+		set(setres(&t.p.cred, uint32(a[0]), uint32(a[1]), uint32(a[2]), true))
+	case nrGetresuid:
+		set(k.sysGetres(t, a[0], a[1], a[2], false))
+	case nrGetresgid:
+		set(k.sysGetres(t, a[0], a[1], a[2], true))
+	case nrSetreuid:
+		set(setre(&t.p.cred, uint32(a[0]), uint32(a[1]), false))
+	case nrSetregid:
+		set(setre(&t.p.cred, uint32(a[0]), uint32(a[1]), true))
+	case nrGetgroups:
+		set(k.sysGetgroups(t, int(int32(a[0])), a[1]))
+	case nrSetgroups:
+		set(k.sysSetgroups(t, int(int32(a[0])), a[1]))
+	case nrSysinfo:
+		set(k.sysSysinfo(t, a[0]))
+	case nrTimes:
+		set(k.sysTimes(t, a[0]))
+	case nrGetrusage:
+		set(k.sysGetrusage(t, int(int32(a[0])), a[1]))
+	case nrReboot:
+		set(k.sysReboot(t, uint32(a[0]), uint32(a[1]), uint32(a[2])))
+	case nrMremap:
+		set(k.sysMremap(t, a[0], a[1], a[2], int(int32(a[3])), a[4]))
+	case nrClockNanosleep:
+		set(k.sysClockNanosleep(t, int(int32(a[0])), int(int32(a[1])), a[2], a[3]))
+	case nrRtSigsuspend:
+		set(k.sysRtSigsuspend(t, a[0], a[1]))
+	case nrRtSigpending:
+		set(k.sysRtSigpending(t, a[0], a[1]))
 	case nrRead:
 		set(k.sysRead(t, int(int32(a[0])), a[1], a[2]))
 	case nrOpenat:
-		if _, err := k.readString(t.p, a[1], 4096); err != nil {
-			set(errno(err))
-		} else {
-			set(-ENOENT) // empty file namespace until M04 (initramfs)
-		}
+		set(k.sysOpenat(t, int(int32(a[0])), a[1], int(int32(a[2])), uint32(a[3])))
 	case nrClose:
 		set(t.p.fds.close(int(int32(a[0]))))
 	case nrDup:
@@ -61,11 +202,7 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrFcntl:
 		set(t.p.fds.fcntl(int(int32(a[0])), int(a[1]), a[2]))
 	case nrIoctl:
-		if !t.p.fds.valid(int(int32(a[0]))) {
-			set(-EBADF)
-		} else {
-			set(-ENOTTY) // the serial console has no TTY layer before M04
-		}
+		set(k.sysIoctl(t, int(int32(a[0])), uint32(a[1]), a[2]))
 	case nrGetcwd:
 		set(k.sysGetcwd(t, a[0], a[1]))
 	case nrExit:
@@ -140,10 +277,8 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrClone:
 		set(k.sysClone(t, a[0], a[1], a[2], a[3], a[4]))
 	case nrExecve:
-		if _, err := k.readString(t.p, a[0], 4096); err != nil {
-			set(errno(err))
-		} else {
-			set(-ENOENT) // empty file namespace until M04
+		if v, replaced := k.sysExecve(t, a[0], a[1], a[2]); !replaced {
+			set(v)
 		}
 	case nrWait4:
 		set(k.sysWait4(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3]))
@@ -191,19 +326,6 @@ func (k *Kernel) sysUname(t *Thread, buf uint64) int64 {
 		return -EFAULT
 	}
 	return 0
-}
-
-func (k *Kernel) sysGetcwd(t *Thread, buf, size uint64) int64 {
-	if size == 0 {
-		return -EINVAL
-	}
-	if size < 2 {
-		return -ERANGE
-	}
-	if k.copyOutLocked(t.p, buf, []byte("/\x00")) != nil {
-		return -EFAULT
-	}
-	return 2
 }
 
 func (k *Kernel) sysGetpgid(t *Thread, pid int) int64 {

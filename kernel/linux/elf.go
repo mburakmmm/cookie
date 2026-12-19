@@ -224,10 +224,14 @@ func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias,
 	}
 	hw := shim.Snapshot().HWCAP &^ (1 << 11) // no HWCAP_CPUID: MRS emulation for EL0 is not provided
 	c := p.cred
+	secure := uint64(0)
+	if p.secure {
+		secure = 1
+	}
 	aux := []uint64{
 		3, phdr, 4, 56, 5, uint64(im.phnum), 6, pageSize, 7, 0, 8, 0, 9, im.entry + bias,
 		11, uint64(c.UID), 12, uint64(c.EUID), 13, uint64(c.GID), 14, uint64(c.EGID),
-		16, hw, 17, 100, 15, plat, 23, 0, 25, rndVA, 26, 0, 31, efn, 51, minSigStkSz,
+		16, hw, 17, 100, 15, plat, 23, secure, 25, rndVA, 26, 0, 31, efn, 51, minSigStkSz,
 		0, 0,
 	}
 	words := 1 + len(av) + 1 + len(ev) + 1 + len(aux)

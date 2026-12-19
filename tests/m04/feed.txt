@@ -1,0 +1,6 @@
+wait READY1
+send hello\x7f\x7fp me\r
+wait READY2
+send abc
+wait READY3
+send \x03

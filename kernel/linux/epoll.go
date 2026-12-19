@@ -15,7 +15,6 @@ const (
 	fileEpoll
 
 	efdSemaphore = 1
-	oCloexec     = 0x80000
 
 	epollIn, epollOut, epollErr, epollHup = 0x1, 0x4, 0x8, 0x10
 	epollRdhup                            = 0x2000
@@ -45,25 +44,7 @@ type epollSet struct {
 // fileChangedLocked records a readiness change of f and wakes every wait.
 func (k *Kernel) fileChangedLocked(f *openFile) {
 	f.gen++
-	close(k.fdChange)
-	k.fdChange = make(chan struct{})
-}
-
-func (f *openFile) readyLocked() uint32 {
-	switch f.kind {
-	case fileConsole:
-		return epollOut // input readiness is not tracked before the M04 TTY
-	case fileEventfd:
-		r := uint32(0)
-		if f.ev.count > 0 {
-			r |= epollIn
-		}
-		if f.ev.count < 0xfffffffffffffffe {
-			r |= epollOut
-		}
-		return r
-	}
-	return 0
+	k.anyChangedLocked()
 }
 
 func (k *Kernel) sysEventfd2(t *Thread, initval uint32, flags int) int64 {

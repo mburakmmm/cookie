@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# M04 userland inputs: official Alpine 3.21 aarch64 packages, sha256-pinned,
+# downloaded once into build/userland/ (never committed: BusyBox is GPLv2).
+#   musl-dev 1.2.5   static libc, crt files, headers (MIT)
+#   compiler-rt 19.1 builtins for long double / 128-bit helpers (Apache-2.0 WITH LLVM-exception)
+#   busybox-static 1.37.0  the unmodified distribution binary (GPL-2.0)
+#   libc++ / libc++abi / libunwind 19.1.4  C++ runtime (Apache-2.0 WITH LLVM-exception)
+. "$(dirname "$0")/common.sh"
+U="$BUILD/userland"; mkdir -p "$U"
+base=https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64
+pkgs=(
+  "musl-1.2.5-r12 f37e73d41880bbc653b771c7d8962c8739bff773503f5155c14fab1bd7c4d52f"
+  "musl-dev-1.2.5-r12 638945ad611696b7be27f46c4839a3f487ccd1479b648dfe5e2bc87c4710d587"
+  "compiler-rt-19.1.4-r1 a2d090b6d4a1bbb65b52f2944dd67772bd0602a8a4d9a81ce2e98af809f63b64"
+  "busybox-static-1.37.0-r15 47e3f057ab7742f95245a61d9bd0908f67bcb5660777b9dbab03de1c8eb51b76"
+  "libc++-dev-19.1.4-r1 0ff7de0cec1c2b94b3f3b82289ea8ee0d0a8efeba181124b4d3533e7d907afbc"
+  "libc++-static-19.1.4-r1 3cb6dd7b4765c9fd46104e4be87cf3b3b36f3d100c06c2a10229f45719b5b8c0"
+  "llvm-libunwind-dev-19.1.4-r1 4cb8f0f5f649c9ed0b8107b7c9461b4ae368f1ceb359106ff424bcd7de46f382"
+  "llvm-libunwind-static-19.1.4-r1 472f47d99b2fff39b10b6404491fdb155ce9a8d52bb0e7201a6abbd68b1303e7"
+)
+for e in "${pkgs[@]}"; do
+  set -- $e
+  f="$U/$1.apk"
+  if [ ! -f "$f" ] || ! echo "$2  $f" | shasum -a 256 -c - >/dev/null 2>&1; then
+    curl -sSfL -o "$f" "$base/$1.apk"
+    echo "$2  $f" | shasum -a 256 -c - >/dev/null || { echo "userland: sha256 mismatch for $1" >&2; exit 1; }
+  fi
+  if [ ! -f "$U/.extracted-$1" ]; then
+    mkdir -p "$U/sysroot" && tar -xzf "$f" -C "$U/sysroot" 2>/dev/null && touch "$U/.extracted-$1"
+  fi
+done
+echo "$U/sysroot"

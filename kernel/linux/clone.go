@@ -263,6 +263,8 @@ func (k *Kernel) sysWait4(t *Thread, pid int, status uint64, options int, rusage
 			switch {
 			case c.zombie:
 				ws = c.status.waitStatus()
+				u, cu := k.processCPU(c)
+				p.childCPU += u + cu
 				c.reaped = true
 				delete(p.children, c.pid)
 				delete(k.procs, c.pid)
@@ -310,6 +312,15 @@ func (k *Kernel) sysWait4(t *Thread, pid int, status uint64, options int, rusage
 		orig := t.regs.X[0]
 		if woken, _ := k.blockLocked(t, ch, -1); !woken {
 			return k.restartOrEINTR(t, true, orig)
+		}
+	}
+}
+
+// futexDropMMLocked forgets waiters of an address space that is gone.
+func (k *Kernel) futexDropMMLocked(mm int) {
+	for key := range k.futex {
+		if key.mm == mm {
+			delete(k.futex, key)
 		}
 	}
 }

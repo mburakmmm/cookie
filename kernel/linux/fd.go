@@ -1,40 +1,51 @@
 package linux
 
 import (
-	"io"
+	"crypto/rand"
+	"time"
 )
 
-// File descriptors. M03 has one kind of open file: the serial console
-// (stdin/stdout/stderr of every process). Pipes, files and the TTY layer
-// come with the filesystem in M04; opening anything fails with ENOENT.
+// Open file descriptions and descriptor tables. An openFile is shared by
+// dup and fork (offset and status flags included) and released when its
+// last reference closes.
 
 const (
 	maxFDs    = 1024
 	fdCloexec = 1
-	oNonblock = 0x800
-	oRDWR     = 2
+
+	oAccmode, oRDONLY, oWRONLY, oRDWR = 3, 0, 1, 2
+	oCreat, oExcl, oNoctty, oTrunc    = 0100, 0200, 0400, 01000
+	oAppend, oNonblock, oDsync        = 02000, 04000, 010000
+	oDirectory, oNofollow, oDirect    = 040000, 0100000, 0200000 // arm64 values
+	oLargefile, oNoatime, oCloexec    = 0400000, 01000000, 02000000
+	oPath, oTmpfile                   = 010000000, 020000000
+)
+
+// File kinds beyond eventfd/epoll (epoll.go).
+const (
+	fileInode = iota + 10 // regular file, directory, symlink (O_PATH)
+	fileDevice
+	filePipe
 )
 
 type openFile struct {
-	refs  int
-	flags int // status flags (O_NONBLOCK...)
-	k     *Kernel
-	kind  int
-	gen   uint64 // readiness generation (epoll edge detection)
-	ev    *eventfd
-	ep    *epollSet
+	refs     int
+	flags    int // access mode | status flags
+	k        *Kernel
+	kind     int
+	gen      uint64 // readiness generation (epoll edge detection)
+	ev       *eventfd
+	ep       *epollSet
+	ino      *inode
+	off      int64
+	dpos     int // getdents cursor
+	dev      chardev
+	pipe     *pipe
+	pathOnly bool
 }
 
-// install puts f at the lowest free descriptor.
-func (t *fdTable) install(f *openFile, cloexec bool) int64 {
-	n := t.lowest(0)
-	if n < 0 {
-		return -EMFILE
-	}
-	f.refs++
-	t.fd[n] = &fdEntry{f: f, cloexec: cloexec}
-	return int64(n)
-}
+func (f *openFile) readable() bool { return !f.pathOnly && f.flags&oAccmode != oWRONLY }
+func (f *openFile) writable() bool { return !f.pathOnly && f.flags&oAccmode != oRDONLY }
 
 type fdEntry struct {
 	f       *openFile
@@ -45,13 +56,17 @@ type fdTable struct {
 	fd map[int]*fdEntry
 }
 
+func newFDTable() *fdTable { return &fdTable{fd: map[int]*fdEntry{}} }
+
+// newConsoleFDs gives a kernel-spawned process stdin/stdout/stderr on the
+// console TTY (one open file description, like /dev/console for init).
 func newConsoleFDs(k *Kernel) *fdTable {
-	f := &openFile{refs: 3, flags: oRDWR, k: k}
+	f := &openFile{refs: 3, flags: oRDWR, k: k, kind: fileDevice, dev: k.console}
 	return &fdTable{fd: map[int]*fdEntry{0: {f: f}, 1: {f: f}, 2: {f: f}}}
 }
 
 func (t *fdTable) clone() *fdTable {
-	n := &fdTable{fd: map[int]*fdEntry{}}
+	n := newFDTable()
 	for i, e := range t.fd {
 		e.f.refs++
 		n.fd[i] = &fdEntry{f: e.f, cloexec: e.cloexec}
@@ -70,22 +85,58 @@ func (t *fdTable) lowest(from int) int {
 	return -1
 }
 
+func (t *fdTable) install(f *openFile, cloexec bool) int64 {
+	n := t.lowest(0)
+	if n < 0 {
+		return -EMFILE
+	}
+	f.refs++
+	t.fd[n] = &fdEntry{f: f, cloexec: cloexec}
+	return int64(n)
+}
+
 func (t *fdTable) close(fd int) int64 {
 	e := t.fd[fd]
 	if e == nil {
 		return -EBADF
 	}
-	e.f.refs--
 	delete(t.fd, fd)
-	if e.f.refs == 0 && e.f.kind != fileConsole {
-		e.f.k.fileChangedLocked(e.f) // epoll sets drop it; waiters re-evaluate
-	}
+	e.f.release()
 	return 0
+}
+
+// release drops one reference to the open file description.
+func (f *openFile) release() {
+	f.refs--
+	if f.refs > 0 {
+		return
+	}
+	switch f.kind {
+	case filePipe:
+		m := f.flags & oAccmode
+		if m != oWRONLY {
+			f.pipe.readers--
+		}
+		if m != oRDONLY {
+			f.pipe.writers--
+		}
+		f.k.anyChangedLocked()
+	case fileEventfd, fileEpoll:
+		f.k.fileChangedLocked(f) // epoll sets drop it; waiters re-evaluate
+	}
 }
 
 func (t *fdTable) closeAll() {
 	for fd := range t.fd {
 		t.close(fd)
+	}
+}
+
+func (t *fdTable) closeOnExec() {
+	for fd, e := range t.fd {
+		if e.cloexec {
+			t.close(fd)
+		}
 	}
 }
 
@@ -111,19 +162,20 @@ func (t *fdTable) dup3(old, nfd, flags int) int64 {
 	if e == nil {
 		return -EBADF
 	}
-	if old == nfd || flags&^0x80000 != 0 || nfd < 0 || nfd >= maxFDs {
+	if old == nfd || flags&^oCloexec != 0 || nfd < 0 || nfd >= maxFDs {
 		return -EINVAL
 	}
 	if t.fd[nfd] != nil {
 		t.close(nfd)
 	}
 	e.f.refs++
-	t.fd[nfd] = &fdEntry{f: e.f, cloexec: flags&0x80000 != 0}
+	t.fd[nfd] = &fdEntry{f: e.f, cloexec: flags&oCloexec != 0}
 	return int64(nfd)
 }
 
 const (
 	fDupfd, fGetfd, fSetfd, fGetfl, fSetfl, fDupfdCloexec = 0, 1, 2, 3, 4, 1030
+	fGetpipeSz                                            = 1032
 )
 
 func (t *fdTable) fcntl(fd, cmd int, arg uint64) int64 {
@@ -143,111 +195,334 @@ func (t *fdTable) fcntl(fd, cmd int, arg uint64) int64 {
 		e.cloexec = arg&fdCloexec != 0
 		return 0
 	case fGetfl:
-		return int64(e.f.flags)
+		fl := e.f.flags
+		if e.f.pathOnly {
+			fl |= oPath
+		}
+		return int64(fl)
 	case fSetfl:
-		e.f.flags = e.f.flags&^oNonblock | int(arg)&oNonblock
+		if e.f.pathOnly {
+			return -EBADF
+		}
+		m := oAppend | oNonblock | oNoatime | oDirect
+		e.f.flags = e.f.flags&^m | int(arg)&m
 		return 0
+	case fGetpipeSz:
+		if e.f.kind != filePipe {
+			return -EBADF
+		}
+		return pipeSize
 	}
 	return -EINVAL
 }
 
-// sysWrite: the console takes every byte; one console write per call keeps
-// lines of concurrent processes intact.
-func (k *Kernel) sysWrite(t *Thread, fd int, buf, n uint64) int64 {
-	e := t.p.fds.fd[fd]
-	if e == nil {
-		return -EBADF
-	}
-	switch e.f.kind {
-	case fileEventfd:
-		return k.eventfdWrite(t, e.f, buf, n)
-	case fileEpoll:
-		return -EINVAL
-	}
-	if n > 1<<20 {
-		n = 1 << 20 // short write, as Linux may do
-	}
-	b := make([]byte, n)
-	if k.copyInLocked(t.p, buf, b) != nil {
-		return -EFAULT
-	}
-	k.console.Write(b)
-	return int64(n)
-}
+// ---------------------------------------------------------------------------
+// read / write and their vectored and positioned variants
+// ---------------------------------------------------------------------------
 
-func (k *Kernel) sysWritev(t *Thread, fd int, iov uint64, cnt int) int64 {
-	if e := t.p.fds.fd[fd]; e == nil {
-		return -EBADF
-	} else if e.f.kind != fileConsole {
-		return -EINVAL // vectored I/O on eventfd/epoll is not provided in M03
-	}
-	if cnt < 0 || cnt > 1024 {
-		return -EINVAL
-	}
-	var out []byte
-	for i := 0; i < cnt; i++ {
-		var e [16]byte
-		if k.copyInLocked(t.p, iov+uint64(i)*16, e[:]) != nil {
-			return -EFAULT
-		}
-		base, l := le64(e[:]), le64(e[8:])
-		if l > 1<<20 || uint64(len(out))+l > 1<<20 {
-			return -EINVAL
-		}
-		b := make([]byte, l)
-		if k.copyInLocked(t.p, base, b) != nil {
-			return -EFAULT
-		}
-		out = append(out, b...)
-	}
-	k.console.Write(out)
-	return int64(len(out))
-}
+const ioMax = 0x7ffff000 // MAX_RW_COUNT
 
-// sysRead reads from the console; it blocks (as a goroutine) until input
-// arrives or a signal interrupts it.
 func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 	e := t.p.fds.fd[fd]
-	if e == nil {
+	if e == nil || !e.f.readable() && e.f.kind != fileEventfd {
 		return -EBADF
 	}
-	switch e.f.kind {
+	if n > ioMax {
+		n = ioMax
+	}
+	f := e.f
+	switch f.kind {
 	case fileEventfd:
-		return k.eventfdRead(t, e.f, buf, n)
+		return k.eventfdRead(t, f, buf, n)
 	case fileEpoll:
+		return -EINVAL
+	case fileDevice:
+		return f.dev.read(k, t, f, buf, n)
+	case filePipe:
+		return k.pipeRead(t, f.pipe, f, buf, n)
+	case fileInode:
+		r := k.readInodeLocked(t, f.ino, f.off, buf, n)
+		if r > 0 {
+			f.off += r
+		}
+		return r
+	}
+	return -EINVAL
+}
+
+func (k *Kernel) sysWrite(t *Thread, fd int, buf, n uint64) int64 {
+	e := t.p.fds.fd[fd]
+	if e == nil || !e.f.writable() && e.f.kind != fileEventfd {
+		return -EBADF
+	}
+	if n > ioMax {
+		n = ioMax
+	}
+	f := e.f
+	switch f.kind {
+	case fileEventfd:
+		return k.eventfdWrite(t, f, buf, n)
+	case fileEpoll:
+		return -EINVAL
+	case fileDevice:
+		return f.dev.write(k, t, f, buf, n)
+	case filePipe:
+		return k.pipeWrite(t, f.pipe, f, buf, n)
+	case fileInode:
+		if f.flags&oAppend != 0 {
+			f.off = int64(len(f.ino.data))
+		}
+		r := k.writeInodeLocked(t, f.ino, f.off, buf, n)
+		if r > 0 {
+			f.off += r
+		}
+		return r
+	}
+	return -EINVAL
+}
+
+// readInodeLocked reads a regular file at off (EISDIR for directories).
+func (k *Kernel) readInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64) int64 {
+	if ino.isDir() {
+		return -EISDIR
+	}
+	if !ino.isReg() {
+		return -EINVAL
+	}
+	if off >= int64(len(ino.data)) {
+		return 0
+	}
+	end := off + int64(n)
+	if end > int64(len(ino.data)) || end < off {
+		end = int64(len(ino.data))
+	}
+	if k.copyOutLocked(t.p, buf, ino.data[off:end]) != nil {
+		return -EFAULT
+	}
+	ino.atime = time.Now()
+	return end - off
+}
+
+func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64) int64 {
+	if !ino.isReg() {
 		return -EINVAL
 	}
 	if n == 0 {
 		return 0
 	}
-	if n > 4096 {
-		n = 4096
+	end := off + int64(n)
+	if end < off || end > tmpfsLimit {
+		return -EFBIG
 	}
-	if e.f.flags&oNonblock != 0 {
-		return -EAGAIN // no buffered console input is kept in M03
-	}
-	type res struct {
-		b   []byte
-		err error
-	}
-	ch := make(chan res, 1)
-	go func() {
-		b := make([]byte, n)
-		m, err := k.stdin.Read(b)
-		ch <- res{b[:m], err}
-	}()
-	done := make(chan struct{})
-	var got res
-	go func() { got = <-ch; close(done) }()
-	orig := t.regs.X[0]
-	if woken, _ := k.blockLocked(t, done, -1); !woken {
-		return k.restartOrEINTR(t, true, orig)
-	}
-	if got.err != nil && got.err != io.EOF {
-		return -EIO
-	}
-	if k.copyOutLocked(t.p, buf, got.b) != nil {
+	b := make([]byte, n)
+	if k.copyInLocked(t.p, buf, b) != nil {
 		return -EFAULT
 	}
-	return int64(len(got.b))
+	if e := k.resizeLocked(ino, max(end, int64(len(ino.data)))); e != 0 {
+		return e
+	}
+	copy(ino.data[off:], b)
+	ino.mtime, ino.ctime = time.Now(), time.Now()
+	if t.p.cred.EUID != 0 && ino.mode&(sISUID|sISGID) != 0 {
+		ino.mode &^= sISUID // a write by a non-root user drops setuid (and setgid-exec)
+		if ino.mode&0010 != 0 {
+			ino.mode &^= sISGID
+		}
+	}
+	return int64(n)
+}
+
+// resizeLocked sets the size of a regular file, accounting tmpfs space.
+func (k *Kernel) resizeLocked(ino *inode, size int64) int64 {
+	delta := size - int64(len(ino.data))
+	if delta > 0 && k.fs.used+delta > tmpfsLimit {
+		return -ENOSPC
+	}
+	k.fs.used += delta
+	if size <= int64(cap(ino.data)) {
+		old := len(ino.data)
+		ino.data = ino.data[:size]
+		for i := old; i < int(size); i++ {
+			ino.data[i] = 0
+		}
+		return 0
+	}
+	nd := make([]byte, size, size+size/4)
+	copy(nd, ino.data)
+	ino.data = nd
+	return 0
+}
+
+type iovec struct{ base, len uint64 }
+
+func (k *Kernel) readIovec(t *Thread, iov uint64, cnt int) ([]iovec, int64) {
+	if cnt < 0 || cnt > 1024 {
+		return nil, -EINVAL
+	}
+	v := make([]iovec, cnt)
+	var total uint64
+	for i := range v {
+		var b [16]byte
+		if k.copyInLocked(t.p, iov+uint64(i)*16, b[:]) != nil {
+			return nil, -EFAULT
+		}
+		v[i] = iovec{le64(b[:]), le64(b[8:])}
+		if int64(v[i].len) < 0 || total+v[i].len < total {
+			return nil, -EINVAL
+		}
+		total += v[i].len
+	}
+	return v, 0
+}
+
+func (k *Kernel) sysReadv(t *Thread, fd int, iov uint64, cnt int, write bool) int64 {
+	if !t.p.fds.valid(fd) {
+		return -EBADF
+	}
+	v, e := k.readIovec(t, iov, cnt)
+	if e != 0 {
+		return e
+	}
+	var done int64
+	for _, x := range v {
+		if x.len == 0 {
+			continue
+		}
+		var r int64
+		if write {
+			r = k.sysWrite(t, fd, x.base, x.len)
+		} else {
+			r = k.sysRead(t, fd, x.base, x.len)
+		}
+		if r < 0 {
+			if done > 0 {
+				return done
+			}
+			return r
+		}
+		done += r
+		if uint64(r) < x.len {
+			break
+		}
+	}
+	return done
+}
+
+// pread64 / pwrite64: regular files only (ESPIPE elsewhere).
+func (k *Kernel) sysPrw(t *Thread, fd int, buf, n uint64, off int64, write bool) int64 {
+	e := t.p.fds.fd[fd]
+	if e == nil || write && !e.f.writable() || !write && !e.f.readable() {
+		return -EBADF
+	}
+	if e.f.kind != fileInode {
+		return -ESPIPE
+	}
+	if off < 0 {
+		return -EINVAL
+	}
+	if write {
+		return k.writeInodeLocked(t, e.f.ino, off, buf, n)
+	}
+	return k.readInodeLocked(t, e.f.ino, off, buf, n)
+}
+
+func (k *Kernel) sysLseek(t *Thread, fd int, off int64, whence int) int64 {
+	e := t.p.fds.fd[fd]
+	if e == nil {
+		return -EBADF
+	}
+	f := e.f
+	if f.kind != fileInode {
+		if f.kind == fileDevice && f.dev.seekable() {
+			return 0
+		}
+		return -ESPIPE
+	}
+	var base int64
+	switch whence {
+	case 0:
+	case 1:
+		base = f.off
+	case 2:
+		base = int64(len(f.ino.data))
+	case 3, 4: // SEEK_DATA / SEEK_HOLE: tmpfs files here have no holes
+		if off < 0 || off >= int64(len(f.ino.data)) {
+			return -ENXIO
+		}
+		if whence == 4 {
+			off = int64(len(f.ino.data))
+		}
+	default:
+		return -EINVAL
+	}
+	n := base + off
+	if n < 0 || off > 0 && n < base {
+		return -EINVAL
+	}
+	f.off = n
+	if f.ino.isDir() {
+		f.dpos = int(n)
+	}
+	return n
+}
+
+// ---------------------------------------------------------------------------
+// Character devices
+// ---------------------------------------------------------------------------
+
+type chardev interface {
+	read(k *Kernel, t *Thread, f *openFile, buf, n uint64) int64
+	write(k *Kernel, t *Thread, f *openFile, buf, n uint64) int64
+	ready() uint32
+	ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uint64) int64
+	seekable() bool
+}
+
+type memDev struct{ minor int } // 3 null, 5 zero, 7 full, 8 random, 9 urandom
+
+func (d memDev) read(k *Kernel, t *Thread, f *openFile, buf, n uint64) int64 {
+	if d.minor == 3 {
+		return 0
+	}
+	n = min(n, 1<<20)
+	b := make([]byte, n)
+	if d.minor == 8 || d.minor == 9 {
+		rand.Read(b)
+	}
+	if k.copyOutLocked(t.p, buf, b) != nil {
+		return -EFAULT
+	}
+	return int64(n)
+}
+
+func (d memDev) write(k *Kernel, t *Thread, f *openFile, buf, n uint64) int64 {
+	if d.minor == 7 {
+		return -ENOSPC
+	}
+	return int64(n)
+}
+
+func (d memDev) ready() uint32 { return epollIn | epollOut }
+
+func (d memDev) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uint64) int64 {
+	return -ENOTTY
+}
+
+func (d memDev) seekable() bool { return true }
+
+// openDevice binds a character-device inode to its driver.
+func (k *Kernel) openDevice(t *Thread, ino *inode) (chardev, int64) {
+	major, minor := ino.rdev>>8, ino.rdev&0xff
+	switch {
+	case major == 1 && (minor == 3 || minor == 5 || minor == 7 || minor == 8 || minor == 9):
+		return memDev{int(minor)}, 0
+	case major == 5 && minor == 1: // /dev/console
+		return k.console, 0
+	case major == 5 && minor == 0: // /dev/tty: the controlling terminal
+		if t.p.ctty == nil {
+			return nil, -ENXIO
+		}
+		return t.p.ctty, 0
+	}
+	return nil, -ENXIO
 }

@@ -13,15 +13,27 @@ if [ ! -f "$ref/Image" ]; then
   echo "$deb_sha  $ref/k.deb" | shasum -a 256 -c - >/dev/null || { echo "linux-ref: kernel package hash mismatch" >&2; exit 1; }
   ( cd "$ref" && ar x k.deb data.tar.xz && tar -xf data.tar.xz ./boot && cp boot/vmlinuz-* Image && rm -rf boot data.tar.xz )
 fi
+initrd="$ref/initramfs.cpio"
+if [ "${1:-}" = m04 ]; then
+  initrd="$ROOT/kernel/m00/initramfs/initramfs.cpio" # the M04 userland, unchanged
+else
 python3 -I "$ROOT/scripts/mkcpio.py" "$ref/initramfs.cpio" \
   /init="$ROOT/kernel/m00/userbin/refinit.elf" /hello="$ROOT/kernel/m00/userbin/hello.elf" \
   /l1="$ROOT/kernel/m00/userbin/l1.elf" /sig="$ROOT/kernel/m00/userbin/sig.elf" \
   /proc="$ROOT/kernel/m00/userbin/proc.elf" /evil="$ROOT/kernel/m00/userbin/evil.elf" \
   /victim="$ROOT/kernel/m00/userbin/victim.elf" /gohello="$ROOT/kernel/m00/userbin/gohello.elf"
+fi
 out="$ROOT/artifacts/linux-ref"; mkdir -p "$out"
-log="$out/$(date -u +%Y%m%dT%H%M%SZ).log"
-"$QEMU" -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel tcg -m 1G -smp "${SMP:-2}" -nographic -monitor none \
-  -serial stdio -no-reboot -kernel "$ref/Image" -initrd "$ref/initramfs.cpio" \
-  -append "console=ttyAMA0 rdinit=/init quiet" </dev/null > "$log" 2>&1 || true
+log="$out/${1:-m03}-$(date -u +%Y%m%dT%H%M%SZ).log"
+qargs=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel tcg -m 1G -smp "${SMP:-2}" -nographic -monitor none
+  -serial stdio -no-reboot -kernel "$ref/Image" -initrd "$initrd" -append "console=ttyAMA0 rdinit=/init quiet" )
+if [ -n "${FEED:-}" ]; then
+  rm -f "$log.fifo"; mkfifo "$log.fifo"; : > "$log"
+  python3 -I "$ROOT/scripts/feed.py" "$log.fifo" "$log" "$FEED" & feeder=$!
+  "$QEMU" "${qargs[@]}" < "$log.fifo" > "$log" 2>&1 || true
+  kill $feeder 2>/dev/null || true; wait $feeder 2>/dev/null || true; rm -f "$log.fifo"
+else
+  "$QEMU" "${qargs[@]}" </dev/null > "$log" 2>&1 || true
+fi
 grep -q '^== END' "$log" || { echo "linux-ref: run did not complete ($log)" >&2; exit 1; }
 echo "$log"

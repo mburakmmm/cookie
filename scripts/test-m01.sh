@@ -9,6 +9,7 @@
 # Raw serial logs: artifacts/logs/m01-<stamp>/. Env: RUNS (m01 boots per CPU
 # profile, default 5), TIMEOUT per boot (default 180 s).
 . "$(dirname "$0")/common.sh"
+. "$ROOT/scripts/gatelib.sh"
 runs="${RUNS:-5}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$ROOT/artifacts/logs/m01-$stamp"
@@ -18,6 +19,7 @@ img="$BUILD/cookie-m00.img"
 cp "$BUILD/cookie-m00.manifest.json" "$out/"
 ( cd "$BUILD" && shasum -a 256 cookie-m00.img kernel-m00.elf boot.elf ) > "$out/sha256.txt"
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null
+tier_note "$out/env.txt"
 
 pass=0; fail=0; skip=0
 summary="$out/summary.txt"; : > "$summary"
@@ -50,46 +52,49 @@ boot() { # name [env assignments...] -- [kernel args...]
 
 # RESULT: PASS is only printed when every M00 TEST line passed.
 OK=( "COOKIE-M00 RESULT: PASS" "[shim] EXIT code=0 reason=exit_group" "[shim] POWEROFF" '!FATAL' )
-for cpus in 1 2 4; do
+for cpus in $CPU_PROFILES; do
   for i in $(seq 1 "$runs"); do
-    boot "m01-smp$cpus-$i" SMP=$cpus -- m01
-    expect "m01-smp$cpus-$i" "$out/m01-smp$cpus-$i.log" "${OK[@]}" "[shim] CPUs online=$cpus"
+    spawn boot "m01-smp$cpus-$i" SMP=$cpus -- m01
+    later expect "m01-smp$cpus-$i" "$out/m01-smp$cpus-$i.log" "${OK[@]}" "[shim] CPUs online=$cpus"
   done
   for i in 1 2 3; do
-    boot "smoke-smp$cpus-$i" SMP=$cpus --
-    expect "smoke-smp$cpus-$i" "$out/smoke-smp$cpus-$i.log" "${OK[@]}"
+    spawn boot "smoke-smp$cpus-$i" SMP=$cpus --
+    later expect "smoke-smp$cpus-$i" "$out/smoke-smp$cpus-$i.log" "${OK[@]}"
   done
 done
 
 # Serialised vCPUs (single-threaded TCG): SMP correctness must not depend on
 # host parallelism (a loaded CI runner behaves like this).
-boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 -- m01
-expect tcg-single-smp4 "$out/tcg-single-smp4.log" "${OK[@]}" "[shim] CPUs online=4"
+if [ "$SERIAL" = 1 ]; then
+  spawn boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 -- m01
+  later expect tcg-single-smp4 "$out/tcg-single-smp4.log" "${OK[@]}" "[shim] CPUs online=4"
+fi
 
-boot el2-smp2 MACHINE=virt,gic-version=3,virtualization=on SMP=2 -- m01
-expect el2-entry "$out/el2-smp2.log" "${OK[@]}" "[shim] boot EL=2" "[shim] CPUs online=2"
+spawn boot el2-smp2 MACHINE=virt,gic-version=3,virtualization=on SMP=2 -- m01
+later expect el2-entry "$out/el2-smp2.log" "${OK[@]}" "[shim] boot EL=2" "[shim] CPUs online=2"
 
-boot virtio-rng RNG=1 CPU=cortex-a72 SMP=2 -- m01
-expect virtio-rng-entropy "$out/virtio-rng.log" "${OK[@]}" "[shim] entropy: virtio-rng"
+spawn boot virtio-rng RNG=1 CPU=cortex-a72 SMP=2 -- m01
+later expect virtio-rng-entropy "$out/virtio-rng.log" "${OK[@]}" "[shim] entropy: virtio-rng"
 
-boot no-entropy CPU=cortex-a72 --
-expect no-entropy-refused "$out/no-entropy.log" "FATAL: no entropy source" "[shim] POWEROFF" '!COOKIE-M00 RESULT'
+spawn boot no-entropy CPU=cortex-a72 --
+later expect no-entropy-refused "$out/no-entropy.log" "FATAL: no entropy source" "[shim] POWEROFF" '!COOKIE-M00 RESULT'
 
 printf 'cookie-rx-line\n' > "$out/console-input.txt"
-boot console INPUT="$out/console-input.txt" -- console
-expect console-rx-irq "$out/console.log" "${OK[@]}" 'got "cookie-rx-line\n"'
+spawn boot console INPUT="$out/console-input.txt" -- console
+later expect console-rx-irq "$out/console.log" "${OK[@]}" 'got "cookie-rx-line\n"'
 
-boot oom MEM=256M -- oom
-expect oom-controlled "$out/oom.log" "[shim] FATAL: out of physical memory" "[shim] EXIT code=255 reason=fatal" "[shim] POWEROFF"
+spawn boot oom MEM=256M -- oom
+later expect oom-controlled "$out/oom.log" "[shim] FATAL: out of physical memory" "[shim] EXIT code=255 reason=fatal" "[shim] POWEROFF"
 
-boot panic -- panic
-expect panic-diagnostics "$out/panic.log" "panic: cookie m00 deliberate panic" "goroutine 1" "[shim] EXIT code=2 reason=exit_group"
+spawn boot panic -- panic
+later expect panic-diagnostics "$out/panic.log" "panic: cookie m00 deliberate panic" "goroutine 1" "[shim] EXIT code=2 reason=exit_group"
 
-boot fault -- fault
-expect fault-diagnostics "$out/fault.log" "[signal SIGSEGV: segmentation violation code=0x1 addr=0x10" "[shim] EXIT code=2 reason=exit_group" "[shim] POWEROFF" # SIGSEGV since M02
+spawn boot fault -- fault
+later expect fault-diagnostics "$out/fault.log" "[signal SIGSEGV: segmentation violation code=0x1 addr=0x10" "[shim] EXIT code=2 reason=exit_group" "[shim] POWEROFF" # SIGSEGV since M02
 
 # HVF secondary profile: informational, never masks a TCG result.
-if [ "$(uname -s)" = Darwin ] && sysctl -n kern.hv_support 2>/dev/null | grep -q 1; then
+settle
+if hvf_available; then
   for cpus in 2 4; do
     boot hvf-smp$cpus RNG=1 ACCEL=hvf CPU=host SMP=$cpus -- m01
     if grep -qF "COOKIE-M00 RESULT: PASS" "$out/hvf-smp$cpus.log"; then record "PASS hvf-secondary-smp$cpus (separate profile)"
@@ -99,5 +104,6 @@ else
   skip=$((skip+1)); record "SKIP hvf-secondary (Hypervisor.framework unavailable)"
 fi
 
+settle
 record "TOTAL pass=$pass fail=$fail skip=$skip logs=$out"
 [ $fail = 0 ]

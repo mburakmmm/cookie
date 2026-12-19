@@ -1,0 +1,1014 @@
+package linux
+
+import (
+	"strings"
+	"time"
+)
+
+// File-system syscalls over the VFS (fs/namei.c, fs/open.c, fs/stat.c,
+// fs/readdir.c semantics).
+
+func (k *Kernel) pathArg(t *Thread, va uint64) (string, int64) {
+	s, err := k.readString(t.p, va, pathMax)
+	if err != nil {
+		if err == errNameTooLong {
+			return "", -ENAMETOOLONG
+		}
+		return "", -EFAULT
+	}
+	return s, 0
+}
+
+func (k *Kernel) sysOpenat(t *Thread, dirfd int, pathVA uint64, flags int, mode uint32) int64 {
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return e
+	}
+	return k.openLocked(t, dirfd, path, flags, mode)
+}
+
+func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode uint32) int64 {
+	p := t.p
+	if flags&oTmpfile == oTmpfile {
+		return -EOPNOTSUPP // O_TMPFILE is not provided in M04
+	}
+	acc := flags & oAccmode
+	if acc == 3 {
+		return -EINVAL
+	}
+	if flags&oPath != 0 {
+		flags &= oPath | oCloexec | oDirectory | oNofollow
+		acc = oRDONLY
+	}
+	var ino *inode
+	if flags&oCreat != 0 && flags&oPath == 0 {
+		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, wantParent: true, follow: flags&(oExcl|oNofollow) == 0})
+		if e != 0 {
+			return e
+		}
+		if res.last == "." || res.last == ".." || res.slashed {
+			return -EISDIR
+		}
+		ino = res.ino
+		if ino != nil && flags&oExcl != 0 {
+			return -EEXIST
+		}
+		if ino == nil {
+			if res.parent.unlinked {
+				return -ENOENT
+			}
+			if !permitted(p.cred, res.parent, mayWrite|mayExec, false) {
+				return -EACCES
+			}
+			ino = k.newChildLocked(p, res.parent, res.last, sIFREG|(mode&07777&^uint32(p.umask)))
+			flags &^= oTrunc
+		} else if ino.isLink() {
+			return -ELOOP // O_NOFOLLOW (or O_EXCL) on a symlink
+		}
+	} else {
+		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&oNofollow == 0})
+		if e != 0 {
+			return e
+		}
+		ino = res.ino
+		if ino.isLink() && flags&oPath == 0 {
+			return -ELOOP
+		}
+	}
+	if flags&oDirectory != 0 && !ino.isDir() {
+		return -ENOTDIR
+	}
+	f := &openFile{k: k, kind: fileInode, ino: ino, flags: acc | flags&(oAppend|oNonblock|oDsync|oDirect|oNoatime|oLargefile)}
+	if flags&oPath != 0 {
+		f.pathOnly = true
+		return p.fds.install(f, flags&oCloexec != 0)
+	}
+	if ino.isDir() && (acc != oRDONLY || flags&oTrunc != 0) {
+		return -EISDIR
+	}
+	mask := 0
+	if acc != oWRONLY {
+		mask |= mayRead
+	}
+	if acc != oRDONLY || flags&oTrunc != 0 {
+		mask |= mayWrite
+	}
+	if !permitted(p.cred, ino, mask, false) {
+		return -EACCES
+	}
+	switch ino.mode & sIFMT {
+	case sIFCHR:
+		d, e := k.openDevice(t, ino)
+		if e != 0 {
+			return e
+		}
+		f.kind, f.dev = fileDevice, d
+		if tt, ok := d.(*tty); ok && flags&oNoctty == 0 && ino.rdev != 5<<8|1 {
+			// open of a terminal by a session leader without one makes it
+			// the controlling terminal (/dev/console never does).
+			if p.sid == p.pid && p.ctty == nil && tt.sid == 0 {
+				tt.sid, tt.pgrp, p.ctty = p.sid, p.pgid, tt
+			}
+		}
+	case sIFIFO:
+		if e := k.openFIFO(t, ino, f); e != 0 {
+			return e
+		}
+	case sIFBLK, sIFSOCK:
+		return -ENXIO
+	}
+	if flags&oTrunc != 0 && ino.isReg() {
+		k.resizeLocked(ino, 0)
+		ino.mtime, ino.ctime = time.Now(), time.Now()
+	}
+	return p.fds.install(f, flags&oCloexec != 0)
+}
+
+// ---------------------------------------------------------------------------
+// stat family
+// ---------------------------------------------------------------------------
+
+func (k *Kernel) statTarget(t *Thread, dirfd int, pathVA uint64, flags int) (*inode, int64) {
+	if flags&^(atSymlinkNofollow|atEmptyPath|atNoAutomount) != 0 {
+		return nil, -EINVAL
+	}
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return nil, e
+	}
+	if path == "" && flags&atEmptyPath != 0 && dirfd != atFDCWD {
+		f := t.p.fds.fd[dirfd]
+		if f == nil {
+			return nil, -EBADF
+		}
+		return k.fileInode(f.f), 0
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
+	if e != 0 {
+		return nil, e
+	}
+	return res.ino, 0
+}
+
+// fileInode returns the inode behind an open file, synthesising one for
+// pipes, eventfd and epoll (anonymous inodes).
+func (k *Kernel) fileInode(f *openFile) *inode {
+	if f.ino != nil {
+		return f.ino
+	}
+	mode := uint32(sIFIFO | 0600)
+	if f.kind == fileEventfd || f.kind == fileEpoll {
+		mode = 0600 // anon_inode: no file type bits
+	}
+	if f.kind == fileDevice {
+		mode = sIFCHR | 0620
+	}
+	return &inode{ino: 1, mode: mode, nlink: 1, atime: bootTime, mtime: bootTime, ctime: bootTime}
+}
+
+func ts(b []byte, tm time.Time) {
+	put64(b, uint64(tm.Unix()))
+	put64(b[8:], uint64(tm.Nanosecond()))
+}
+
+func statBytes(i *inode) []byte {
+	b := make([]byte, 128)
+	put64(b[0:], tmpfsDevice)
+	put64(b[8:], i.ino)
+	put32(b[16:], i.mode)
+	put32(b[20:], i.nlink)
+	put32(b[24:], i.uid)
+	put32(b[28:], i.gid)
+	put64(b[32:], uint64(newEncodeDev(i.rdev)))
+	size := int64(len(i.data))
+	if i.isLink() {
+		size = int64(len(i.target))
+	}
+	if i.isDir() {
+		size = int64(40 + 20*len(i.ents)) // tmpfs reports a small directory size
+	}
+	put64(b[48:], uint64(size))
+	put32(b[56:], pageSize)
+	put64(b[64:], uint64((len(i.data)+511)/512))
+	ts(b[72:], i.atime)
+	ts(b[88:], i.mtime)
+	ts(b[104:], i.ctime)
+	return b
+}
+
+// newEncodeDev: Linux new_encode_dev for a major<<8|minor pair.
+func newEncodeDev(rdev uint32) uint32 {
+	major, minor := rdev>>8, rdev&0xff
+	return minor&0xff | major<<8 | (minor&^0xff)<<12
+}
+
+func (k *Kernel) sysNewfstatat(t *Thread, dirfd int, pathVA, buf uint64, flags int) int64 {
+	ino, e := k.statTarget(t, dirfd, pathVA, flags)
+	if e != 0 {
+		return e
+	}
+	if k.copyOutLocked(t.p, buf, statBytes(ino)) != nil {
+		return -EFAULT
+	}
+	return 0
+}
+
+func (k *Kernel) sysFstat(t *Thread, fd int, buf uint64) int64 {
+	e := t.p.fds.fd[fd]
+	if e == nil {
+		return -EBADF
+	}
+	if k.copyOutLocked(t.p, buf, statBytes(k.fileInode(e.f))) != nil {
+		return -EFAULT
+	}
+	return 0
+}
+
+func (k *Kernel) sysStatx(t *Thread, dirfd int, pathVA uint64, flags int, mask uint32, buf uint64) int64 {
+	if mask&0x80000000 != 0 { // STATX__RESERVED
+		return -EINVAL
+	}
+	ino, e := k.statTarget(t, dirfd, pathVA, flags&^0x6000) // AT_STATX_SYNC_* are hints
+	if e != 0 {
+		return e
+	}
+	st := statBytes(ino)
+	b := make([]byte, 256)
+	put32(b[0:], 0x7ff)          // STATX_BASIC_STATS (no btime)
+	put32(b[4:], pageSize)       // blksize
+	put32(b[16:], le32(st[20:])) // nlink
+	put32(b[20:], ino.uid)
+	put32(b[24:], ino.gid)
+	b[28], b[29] = byte(ino.mode), byte(ino.mode>>8)
+	put64(b[32:], ino.ino)
+	put64(b[40:], le64(st[48:]))             // size
+	put64(b[48:], le64(st[64:]))             // blocks
+	for i, off := range []int{72, 104, 88} { // atime, ctime, mtime from stat order
+		dst := []int{64, 96, 112}[i]
+		put64(b[dst:], le64(st[off:]))
+		put32(b[dst+8:], uint32(le64(st[off+8:])))
+	}
+	put32(b[128:], ino.rdev>>8)
+	put32(b[132:], ino.rdev&0xff)
+	put32(b[136:], 0)
+	put32(b[140:], tmpfsDevice)
+	if k.copyOutLocked(t.p, buf, b) != nil {
+		return -EFAULT
+	}
+	return 0
+}
+
+func (k *Kernel) sysFaccessat(t *Thread, dirfd int, pathVA uint64, mode, flags int) int64 {
+	if mode&^7 != 0 || flags&^(atEaccess|atSymlinkNofollow|atEmptyPath) != 0 {
+		return -EINVAL
+	}
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return e
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
+	if e != 0 {
+		return e
+	}
+	if mode != 0 && !permitted(t.p.cred, res.ino, mode, flags&atEaccess == 0) {
+		return -EACCES
+	}
+	return 0
+}
+
+// ---------------------------------------------------------------------------
+// Directories
+// ---------------------------------------------------------------------------
+
+func (k *Kernel) sysGetdents64(t *Thread, fd int, buf, n uint64) int64 {
+	e := t.p.fds.fd[fd]
+	if e == nil || e.f.pathOnly {
+		return -EBADF
+	}
+	f := e.f
+	if f.ino == nil || !f.ino.isDir() {
+		return -ENOTDIR
+	}
+	d := f.ino
+	names := append([]string{".", ".."}, d.order...)
+	var out []byte
+	for f.dpos < len(names) {
+		name := names[f.dpos]
+		var child *inode
+		switch name {
+		case ".":
+			child = d
+		case "..":
+			child = k.dotdot(t.p, d)
+		default:
+			child = d.ents[name]
+		}
+		if child == nil {
+			f.dpos++
+			continue
+		}
+		reclen := (19 + len(name) + 1 + 7) &^ 7
+		if uint64(len(out)+reclen) > n {
+			if len(out) == 0 {
+				return -EINVAL
+			}
+			break
+		}
+		rec := make([]byte, reclen)
+		put64(rec[0:], child.ino)
+		put64(rec[8:], uint64(f.dpos+1))
+		rec[16], rec[17] = byte(reclen), byte(reclen>>8)
+		rec[18] = byte((child.mode & sIFMT) >> 12) // DT_* = S_IFMT >> 12
+		copy(rec[19:], name)
+		out = append(out, rec...)
+		f.dpos++
+	}
+	if len(out) > 0 && k.copyOutLocked(t.p, buf, out) != nil {
+		return -EFAULT
+	}
+	d.atime = time.Now()
+	return int64(len(out))
+}
+
+func (k *Kernel) parentFor(t *Thread, dirfd int, pathVA uint64) (lookupRes, int64) {
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return lookupRes{}, e
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, wantParent: true})
+	if e != 0 {
+		return lookupRes{}, e
+	}
+	if res.parent.unlinked {
+		return lookupRes{}, -ENOENT
+	}
+	return res, 0
+}
+
+func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, dev uint64, dir bool) int64 {
+	res, e := k.parentFor(t, dirfd, pathVA)
+	if e != 0 {
+		return e
+	}
+	if res.ino != nil {
+		return -EEXIST
+	}
+	if res.slashed && !dir {
+		return -ENOENT
+	}
+	p := t.p
+	typ := mode & sIFMT
+	if dir {
+		typ = sIFDIR
+	} else if typ == 0 {
+		typ = sIFREG
+	}
+	switch typ {
+	case sIFCHR, sIFBLK:
+		if p.cred.EUID != 0 {
+			return -EPERM
+		}
+	case sIFREG, sIFIFO, sIFDIR:
+	case sIFSOCK:
+		return -EOPNOTSUPP // unix sockets come with networking
+	default:
+		return -EINVAL
+	}
+	if !permitted(p.cred, res.parent, mayWrite|mayExec, false) {
+		return -EACCES
+	}
+	perm := mode & 07777
+	if dir {
+		perm = mode & 01777
+	}
+	i := k.newChildLocked(p, res.parent, res.last, typ|(perm&^uint32(p.umask)))
+	if typ == sIFCHR || typ == sIFBLK {
+		major, minor := uint32(dev>>8)&0xfff, uint32(dev&0xff|dev>>12&0xfff00)
+		i.rdev = major<<8 | minor&0xff
+	}
+	return 0
+}
+
+func (k *Kernel) sysUnlinkat(t *Thread, dirfd int, pathVA uint64, flags int) int64 {
+	if flags&^atRemovedir != 0 {
+		return -EINVAL
+	}
+	res, e := k.parentFor(t, dirfd, pathVA)
+	if e != 0 {
+		return e
+	}
+	rmdir := flags&atRemovedir != 0
+	switch res.last {
+	case ".":
+		if rmdir {
+			return -EINVAL
+		}
+		return -EISDIR
+	case "..":
+		if rmdir {
+			return -ENOTEMPTY
+		}
+		return -EISDIR
+	}
+	v := res.parent.ents[res.last]
+	if v == nil {
+		return -ENOENT
+	}
+	if res.slashed && !v.isDir() {
+		return -ENOTDIR
+	}
+	if !mayDelete(t.p.cred, res.parent, v) {
+		if !permitted(t.p.cred, res.parent, mayWrite|mayExec, false) {
+			return -EACCES
+		}
+		return -EPERM // sticky directory
+	}
+	if rmdir {
+		if !v.isDir() {
+			return -ENOTDIR
+		}
+		if len(v.ents) > 0 {
+			return -ENOTEMPTY
+		}
+		if v == t.p.root {
+			return -EBUSY
+		}
+	} else if v.isDir() {
+		return -EISDIR
+	}
+	k.fs.unlink(res.parent, res.last)
+	if v.unlinked && v.isReg() {
+		k.fs.used -= int64(len(v.data)) // freed when the last open file closes (Go GC)
+	}
+	return 0
+}
+
+func (k *Kernel) sysSymlinkat(t *Thread, targetVA uint64, dirfd int, pathVA uint64) int64 {
+	target, e := k.pathArg(t, targetVA)
+	if e != 0 {
+		return e
+	}
+	if target == "" {
+		return -ENOENT
+	}
+	res, e := k.parentFor(t, dirfd, pathVA)
+	if e != 0 {
+		return e
+	}
+	if res.ino != nil || res.last == "." || res.last == ".." {
+		return -EEXIST
+	}
+	if !permitted(t.p.cred, res.parent, mayWrite|mayExec, false) {
+		return -EACCES
+	}
+	i := k.newChildLocked(t.p, res.parent, res.last, sIFLNK|0777)
+	i.target = target
+	return 0
+}
+
+func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newVA uint64, flags int) int64 {
+	if flags&^(atSymlinkFollow|atEmptyPath) != 0 {
+		return -EINVAL
+	}
+	op, e := k.pathArg(t, oldVA)
+	if e != 0 {
+		return e
+	}
+	src, e := k.lookupLocked(t, lookupReq{dirfd: olddir, path: op, follow: flags&atSymlinkFollow != 0, emptyOK: flags&atEmptyPath != 0})
+	if e != 0 {
+		return e
+	}
+	if src.ino.isDir() {
+		return -EPERM
+	}
+	res, e := k.parentFor(t, newdir, newVA)
+	if e != 0 {
+		return e
+	}
+	if res.ino != nil || res.last == "." || res.last == ".." {
+		return -EEXIST
+	}
+	if !permitted(t.p.cred, res.parent, mayWrite|mayExec, false) {
+		return -EACCES
+	}
+	// protected_hardlinks (Linux default 1): the owner, or read+write access.
+	if c := t.p.cred; c.EUID != 0 && c.EUID != src.ino.uid &&
+		(!src.ino.isReg() || src.ino.mode&sISUID != 0 || !permitted(c, src.ino, mayRead|mayWrite, false)) {
+		return -EPERM
+	}
+	src.ino.nlink++
+	src.ino.ctime = time.Now()
+	k.fs.link(res.parent, res.last, src.ino)
+	return 0
+}
+
+const renameNoreplace, renameExchange, renameWhiteout = 1, 2, 4
+
+func (k *Kernel) sysRenameat2(t *Thread, olddir int, oldVA uint64, newdir int, newVA uint64, flags int) int64 {
+	if flags&^(renameNoreplace|renameExchange) != 0 || flags == renameNoreplace|renameExchange {
+		return -EINVAL
+	}
+	o, e := k.parentFor(t, olddir, oldVA)
+	if e != 0 {
+		return e
+	}
+	n, e := k.parentFor(t, newdir, newVA)
+	if e != 0 {
+		return e
+	}
+	if o.last == "." || o.last == ".." || n.last == "." || n.last == ".." {
+		return -EBUSY
+	}
+	src := o.parent.ents[o.last]
+	if src == nil {
+		return -ENOENT
+	}
+	dst := n.parent.ents[n.last]
+	c := t.p.cred
+	if !mayDelete(c, o.parent, src) || !permitted(c, n.parent, mayWrite|mayExec, false) {
+		return -EACCES
+	}
+	if dst != nil && !mayDelete(c, n.parent, dst) {
+		return -EACCES
+	}
+	if flags&renameNoreplace != 0 && dst != nil {
+		return -EEXIST
+	}
+	if flags&renameExchange != 0 && dst == nil {
+		return -ENOENT
+	}
+	if src == dst {
+		return 0
+	}
+	if src.isDir() { // no moving a directory below itself
+		for d := n.parent; ; d = d.parent {
+			if d == src {
+				return -EINVAL
+			}
+			if d == d.parent {
+				break
+			}
+		}
+	}
+	if flags&renameExchange != 0 {
+		o.parent.ents[o.last], n.parent.ents[n.last] = dst, src
+		if src.isDir() {
+			src.parent = n.parent
+		}
+		if dst.isDir() {
+			dst.parent = o.parent
+		}
+		return 0
+	}
+	if dst != nil {
+		switch {
+		case src.isDir() && !dst.isDir():
+			return -ENOTDIR
+		case !src.isDir() && dst.isDir():
+			return -EISDIR
+		case dst.isDir() && len(dst.ents) > 0:
+			return -ENOTEMPTY
+		}
+		k.fs.unlink(n.parent, n.last)
+	}
+	k.fs.unlink(o.parent, o.last)
+	if !src.isDir() {
+		src.nlink++ // unlink dropped it; the move keeps the count
+		src.unlinked = false
+	} else {
+		src.nlink, src.unlinked = 2+countDirs(src), false
+	}
+	k.fs.link(n.parent, n.last, src)
+	return 0
+}
+
+func countDirs(d *inode) uint32 {
+	n := uint32(0)
+	for _, c := range d.ents {
+		if c.isDir() {
+			n++
+		}
+	}
+	return n
+}
+
+func (k *Kernel) sysReadlinkat(t *Thread, dirfd int, pathVA, buf, size uint64) int64 {
+	if int64(size) <= 0 {
+		return -EINVAL
+	}
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return e
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, emptyOK: true})
+	if e != 0 {
+		return e
+	}
+	if !res.ino.isLink() {
+		return -EINVAL
+	}
+	tg := res.ino.target
+	if uint64(len(tg)) > size {
+		tg = tg[:size]
+	}
+	if k.copyOutLocked(t.p, buf, []byte(tg)) != nil {
+		return -EFAULT
+	}
+	return int64(len(tg))
+}
+
+// ---------------------------------------------------------------------------
+// Attributes
+// ---------------------------------------------------------------------------
+
+func (k *Kernel) inodeAt(t *Thread, dirfd int, pathVA uint64, follow bool) (*inode, int64) {
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return nil, e
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: follow})
+	return res.ino, e
+}
+
+func (k *Kernel) chmodLocked(t *Thread, i *inode, mode uint32) int64 {
+	c := t.p.cred
+	if c.EUID != 0 && c.EUID != i.uid {
+		return -EPERM
+	}
+	mode &= 07777
+	if c.EUID != 0 && !i.isDir() && c.EGID != i.gid && !c.inGroup(i.gid) {
+		mode &^= sISGID
+	}
+	i.mode = i.mode&sIFMT | mode
+	i.ctime = time.Now()
+	return 0
+}
+
+func (k *Kernel) chownLocked(t *Thread, i *inode, uid, gid uint32) int64 {
+	c := t.p.cred
+	if c.EUID != 0 {
+		if uid != ^uint32(0) && uid != i.uid {
+			return -EPERM
+		}
+		if gid != ^uint32(0) && (c.EUID != i.uid || gid != c.EGID && !c.inGroup(gid)) {
+			return -EPERM
+		}
+	}
+	if uid != ^uint32(0) {
+		i.uid = uid
+	}
+	if gid != ^uint32(0) {
+		i.gid = gid
+	}
+	if !i.isDir() && !i.isLink() && (c.EUID != 0 || i.mode&0111 != 0) {
+		i.mode &^= sISUID
+		if i.mode&0010 != 0 {
+			i.mode &^= sISGID
+		}
+	}
+	i.ctime = time.Now()
+	return 0
+}
+
+func (k *Kernel) sysFchmodat(t *Thread, dirfd int, pathVA uint64, mode uint32) int64 {
+	i, e := k.inodeAt(t, dirfd, pathVA, true)
+	if e != 0 {
+		return e
+	}
+	return k.chmodLocked(t, i, mode)
+}
+
+func (k *Kernel) sysFchownat(t *Thread, dirfd int, pathVA uint64, uid, gid uint32, flags int) int64 {
+	if flags&^(atSymlinkNofollow|atEmptyPath) != 0 {
+		return -EINVAL
+	}
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return e
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
+	if e != 0 {
+		return e
+	}
+	return k.chownLocked(t, res.ino, uid, gid)
+}
+
+func (k *Kernel) fdInode(t *Thread, fd int) (*inode, int64) {
+	e := t.p.fds.fd[fd]
+	if e == nil {
+		return nil, -EBADF
+	}
+	return k.fileInode(e.f), 0
+}
+
+const utimeNow, utimeOmit = 1<<30 - 1, 1<<30 - 2
+
+func (k *Kernel) sysUtimensat(t *Thread, dirfd int, pathVA, times uint64, flags int) int64 {
+	if flags&^(atSymlinkNofollow|atEmptyPath) != 0 {
+		return -EINVAL
+	}
+	var i *inode
+	if pathVA == 0 { // futimens
+		var e int64
+		if i, e = k.fdInode(t, dirfd); e != 0 {
+			return e
+		}
+	} else {
+		path, e := k.pathArg(t, pathVA)
+		if e != 0 {
+			return e
+		}
+		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
+		if e != 0 {
+			return e
+		}
+		i = res.ino
+	}
+	now := time.Now()
+	at, mt := now, now
+	explicit := false
+	if times != 0 {
+		var b [32]byte
+		if k.copyInLocked(t.p, times, b[:]) != nil {
+			return -EFAULT
+		}
+		pick := func(o int, cur time.Time) (time.Time, int64) {
+			sec, ns := int64(le64(b[o:])), int64(le64(b[o+8:]))
+			switch ns {
+			case utimeNow:
+				return now, 0
+			case utimeOmit:
+				return cur, 0
+			}
+			if ns < 0 || ns >= 1e9 {
+				return cur, -EINVAL
+			}
+			explicit = true
+			return time.Unix(sec, ns), 0
+		}
+		var e int64
+		if at, e = pick(0, i.atime); e != 0 {
+			return e
+		}
+		if mt, e = pick(16, i.mtime); e != 0 {
+			return e
+		}
+	}
+	c := t.p.cred
+	if c.EUID != 0 && c.EUID != i.uid {
+		if explicit {
+			return -EPERM
+		}
+		if !permitted(c, i, mayWrite, false) {
+			return -EACCES
+		}
+	}
+	i.atime, i.mtime, i.ctime = at, mt, now
+	return 0
+}
+
+func (k *Kernel) truncateLocked(t *Thread, i *inode, size int64) int64 {
+	if size < 0 {
+		return -EINVAL
+	}
+	if i.isDir() {
+		return -EISDIR
+	}
+	if !i.isReg() {
+		return -EINVAL
+	}
+	if size > tmpfsLimit {
+		return -EFBIG
+	}
+	if e := k.resizeLocked(i, size); e != 0 {
+		return e
+	}
+	i.mtime, i.ctime = time.Now(), time.Now()
+	return 0
+}
+
+func (k *Kernel) sysTruncate(t *Thread, pathVA uint64, size int64) int64 {
+	i, e := k.inodeAt(t, atFDCWD, pathVA, true)
+	if e != 0 {
+		return e
+	}
+	if !i.isDir() && !permitted(t.p.cred, i, mayWrite, false) {
+		return -EACCES
+	}
+	return k.truncateLocked(t, i, size)
+}
+
+func (k *Kernel) sysFtruncate(t *Thread, fd int, size int64) int64 {
+	e := t.p.fds.fd[fd]
+	if e == nil || e.f.pathOnly {
+		return -EBADF
+	}
+	if e.f.kind != fileInode || !e.f.writable() {
+		return -EINVAL
+	}
+	return k.truncateLocked(t, e.f.ino, size)
+}
+
+// ---------------------------------------------------------------------------
+// cwd / root / umask / statfs / sendfile
+// ---------------------------------------------------------------------------
+
+func (k *Kernel) chdirTo(t *Thread, i *inode) int64 {
+	if !i.isDir() {
+		return -ENOTDIR
+	}
+	if !permitted(t.p.cred, i, mayExec, false) {
+		return -EACCES
+	}
+	t.p.cwd = i
+	return 0
+}
+
+func (k *Kernel) sysChdir(t *Thread, pathVA uint64) int64 {
+	i, e := k.inodeAt(t, atFDCWD, pathVA, true)
+	if e != 0 {
+		return e
+	}
+	return k.chdirTo(t, i)
+}
+
+func (k *Kernel) sysFchdir(t *Thread, fd int) int64 {
+	e := t.p.fds.fd[fd]
+	if e == nil {
+		return -EBADF
+	}
+	if e.f.ino == nil {
+		return -ENOTDIR
+	}
+	return k.chdirTo(t, e.f.ino)
+}
+
+func (k *Kernel) sysChroot(t *Thread, pathVA uint64) int64 {
+	i, e := k.inodeAt(t, atFDCWD, pathVA, true)
+	if e != 0 {
+		return e
+	}
+	if !i.isDir() {
+		return -ENOTDIR
+	}
+	if !permitted(t.p.cred, i, mayExec, false) {
+		return -EACCES
+	}
+	if t.p.cred.EUID != 0 {
+		return -EPERM
+	}
+	t.p.root = i
+	return 0
+}
+
+func (k *Kernel) sysGetcwd(t *Thread, buf, size uint64) int64 {
+	path, ok := k.pathOf(t.p, t.p.cwd)
+	if !ok {
+		return -ENOENT
+	}
+	if uint64(len(path)+1) > size {
+		return -ERANGE
+	}
+	if k.copyOutLocked(t.p, buf, append([]byte(path), 0)) != nil {
+		return -EFAULT
+	}
+	return int64(len(path) + 1)
+}
+
+func (k *Kernel) statfsBytes() []byte {
+	b := make([]byte, 120)
+	total := uint64(tmpfsLimit / pageSize)
+	free := total - uint64(k.fs.used/pageSize)
+	put64(b[0:], tmpfsMagic)
+	put64(b[8:], pageSize)
+	put64(b[16:], total)
+	put64(b[24:], free)
+	put64(b[32:], free)
+	put64(b[40:], 1<<20) // files
+	put64(b[48:], 1<<20-k.fs.nextIno)
+	put64(b[64:], nameMax)
+	put64(b[72:], pageSize)
+	return b
+}
+
+func (k *Kernel) sysStatfs(t *Thread, pathVA, buf uint64) int64 {
+	if _, e := k.inodeAt(t, atFDCWD, pathVA, true); e != 0 {
+		return e
+	}
+	if k.copyOutLocked(t.p, buf, k.statfsBytes()) != nil {
+		return -EFAULT
+	}
+	return 0
+}
+
+func (k *Kernel) sysFstatfs(t *Thread, fd int, buf uint64) int64 {
+	if !t.p.fds.valid(fd) {
+		return -EBADF
+	}
+	if k.copyOutLocked(t.p, buf, k.statfsBytes()) != nil {
+		return -EFAULT
+	}
+	return 0
+}
+
+// sendfile: from a regular file to any writable descriptor.
+func (k *Kernel) sysSendfile(t *Thread, outfd, infd int, offp, count uint64) int64 {
+	in, out := t.p.fds.fd[infd], t.p.fds.fd[outfd]
+	if in == nil || out == nil || !in.f.readable() || !out.f.writable() {
+		return -EBADF
+	}
+	if in.f.kind != fileInode || !in.f.ino.isReg() {
+		return -EINVAL
+	}
+	if out.f.flags&oAppend != 0 && out.f.kind == fileInode {
+		return -EINVAL
+	}
+	off := in.f.off
+	if offp != 0 {
+		v, err := k.readU64(t.p, offp)
+		if err != nil {
+			return -EFAULT
+		}
+		off = int64(v)
+		if off < 0 {
+			return -EINVAL
+		}
+	}
+	data := in.f.ino.data
+	if off >= int64(len(data)) {
+		return 0
+	}
+	end := min(int64(len(data)), off+int64(min(count, ioMax)))
+	chunk := append([]byte(nil), data[off:end]...)
+	// Stage through a kernel-owned user page? The data is kernel memory:
+	// write it with the writer's in-kernel path.
+	w := k.writeKernelBytes(t, out.f, chunk)
+	if w <= 0 {
+		return w
+	}
+	if offp != 0 {
+		var b [8]byte
+		put64(b[:], uint64(off+w))
+		if k.copyOutLocked(t.p, offp, b[:]) != nil {
+			return -EFAULT
+		}
+	} else {
+		in.f.off = off + w
+	}
+	return w
+}
+
+// writeKernelBytes writes kernel-held bytes to an open file (sendfile).
+func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
+	switch f.kind {
+	case fileInode:
+		if !f.ino.isReg() {
+			return -EINVAL
+		}
+		end := f.off + int64(len(b))
+		if e := k.resizeLocked(f.ino, max(end, int64(len(f.ino.data)))); e != 0 {
+			return e
+		}
+		copy(f.ino.data[f.off:], b)
+		f.off = end
+		f.ino.mtime = time.Now()
+		return int64(len(b))
+	case fileDevice:
+		if tt, ok := f.dev.(*tty); ok {
+			tt.emit(b)
+		}
+		return int64(len(b))
+	case filePipe:
+		p := f.pipe
+		if p.readers == 0 {
+			k.sendThreadSignalLocked(t, sigPIPE, sigInfo{code: siKernel})
+			return -EPIPE
+		}
+		free := pipeSize - len(p.buf)
+		if free == 0 {
+			return -EAGAIN
+		}
+		n := min(free, len(b))
+		p.buf = append(p.buf, b[:n]...)
+		k.anyChangedLocked()
+		return int64(n)
+	}
+	return -EINVAL
+}
+
+func (c Cred) inGroup(g uint32) bool {
+	for _, x := range c.Groups {
+		if x == g {
+			return true
+		}
+	}
+	return false
+}
+
+func baseName(p string) string {
+	p = strings.TrimRight(p, "/")
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		return p[i+1:]
+	}
+	return p
+}

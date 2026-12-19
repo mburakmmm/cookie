@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Test tiers (see README "Testing"):
+#   quick  every edit       host tests + each milestone suite once on 2 vCPUs,
+#                           Linux differentials, short stress (minutes)
+#   gate   before a push    1/2/4 vCPUs x 2 runs, parallel boots; the deep
+#                           set only for what changed (below) (~15-20 min)
+#   full   milestone close  every profile: RUNS 5, serialised TCG, HVF,
+#                           600 s stress, sequential boots (the evidence run)
+# gate picks by the files changed since origin/main (committed or not):
+#   shim/ arch/ cmd/ scripts/run.sh -> every milestone at gate depth
+#   kernel/linux, kernel/m00/m03*|m04*, user*, tests/ -> M03+M04 at gate
+#                                     depth, M00-M02 at quick depth
+#   anything else (docs...)           -> quick
+. "$(dirname "$0")/common.sh"
+tier="${1:-quick}"
+quick_env=(CPU_PROFILES=2 RUNS=1 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=30 STRESS_CPUS=2 PAR=${TIER_PAR:-4} BOOTS=2)
+gate_env=(CPU_PROFILES="1 2 4" RUNS=2 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=60 PAR=${TIER_PAR:-4} BOOTS=3)
+full_env=()
+
+depth_for() { # milestone -> quick|gate|full
+  case "$tier" in
+    quick|full) echo "$tier"; return ;;
+  esac
+  local changed
+  changed=$( { git -C "$ROOT" diff --name-only origin/main 2>/dev/null; git -C "$ROOT" diff --name-only; git -C "$ROOT" ls-files -o --exclude-standard; } | sort -u)
+  if echo "$changed" | grep -qE '^(shim/|arch/|cmd/|scripts/run\.sh|scripts/build\.sh|platform/)'; then echo gate; return; fi
+  if echo "$changed" | grep -qE '^(kernel/linux/|kernel/m00/m0[34]|user/|userland/|tests/|scripts/(linux-ref|feed|mkrootfs|userland|diff-linux|mkcpio)\.)'; then
+    case "$1" in m03|m04) echo gate ;; *) echo quick ;; esac
+    return
+  fi
+  echo quick
+}
+
+summary=()
+status=0
+run() { # milestone
+  local m=$1 d env
+  d=$(depth_for "$m")
+  case "$d" in quick) env=("${quick_env[@]}") ;; gate) env=("${gate_env[@]}") ;; full) env=() ;; esac
+  local t0=$SECONDS
+  if env ${env[@]+"${env[@]}"} "$ROOT/scripts/test-$m.sh" > "$BUILD/tier-$m.out" 2>&1; then r=PASS; else r=FAIL; status=1; fi
+  local total; total=$(grep '^TOTAL' "$BUILD/tier-$m.out" | tail -1)
+  summary+=("$(printf '%-4s %-5s %-4s %4ds  %s' "$m" "$d" "$r" $((SECONDS - t0)) "$total")")
+  [ $r = PASS ] || grep -E '^FAIL' "$BUILD/tier-$m.out" | head -5 | sed "s/^/  $m: /"
+}
+
+t0=$SECONDS
+"$ROOT/scripts/build.sh" > "$BUILD/tier-build.out" 2>&1 || { tail -20 "$BUILD/tier-build.out"; exit 1; }
+( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (build/tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
+for m in m00 m01 m02 m03 m04; do run $m; done
+echo "tier=$tier  ($((SECONDS - t0)) s total)"
+printf '%s\n' "${summary[@]}"
+exit $status

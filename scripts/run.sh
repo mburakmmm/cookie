@@ -14,7 +14,13 @@ args=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-
 [ -n "${QEMU_ARGS:-}" ] && args+=( $QEMU_ARGS )
 [ $# -gt 0 ] && args+=( -append "$*" )
 # Portable timeout (macOS has no coreutils timeout by default).
-if [ -n "${INPUT:-}" ]; then
+feeder=""
+if [ -n "${FEED:-}" ]; then
+  # Interactive input in step with the guest (scripts/feed.py).
+  rm -f "$log.fifo" "$log.tmp"; mkfifo "$log.fifo"; : > "$log.tmp"
+  python3 -I "$(dirname "$0")/feed.py" "$log.fifo" "$log.tmp" "$FEED" & feeder=$!
+  "$QEMU" "${args[@]}" < "$log.fifo" >"$log.tmp" 2>&1 &
+elif [ -n "${INPUT:-}" ]; then
   "$QEMU" "${args[@]}" < <(sleep "${INPUT_DELAY:-2}"; cat "$INPUT"; sleep "$timeout_s") >"$log.tmp" 2>&1 &
 else
   "$QEMU" "${args[@]}" </dev/null >"$log.tmp" 2>&1 &
@@ -26,6 +32,7 @@ rm -f "$log.timeout"
 ( sleep "$timeout_s"; touch "$log.timeout"; kill -TERM $pid 2>/dev/null ) & watchdog=$!
 rc=0; wait $pid || rc=$?
 kill $watchdog 2>/dev/null || true; wait $watchdog 2>/dev/null || true
+[ -n "$feeder" ] && { kill "$feeder" 2>/dev/null || true; wait "$feeder" 2>/dev/null || true; rm -f "$log.fifo"; }
 if [ -f "$log.timeout" ]; then rc=124; echo "[run.sh] TIMEOUT after ${timeout_s}s" >> "$log.tmp"; rm -f "$log.timeout"; fi
 mv "$log.tmp" "$log"
 cat "$log"

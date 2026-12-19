@@ -796,3 +796,18 @@ func TaskCPUNs(task int) uint64 {
 	apiUnlock(d)
 	return ns
 }
+
+// SetTaskMM moves a task waiting for the kernel to another address space
+// (execve); it takes effect when the task resumes.
+//
+//go:nosplit
+func SetTaskMM(task, id int) bool {
+	d := apiLock()
+	t := userTask(task, tsUpcall, tsStopped)
+	ok := t != nil && id > 0 && id < maxMMs && mmAt(id).used
+	if ok {
+		t.mm = id
+	}
+	apiUnlock(d)
+	return ok
+}

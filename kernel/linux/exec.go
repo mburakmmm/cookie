@@ -1,0 +1,191 @@
+package linux
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"cookie/shim"
+)
+
+// execve (fs/exec.c semantics): the image comes from the VFS; "#!" scripts
+// get one interpreter level (with an optional argument); then the point of
+// no return: other threads end, a new address space replaces the old one,
+// O_CLOEXEC descriptors close, caught signals return to SIG_DFL (ignored
+// ones stay ignored), the alternate stack is cleared, set-user/group-ID bits
+// apply.
+
+const (
+	argMax      = 128 << 10 // bytes of argv+envp strings (E2BIG beyond)
+	argCountMax = 4096
+	interpDepth = 4
+)
+
+func (k *Kernel) readStrings(t *Thread, va uint64) ([]string, int64) {
+	var out []string
+	total := 0
+	for i := 0; va != 0; i++ {
+		if i >= argCountMax {
+			return nil, -E2BIG
+		}
+		p, err := k.readU64(t.p, va+uint64(i)*8)
+		if err != nil {
+			return nil, -EFAULT
+		}
+		if p == 0 {
+			break
+		}
+		s, err := k.readString(t.p, p, argMax)
+		if err != nil {
+			if err == errNameTooLong {
+				return nil, -E2BIG
+			}
+			return nil, -EFAULT
+		}
+		total += len(s) + 1
+		if total > argMax {
+			return nil, -E2BIG
+		}
+		out = append(out, s)
+	}
+	return out, 0
+}
+
+func (k *Kernel) sysExecve(t *Thread, pathVA, argvVA, envpVA uint64) (int64, bool) {
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return e, false
+	}
+	argv, e := k.readStrings(t, argvVA)
+	if e != 0 {
+		return e, false
+	}
+	envp, e := k.readStrings(t, envpVA)
+	if e != 0 {
+		return e, false
+	}
+	return k.execLocked(t, path, argv, envp, 0)
+}
+
+func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth int) (int64, bool) {
+	p := t.p
+	res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: path, follow: true})
+	if e != 0 {
+		return e, false
+	}
+	ino := res.ino
+	if ino.isDir() || !ino.isReg() {
+		return -EACCES, false
+	}
+	if !permitted(p.cred, ino, mayExec, false) {
+		return -EACCES, false
+	}
+	data := ino.data
+	if len(data) >= 2 && data[0] == '#' && data[1] == '!' {
+		if depth >= interpDepth {
+			return -ELOOP, false
+		}
+		line := string(data[2:min(len(data), 256)])
+		if i := strings.IndexByte(line, '\n'); i >= 0 {
+			line = line[:i]
+		} else if len(data) >= 256 {
+			return -ENOEXEC, false
+		}
+		line = strings.Trim(line, " \t")
+		interp, arg, _ := strings.Cut(line, " ")
+		interp, arg = strings.TrimSpace(interp), strings.Trim(arg, " \t")
+		if interp == "" {
+			return -ENOEXEC, false
+		}
+		nargv := []string{interp}
+		if arg != "" {
+			nargv = append(nargv, arg)
+		}
+		nargv = append(nargv, path)
+		if len(argv) > 1 {
+			nargv = append(nargv, argv[1:]...)
+		}
+		return k.execLocked(t, interp, nargv, envp, depth+1)
+	}
+	if _, err := parseELF(data); err != nil {
+		return -ENOEXEC, false
+	}
+	image := append([]byte(nil), data...)
+	name := baseName(path)
+	if len(argv) > 0 {
+		name = baseName(argv[0])
+	}
+
+	// Point of no return.
+	k.deThreadLocked(t)
+	mm, err := newAddrSpace()
+	if err != nil {
+		return -ENOMEM, false
+	}
+	if t.clearTID != 0 {
+		var z [4]byte
+		if k.copyOutLocked(p, t.clearTID, z[:]) == nil {
+			k.futexWakeLocked(p, t.clearTID, 1)
+		}
+		t.clearTID = 0
+	}
+	old := p.mm
+	mm.maxPages = old.maxPages
+	p.mm = mm
+	if ino.mode&sISUID != 0 {
+		p.cred.EUID, p.cred.SUID = ino.uid, ino.uid
+	}
+	if ino.mode&sISGID != 0 && ino.mode&0010 != 0 {
+		p.cred.EGID, p.cred.SGID = ino.gid, ino.gid
+	}
+	p.secure = ino.mode&(sISUID|sISGID) != 0
+	entry, sp, err := k.loadELF(p, image, argv, envp)
+	// The task still runs in the old mm until SetRegs+Resume: switch it.
+	if err != nil {
+		mm.free()
+		p.mm = old
+		k.terminateLocked(p, sigSEGV, fmt.Sprintf("execve: %v", err))
+		return 0, true
+	}
+	if !shim.SetTaskMM(t.task, mm.id) {
+		k.terminateLocked(p, sigKILL, "execve: task address space switch failed")
+		return 0, true
+	}
+	old.free()
+	k.futexDropMMLocked(old.id)
+	p.fds.closeOnExec()
+	for s := 1; s <= nsig; s++ {
+		a := &p.sig.act[s]
+		if a.handler != sigIGN {
+			*a = sigaction{}
+		} else {
+			a.flags, a.mask = 0, 0
+		}
+	}
+	t.alt = altStack{flags: ssDisable}
+	t.savedMask = nil
+	p.name, p.execed = name, true
+	t.regs = shim.UserRegs{PC: entry, SP: sp}
+	p.execTime = time.Now()
+	return 0, true
+}
+
+// deThreadLocked ends every other thread of t's process and waits for them
+// (fs/exec.c de_thread); t takes over the thread-group leader's TID.
+func (k *Kernel) deThreadLocked(t *Thread) {
+	p := t.p
+	for _, o := range p.threads {
+		if o != t {
+			o.exit = true
+			k.notifyLocked(o)
+		}
+	}
+	for len(p.threads) > 1 {
+		k.waitq.Wait()
+	}
+	if t.tid != p.pid {
+		delete(p.threads, t.tid)
+		t.tid = p.pid
+		p.threads[t.tid] = t
+	}
+}

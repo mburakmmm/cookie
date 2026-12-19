@@ -1,5 +1,5 @@
 # Cookie developer entry points (macOS Apple Silicon host).
-.PHONY: toolchain verify-goroot build test-host test-m00 test-m01 test-m02 test-m03 env clean graph
+.PHONY: quick gate full host-tests toolchain verify-goroot build test-host test-m00 test-m01 test-m02 test-m03 test-m04 env clean graph
 
 toolchain:
 	./scripts/toolchain.sh
@@ -10,7 +10,21 @@ verify-goroot:
 build:
 	./scripts/build.sh
 
+# Test tiers (scripts/tier.sh): quick = every edit, gate = before a push,
+# full = milestone close (the evidence run, also CI nightly / tags).
+quick:
+	./scripts/tier.sh quick
+
+gate:
+	./scripts/tier.sh gate
+
+full:
+	./scripts/tier.sh full
+
 test-host: build # kernel/m00 embeds the user ELFs that build compiles
+	$(MAKE) -s host-tests
+
+host-tests:
 	. ./scripts/common.sh && go vet -unsafeptr=false ./platform/... ./arch/... ./cmd/... \
 	  && GOOS=linux GOARCH=arm64 go vet -unsafeptr=false -framepointer=false ./shim/ ./kernel/... \
 	  && go test ./platform/... ./arch/... ./shim/... ./kernel/linux/...
@@ -26,6 +40,9 @@ test-m02: build
 
 test-m03: build
 	./scripts/test-m03.sh
+
+test-m04: build
+	./scripts/test-m04.sh
 
 env:
 	./scripts/env-record.sh

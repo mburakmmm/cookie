@@ -13,6 +13,7 @@
 # CPU profile, default 9/8/8), STRESS_SECS, HVF_STRESS_SECS (default 120),
 # TIMEOUT per functional boot (default 240 s), PARALLEL_STRESS (default 1).
 . "$(dirname "$0")/common.sh"
+. "$ROOT/scripts/gatelib.sh"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$ROOT/artifacts/logs/m02-$stamp"
 mkdir -p "$out"
@@ -21,6 +22,7 @@ img="$BUILD/cookie-m00.img"
 cp "$BUILD/cookie-m00.manifest.json" "$out/"
 ( cd "$BUILD" && shasum -a 256 cookie-m00.img kernel-m00.elf boot.elf ) > "$out/sha256.txt"
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null
+tier_note "$out/env.txt"
 stress_s="${STRESS_SECS:-600}"
 echo "stress_secs=$stress_s" >> "$out/env.txt"
 
@@ -57,7 +59,7 @@ OK=( "COOKIE-M00 RESULT: PASS" "[shim] EXIT code=0 reason=exit_group" "[shim] PO
 
 # Stress first (longest), optionally in parallel with each other.
 stress_to=$((stress_s + 300))
-for cpus in 1 2 4; do
+for cpus in ${STRESS_CPUS:-$CPU_PROFILES}; do
   if [ "${PARALLEL_STRESS:-1}" = 1 ]; then
     boot "stress-smp$cpus" SMP=$cpus TIMEOUT=$stress_to -- stress "$stress_s" &
   else
@@ -65,35 +67,43 @@ for cpus in 1 2 4; do
   fi
 done
 wait
-for cpus in 1 2 4; do
+for cpus in ${STRESS_CPUS:-$CPU_PROFILES}; do
   expect "stress-smp$cpus-${stress_s}s" "$out/stress-smp$cpus.log" "${OK[@]}" "[shim] CPUs online=$cpus" \
     "stress-integrity       PASS" "stress-liveness        PASS" "stress-memory-bounded  PASS" "M02 BASELINE"
 done
 
 # 25 clean boots of the m02 suite.
-for spec in "1:${RUNS1:-9}" "2:${RUNS2:-8}" "4:${RUNS4:-8}"; do
+specs=""
+for c in $CPU_PROFILES; do
+  case $c in 1) d=${RUNS1:-9};; 2) d=${RUNS2:-8};; *) d=${RUNS4:-8};; esac
+  specs="$specs $c:${RUNS:-$d}"
+done
+for spec in $specs; do
   cpus=${spec%%:*}; n=${spec#*:}
   for i in $(seq 1 "$n"); do
-    boot "m02-smp$cpus-$i" SMP=$cpus -- m02
-    expect "m02-smp$cpus-$i" "$out/m02-smp$cpus-$i.log" "${OK[@]}" "[shim] CPUs online=$cpus"
+    spawn boot "m02-smp$cpus-$i" SMP=$cpus -- m02
+    later expect "m02-smp$cpus-$i" "$out/m02-smp$cpus-$i.log" "${OK[@]}" "[shim] CPUs online=$cpus"
   done
 done
 
-boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 TIMEOUT=600 -- m02
-expect tcg-single-smp4 "$out/tcg-single-smp4.log" "${OK[@]}" "[shim] CPUs online=4"
+if [ "$SERIAL" = 1 ]; then
+  spawn boot tcg-single-smp4 ACCEL=tcg,thread=single SMP=4 TIMEOUT=600 -- m02
+  later expect tcg-single-smp4 "$out/tcg-single-smp4.log" "${OK[@]}" "[shim] CPUs online=4"
+fi
 
-boot fault SMP=2 -- fault
-expect fault-sigsegv-panic "$out/fault.log" "panic: runtime error: invalid memory address or nil pointer dereference" \
+spawn boot fault SMP=2 -- fault
+later expect fault-sigsegv-panic "$out/fault.log" "panic: runtime error: invalid memory address or nil pointer dereference" \
   "[signal SIGSEGV: segmentation violation code=0x1 addr=0x10" "[shim] EXIT code=2 reason=exit_group" "[shim] POWEROFF" '!FATAL'
-boot fault-dfl SMP=2 -- fault-dfl
-expect fault-sig-dfl-killed "$out/fault-dfl.log" "[shim] KILLED signal=11" "FAR=0x0000000000000018" "[shim] EXIT code=139 reason=signal" "[shim] POWEROFF"
-boot sigill SMP=2 -- sigill
-expect sigill-crash "$out/sigill.log" "SIGILL: illegal instruction" "[shim] EXIT code=2 reason=exit_group" "[shim] POWEROFF" '!FATAL'
-boot sigterm SMP=2 -- sigterm
-expect sigterm-pid1 "$out/sigterm.log" "COOKIE-M02 sigterm: raising" "[shim] EXIT code=143 reason=exit_group" "[shim] POWEROFF" '!KILLED' '!still running'
+spawn boot fault-dfl SMP=2 -- fault-dfl
+later expect fault-sig-dfl-killed "$out/fault-dfl.log" "[shim] KILLED signal=11" "FAR=0x0000000000000018" "[shim] EXIT code=139 reason=signal" "[shim] POWEROFF"
+spawn boot sigill SMP=2 -- sigill
+later expect sigill-crash "$out/sigill.log" "SIGILL: illegal instruction" "[shim] EXIT code=2 reason=exit_group" "[shim] POWEROFF" '!FATAL'
+spawn boot sigterm SMP=2 -- sigterm
+later expect sigterm-pid1 "$out/sigterm.log" "COOKIE-M02 sigterm: raising" "[shim] EXIT code=143 reason=exit_group" "[shim] POWEROFF" '!KILLED' '!still running'
 
 # HVF secondary profile: informational, never masks a TCG result.
-if [ "$(uname -s)" = Darwin ] && sysctl -n kern.hv_support 2>/dev/null | grep -q 1; then
+settle
+if hvf_available; then
   for cpus in 2 4; do
     boot hvf-smp$cpus RNG=1 ACCEL=hvf CPU=host SMP=$cpus -- m02
     if grep -qF "COOKIE-M00 RESULT: PASS" "$out/hvf-smp$cpus.log" && [ "$(cat "$out/hvf-smp$cpus.rc")" = 0 ]; then
@@ -109,5 +119,6 @@ else
   skip=$((skip+1)); record "SKIP hvf-secondary (Hypervisor.framework unavailable)"
 fi
 
+settle
 record "TOTAL pass=$pass fail=$fail skip=$skip logs=$out"
 [ $fail = 0 ]

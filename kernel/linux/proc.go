@@ -3,6 +3,7 @@ package linux
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"cookie/shim"
 )
@@ -21,6 +22,16 @@ type Process struct {
 	rtq             [nsig + 1][]sigInfo // queued real-time instances
 	parent          *Process            // nil: the kernel (init) is the parent
 	children        map[int]*Process
+
+	cwd, root *inode
+	umask     int
+	sid       int
+	ctty      *tty
+	secure    bool // AT_SECURE: started through a set-user/group-ID image
+	execed    bool // has called execve (setpgid by the parent: EACCES)
+	execTime  time.Time
+	deadCPU   time.Duration // CPU time of exited threads
+	childCPU  time.Duration // of reaped children
 
 	exiting  bool
 	zombie   bool
@@ -102,6 +113,10 @@ func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Proc
 	}
 	p.fds = newConsoleFDs(k)
 	p.sig = &sigHand{}
+	p.cwd, p.root, p.umask, p.sid = k.fs.root, k.fs.root, 022, p.pid
+	if parent != nil {
+		p.cwd, p.root, p.umask, p.sid, p.ctty = parent.cwd, parent.root, parent.umask, parent.sid, parent.ctty
+	}
 	k.procs[p.pid] = p
 	return p
 }
@@ -210,10 +225,12 @@ func (k *Kernel) threadExitLocked(t *Thread) {
 			k.futexWakeLocked(p, t.clearTID, 1)
 		}
 	}
+	p.deadCPU += time.Duration(shim.TaskCPUNs(t.task))
 	shim.FreeTask(t.task)
 	k.byTask[t.task&(shim.MaxTasks-1)] = nil
 	delete(p.threads, t.tid)
 	t.exited = true
+	k.changedLocked() // execve's de_thread waits for this
 	if len(p.threads) == 0 {
 		k.processDeadLocked(p)
 	}
@@ -239,6 +256,11 @@ func (k *Kernel) processDeadLocked(p *Process) {
 	}
 	p.mm.free()
 	p.fds.closeAll()
+	if p.ctty != nil && p.sid == p.pid { // the session leader is gone: hang up
+		p.ctty.signalPgrp(sigHUP)
+		p.ctty.signalPgrp(sigCONT)
+		k.detachTTYLocked(p.ctty)
+	}
 	for _, c := range p.children { // reparent to init
 		c.parent = nil
 		c.ppid = 1
