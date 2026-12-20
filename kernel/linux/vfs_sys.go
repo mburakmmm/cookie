@@ -134,8 +134,10 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		if e := k.openFIFO(t, ino, f); e != 0 {
 			return e
 		}
-	case sIFBLK, sIFSOCK:
+	case sIFBLK:
 		return -ENXIO
+	case sIFSOCK:
+		return -ENXIO // a bound AF_UNIX name cannot be open()ed
 	}
 	if flags&oTrunc != 0 && ino.isReg() {
 		if e := k.setSize(ino, 0); e != 0 {
@@ -185,6 +187,9 @@ func (k *Kernel) fileInode(f *openFile) *inode {
 	mode := uint32(sIFIFO | 0600)
 	if f.kind == fileEventfd || f.kind == fileEpoll {
 		mode = 0600 // anon_inode: no file type bits
+	}
+	if f.kind == fileSocket {
+		mode = sIFSOCK | 0777
 	}
 	if f.kind == fileDevice {
 		mode = sIFCHR | 0620

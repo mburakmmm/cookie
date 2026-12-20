@@ -11,6 +11,8 @@ package linux
 
 import (
 	"fmt"
+
+	knet "cookie/kernel/net"
 	"io"
 	"os"
 	"sort"
@@ -43,10 +45,14 @@ type Kernel struct {
 
 	rtQueued int // queued real-time signal instances (all processes)
 
-	nrCount  map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
-	mounts   []*mount
-	disks    []BlockDevice
-	hostname string
+	nrCount   map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
+	mounts    []*mount
+	disks     []BlockDevice
+	net       *knet.Stack
+	netNIC    bool
+	abstract  map[string]*unixSock
+	unixBound map[*inode]*unixSock
+	hostname  string
 
 	upcalls, syscalls, faults atomic.Uint64
 
@@ -74,6 +80,9 @@ func New(console io.Writer, log io.Writer) *Kernel {
 	}
 	k.waitq = sync.NewCond(&k.mu)
 	k.console = newTTY(k, console)
+	k.net = knet.New(nil, [6]byte{}) // loopback only, until AttachNet
+	k.abstract, k.unixBound = map[string]*unixSock{}, map[*inode]*unixSock{}
+	go k.netEvents(k.net)
 	go k.dispatch()
 	go k.readInput(k.stdin)
 	go k.writeback()

@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
-      - run: brew install qemu lld dtc llvm
+      - run: brew install qemu lld dtc llvm e2fsprogs
       - run: ./scripts/toolchain.sh
       - run: ./scripts/verify-goroot.sh
       - name: select tier

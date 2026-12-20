@@ -11,45 +11,52 @@ import (
 
 // Linux errno values.
 const (
-	EPERM, ENOENT, ESRCH, EINTR, EIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN = 1, 2, 3, 4, 5, 7, 8, 9, 10, 11
-	ENOMEM, EACCES, EFAULT, EEXIST, ENOTDIR, EINVAL, EMFILE, ENOTTY         = 12, 13, 14, 17, 20, 22, 24, 25
-	ERANGE, ENOSYS, ENAMETOOLONG, EOPNOTSUPP, ENODEV, ETIMEDOUT             = 34, 38, 36, 95, 19, 110
-	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY    = 6, 16, 18, 21, 27, 28, 29, 32, 39
-	ELOOP                                                                   = 40
-	ELIBBAD                                                                 = 80
-	EROFS, EUCLEAN                                                          = 30, 117
-	ENOTBLK                                                                 = 15
-	ERESTARTSYS                                                             = 512 // internal: restart or EINTR
+	EPERM, ENOENT, ESRCH, EINTR, EIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN   = 1, 2, 3, 4, 5, 7, 8, 9, 10, 11
+	ENOMEM, EACCES, EFAULT, EEXIST, ENOTDIR, EINVAL, EMFILE, ENOTTY           = 12, 13, 14, 17, 20, 22, 24, 25
+	ERANGE, ENOSYS, ENAMETOOLONG, EOPNOTSUPP, ENODEV, ETIMEDOUT               = 34, 38, 36, 95, 19, 110
+	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY      = 6, 16, 18, 21, 27, 28, 29, 32, 39
+	ELOOP                                                                     = 40
+	ELIBBAD                                                                   = 80
+	EROFS, EUCLEAN                                                            = 30, 117
+	ENOTBLK                                                                   = 15
+	ENOTSOCK, EDESTADDRREQ, EMSGSIZE, EPROTOTYPE, ENOPROTOOPT                 = 88, 89, 90, 91, 92
+	EPROTONOSUPPORT, ESOCKTNOSUPPORT, EAFNOSUPPORT, EADDRINUSE, EADDRNOTAVAIL = 93, 94, 97, 98, 99
+	ENETUNREACH, ECONNRESET, EISCONN, ENOTCONN, ECONNREFUSED                  = 101, 104, 106, 107, 111
+	EHOSTUNREACH, EALREADY, EINPROGRESS, EDOM                                 = 113, 114, 115, 33
+	ERESTARTSYS                                                               = 512 // internal: restart or EINTR
 )
 
 // Linux/arm64 syscall numbers (asm-generic/unistd.h).
 const (
-	nrGetcwd, nrDup, nrDup3, nrFcntl, nrIoctl, nrOpenat, nrClose          = 17, 23, 24, 25, 29, 56, 57
-	nrRead, nrWrite, nrReadv, nrWritev, nrExit, nrExitGroup, nrSetTIDAddr = 63, 64, 65, 66, 93, 94, 96
-	nrFutex, nrNanosleep, nrClockGettime, nrClockGetres                   = 98, 101, 113, 114
-	nrSchedGetaffinity, nrSchedYield, nrKill, nrTkill, nrTgkill           = 123, 124, 129, 130, 131
-	nrSigaltstack, nrRtSigaction, nrRtSigprocmask, nrRtSigreturn          = 132, 134, 135, 139
-	nrSetgid, nrSetuid, nrUname, nrGetrlimit                              = 144, 146, 160, 163
-	nrGetpid, nrGetppid, nrGetuid, nrGeteuid, nrGetgid, nrGetegid         = 172, 173, 174, 175, 176, 177
-	nrGettid, nrBrk, nrMunmap, nrClone, nrExecve, nrMmap, nrMprotect      = 178, 214, 215, 220, 221, 222, 226
-	nrMadvise, nrWait4, nrPrlimit64, nrGetrandom                          = 233, 260, 261, 278
-	nrGetpgid, nrSetpgid                                                  = 155, 154
-	nrPrctl                                                               = 167
-	nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait                  = 19, 20, 21, 22
-	nrPread64, nrPwrite64, nrLseek, nrGetdents64, nrNewfstatat, nrFstat   = 67, 68, 62, 61, 79, 80
-	nrStatx, nrFaccessat, nrFaccessat2, nrMkdirat, nrMknodat, nrUnlinkat  = 291, 48, 439, 34, 33, 35
-	nrSymlinkat, nrLinkat, nrRenameat, nrRenameat2, nrReadlinkat          = 36, 37, 38, 276, 78
-	nrFchmod, nrFchmodat, nrFchownat, nrFchown, nrUtimensat               = 52, 53, 54, 55, 88
-	nrTruncate, nrFtruncate, nrFsync, nrFdatasync, nrSync, nrSyncfs       = 45, 46, 82, 83, 81, 267
-	nrChdir, nrFchdir, nrChroot, nrUmask, nrStatfs, nrFstatfs, nrSendfile = 49, 50, 51, 166, 43, 44, 71
-	nrPipe2, nrPpoll, nrPselect6, nrSetsid, nrGetsid                      = 59, 73, 72, 157, 156
-	nrSetresuid, nrSetresgid, nrGetresuid, nrGetresgid                    = 147, 149, 148, 150
-	nrSetreuid, nrSetregid, nrGetgroups, nrSetgroups                      = 145, 143, 158, 159
-	nrSysinfo, nrTimes, nrGetrusage, nrReboot, nrMremap                   = 179, 153, 165, 142, 216
-	nrClockNanosleep, nrRtSigsuspend, nrRtSigpending                      = 115, 133, 136
-	nrMount, nrUmount2, nrSethostname                                     = 40, 39, 161
-	nrRtSigtimedwait                                                      = 137
-	nrMsync                                                               = 227
+	nrGetcwd, nrDup, nrDup3, nrFcntl, nrIoctl, nrOpenat, nrClose            = 17, 23, 24, 25, 29, 56, 57
+	nrRead, nrWrite, nrReadv, nrWritev, nrExit, nrExitGroup, nrSetTIDAddr   = 63, 64, 65, 66, 93, 94, 96
+	nrFutex, nrNanosleep, nrClockGettime, nrClockGetres                     = 98, 101, 113, 114
+	nrSchedGetaffinity, nrSchedYield, nrKill, nrTkill, nrTgkill             = 123, 124, 129, 130, 131
+	nrSigaltstack, nrRtSigaction, nrRtSigprocmask, nrRtSigreturn            = 132, 134, 135, 139
+	nrSetgid, nrSetuid, nrUname, nrGetrlimit                                = 144, 146, 160, 163
+	nrGetpid, nrGetppid, nrGetuid, nrGeteuid, nrGetgid, nrGetegid           = 172, 173, 174, 175, 176, 177
+	nrGettid, nrBrk, nrMunmap, nrClone, nrExecve, nrMmap, nrMprotect        = 178, 214, 215, 220, 221, 222, 226
+	nrMadvise, nrWait4, nrPrlimit64, nrGetrandom                            = 233, 260, 261, 278
+	nrGetpgid, nrSetpgid                                                    = 155, 154
+	nrPrctl                                                                 = 167
+	nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait                    = 19, 20, 21, 22
+	nrPread64, nrPwrite64, nrLseek, nrGetdents64, nrNewfstatat, nrFstat     = 67, 68, 62, 61, 79, 80
+	nrStatx, nrFaccessat, nrFaccessat2, nrMkdirat, nrMknodat, nrUnlinkat    = 291, 48, 439, 34, 33, 35
+	nrSymlinkat, nrLinkat, nrRenameat, nrRenameat2, nrReadlinkat            = 36, 37, 38, 276, 78
+	nrFchmod, nrFchmodat, nrFchownat, nrFchown, nrUtimensat                 = 52, 53, 54, 55, 88
+	nrTruncate, nrFtruncate, nrFsync, nrFdatasync, nrSync, nrSyncfs         = 45, 46, 82, 83, 81, 267
+	nrChdir, nrFchdir, nrChroot, nrUmask, nrStatfs, nrFstatfs, nrSendfile   = 49, 50, 51, 166, 43, 44, 71
+	nrPipe2, nrPpoll, nrPselect6, nrSetsid, nrGetsid                        = 59, 73, 72, 157, 156
+	nrSetresuid, nrSetresgid, nrGetresuid, nrGetresgid                      = 147, 149, 148, 150
+	nrSetreuid, nrSetregid, nrGetgroups, nrSetgroups                        = 145, 143, 158, 159
+	nrSysinfo, nrTimes, nrGetrusage, nrReboot, nrMremap                     = 179, 153, 165, 142, 216
+	nrClockNanosleep, nrRtSigsuspend, nrRtSigpending                        = 115, 133, 136
+	nrMount, nrUmount2, nrSethostname                                       = 40, 39, 161
+	nrRtSigtimedwait                                                        = 137
+	nrMsync                                                                 = 227
+	nrSocket, nrSocketpair, nrBind, nrListen, nrAccept, nrConnect           = 198, 199, 200, 201, 202, 203
+	nrGetsockname, nrGetpeername, nrSendto, nrRecvfrom                      = 204, 205, 206, 207
+	nrSetsockopt, nrGetsockopt, nrShutdown, nrSendmsg, nrRecvmsg, nrAccept4 = 208, 209, 210, 211, 212, 242
 )
 
 // syscall services one SVC from EL0. k.mu is held; blocking handlers
@@ -311,6 +318,38 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysEpollCtl(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3]))
 	case nrEpollPwait:
 		set(k.sysEpollPwait(t, int(int32(a[0])), a[1], int(int32(a[2])), int(int32(a[3])), a[4], a[5]))
+	case nrSocket:
+		set(k.sysSocket(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2]))))
+	case nrSocketpair:
+		set(k.sysSocketpair(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3]))
+	case nrBind:
+		set(k.sysBind(t, int(int32(a[0])), a[1], a[2]))
+	case nrListen:
+		set(k.sysListen(t, int(int32(a[0])), int(int32(a[1]))))
+	case nrAccept:
+		set(k.sysAccept4(t, int(int32(a[0])), a[1], a[2], 0))
+	case nrAccept4:
+		set(k.sysAccept4(t, int(int32(a[0])), a[1], a[2], int(int32(a[3]))))
+	case nrConnect:
+		set(k.sysConnect(t, int(int32(a[0])), a[1], a[2]))
+	case nrGetsockname:
+		set(k.sysGetsockname(t, int(int32(a[0])), a[1], a[2], false))
+	case nrGetpeername:
+		set(k.sysGetsockname(t, int(int32(a[0])), a[1], a[2], true))
+	case nrSendto:
+		set(k.sysSendto(t, int(int32(a[0])), a[1], a[2], int(int32(a[3])), a[4], a[5]))
+	case nrRecvfrom:
+		set(k.sysRecvfrom(t, int(int32(a[0])), a[1], a[2], int(int32(a[3])), a[4], a[5]))
+	case nrSetsockopt:
+		set(k.sysSetsockopt(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3], a[4]))
+	case nrGetsockopt:
+		set(k.sysGetsockopt(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3], a[4]))
+	case nrShutdown:
+		set(k.sysShutdown(t, int(int32(a[0])), int(int32(a[1]))))
+	case nrSendmsg:
+		set(k.sysSendmsg(t, int(int32(a[0])), a[1], int(int32(a[2]))))
+	case nrRecvmsg:
+		set(k.sysRecvmsg(t, int(int32(a[0])), a[1], int(int32(a[2]))))
 	case nrRtSigtimedwait:
 		set(k.sysRtSigtimedwait(t, a[0], a[1], a[2], a[3]))
 	case nrMount:

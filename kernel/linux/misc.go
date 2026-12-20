@@ -214,6 +214,18 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 		return 0
 	}
 	switch e.f.kind {
+	case fileSocket:
+		if cmd == fionread {
+			var b [4]byte
+			if s := e.f.sock; s.tcp != nil || s.ux != nil {
+				put32(b[:], 0) // queued byte counts are not exported (report)
+			}
+			if k.copyOutLocked(t.p, arg, b[:]) != nil {
+				return -EFAULT
+			}
+			return 0
+		}
+		return k.ifIoctl(t, cmd, arg)
 	case fileDevice:
 		return e.f.dev.ioctl(k, t, e.f, cmd, arg)
 	case filePipe:

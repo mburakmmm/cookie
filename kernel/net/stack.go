@@ -1,0 +1,423 @@
+// Package net is Cookie's IPv4 network stack (M06, ADR-0007): Ethernet,
+// ARP, IPv4 (no fragmentation), ICMP echo, UDP and TCP, plus loopback. It
+// is ordinary Go with one mutex; the Linux socket layer (kernel/linux)
+// drives it with non-blocking calls and waits on Changed for readiness.
+// The link is any frame sender (virtio-net); frames come in via Input.
+package net
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"sync"
+	"time"
+)
+
+// Errors mapped to errno by the socket layer.
+var (
+	ErrWouldBlock   = errors.New("EAGAIN")
+	ErrInProgress   = errors.New("EINPROGRESS")
+	ErrConnRefused  = errors.New("ECONNREFUSED")
+	ErrConnReset    = errors.New("ECONNRESET")
+	ErrTimedOut     = errors.New("ETIMEDOUT")
+	ErrHostUnreach  = errors.New("EHOSTUNREACH")
+	ErrNetUnreach   = errors.New("ENETUNREACH")
+	ErrAddrInUse    = errors.New("EADDRINUSE")
+	ErrAddrNotAvail = errors.New("EADDRNOTAVAIL")
+	ErrNotConn      = errors.New("ENOTCONN")
+	ErrIsConn       = errors.New("EISCONN")
+	ErrPipe         = errors.New("EPIPE")
+	ErrInval        = errors.New("EINVAL")
+	ErrMsgSize      = errors.New("EMSGSIZE")
+	ErrAlready      = errors.New("EALREADY")
+)
+
+type IP [4]byte
+
+func (a IP) u32() uint32  { return binary.BigEndian.Uint32(a[:]) }
+func ipFrom(v uint32) IP  { var a IP; binary.BigEndian.PutUint32(a[:], v); return a }
+func (a IP) IsZero() bool { return a == IP{} }
+
+// Addr is an IPv4 socket address.
+type Addr struct {
+	IP   IP
+	Port uint16
+}
+
+// Link sends Ethernet frames.
+type Link interface {
+	Send(frame []byte) error
+}
+
+const (
+	ethARP, ethIPv4          = 0x0806, 0x0800
+	protoICMP, protoTCP      = 1, 6
+	protoUDP                 = 17
+	ephemeralLo, ephemeralHi = 32768, 60999
+	mtu                      = 1500
+	arpRetry                 = time.Second
+	arpTries                 = 3
+)
+
+// Stack is one network stack instance.
+type Stack struct {
+	mu      sync.Mutex
+	link    Link
+	MAC     [6]byte
+	ip      IP
+	mask    IP
+	gw      IP
+	up      bool
+	loUp    bool
+	arp     map[IP][6]byte
+	arpWait map[IP]*arpPending
+	udp     map[uint16][]*UDPConn
+	tcp     map[tcpKey]*TCPConn
+	listen  map[uint16][]*TCPConn
+	nextEph uint16
+	loopq   [][]byte
+	changed chan struct{}
+
+	// DropEvery drops every n-th outbound TCP segment (test hook for
+	// retransmission; 0 = never).
+	DropEvery int
+	tcpOut    int
+
+	Stats Stats
+}
+
+// Stats counts packets for the kernel's reports.
+type Stats struct {
+	RxFrames, TxFrames, RxDropped, BadChecksum, ARPRequests uint64
+	TCPRetransmits, TCPResets, Dropped                      uint64
+}
+
+type arpPending struct {
+	frames [][]byte // IPv4 packets waiting for the MAC
+	tries  int
+	conns  []*TCPConn
+	since  time.Time
+}
+
+// New creates a stack on link (nil: loopback only).
+func New(link Link, mac [6]byte) *Stack {
+	s := &Stack{link: link, MAC: mac, arp: map[IP][6]byte{}, arpWait: map[IP]*arpPending{},
+		udp: map[uint16][]*UDPConn{}, tcp: map[tcpKey]*TCPConn{}, listen: map[uint16][]*TCPConn{},
+		changed: make(chan struct{}, 1), nextEph: ephemeralLo}
+	go s.timers()
+	return s
+}
+
+// Changed delivers a value whenever socket readiness may have changed.
+func (s *Stack) Changed() <-chan struct{} { return s.changed }
+
+func (s *Stack) notify() {
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Configure sets the interface address (ifconfig/route ioctls).
+func (s *Stack) Configure(ip, mask, gw IP, up bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !ip.IsZero() || !up {
+		s.ip = ip
+	}
+	if !mask.IsZero() {
+		s.mask = mask
+	}
+	if !gw.IsZero() {
+		s.gw = gw
+	}
+	s.up = up
+}
+
+// SetLoopback brings lo up or down.
+func (s *Stack) SetLoopback(up bool) { s.mu.Lock(); s.loUp = up; s.mu.Unlock() }
+
+// Config returns the interface configuration.
+func (s *Stack) Config() (ip, mask, gw IP, up, loUp bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ip, s.mask, s.gw, s.up, s.loUp
+}
+
+func checksum(b []byte, sum uint32) uint16 {
+	for len(b) >= 2 {
+		sum += uint32(binary.BigEndian.Uint16(b))
+		b = b[2:]
+	}
+	if len(b) == 1 {
+		sum += uint32(b[0]) << 8
+	}
+	for sum>>16 != 0 {
+		sum = sum&0xffff + sum>>16
+	}
+	return ^uint16(sum)
+}
+
+func pseudo(src, dst IP, proto byte, n int) uint32 {
+	var sum uint32
+	sum += uint32(binary.BigEndian.Uint16(src[:2])) + uint32(binary.BigEndian.Uint16(src[2:]))
+	sum += uint32(binary.BigEndian.Uint16(dst[:2])) + uint32(binary.BigEndian.Uint16(dst[2:]))
+	return sum + uint32(proto) + uint32(n)
+}
+
+func isLoop(a IP) bool { return a[0] == 127 }
+
+// local reports whether dst is one of our addresses.
+func (s *Stack) local(dst IP) bool {
+	return isLoop(dst) && s.loUp || s.up && dst == s.ip && !s.ip.IsZero()
+}
+
+// srcFor picks the source address for dst; false: no route.
+func (s *Stack) srcFor(dst IP) (IP, bool) {
+	switch {
+	case isLoop(dst):
+		return IP{127, 0, 0, 1}, s.loUp
+	case dst == s.ip && s.up:
+		return s.ip, true
+	case s.up && !s.ip.IsZero():
+		return s.ip, true
+	}
+	return IP{}, false
+}
+
+// Input processes one received Ethernet frame (from the driver).
+func (s *Stack) Input(frame []byte) {
+	s.mu.Lock()
+	defer s.unlock()
+	s.Stats.RxFrames++
+	if len(frame) < 14 {
+		s.Stats.RxDropped++
+		return
+	}
+	dst := frame[0:6]
+	if !(isBroadcast(dst) || [6]byte(dst) == s.MAC) {
+		return
+	}
+	switch binary.BigEndian.Uint16(frame[12:]) {
+	case ethARP:
+		s.arpInput(frame[14:])
+	case ethIPv4:
+		s.ipInput(append([]byte(nil), frame[14:]...))
+	}
+}
+
+// unlock delivers queued loopback packets, then releases the lock.
+func (s *Stack) unlock() {
+	for len(s.loopq) > 0 {
+		p := s.loopq[0]
+		s.loopq = s.loopq[1:]
+		s.ipInput(p)
+	}
+	s.mu.Unlock()
+	s.notify()
+}
+
+func isBroadcast(m []byte) bool {
+	return m[0] == 0xff && m[1] == 0xff && m[2] == 0xff && m[3] == 0xff && m[4] == 0xff && m[5] == 0xff
+}
+
+func (s *Stack) arpInput(p []byte) {
+	if len(p) < 28 || binary.BigEndian.Uint16(p[0:]) != 1 || binary.BigEndian.Uint16(p[2:]) != ethIPv4 || p[4] != 6 || p[5] != 4 {
+		return
+	}
+	op := binary.BigEndian.Uint16(p[6:])
+	var smac [6]byte
+	copy(smac[:], p[8:14])
+	sip, tip := IP(p[14:18]), IP(p[24:28])
+	if !s.up || s.ip.IsZero() {
+		return
+	}
+	if !sip.IsZero() {
+		s.arp[sip] = smac
+		if w := s.arpWait[sip]; w != nil {
+			delete(s.arpWait, sip)
+			for _, f := range w.frames {
+				s.sendEth(smac, ethIPv4, f)
+			}
+		}
+	}
+	if op == 1 && tip == s.ip { // request for us: reply
+		r := make([]byte, 28)
+		copy(r, p[:6])
+		binary.BigEndian.PutUint16(r[6:], 2)
+		copy(r[8:], s.MAC[:])
+		copy(r[14:], s.ip[:])
+		copy(r[18:], smac[:])
+		copy(r[24:], sip[:])
+		s.sendEth(smac, ethARP, r)
+	}
+}
+
+func (s *Stack) sendEth(dst [6]byte, typ uint16, payload []byte) {
+	if s.link == nil {
+		return
+	}
+	f := make([]byte, 14+len(payload))
+	copy(f, dst[:])
+	copy(f[6:], s.MAC[:])
+	binary.BigEndian.PutUint16(f[12:], typ)
+	copy(f[14:], payload)
+	if s.link.Send(f) == nil {
+		s.Stats.TxFrames++
+	}
+}
+
+func (s *Stack) arpRequest(ip IP) {
+	r := make([]byte, 28)
+	binary.BigEndian.PutUint16(r[0:], 1)
+	binary.BigEndian.PutUint16(r[2:], ethIPv4)
+	r[4], r[5] = 6, 4
+	binary.BigEndian.PutUint16(r[6:], 1)
+	copy(r[8:], s.MAC[:])
+	copy(r[14:], s.ip[:])
+	copy(r[24:], ip[:])
+	s.Stats.ARPRequests++
+	s.sendEth([6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, ethARP, r)
+}
+
+// ipOutput sends an IPv4 packet (header built here); conn is told when the
+// next hop cannot be resolved.
+func (s *Stack) ipOutput(src, dst IP, proto byte, payload []byte, conn *TCPConn) error {
+	p := make([]byte, 20+len(payload))
+	p[0], p[1] = 0x45, 0
+	binary.BigEndian.PutUint16(p[2:], uint16(len(p)))
+	var id [2]byte
+	rand.Read(id[:])
+	copy(p[4:6], id[:])
+	binary.BigEndian.PutUint16(p[6:], 0x4000) // DF
+	p[8], p[9] = 64, proto
+	copy(p[12:], src[:])
+	copy(p[16:], dst[:])
+	binary.BigEndian.PutUint16(p[10:], checksum(p[:20], 0))
+	copy(p[20:], payload)
+	if s.local(dst) {
+		s.loopq = append(s.loopq, p)
+		return nil
+	}
+	if !s.up || s.ip.IsZero() {
+		return ErrNetUnreach
+	}
+	hop := dst
+	if dst.u32()&s.mask.u32() != s.ip.u32()&s.mask.u32() {
+		if s.gw.IsZero() {
+			return ErrNetUnreach
+		}
+		hop = s.gw
+	}
+	if dst == (IP{255, 255, 255, 255}) || dst.u32() == s.ip.u32()|^s.mask.u32() {
+		s.sendEth([6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, ethIPv4, p)
+		return nil
+	}
+	if mac, ok := s.arp[hop]; ok {
+		s.sendEth(mac, ethIPv4, p)
+		return nil
+	}
+	w := s.arpWait[hop]
+	if w == nil {
+		w = &arpPending{since: time.Now()}
+		s.arpWait[hop] = w
+		s.arpRequest(hop)
+		w.tries = 1
+	}
+	if len(w.frames) < 16 {
+		w.frames = append(w.frames, p)
+	}
+	if conn != nil {
+		w.conns = append(w.conns, conn)
+	}
+	return nil
+}
+
+func (s *Stack) ipInput(p []byte) {
+	if len(p) < 20 || p[0]>>4 != 4 {
+		s.Stats.RxDropped++
+		return
+	}
+	ihl := int(p[0]&0xf) * 4
+	total := int(binary.BigEndian.Uint16(p[2:]))
+	if ihl < 20 || total < ihl || total > len(p) {
+		s.Stats.RxDropped++
+		return
+	}
+	if checksum(p[:ihl], 0) != 0 {
+		s.Stats.BadChecksum++
+		return
+	}
+	if fo := binary.BigEndian.Uint16(p[6:]); fo&0x3fff != 0 { // MF or offset: fragments are not reassembled
+		s.Stats.RxDropped++
+		return
+	}
+	src, dst := IP(p[12:16]), IP(p[16:20])
+	if !s.local(dst) && dst != (IP{255, 255, 255, 255}) {
+		return
+	}
+	body := p[ihl:total]
+	switch p[9] {
+	case protoICMP:
+		s.icmpInput(src, dst, body)
+	case protoUDP:
+		s.udpInput(src, dst, body)
+	case protoTCP:
+		s.tcpInput(src, dst, body)
+	}
+}
+
+func (s *Stack) icmpInput(src, dst IP, b []byte) {
+	if len(b) < 8 || checksum(b, 0) != 0 {
+		return
+	}
+	if b[0] == 8 { // echo request -> reply
+		r := append([]byte(nil), b...)
+		r[0] = 0
+		r[2], r[3] = 0, 0
+		binary.BigEndian.PutUint16(r[2:], checksum(r, 0))
+		s.ipOutput(dst, src, protoICMP, r, nil)
+	}
+}
+
+// ephemeral returns a free local port for proto (udp or tcp).
+func (s *Stack) ephemeral(used func(uint16) bool) (uint16, error) {
+	for i := 0; i < ephemeralHi-ephemeralLo+1; i++ {
+		p := s.nextEph
+		s.nextEph++
+		if s.nextEph > ephemeralHi {
+			s.nextEph = ephemeralLo
+		}
+		if !used(p) {
+			return p, nil
+		}
+	}
+	return 0, ErrAddrInUse
+}
+
+// timers drives ARP retries, TCP retransmission, persist and TIME_WAIT.
+func (s *Stack) timers() {
+	for {
+		time.Sleep(50 * time.Millisecond)
+		s.mu.Lock()
+		now := time.Now()
+		for ip, w := range s.arpWait {
+			if now.Sub(w.since) < time.Duration(w.tries)*arpRetry {
+				continue
+			}
+			if w.tries >= arpTries {
+				delete(s.arpWait, ip)
+				for _, c := range w.conns {
+					c.fail(ErrHostUnreach)
+				}
+				continue
+			}
+			w.tries++
+			s.arpRequest(ip)
+		}
+		for _, c := range s.tcp {
+			c.tick(now)
+		}
+		s.unlock()
+	}
+}

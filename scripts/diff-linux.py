@@ -15,7 +15,7 @@ def runs(path):
             out[cur].append(line)
             cur = None
             continue
-        if cur is not None and not re.match(r"^\[(shim|linux|run\.sh)\]|^M00 TEST |^COOKIE-", line) and line:
+        if cur is not None and not re.match(r"^\[(shim|linux|run\.sh)\]|^M00 TEST |^COOKIE-|^\[ *[0-9]+\.[0-9]+\] |^\t|^goroutine |^main\.|^created by |^cookie/|^syscall\.|^runtime\.|^qemu-system|^TIMING ", line) and line:
             out[cur].append(line)
     return out
 

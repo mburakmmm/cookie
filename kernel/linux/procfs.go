@@ -2,6 +2,8 @@ package linux
 
 import (
 	"fmt"
+
+	knet "cookie/kernel/net"
 	"runtime"
 	"sort"
 	"strconv"
@@ -333,6 +335,7 @@ func (k *Kernel) procRoot() *inode {
 			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\n\text2\n"
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys)}),
+		"net": k.staticDir(map[string]*inode{"dev": k.dynFile(procNetDev, 0444), "route": k.dynFile(procNetRoute, 0444)}),
 	}
 	root := k.fs.newInode(sIFDIR|0555, 0, 0)
 	root.synth = true
@@ -719,4 +722,38 @@ func (k *Kernel) AddDisk(d BlockDevice) {
 	k.mu.Lock()
 	k.disks = append(k.disks, d)
 	k.mu.Unlock()
+}
+
+func procNetDev(k *Kernel, p *Process) string {
+	s := "Inter-|   Receive                                                |  Transmit\n" +
+		" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+	s += "    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n"
+	if k.netNIC {
+		st := k.net.Stats
+		s += fmt.Sprintf("  eth0: %7d %7d    0 %4d    0     0          0         0 %8d %7d    0    0    0     0       0          0\n",
+			0, st.RxFrames, st.RxDropped, 0, st.TxFrames)
+	}
+	return s
+}
+
+// /proc/net/route: the default route and the local subnet (hex, host order).
+func procNetRoute(k *Kernel, p *Process) string {
+	s := "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+	if !k.netNIC {
+		return s
+	}
+	ip, mask, gw, up, _ := k.net.Config()
+	if !up || ip.IsZero() {
+		return s
+	}
+	le := func(a knet.IP) uint32 { return uint32(a[0]) | uint32(a[1])<<8 | uint32(a[2])<<16 | uint32(a[3])<<24 }
+	if !gw.IsZero() {
+		s += fmt.Sprintf("eth0\t%08X\t%08X\t0003\t0\t0\t0\t%08X\t0\t0\t0\n", 0, le(gw), 0)
+	}
+	var net knet.IP
+	for i := range net {
+		net[i] = ip[i] & mask[i]
+	}
+	s += fmt.Sprintf("eth0\t%08X\t%08X\t0001\t0\t0\t0\t%08X\t0\t0\t0\n", le(net), 0, le(mask))
+	return s
 }

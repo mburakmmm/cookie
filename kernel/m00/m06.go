@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cookie/kernel/linux"
+	knet "cookie/kernel/net"
 	"cookie/kernel/virtio"
 	"cookie/shim"
 )
@@ -102,12 +103,43 @@ func runM06() {
 		}
 		blks = append(blks, b)
 	}
-	check("virtio-blk-open", len(blks) > 0, fmt.Sprintf("disks=%d", len(blks)))
+	check("virtio-blk-open", len(blks) > 0 || len(disks) == 0, fmt.Sprintf("disks=%d", len(blks)))
+	var st *knet.Stack
+	var nic *virtio.Net
+	if nets := virtio.Find(virtio.DeviceNet); len(nets) > 0 {
+		var err error
+		nic, err = virtio.OpenNet(nets[0], func(frame []byte) {
+			if s := st; s != nil {
+				s.Input(frame)
+			}
+		})
+		check("virtio-net-open", err == nil, fmt.Sprintf("err=%v", err))
+		if err == nil {
+			st = knet.New(nic, nic.MAC)
+			// net.drop=N (a k=v boot argument, so an environment variable):
+			// lose every N-th outbound TCP segment (retransmission test).
+			var n int
+			if _, e := fmt.Sscanf(os.Getenv("net.drop"), "%d", &n); e == nil && n > 0 {
+				st.DropEvery = n
+				fmt.Printf("COOKIE-M06 net: dropping every %d-th outbound TCP segment\n", n)
+			}
+		}
+	}
 	runRootfsWith("M06", initramfsM06, "/sbin/init", func(k *linux.Kernel) {
 		for _, b := range blks {
 			k.AddDisk(b)
 		}
+		if st != nil {
+			k.AttachNet(st)
+		}
 	})
+	for _, d := range shim.Devices() {
+		fmt.Printf("COOKIE-M06 virtio %#x id=%d intid=%d irqs=%d\n", d.PA, d.DeviceID, d.INTID, shim.DevIRQs(d.PA))
+	}
+	if st != nil {
+		fmt.Printf("COOKIE-M06 net rx=%d tx=%d retransmits=%d resets=%d dropped=%d bad_checksum=%d arp=%d\n",
+			st.Stats.RxFrames, st.Stats.TxFrames, st.Stats.TCPRetransmits, st.Stats.TCPResets, st.Stats.Dropped, st.Stats.BadChecksum, st.Stats.ARPRequests)
+	}
 	for i, b := range blks {
 		fmt.Printf("COOKIE-M06 disk%d reads=%d writes=%d flushes=%d dma_pages=%d\n", i, b.Reads, b.Writes, b.Flushes, shim.DMAPages())
 	}

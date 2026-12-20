@@ -189,6 +189,15 @@ type Buf struct {
 type inflight struct {
 	done     chan result
 	writable uint32
+	ordered  chan Completion // SubmitOrdered: completions in used-ring order
+	token    int
+}
+
+// Completion reports one request of SubmitOrdered.
+type Completion struct {
+	Token int
+	N     uint32
+	Err   error
 }
 
 type result struct {
@@ -275,7 +284,9 @@ func (q *Queue) Do(bufs []Buf, timeout time.Duration) (uint32, error) {
 }
 
 // Submit queues a descriptor chain; the channel receives its completion.
-func (q *Queue) Submit(bufs []Buf) (<-chan result, error) {
+func (q *Queue) Submit(bufs []Buf) (<-chan result, error) { return q.submit(bufs, nil, 0) }
+
+func (q *Queue) submit(bufs []Buf, ordered chan Completion, token int) (<-chan result, error) {
 	if len(bufs) == 0 || len(bufs) > int(q.size) {
 		return nil, errors.New("virtio: bad chain length")
 	}
@@ -318,7 +329,7 @@ func (q *Queue) Submit(bufs []Buf) (<-chan result, error) {
 		put16(dv+14, next)
 	}
 	head := ids[0]
-	in := &inflight{done: make(chan result, 1), writable: writable}
+	in := &inflight{done: make(chan result, 1), writable: writable, ordered: ordered, token: token}
 	q.pend[head] = in
 	put16(q.avail+4+uintptr(q.nextAvail%q.size)*2, head)
 	q.nextAvail++
@@ -365,7 +376,11 @@ func (q *Queue) drain() error {
 				return fmt.Errorf("%w: descriptor chain corrupted", ErrDevice)
 			}
 		}
-		in.done <- result{n: n}
+		if in.ordered != nil {
+			in.ordered <- Completion{Token: in.token, N: n} // buffered: never blocks the drain
+		} else {
+			in.done <- result{n: n}
+		}
 		q.cond.Broadcast()
 	}
 	return nil
@@ -373,7 +388,11 @@ func (q *Queue) drain() error {
 
 func (q *Queue) failAll(err error) {
 	for id, in := range q.pend {
-		in.done <- result{err: err}
+		if in.ordered != nil {
+			in.ordered <- Completion{Token: in.token, Err: err}
+		} else {
+			in.done <- result{err: err}
+		}
 		delete(q.pend, id)
 	}
 	q.cond.Broadcast()
@@ -388,4 +407,12 @@ func Find(id uint32) []shim.Dev {
 		}
 	}
 	return out
+}
+
+// SubmitOrdered queues a chain whose completion goes to ch (which must have
+// room for every request submitted this way) in the order the device
+// completes them: receive paths need the used-ring order preserved.
+func (q *Queue) SubmitOrdered(bufs []Buf, ch chan Completion, token int) error {
+	_, err := q.submit(bufs, ch, token)
+	return err
 }

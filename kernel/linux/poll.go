@@ -33,6 +33,8 @@ func (f *openFile) readyLocked() uint32 {
 		return 0
 	case fileDevice:
 		return f.dev.ready()
+	case fileSocket:
+		return f.sock.ready()
 	case filePipe:
 		switch f.flags & oAccmode {
 		case oRDONLY:

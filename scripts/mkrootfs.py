@@ -64,6 +64,9 @@ for n in sorted(os.listdir(tests)):
         f("tests/" + n, open(p, "rb").read(), 0o755 if n.endswith(".sh") else 0o644)
 if profile == "m06":
     d("lib/modules")
+    f("etc/resolv.conf", b"nameserver 127.0.0.1\n")
+    f("etc/hosts", b"127.0.0.1 localhost\n")
+    f("etc/services", b"echo 7/tcp\ndomain 53/udp\n")
 if profile == "m04":
     d("sbin")
 # permission fixtures

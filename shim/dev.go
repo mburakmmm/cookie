@@ -204,3 +204,11 @@ func DMAPages() uint64 { return dmaPages }
 
 // PageSize is the DMA frame size.
 const PageSize = arm64.PageSize
+
+// DevIRQs returns how many interrupts the device at pa raised.
+func DevIRQs(pa uintptr) uint64 {
+	if i := devIndex(pa); i >= 0 {
+		return devAt(i).irqs
+	}
+	return 0
+}

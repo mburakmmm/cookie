@@ -1,0 +1,779 @@
+package net
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"time"
+)
+
+// TCP (RFC 9293 core): three-way handshake, MSS option, in-order receive
+// (out-of-order segments are dropped and re-ACKed), go-back-N retransmission
+// with exponential RTO backoff, zero-window persist probes, FIN/RST, a short
+// TIME_WAIT, listen backlogs. No SACK, window scaling, timestamps or
+// congestion control beyond the peer's window (documented in ADR-0007).
+
+const (
+	tcpFIN, tcpSYN, tcpRST, tcpPSH, tcpACK = 1, 2, 4, 8, 16
+
+	stClosed = iota
+	stListen
+	stSynSent
+	stSynRcvd
+	stEstablished
+	stFinWait1
+	stFinWait2
+	stCloseWait
+	stClosing
+	stLastAck
+	stTimeWait
+
+	tcpMSS         = 1460
+	tcpBuf         = 64 << 10
+	rtoInit        = time.Second
+	rtoMin         = 200 * time.Millisecond
+	rtoMax         = 30 * time.Second
+	maxRetries     = 8
+	synRetries     = 5
+	timeWaitDur    = 2 * time.Second
+	defaultBacklog = 16
+)
+
+type tcpKey struct {
+	lip   IP
+	lport uint16
+	rip   IP
+	rport uint16
+}
+
+// TCPConn is one TCP socket (listening or connected).
+type TCPConn struct {
+	s      *Stack
+	state  int
+	local  Addr
+	remote Addr
+	bound  bool
+	err    error // pending socket error (SO_ERROR), reported once
+
+	// listening
+	backlog int
+	pending []*TCPConn // handshake in progress
+	ready   []*TCPConn // established, waiting for accept
+	parent  *TCPConn
+
+	// send
+	iss, sndUna, sndNxt uint32
+	sndWnd              uint32
+	sbuf                []byte // from sndUna on: sent-unacked, then unsent
+	finQueued           bool   // shutdown(WR)/close: FIN after sbuf
+	finSent             bool
+	mss                 int
+	// receive
+	irs, rcvNxt uint32
+	rbuf        []byte
+	finRcvd     bool
+	rdShut      bool
+
+	rto       time.Duration
+	rtoAt     time.Time
+	retries   int
+	persistAt time.Time
+	twUntil   time.Time
+	closed    bool // the socket was closed by the user (no fd any more)
+	NoDelay   bool
+}
+
+// NewTCP creates an unbound TCP socket.
+func (s *Stack) NewTCP() *TCPConn { return &TCPConn{s: s, state: stClosed, mss: 536, rto: rtoInit} }
+
+func (s *Stack) tcpPortUsed(p uint16) bool {
+	if len(s.listen[p]) > 0 {
+		return true
+	}
+	for k := range s.tcp {
+		if k.lport == p {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *TCPConn) bindLocked(a Addr, reuse bool) error {
+	s := c.s
+	if c.bound {
+		return ErrInval
+	}
+	if !a.IP.IsZero() && !s.local(a.IP) {
+		return ErrAddrNotAvail
+	}
+	if a.Port == 0 {
+		p, err := s.ephemeral(s.tcpPortUsed)
+		if err != nil {
+			return err
+		}
+		a.Port = p
+	} else {
+		for _, l := range s.listen[a.Port] {
+			if l.local.IP == a.IP || l.local.IP.IsZero() || a.IP.IsZero() {
+				return ErrAddrInUse
+			}
+		}
+		if !reuse {
+			for k, o := range s.tcp {
+				if k.lport == a.Port && o.state != stTimeWait {
+					return ErrAddrInUse
+				}
+			}
+		}
+	}
+	c.local, c.bound = a, true
+	return nil
+}
+
+// Bind binds to a (port 0: ephemeral); reuse is SO_REUSEADDR.
+func (c *TCPConn) Bind(a Addr, reuse bool) error {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return c.bindLocked(a, reuse)
+}
+
+// Listen starts accepting connections.
+func (c *TCPConn) Listen(backlog int) error {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.state != stClosed && c.state != stListen {
+		return ErrInval
+	}
+	if !c.bound {
+		if err := c.bindLocked(Addr{}, false); err != nil {
+			return err
+		}
+	}
+	if backlog <= 0 || backlog > 4096 {
+		backlog = defaultBacklog
+	}
+	c.backlog = backlog
+	if c.state != stListen {
+		c.state = stListen
+		s.listen[c.local.Port] = append(s.listen[c.local.Port], c)
+	}
+	return nil
+}
+
+// Accept takes an established connection (ErrWouldBlock if none).
+func (c *TCPConn) Accept() (*TCPConn, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.state != stListen {
+		return nil, ErrInval
+	}
+	if len(c.ready) == 0 {
+		return nil, ErrWouldBlock
+	}
+	n := c.ready[0]
+	c.ready = c.ready[1:]
+	n.parent = nil
+	return n, nil
+}
+
+func randU32() uint32 {
+	var b [4]byte
+	rand.Read(b[:])
+	return binary.BigEndian.Uint32(b[:])
+}
+
+// Connect starts the handshake (ErrInProgress); the result shows in State
+// and Err (SO_ERROR).
+func (c *TCPConn) Connect(a Addr) error {
+	s := c.s
+	s.mu.Lock()
+	defer s.unlock()
+	switch c.state {
+	case stSynSent:
+		return ErrAlready
+	case stEstablished, stCloseWait, stFinWait1, stFinWait2:
+		return ErrIsConn
+	case stListen:
+		return ErrInval
+	}
+	if c.err != nil { // a previous attempt failed
+		err := c.err
+		c.err = nil
+		return err
+	}
+	src, ok := s.srcFor(a.IP)
+	if !ok {
+		return ErrNetUnreach
+	}
+	if !c.bound {
+		if err := c.bindLocked(Addr{}, false); err != nil {
+			return err
+		}
+	}
+	if c.local.IP.IsZero() {
+		c.local.IP = src
+	}
+	k := tcpKey{c.local.IP, c.local.Port, a.IP, a.Port}
+	if s.tcp[k] != nil {
+		return ErrAddrInUse
+	}
+	c.remote = a
+	c.iss = randU32()
+	c.sndUna, c.sndNxt = c.iss, c.iss+1
+	c.state = stSynSent
+	s.tcp[k] = c
+	c.rtoAt = time.Now().Add(c.rto)
+	c.send(c.iss, tcpSYN, nil, true)
+	return ErrInProgress
+}
+
+// State helpers for the socket layer.
+func (c *TCPConn) Connected() bool {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return c.state >= stEstablished
+}
+
+// Pending returns and clears the socket error (SO_ERROR).
+func (c *TCPConn) Pending() error {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	e := c.err
+	c.err = nil
+	return e
+}
+
+// Connecting reports a handshake in progress.
+func (c *TCPConn) Connecting() bool {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return c.state == stSynSent || c.state == stSynRcvd
+}
+
+// Ready returns readiness: readable (data, EOF, error, or a connection to
+// accept), writable, hang-up.
+func (c *TCPConn) Ready() (rd, wr, hup, errp bool) {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	if c.state == stListen {
+		return len(c.ready) > 0, false, false, false
+	}
+	rd = len(c.rbuf) > 0 || c.finRcvd || c.err != nil || c.state == stClosed && c.remote.Port != 0
+	wr = c.state == stEstablished || c.state == stCloseWait
+	wr = wr && len(c.sbuf) < tcpBuf && !c.finQueued || c.err != nil
+	hup = c.state == stClosed && c.remote.Port != 0 || c.finRcvd && c.finQueued
+	return rd, wr, hup, c.err != nil
+}
+
+// Write queues data (partial on a full buffer; ErrWouldBlock if none fits).
+func (c *TCPConn) Write(b []byte) (int, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.unlock()
+	if c.err != nil {
+		err := c.err
+		c.err = nil
+		return 0, err
+	}
+	switch c.state {
+	case stEstablished, stCloseWait:
+	case stSynSent, stSynRcvd:
+		return 0, ErrWouldBlock
+	default: // never connected or closed: EPIPE (sk_stream_wait_connect)
+		return 0, ErrPipe
+	}
+	if c.finQueued {
+		return 0, ErrPipe
+	}
+	room := tcpBuf - len(c.sbuf)
+	if room <= 0 {
+		return 0, ErrWouldBlock
+	}
+	n := min(room, len(b))
+	c.sbuf = append(c.sbuf, b[:n]...)
+	c.output()
+	return n, nil
+}
+
+// Read takes received data (0, nil at EOF; ErrWouldBlock if none yet).
+func (c *TCPConn) Read(b []byte) (int, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.unlock()
+	if len(c.rbuf) == 0 {
+		if c.err != nil {
+			err := c.err
+			c.err = nil
+			return 0, err
+		}
+		if c.finRcvd || c.rdShut {
+			return 0, nil
+		}
+		switch c.state {
+		case stEstablished, stFinWait1, stFinWait2:
+			return 0, ErrWouldBlock
+		case stSynSent, stSynRcvd:
+			return 0, ErrWouldBlock
+		}
+		if c.remote.Port == 0 {
+			return 0, ErrNotConn
+		}
+		return 0, nil
+	}
+	wasFull := tcpBuf-len(c.rbuf) < c.mss
+	n := copy(b, c.rbuf)
+	c.rbuf = c.rbuf[n:]
+	if wasFull && tcpBuf-len(c.rbuf) >= c.mss { // window update
+		c.send(c.sndNxt, tcpACK, nil, false)
+	}
+	return n, nil
+}
+
+// Shutdown: rd, wr as SHUT_RD/SHUT_WR.
+func (c *TCPConn) Shutdown(rd, wr bool) error {
+	s := c.s
+	s.mu.Lock()
+	defer s.unlock()
+	if c.state < stEstablished && c.state != stListen {
+		return ErrNotConn
+	}
+	if rd {
+		c.rdShut = true
+		c.rbuf = nil
+	}
+	if wr && !c.finQueued && (c.state == stEstablished || c.state == stCloseWait) {
+		c.finQueued = true
+		c.output()
+	}
+	return nil
+}
+
+// Close releases the socket: a graceful FIN, or RST when unread data
+// remains (RFC 2525 / Linux behaviour).
+func (c *TCPConn) Close() {
+	s := c.s
+	s.mu.Lock()
+	defer s.unlock()
+	c.closed = true
+	switch c.state {
+	case stListen:
+		l := s.listen[c.local.Port]
+		for i, o := range l {
+			if o == c {
+				s.listen[c.local.Port] = append(l[:i:i], l[i+1:]...)
+			}
+		}
+		if len(s.listen[c.local.Port]) == 0 {
+			delete(s.listen, c.local.Port)
+		}
+		for _, p := range append(c.pending, c.ready...) {
+			p.reset()
+		}
+		c.state = stClosed
+	case stSynSent:
+		c.remove()
+	case stSynRcvd, stEstablished, stCloseWait:
+		if len(c.rbuf) > 0 {
+			c.reset()
+			return
+		}
+		c.finQueued = true
+		c.output()
+	}
+}
+
+func (c *TCPConn) key() tcpKey { return tcpKey{c.local.IP, c.local.Port, c.remote.IP, c.remote.Port} }
+
+func (c *TCPConn) remove() {
+	delete(c.s.tcp, c.key())
+	c.state = stClosed
+}
+
+// reset sends RST and drops the connection.
+func (c *TCPConn) reset() {
+	if c.state >= stSynRcvd && c.state != stTimeWait {
+		c.send(c.sndNxt, tcpRST|tcpACK, nil, false)
+		c.s.Stats.TCPResets++
+	}
+	c.remove()
+}
+
+func (c *TCPConn) fail(err error) {
+	if c.state == stClosed {
+		return
+	}
+	c.err = err
+	c.remove()
+}
+
+// send emits one segment.
+func (c *TCPConn) send(seq uint32, flags byte, data []byte, mssOpt bool) {
+	s := c.s
+	hl := 20
+	if mssOpt {
+		hl = 24
+	}
+	h := make([]byte, hl+len(data))
+	binary.BigEndian.PutUint16(h[0:], c.local.Port)
+	binary.BigEndian.PutUint16(h[2:], c.remote.Port)
+	binary.BigEndian.PutUint32(h[4:], seq)
+	if flags&tcpACK != 0 {
+		binary.BigEndian.PutUint32(h[8:], c.rcvNxt)
+	}
+	h[12] = byte(hl/4) << 4
+	h[13] = flags
+	win := tcpBuf - len(c.rbuf)
+	if win < 0 {
+		win = 0
+	}
+	binary.BigEndian.PutUint16(h[14:], uint16(min(win, 65535)))
+	if mssOpt {
+		h[20], h[21] = 2, 4
+		binary.BigEndian.PutUint16(h[22:], tcpMSS)
+	}
+	copy(h[hl:], data)
+	binary.BigEndian.PutUint16(h[16:], checksum(h, pseudo(c.local.IP, c.remote.IP, protoTCP, len(h))))
+	s.tcpOut++
+	if s.DropEvery > 0 && s.tcpOut%s.DropEvery == 0 && !s.local(c.remote.IP) {
+		s.Stats.Dropped++ // test hook: this segment is "lost"
+		return
+	}
+	s.ipOutput(c.local.IP, c.remote.IP, protoTCP, h, c)
+}
+
+func seqLT(a, b uint32) bool  { return int32(a-b) < 0 }
+func seqLEQ(a, b uint32) bool { return int32(a-b) <= 0 }
+
+// output sends what the peer's window allows, then a FIN if queued.
+func (c *TCPConn) output() {
+	if c.state != stEstablished && c.state != stCloseWait && c.state != stFinWait1 && c.state != stClosing && c.state != stLastAck {
+		return
+	}
+	for {
+		inFlight := int(c.sndNxt - c.sndUna)
+		if c.finSent {
+			inFlight--
+		}
+		unsent := len(c.sbuf) - inFlight
+		wnd := int(c.sndWnd) - inFlight
+		if unsent <= 0 || wnd <= 0 {
+			break
+		}
+		n := min(unsent, wnd, c.mss)
+		c.send(c.sndNxt, tcpACK|tcpPSH, c.sbuf[inFlight:inFlight+n], false)
+		if c.sndUna == c.sndNxt {
+			c.rtoAt = time.Now().Add(c.rto)
+		}
+		c.sndNxt += uint32(n)
+	}
+	inFlight := int(c.sndNxt - c.sndUna)
+	if c.finQueued && !c.finSent && inFlight == len(c.sbuf) {
+		c.send(c.sndNxt, tcpFIN|tcpACK, nil, false)
+		if c.sndUna == c.sndNxt {
+			c.rtoAt = time.Now().Add(c.rto)
+		}
+		c.sndNxt++
+		c.finSent = true
+		switch c.state {
+		case stEstablished:
+			c.state = stFinWait1
+		case stCloseWait:
+			c.state = stLastAck
+		}
+	}
+	if c.sndWnd == 0 && len(c.sbuf) > inFlight && c.persistAt.IsZero() {
+		c.persistAt = time.Now().Add(c.rto)
+	}
+}
+
+// tick runs the timers of c (s.mu held).
+func (c *TCPConn) tick(now time.Time) {
+	switch {
+	case c.state == stTimeWait:
+		if now.After(c.twUntil) {
+			c.remove()
+		}
+		return
+	case c.state == stClosed || c.state == stListen:
+		return
+	}
+	if !c.persistAt.IsZero() && now.After(c.persistAt) {
+		inFlight := int(c.sndNxt - c.sndUna)
+		if c.sndWnd == 0 && len(c.sbuf) > inFlight { // one-byte window probe
+			c.send(c.sndNxt, tcpACK, c.sbuf[inFlight:inFlight+1], false)
+			c.persistAt = now.Add(c.rto)
+		} else {
+			c.persistAt = time.Time{}
+		}
+	}
+	if c.sndUna == c.sndNxt || now.Before(c.rtoAt) {
+		return
+	}
+	c.retries++
+	limit := maxRetries
+	if c.state == stSynSent || c.state == stSynRcvd {
+		limit = synRetries
+	}
+	if c.retries > limit {
+		c.fail(ErrTimedOut)
+		if c.state != stSynSent {
+			c.s.Stats.TCPResets++
+		}
+		return
+	}
+	c.rto = min(c.rto*2, rtoMax)
+	c.rtoAt = now.Add(c.rto)
+	c.s.Stats.TCPRetransmits++
+	switch c.state {
+	case stSynSent:
+		c.send(c.iss, tcpSYN, nil, true)
+	case stSynRcvd:
+		c.send(c.iss, tcpSYN|tcpACK, nil, true)
+	default: // go back to sndUna
+		c.sndNxt = c.sndUna
+		if c.finSent {
+			c.finSent = false
+			switch c.state {
+			case stFinWait1, stClosing:
+				c.state = stEstablished
+			case stLastAck:
+				c.state = stCloseWait
+			}
+		}
+		c.output()
+	}
+}
+
+func (s *Stack) tcpInput(src, dst IP, b []byte) {
+	if len(b) < 20 {
+		return
+	}
+	if checksum(b, pseudo(src, dst, protoTCP, len(b))) != 0 {
+		s.Stats.BadChecksum++
+		return
+	}
+	hl := int(b[12]>>4) * 4
+	if hl < 20 || hl > len(b) {
+		return
+	}
+	sp, dp := binary.BigEndian.Uint16(b[0:]), binary.BigEndian.Uint16(b[2:])
+	seq, ack := binary.BigEndian.Uint32(b[4:]), binary.BigEndian.Uint32(b[8:])
+	flags := b[13]
+	wnd := uint32(binary.BigEndian.Uint16(b[14:]))
+	mss := 536
+	for o := 20; o < hl; {
+		switch b[o] {
+		case 0:
+			o = hl
+		case 1:
+			o++
+		default:
+			if o+1 >= hl || b[o+1] < 2 {
+				o = hl
+				break
+			}
+			if b[o] == 2 && b[o+1] == 4 && o+4 <= hl {
+				mss = int(binary.BigEndian.Uint16(b[o+2:]))
+			}
+			o += int(b[o+1])
+		}
+	}
+	data := b[hl:]
+	c := s.tcp[tcpKey{dst, dp, src, sp}]
+	if c == nil {
+		// A listener?
+		var l *TCPConn
+		for _, x := range s.listen[dp] {
+			if x.local.IP.IsZero() || x.local.IP == dst {
+				l = x
+			}
+		}
+		if l != nil && flags&tcpSYN != 0 && flags&(tcpACK|tcpRST) == 0 {
+			if len(l.pending)+len(l.ready) >= l.backlog {
+				return // backlog full: the peer retries
+			}
+			n := &TCPConn{s: s, state: stSynRcvd, local: Addr{dst, dp}, remote: Addr{src, sp}, bound: true,
+				parent: l, mss: min(max(mss, 64), tcpMSS), rto: rtoInit, irs: seq, rcvNxt: seq + 1, sndWnd: wnd}
+			n.iss = randU32()
+			n.sndUna, n.sndNxt = n.iss, n.iss+1
+			s.tcp[n.key()] = n
+			l.pending = append(l.pending, n)
+			n.rtoAt = time.Now().Add(n.rto)
+			n.send(n.iss, tcpSYN|tcpACK, nil, true)
+			return
+		}
+		if flags&tcpRST == 0 { // no socket: reset (RFC 9293 §3.10.7.1)
+			r := &TCPConn{s: s, local: Addr{dst, dp}, remote: Addr{src, sp}}
+			if flags&tcpACK != 0 {
+				r.send(ack, tcpRST, nil, false)
+			} else {
+				r.rcvNxt = seq + uint32(len(data))
+				if flags&tcpSYN != 0 {
+					r.rcvNxt++
+				}
+				if flags&tcpFIN != 0 {
+					r.rcvNxt++
+				}
+				r.send(0, tcpRST|tcpACK, nil, false)
+			}
+		}
+		return
+	}
+	c.segment(seq, ack, flags, wnd, mss, data)
+}
+
+func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data []byte) {
+	if c.state == stSynSent {
+		if flags&tcpACK != 0 && ack != c.iss+1 {
+			if flags&tcpRST == 0 {
+				c.send(ack, tcpRST, nil, false)
+			}
+			return
+		}
+		if flags&tcpRST != 0 {
+			if flags&tcpACK != 0 {
+				c.fail(ErrConnRefused)
+			}
+			return
+		}
+		if flags&tcpSYN != 0 && flags&tcpACK != 0 {
+			c.irs, c.rcvNxt = seq, seq+1
+			c.sndUna, c.sndWnd = ack, wnd
+			c.mss = min(max(mss, 64), tcpMSS)
+			c.state = stEstablished
+			c.retries, c.rto = 0, rtoInit
+			c.send(c.sndNxt, tcpACK, nil, false)
+			c.output()
+		}
+		return
+	}
+	// Acceptability: in-window or a duplicate (re-ACK).
+	if flags&tcpRST != 0 {
+		if seq == c.rcvNxt || (seqLEQ(c.rcvNxt, seq) && seqLT(seq, c.rcvNxt+uint32(tcpBuf))) {
+			if c.state == stSynRcvd && c.parent != nil {
+				c.dropPending()
+				c.remove()
+				return
+			}
+			c.fail(ErrConnReset)
+		}
+		return
+	}
+	if flags&tcpSYN != 0 && c.state != stSynRcvd {
+		c.send(c.sndNxt, tcpACK, nil, false) // challenge ACK
+		return
+	}
+	if flags&tcpACK == 0 {
+		return
+	}
+	if c.state == stSynRcvd {
+		if ack != c.iss+1 {
+			c.send(ack, tcpRST, nil, false)
+			return
+		}
+		c.sndUna, c.sndWnd = ack, wnd
+		c.state = stEstablished
+		c.retries, c.rto = 0, rtoInit
+		if p := c.parent; p != nil {
+			p.dropPendingConn(c)
+			p.ready = append(p.ready, c)
+		}
+	}
+	// ACK processing.
+	if seqLT(c.sndUna, ack) && seqLEQ(ack, c.sndNxt) {
+		acked := int(ack - c.sndUna)
+		if c.finSent && ack == c.sndNxt {
+			acked-- // the FIN's sequence number
+		}
+		if acked > len(c.sbuf) {
+			acked = len(c.sbuf)
+		}
+		c.sbuf = c.sbuf[acked:]
+		c.sndUna = ack
+		c.retries, c.rto = 0, max(rtoMin, c.rto/2)
+		if c.sndUna != c.sndNxt {
+			c.rtoAt = time.Now().Add(c.rto)
+		}
+		if c.finSent && ack == c.sndNxt {
+			switch c.state {
+			case stFinWait1:
+				c.state = stFinWait2
+			case stClosing:
+				c.enterTimeWait()
+			case stLastAck:
+				c.remove()
+				return
+			}
+		}
+	}
+	c.sndWnd = wnd
+	if wnd > 0 {
+		c.persistAt = time.Time{}
+	}
+	// Data, in order only.
+	if len(data) > 0 || flags&tcpFIN != 0 {
+		if seq != c.rcvNxt {
+			c.send(c.sndNxt, tcpACK, nil, false) // out of order / duplicate
+			return
+		}
+		if len(data) > 0 && !c.finRcvd {
+			room := tcpBuf - len(c.rbuf)
+			n := min(room, len(data))
+			if !c.rdShut {
+				c.rbuf = append(c.rbuf, data[:n]...)
+			}
+			c.rcvNxt += uint32(n)
+			if n < len(data) { // did not fit: the rest is retransmitted
+				c.send(c.sndNxt, tcpACK, nil, false)
+				c.output()
+				return
+			}
+		}
+		if flags&tcpFIN != 0 && !c.finRcvd {
+			c.finRcvd = true
+			c.rcvNxt++
+			switch c.state {
+			case stEstablished:
+				c.state = stCloseWait
+			case stFinWait1:
+				c.state = stClosing
+			case stFinWait2:
+				c.enterTimeWait()
+			}
+		}
+		c.send(c.sndNxt, tcpACK, nil, false)
+	}
+	c.output()
+}
+
+func (c *TCPConn) enterTimeWait() {
+	c.state = stTimeWait
+	c.twUntil = time.Now().Add(timeWaitDur)
+}
+
+func (c *TCPConn) dropPending() {
+	if c.parent != nil {
+		c.parent.dropPendingConn(c)
+	}
+}
+
+func (p *TCPConn) dropPendingConn(c *TCPConn) {
+	for i, x := range p.pending {
+		if x == c {
+			p.pending = append(p.pending[:i:i], p.pending[i+1:]...)
+			return
+		}
+	}
+}
+
+// Addresses for getsockname / getpeername.
+func (c *TCPConn) LocalAddr() Addr { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.local }
+func (c *TCPConn) PeerAddr() (Addr, bool) {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return c.remote, c.state >= stSynRcvd && c.state != stClosed
+}
+
+// Listening reports whether c is a listening socket.
+func (c *TCPConn) Listening() bool { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.state == stListen }

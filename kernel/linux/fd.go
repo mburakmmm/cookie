@@ -43,6 +43,7 @@ type openFile struct {
 	pipe     *pipe
 	pathOnly bool
 	path     string // resolved name at open (for /proc/<pid>/fd)
+	sock     *socket
 }
 
 func (f *openFile) readable() bool { return !f.pathOnly && f.flags&oAccmode != oWRONLY }
@@ -122,6 +123,10 @@ func (f *openFile) release() {
 		return
 	}
 	f.closeInode()
+	if f.kind == fileSocket {
+		f.sock.close()
+		f.k.anyChangedLocked()
+	}
 	switch f.kind {
 	case filePipe:
 		m := f.flags & oAccmode
@@ -247,6 +252,15 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 		return k.eventfdRead(t, f, buf, n)
 	case fileEpoll:
 		return -EINVAL
+	case fileSocket:
+		data, _, _, e := k.sockRecv(t, f, f.sock, int(min(n, 1<<20)), 0)
+		if e != 0 {
+			return e
+		}
+		if len(data) > 0 && k.copyOutLocked(t.p, buf, data) != nil {
+			return -EFAULT
+		}
+		return int64(len(data))
 	case fileDevice:
 		return f.dev.read(k, t, f, buf, n)
 	case filePipe:
@@ -275,6 +289,12 @@ func (k *Kernel) sysWrite(t *Thread, fd int, buf, n uint64) int64 {
 		return k.eventfdWrite(t, f, buf, n)
 	case fileEpoll:
 		return -EINVAL
+	case fileSocket:
+		b := make([]byte, min(n, 1<<20))
+		if k.copyInLocked(t.p, buf, b) != nil {
+			return -EFAULT
+		}
+		return k.sockSend(t, f, f.sock, b, 0, nil, "")
 	case fileDevice:
 		return f.dev.write(k, t, f, buf, n)
 	case filePipe:
