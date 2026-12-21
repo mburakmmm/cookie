@@ -24,8 +24,14 @@ func trapDispatch(kind, ctx uintptr) {
 		fatalCtx("nested exception inside the shim (SPx vector)", ctx)
 	}
 	if lockOwner == int32(cpuIndex())+1 {
-		// A fault while this CPU holds bigLock (inside the shim or a shim
-		// API): waiting for the lock would hang both CPUs silently.
+		// An exception while this CPU holds bigLock (inside a shim API run
+		// by a runtime thread). A demand fault of the runtime domain (a
+		// goroutine stack page touched for the first time) is serviced
+		// here without taking the lock again: the faulting code already
+		// holds it. Anything else would wait for the lock forever: fatal.
+		if kind == kindSP0Sync && lockedDemandFault(ctx) {
+			return
+		}
 		fatalCtx("exception while this CPU holds the shim lock", ctx)
 	}
 	lockShim()
@@ -337,6 +343,8 @@ func report() {
 	putDec(tlbiAlls)
 	puts(" tlbi_va=")
 	putDec(tlbiVAs)
+	puts(" locked_faults=")
+	putDec(lockedFaults)
 	puts(" rng_bytes=")
 	putDec(rngBytes)
 	putc('\n')
@@ -382,3 +390,25 @@ func powerOff() {
 	qemuvirt.PSCISystemOff(psciSMC)
 	arm64.Halt()
 }
+
+// lockedDemandFault services a runtime-domain translation fault taken with
+// bigLock held by this CPU (M06: shim APIs touching an untouched goroutine
+// stack page). False if it is anything else.
+//
+//go:nosplit
+func lockedDemandFault(ctx uintptr) bool {
+	esr := ctxField(ctx, ctxESR)
+	if (esr>>26)&0x3f != arm64.ECDAbortCur || esr&(1<<10) != 0 {
+		return false
+	}
+	if dfsc := esr & 0x3f; dfsc < 0x04 || dfsc > 0x07 {
+		return false
+	}
+	ok, _ := faultIn(uintptr(ctxField(ctx, ctxFAR)), esr&(1<<6) != 0)
+	if ok {
+		lockedFaults++
+	}
+	return ok
+}
+
+var lockedFaults uint64

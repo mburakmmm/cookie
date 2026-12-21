@@ -1,0 +1,10 @@
+PASS m06-smp1-1 (3 boots, e2fsck clean after each)
+PASS m06-smp1-2 (3 boots, e2fsck clean after each)
+PASS m06-smp2-1 (3 boots, e2fsck clean after each)
+PASS m06-smp2-2 (3 boots, e2fsck clean after each)
+PASS m06-smp4-1 (3 boots, e2fsck clean after each)
+PASS m06-smp4-2 (3 boots, e2fsck clean after each)
+PASS tcp-loss-net.drop=7 (retransmits=7 resets=0 dropped=92)
+PASS linux-differential (3 boots, 202 lines, 0 differences; Linux e2fsck clean)
+SKIP hvf-secondary (Hypervisor.framework unavailable)
+TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/m06-20261221T194421Z

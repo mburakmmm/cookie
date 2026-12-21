@@ -202,7 +202,6 @@ func threadIndex(t *thread) int {
 
 //go:nosplit
 func apiLock() uint64 {
-	probeStack()
 	d := arm64.IRQSave()
 	me := cpuIndex() // before the lock: nothing that can fault runs while it is held
 	arm64.SpinLock(&bigLock)
@@ -219,26 +218,9 @@ func apiUnlock(d uint64) {
 	arm64.IRQRestore(d)
 }
 
-// probeStack touches the kilobyte of goroutine stack below the caller
-// before bigLock is taken. Go stacks are demand-paged like the rest of the
-// runtime domain; a first touch of a stack page by the nosplit chain inside
-// the locked region would fault, and the fault handler would wait for the
-// lock this CPU holds (M06 finding: a layout-dependent hang of both CPUs in
-// lockShim). The nosplit chain below an API frame is bounded (< 800 bytes).
-//
-//go:nosplit
-func probeStack() {
-	var here byte
-	sp := uintptr(unsafe.Pointer(&here))
-	for off := uintptr(0); off <= 1024; off += 256 {
-		stackProbeSink += *(*byte)(unsafe.Pointer(sp - off))
-	}
-}
-
-var (
-	stackProbeSink byte
-	lockOwner      int32 // CPU+1 holding bigLock, 0 if free (diagnostics)
-)
+// lockOwner is CPU+1 of the bigLock holder, 0 if free: a demand fault
+// taken while holding it is serviced without relocking (trap.go).
+var lockOwner int32
 
 // touch faults in [p, p+n) (writing zero bytes back when write is set).
 //

@@ -1,0 +1,156 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x00008000000963d0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=215349
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 2
+[shim] RTC epoch seconds=1797882262
+[shim] CPUs online=2
+[shim] bootargs: m06
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x00008000000963d0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001efd0
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=m06
+COOKIE-M00 shim: syscalls=526 clones=3 frames_used=196/215349 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+M00 TEST virtio-net-open        PASS err=<nil> [t=0.0s]
+M00 TEST initramfs-unpack       PASS 1896404 bytes [t=0.0s]
+== RUN 10-storage.sh
+stage 0
+seeded by mke2fs -d at build time
+docs/readme.txt
+seeded by mke2fs -d at build time
+T fsync PASS
+T big-readback PASS
+T pwrite-hole PASS
+T hole-reads-zero PASS
+T mmap-shared PASS
+T msync PASS
+T shared-visible-to-read PASS
+T mmap-shared-write-on-rdonly-eacces PASS
+T rename-replace PASS
+T unlinked-open-readable PASS
+T exdev PASS
+T statfs-ext2 PASS
+DISKIO write DONE fails=0
+== STATUS 10-storage.sh status=0
+== RUN 20-net.sh
+inet addr:10.0.2.15 Mask:255.255.255.0 
+0.0.0.0 10.0.2.2 0.0.0.0 eth0
+10.0.2.0 0.0.0.0 255.255.255.0 eth0
+T peer-echo-roundtrip PASS
+TIMING echo 244 ms
+T peer-banner-connect PASS
+banner: cookie-peer-banner
+TIMING banner 40 ms
+T nonblock-connect-einprogress PASS
+unserved-port: poll=1 so_error=Connection refused
+TIMING nonblock-connect 7 ms
+T so-reuseaddr PASS
+T bind PASS
+T listen PASS
+T bind-eaddrinuse PASS
+T epoll-listen-ready PASS
+accepted from 10.0.2.15
+T eth0-exchange PASS
+T eof-after-peer-exit PASS
+getsockname port 8080
+T epoll-listen-ready-lo PASS
+accepted from 127.0.0.1
+T loopback-exchange PASS
+T eof-after-peer-exit PASS
+getsockname port 8080
+TIMING local-server 27 ms
+T accept-nonblock-eagain PASS
+dnsd ready
+T dns-resolve PASS
+www.cookie.test -> 10.0.2.15
+T dns-nxdomain PASS
+T udp-roundtrip PASS
+TIMING dns-udp 328 ms
+T socketpair PASS
+T socketpair-data PASS
+T socketpair-eof PASS
+T unix-bind PASS
+T unix-named-stream PASS
+T unix-connect-enoent PASS
+T unix-abstract-bind PASS
+T unix-abstract-dgram PASS
+TIMING unix 14 ms
+T socket-bad-family-eafnosupport PASS
+T enotsock PASS
+T bind-efault PASS
+T bind-short-einval PASS
+T send-unconnected-epipe PASS
+T getpeername-enotconn PASS
+T sockopt-enoprotoopt PASS
+T user-bind-port80-eacces PASS
+NETTEST DONE fails=0
+[linux] pid 45: unsupported syscall 103 -> ENOSYS
+hello through nc
+== STATUS 20-net.sh status=0
+== END
+== SHUTDOWN
+The system is going down NOW!
+Sent SIGTERM to all processes
+Sent SIGKILL to all processes
+Requesting system poweroff
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 7.486s [t=7.5s]
+COOKIE-M06 syscalls served: 17:2 20:1 21:1 22:2 24:424 25:433 29:41 33:1 34:9 35:2 36:2 37:2 38:1 39:1 40:5 43:1 46:1 48:1 49:1 53:1 54:1 56:233 57:544 59:8 61:2 63:202 64:345 66:182 67:3 68:1 71:4 73:6 78:3 79:96 81:4 82:1 94:49 96:88 101:4 103:2 113:23 129:3 134:86 135:290 137:1 139:40 142:2 146:1 157:3 160:7 166:4 172:8 173:5 174:44 175:5 198:32 199:1 200:12 201:2 202:2 203:19 204:2 205:1 206:11 207:5 208:5 209:1 210:2 212:2 214:84 215:22 220:49 221:41 222:93 226:84 227:1 242:2 260:120
+COOKIE-M06 upcalls=4046 syscalls=3826 faults=220 tasks=50
+COOKIE-M06 virtio 0xa003c00 id=1 intid=78 irqs=644
+COOKIE-M06 virtio 0xa003e00 id=2 intid=79 irqs=9759
+COOKIE-M06 net rx=393 tx=407 retransmits=0 resets=0 dropped=0 bad_checksum=0 arp=1
+COOKIE-M06 disk0 reads=5310 writes=4443 flushes=6 dma_pages=91
+COOKIE-M00 shim after tests: syscalls=226367 ctxsw=53892 clones=8 faults=8689 frames_peak=8362 signals_requested=598 irqs=64578 preemptions=198
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=7543149 traps=269127 syscalls=226377 ctx_switches=53892 clones=8 threads_peak=9 futex_waits=30395 futex_wakes=15875 sleeps=29710
+[shim] STATS demand_faults=8689 frames_total=215349 frames_used=3296 frames_peak=8362 pt_frames=40 vmas=20 mmaps=98 munmaps=66 madvises=424 idle_us=7179980
+[shim] STATS signals_sent=598 signals_delivered=598 signals_dropped=0 sigreturns=598 sig_restarts=12 sig_eintr=4 fault_signals=0 sig_kicks=563
+[shim] STATS lock_acquires=290241 lock_contended=93832 lock_spins=28146958 lock_wait_us=1454462 tlbi_all=1 tlbi_va=5769 locked_faults=0 rng_bytes=1572
+[shim] STATS irqs=64582 timer_irqs=37637 uart_irqs=0 spurious_irqs=0 tables_freed=4 rng_source=1 sgi_irqs=16542 cpus=2 preemptions=198 idle_wfi=21113
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=431
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=29
+[shim] SYSCALL nr=64 count=267
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=46920
+[shim] SYSCALL nr=101 count=29710
+[shim] SYSCALL nr=113 count=143360
+[shim] SYSCALL nr=123 count=8
+[shim] SYSCALL nr=124 count=2589
+[shim] SYSCALL nr=131 count=598
+[shim] SYSCALL nr=132 count=18
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=26
+[shim] SYSCALL nr=139 count=598
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=598
+[shim] SYSCALL nr=178 count=17
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=8
+[shim] SYSCALL nr=222 count=98
+[shim] SYSCALL nr=233 count=424
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=484
+[shim] POWEROFF

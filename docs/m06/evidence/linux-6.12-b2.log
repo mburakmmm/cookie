@@ -1,0 +1,90 @@
+== RUN 10-storage.sh
+stage 1
+seeded by mke2fs -d at build time
+docs/readme.txt
+seeded by mke2fs -d at build time
+a big docs fifo holes link-to-readme log longsym lost+found numbers numbers.hard ro-map shared sym target 
+deep
+e071f707df7bbeee2a6a1eb48011ddd0  -
+2 640 root
+2 640 root
+user user
+a/b/c/file
+deep
+101
+201
+entry 137
+fifo-kept
+T big-persisted PASS
+T hole-size PASS
+T append-persisted PASS
+T mmap-write-persisted PASS
+T rename-persisted PASS
+T unlinked-gone PASS
+T ftruncate-shrink PASS
+T enospc PASS
+T unlink-fill PASS
+DISKIO verify DONE fails=0
+rmdir: Directory not empty
+== STATUS 10-storage.sh status=0
+== RUN 20-net.sh
+inet addr:10.0.2.15 Mask:255.255.255.0 
+0.0.0.0 10.0.2.2 0.0.0.0 eth0
+10.0.2.0 0.0.0.0 255.255.255.0 eth0
+T peer-echo-roundtrip PASS
+TIMING echo 58 ms
+T peer-banner-connect PASS
+banner: cookie-peer-banner
+TIMING banner 32 ms
+T nonblock-connect-einprogress PASS
+unserved-port: poll=1 so_error=Connection refused
+TIMING nonblock-connect 2 ms
+T so-reuseaddr PASS
+T bind PASS
+T listen PASS
+T bind-eaddrinuse PASS
+T epoll-listen-ready PASS
+accepted from 10.0.2.15
+T eth0-exchange PASS
+T eof-after-peer-exit PASS
+getsockname port 8080
+T epoll-listen-ready-lo PASS
+accepted from 127.0.0.1
+T loopback-exchange PASS
+T eof-after-peer-exit PASS
+getsockname port 8080
+TIMING local-server 12 ms
+T accept-nonblock-eagain PASS
+dnsd ready
+T dns-resolve PASS
+www.cookie.test -> 10.0.2.15
+T dns-nxdomain PASS
+T udp-roundtrip PASS
+TIMING dns-udp 329 ms
+T socketpair PASS
+T socketpair-data PASS
+T socketpair-eof PASS
+T unix-bind PASS
+T unix-named-stream PASS
+T unix-connect-enoent PASS
+T unix-abstract-bind PASS
+T unix-abstract-dgram PASS
+TIMING unix 11 ms
+T socket-bad-family-eafnosupport PASS
+T enotsock PASS
+T bind-efault PASS
+T bind-short-einval PASS
+T send-unconnected-epipe PASS
+T getpeername-enotconn PASS
+T sockopt-enoprotoopt PASS
+T user-bind-port80-eacces PASS
+NETTEST DONE fails=0
+hello through nc
+== STATUS 20-net.sh status=0
+== END
+== SHUTDOWN
+The system is going down NOW!
+Sent SIGTERM to all processes
+Sent SIGKILL to all processes
+Requesting system poweroff
+[    3.913862] reboot: Power down
