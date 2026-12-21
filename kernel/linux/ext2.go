@@ -951,3 +951,21 @@ func (fs *ext2FS) statfs() []byte {
 	}
 	return b
 }
+
+// setClean writes everything back and marks the volume clean (ro) or in use.
+func (fs *ext2FS) setClean(ro bool) error {
+	if ro {
+		if err := fs.sync(); err != nil {
+			return err
+		}
+		if fs.errs == 0 {
+			binary.LittleEndian.PutUint16(fs.sb[58:], le16(fs.sb[58:])|ext2StateValid)
+		}
+	} else {
+		binary.LittleEndian.PutUint16(fs.sb[58:], le16(fs.sb[58:])&^ext2StateValid)
+	}
+	if err := fs.writeSuper(); err != nil {
+		return err
+	}
+	return fs.dev.Flush()
+}

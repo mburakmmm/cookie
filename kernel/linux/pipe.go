@@ -14,6 +14,32 @@ type pipe struct {
 	buf              []byte
 	readers, writers int
 	id               uint64 // for /proc/<pid>/fd links
+	node             *inode // the pipefs inode, made when /proc/<pid>/fd/N is followed
+	uid, gid         uint32 // its owner: the creator (pipefs: mode 0600)
+}
+
+// magicTarget is what following /proc/<pid>/fd/N reaches (proc_fd_link):
+// the open file's inode, even when unlinked; for a pipe its pipefs inode,
+// which opens as a FIFO on the same pipe (bash's /dev/fd/63). Other kinds
+// have no inode here: the textual target is used (sockets, anon inodes).
+func (k *Kernel) magicTarget(f *openFile) *inode {
+	switch f.kind {
+	case fileInode:
+		return f.ino
+	case filePipe:
+		if f.ino != nil { // a named pipe: its own inode
+			return f.ino
+		}
+		p := f.pipe
+		if p.node == nil {
+			p.node = k.fs.newInode(sIFIFO|0600, p.uid, p.gid)
+			p.node.ino = p.id
+			p.node.fifo = p
+			p.node.synth = true
+		}
+		return p.node
+	}
+	return nil
 }
 
 var pipeIDs uint64
@@ -26,7 +52,7 @@ func (k *Kernel) sysPipe2(t *Thread, fds uint64, flags int) int64 {
 		return -EINVAL // packet mode pipes are not provided
 	}
 	pipeIDs++
-	p := &pipe{readers: 1, writers: 1, id: pipeIDs}
+	p := &pipe{readers: 1, writers: 1, id: pipeIDs, uid: t.p.cred.FSUID, gid: t.p.cred.FSGID}
 	r := &openFile{k: k, kind: filePipe, flags: oRDONLY | flags&oNonblock, pipe: p}
 	w := &openFile{k: k, kind: filePipe, flags: oWRONLY | flags&oNonblock, pipe: p}
 	rfd := t.p.fds.install(r, flags&oCloexec != 0)
@@ -153,23 +179,24 @@ func (k *Kernel) openFIFO(t *Thread, ino *inode, f *openFile) int64 {
 	}
 	p := ino.fifo
 	f.kind, f.pipe = filePipe, p
+	isPipe := p.node == ino // pipefs (reached through /proc/<pid>/fd): never waits, as fifo_open
 	switch f.flags & oAccmode {
 	case oRDONLY:
 		p.readers++
 		k.anyChangedLocked()
-		for p.writers == 0 && f.flags&oNonblock == 0 {
+		for !isPipe && p.writers == 0 && f.flags&oNonblock == 0 {
 			if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
 				p.readers--
 				return -EINTR
 			}
 		}
 	case oWRONLY:
-		if p.readers == 0 && f.flags&oNonblock != 0 {
+		if !isPipe && p.readers == 0 && f.flags&oNonblock != 0 {
 			return -ENXIO
 		}
 		p.writers++
 		k.anyChangedLocked()
-		for p.readers == 0 {
+		for !isPipe && p.readers == 0 {
 			if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
 				p.writers--
 				return -EINTR

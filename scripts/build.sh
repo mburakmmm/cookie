@@ -59,6 +59,18 @@ for src in "$ROOT"/userland/m06/*.c; do
   "$MCC" -O2 -Wall -fPIE "$src" -o "$D6/userbin/$(basename "$src" .c)"
 done
 cp "$D/userbin/runas" "$D6/userbin/runas"
+# M07: the Alpine root (minirootfs + locked packages + tests) as one tar for
+# scripts/mkalpinedisk.sh, and the stage-1 initramfs that switches to it.
+D7="$BUILD/m07"; mkdir -p "$D7"
+"$MCC" -O2 -Wall -fPIE "$ROOT/userland/m07/locktest.c" -o "$D7/locktest"
+apks=$(python3 -I "$ROOT/scripts/alpine.py" fetch "$BUILD/alpine")
+python3 -I "$ROOT/scripts/mkalpine.py" "$D7/alpine-root.tar" "$BUILD/alpine/alpine-minirootfs-3.21.10-aarch64.tar.gz" \
+  "$ROOT/tests/m07/disk" gohello="$BUILD/m04/userbin/gohello" gocgo="$D/userbin/gocgo" locktest="$D7/locktest" -- $apks
+python3 -I "$ROOT/scripts/tar2ext2.py" "$D7/alpine-root.tar" "$D7/root.d" "$D7/owners.debugfs"
+bb="$S/bin/busybox.static"
+largs=( /bin/busybox="$bb" /init="$ROOT/tests/m07/stage1/init" )
+python3 -I "$ROOT/scripts/mkcpio.py" "$ROOT/kernel/m00/initramfs/m07.cpio" "${largs[@]}"
+python3 -I "$ROOT/scripts/mkstage1.py" "$ROOT/kernel/m00/initramfs/m07.cpio"
 python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/initramfs.cpio" \
   "$S/bin/busybox.static" "$BUILD/m04/userbin" "$ROOT/tests/m04"
 python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m05.cpio" \

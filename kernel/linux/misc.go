@@ -97,6 +97,11 @@ func setres(c *Cred, r, e, s uint32, gid bool) int64 {
 			*cur[i] = v
 		}
 	}
+	if gid {
+		c.fsSyncGID()
+	} else {
+		c.fsSyncUID()
+	}
 	return 0
 }
 
@@ -140,7 +145,27 @@ func setre(c *Cred, r, e uint32, gid bool) int64 {
 	if r != noChange || e != noChange && e != oldR {
 		*su = *eu
 	}
+	if gid {
+		c.fsSyncGID()
+	} else {
+		c.fsSyncUID()
+	}
 	return 0
+}
+
+// setfsuid/setfsgid: always return the previous id; change it when the
+// caller is privileged or names its real, effective, saved or current fs id.
+func setfs(c *Cred, id uint32, gid bool) int64 {
+	ids := [4]uint32{c.UID, c.EUID, c.SUID, c.FSUID}
+	cur := &c.FSUID
+	if gid {
+		ids, cur = [4]uint32{c.GID, c.EGID, c.SGID, c.FSGID}, &c.FSGID
+	}
+	old := *cur
+	if id != noChange && (c.EUID == 0 || id == ids[0] || id == ids[1] || id == ids[2] || id == ids[3]) {
+		*cur = id
+	}
+	return int64(old)
 }
 
 func (k *Kernel) sysGetgroups(t *Thread, n int, list uint64) int64 {

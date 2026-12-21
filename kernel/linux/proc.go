@@ -49,10 +49,13 @@ type Process struct {
 	done     chan struct{} // closed when the process becomes a zombie
 	vforkers []chan struct{}
 	syscalls uint64
+	itReal   itimer // setitimer(ITIMER_REAL), itimer.go
 }
 
 // Thread is one Linux thread: a shim EL0 task plus its servicing goroutine.
 type Thread struct {
+	execName   string // execve: base name of the file asked for (the new comm)
+	lockWait   any    // F_SETLKW: the lock owner this thread waits for (deadlock detection)
 	tid        int
 	task       int
 	p          *Process
@@ -79,6 +82,8 @@ var errNoTask = errors.New("no free task slot")
 func (k *Kernel) Spawn(name string, image []byte, argv, envp []string, cred Cred) (*Process, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	cred.fsSyncUID() // a new credential set: the fs ids are the effective ids
+	cred.fsSyncGID()
 	p := k.newProcessLocked(name, cred, nil)
 	p.argv, p.envp, p.exePath = argv, envp, "/"+name
 	mm, err := newAddrSpace()
@@ -296,6 +301,7 @@ func (k *Kernel) processDeadLocked(p *Process) {
 		close(v)
 	}
 	p.vforkers = nil
+	k.stopTimersLocked(p)
 	p.zombie = true
 	close(p.done)
 	if p.parent != nil {
@@ -327,6 +333,7 @@ func (k *Kernel) sysSetuid(t *Thread, uid uint32) int64 {
 	default:
 		return -EPERM
 	}
+	c.fsSyncUID()
 	return 0
 }
 
@@ -340,5 +347,6 @@ func (k *Kernel) sysSetgid(t *Thread, gid uint32) int64 {
 	default:
 		return -EPERM
 	}
+	c.fsSyncGID()
 	return 0
 }

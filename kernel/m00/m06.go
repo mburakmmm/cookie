@@ -91,8 +91,17 @@ func devFeatures(b *virtio.Blk) uint64 {
 //go:embed initramfs/m06.cpio
 var initramfsM06 []byte
 
+//go:embed initramfs/m07.cpio
+var initramfsM07 []byte
+
 // runM06 attaches the virtio disks and boots the M06 rootfs (BusyBox init).
-func runM06() {
+func runM06() { runVirtio("M06", initramfsM06, "/sbin/init") }
+
+// runM07 boots the stage-1 initramfs that switches to the Alpine root.
+func runM07() { runVirtio("M07", initramfsM07, "/init") }
+
+// runVirtio attaches the virtio disks and NIC, then boots cpio's init.
+func runVirtio(tag string, cpio []byte, initPath string) {
 	disks := virtio.Find(virtio.DeviceBlock)
 	var blks []*virtio.Blk
 	for _, d := range disks {
@@ -125,7 +134,7 @@ func runM06() {
 			}
 		}
 	}
-	runRootfsWith("M06", initramfsM06, "/sbin/init", func(k *linux.Kernel) {
+	runRootfsWith(tag, cpio, initPath, func(k *linux.Kernel) {
 		for _, b := range blks {
 			k.AddDisk(b)
 		}
@@ -134,13 +143,13 @@ func runM06() {
 		}
 	})
 	for _, d := range shim.Devices() {
-		fmt.Printf("COOKIE-M06 virtio %#x id=%d intid=%d irqs=%d\n", d.PA, d.DeviceID, d.INTID, shim.DevIRQs(d.PA))
+		fmt.Printf("COOKIE-%s virtio %#x id=%d intid=%d irqs=%d\n", tag, d.PA, d.DeviceID, d.INTID, shim.DevIRQs(d.PA))
 	}
 	if st != nil {
-		fmt.Printf("COOKIE-M06 net rx=%d tx=%d retransmits=%d resets=%d dropped=%d bad_checksum=%d arp=%d\n",
-			st.Stats.RxFrames, st.Stats.TxFrames, st.Stats.TCPRetransmits, st.Stats.TCPResets, st.Stats.Dropped, st.Stats.BadChecksum, st.Stats.ARPRequests)
+		fmt.Printf("COOKIE-%s net rx=%d tx=%d retransmits=%d resets=%d dropped=%d bad_checksum=%d arp=%d\n",
+			tag, st.Stats.RxFrames, st.Stats.TxFrames, st.Stats.TCPRetransmits, st.Stats.TCPResets, st.Stats.Dropped, st.Stats.BadChecksum, st.Stats.ARPRequests)
 	}
 	for i, b := range blks {
-		fmt.Printf("COOKIE-M06 disk%d reads=%d writes=%d flushes=%d dma_pages=%d\n", i, b.Reads, b.Writes, b.Flushes, shim.DMAPages())
+		fmt.Printf("COOKIE-%s disk%d reads=%d writes=%d flushes=%d dma_pages=%d\n", tag, i, b.Reads, b.Writes, b.Flushes, shim.DMAPages())
 	}
 }

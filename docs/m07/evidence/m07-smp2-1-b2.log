@@ -1,0 +1,407 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x00008000000963d0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=215067
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 3
+[shim] RTC epoch seconds=1797890078
+[shim] CPUs online=2
+[shim] bootargs: m07
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x00008000000963d0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001efd0
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=m07
+COOKIE-M00 shim: syscalls=533 clones=3 frames_used=191/215067 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+M00 TEST virtio-net-open        PASS err=<nil> [t=0.0s]
+M00 TEST initramfs-unpack       PASS 1119016 bytes [t=0.0s]
+== BOOT 2
+== RUN 10-alpine.sh
+Alpine Linux v3.21 (3.21.10)
+3.21.10
+-rwxr-xr-x /lib/ld-musl-aarch64.so.1
+musl libc (aarch64)
+BusyBox v1.37.0
+apk-tools 2.14.13
+alpine-baselayout alpine-baselayout-data alpine-keys alpine-release apk-tools bash brotli-libs busybox busybox-binsh c-ares ca-certificates-bundle curl gdbm libbz2 libcap2 libcrypto3 libcurl libexpat libffi libgcc libidn2 libncursesw libpanelw libpsl libssl3 libstdc++ libunistring mpdecimal musl musl-utils 
+/bin/busybox is owned by busybox-1.37.0-r14
+/lib/ld-musl-aarch64.so.1 is owned by musl-1.2.5-r12
+apk db readable
+stage2
+/bin/busybox
+/dev/vda / ext2
+== STATUS 10-alpine.sh status=0
+== RUN 15-locks.sh
+flock EX: ok
+flock other EX|NB: Resource temporarily unavailable
+flock other SH|NB: Resource temporarily unavailable
+after closing a dup, other EX|NB: Resource temporarily unavailable
+downgrade SH: ok
+other SH|NB: ok
+other upgrade EX|NB: Resource temporarily unavailable
+flock UN: ok ok
+flock bad op: Invalid argument
+flock bad fd: Bad file descriptor
+child unlock of the shared description: ok
+after child LOCK_UN, other EX|NB: ok
+parent unlocks
+child blocking flock: ok
+interrupted flock: Interrupted system call
+wrlck [0,100): ok
+rdlck [50,150) same owner: ok
+unlock [20,30): ok
+getlk [0,+0]: write [0,+20] pid=holder
+getlk [20,+10]: unlocked
+getlk [60,+10]: unlocked
+getlk [60,+10]: read [50,+100] pid=holder
+getlk [150,+0]: unlocked
+child wrlck [25,26): ok
+child wrlck [10,11): Resource temporarily unavailable
+child rdlck [100,101): ok
+child wrlck [100,101): Resource temporarily unavailable
+child wrlck [0,EOF) after parent close: ok
+wrlck on O_RDONLY: Bad file descriptor
+bad type: Invalid argument
+negative start: Invalid argument
+negative len: ok
+negative len before 0: Invalid argument
+parent setlkw on child's range: Resource deadlock would occur
+child setlkw: ok
+ofd wrlck: ok
+ofd wrlck other description: Resource temporarily unavailable
+posix wrlck same process: Resource temporarily unavailable
+getlk [0,+0]: write [0,+10] pid=-1
+ofd with l_pid: Invalid argument
+ofd after close of holder: ok
+locktest done
+== STATUS 15-locks.sh status=0
+== RUN 20-apk.sh
+installed: bash
+installed: python3
+installed: curl
+installed: openssl
+installed: openrc
+alpine-baselayout-3.6.8-r1 alpine-baselayout-data-3.6.8-r1 alpine-keys-2.5-r0 alpine-release-3.21.10-r0 apk-tools-2.14.13-r0 bash-5.2.37-r0 brotli-libs-1.1.1-r0 busybox-1.37.0-r14 busybox-binsh-1.37.0-r14 c-ares-1.34.9-r0 ca-certificates-bundle-20261020-r0 curl-8.14.1-r3 gdbm-1.24-r0 libbz2-1.0.8-r6 libcap2-2.78-r0 libcrypto3-3.3.7-r2 libcurl-8.14.1-r3 libexpat-2.11.0-r0 libffi-3.8.2-r0 libgcc-14.2.0-r4 libidn2-2.3.7-r0 libncursesw-6.5_p20241006-r3 libpanelw-6.5_p20241006-r3 libpsl-0.21.5-r3 libssl3-3.3.7-r2 libstdc++-14.2.0-r4 libunistring-1.2-r0 mpdecimal-4.0.0-r0 musl-1.2.5-r12 musl-utils-1.2.5-r12 ncurses-terminfo-base-6.5_p20241006-r3 nghttp2-libs-1.69.0-r0 openrc-0.55.1-r2 openssl-3.3.7-r2 pyc-3.12.16-r0 python3-3.12.16-r0 python3-pyc-3.12.16-r0 python3-pycache-pyc0-3.12.16-r0 readline-8.2.13-r0 scanelf-1.3.8-r1 sqlite-libs-3.48.0-r4 ssl_client-1.37.0-r14 xz-libs-5.8.5-r0 zlib-1.3.2-r1 zstd-libs-1.6.0-r1 
+0
+1 error; 62 MiB in 45 packages
+== STATUS 20-apk.sh status=0
+== RUN 30-bash.sh
+3 y 2 42
+-2
++3
+eikooc
+pipefail=1
+abc
+trapped
+012
+00042
+match oob
+GNU bash, version 5.2.37(1)-release
+== STATUS 30-bash.sh status=0
+== RUN 40-python.sh
+3.12.16 linux aarch64
+sqlite 4950
+[linux] pid 85: unsupported syscall 283 -> ENOSYS
+threads 449985000
+subprocess from-child
+json {"k": [1, 2, {"z": null}]}
+sha256 d7e83e28a04b537e zlib 2329983590
+ssl OpenSSL True
+tmpfile 1000
+socketpair pair
+tcp tcp
+python status=0
+== STATUS 40-python.sh status=0
+== RUN 50-curl-tls.sh
+[watchdog] begin: no poweroff after 60 s: goroutines
+goroutine 15 [running]:
+main.runRootfsWith.func1()
+	cookie/kernel/m00/m04.go:65 +0x1b0
+created by main.runRootfsWith in goroutine 1
+	cookie/kernel/m00/m04.go:54 +0x180
+
+goroutine 1 [select]:
+main.runRootfsWith({0x8000001500c1, 0x3}, {0x800000526c40, 0x111328, 0x111328}, {0x8000001502f8, 0x5}, 0xfeffb422daf8)
+	cookie/kernel/m00/m04.go:79 +0x38c
+main.runVirtio({0x8000001500c1, 0x3}, {0x800000526c40, 0x111328, 0x111328}, {0x8000001502f8, 0x5})
+	cookie/kernel/m00/m06.go:137 +0x848
+main.runM07(...)
+	cookie/kernel/m00/m06.go:101
+main.main()
+	cookie/kernel/m00/main.go:323 +0x498
+
+goroutine 5 [syscall]:
+syscall.Syscall6(0x62, 0x80000167f574, 0x80, 0xde52, 0xfeffb4176760, 0x0, 0x0)
+	syscall/syscall_linux.go:96 +0x2c
+cookie/kernel/virtio.(*Device).poll(0xfeffb4224000)
+	cookie/kernel/virtio/virtio.go:178 +0x58
+created by cookie/kernel/virtio.(*Device).Ready in goroutine 1
+	cookie/kernel/virtio/virtio.go:140 +0x80
+
+goroutine 6 [syscall]:
+syscall.Syscall6(0x62, 0x80000167f544, 0x80, 0x0, 0xfeffb4176f60, 0x0, 0x0)
+	syscall/syscall_linux.go:96 +0x2c
+cookie/kernel/virtio.(*Device).poll(0xfeffb4224070)
+	cookie/kernel/virtio/virtio.go:178 +0x58
+created by cookie/kernel/virtio.(*Device).Ready in goroutine 1
+	cookie/kernel/virtio/virtio.go:140 +0x80
+
+goroutine 7 [chan receive]:
+cookie/kernel/virtio.(*Net).receive(0xfeffb42141e0, {0xfeffb4232000, 0x40, 0x0?}, {0xfeffb4232200, 0x40, 0x0?}, 0xfeffb42240e0)
+	cookie/kernel/virtio/net.go:84 +0x50
+created by cookie/kernel/virtio.OpenNet in goroutine 1
+	cookie/kernel/virtio/net.go:78 +0x34c
+
+goroutine 8 [sleep]:
+time.Sleep(0x2faf080)
+	runtime/time.go:368 +0x150
+cookie/kernel/net.(*Stack).timers(0xfeffb42161a0)
+	cookie/kernel/net/stack.go:401 +0x3c
+created by cookie/kernel/net.New in goroutine 1
+	cookie/kernel/net/stack.go:107 +0x1c0
+
+goroutine 9 [sleep]:
+time.Sleep(0x2faf080)
+	runtime/time.go:368 +0x150
+cookie/kernel/net.(*Stack).timers(0xfeffb4216270)
+	cookie/kernel/net/stack.go:401 +0x3c
+created by cookie/kernel/net.New in goroutine 1
+	cookie/kernel/net/stack.go:107 +0x1c0
+
+goroutine 10 [chan receive]:
+cookie/kernel/linux.(*Kernel).netEvents(0xfeffb4244008, 0x0?)
+	cookie/kernel/linux/socket.go:93 +0x38
+created by cookie/kernel/linux.New in goroutine 1
+	cookie/kernel/linux/kernel.go:86 +0x398
+
+goroutine 11 [syscall]:
+syscall.Syscall6(0x62, 0x80000167bd40, 0x80, 0x11f91, 0x0, 0x0, 0x0)
+	syscall/syscall_linux.go:96 +0x2c
+cookie/kernel/linux.(*Kernel).dispatch(0xfeffb4244008)
+	cookie/kernel/linux/kernel.go:103 +0x98
+created by cookie/kernel/linux.New in goroutine 1
+	cookie/kernel/linux/kernel.go:87 +0x3e0
+
+goroutine 12 [syscall]:
+syscall.Syscall(0x3f, 0x0, 0xfeffb41da000, 0x100)
+	syscall/syscall_linux.go:74 +0x20
+syscall.read(0xfeffb4214000?, {0xfeffb41da000?, 0xfeffb424bed8?, 0x80000008d940?})
+	syscall/zsyscall_linux_arm64.go:736 +0x40
+syscall.Read(...)
+	syscall/syscall_unix.go:183
+internal/poll.ignoringEINTRIO(...)
+	internal/poll/fd_unix.go:743
+internal/poll.(*FD).Read(0xfeffb4214000, {0xfeffb41da000, 0x100, 0x100})
+	internal/poll/fd_unix.go:166 +0x198
+os.(*File).read(...)
+	os/file_posix.go:30
+os.(*File).Read(0xfeffb4144038, {0xfeffb41da000?, 0x0?, 0x0?})
+	os/file.go:144 +0x68
+cookie/kernel/linux.(*Kernel).readInput(0xfeffb4244008, {0x8000005196f8, 0xfeffb4144038})
+	cookie/kernel/linux/tty.go:467 +0x60
+created by cookie/kernel/linux.New in goroutine 1
+	cookie/kernel/linux/kernel.go:88 +0x44c
+
+goroutine 13 [sleep]:
+time.Sleep(0x12a05f200)
+	runtime/time.go:368 +0x150
+cookie/kernel/linux.(*Kernel).writeback(0xfeffb4244008)
+	cookie/kernel/linux/fsio.go:138 +0x2c
+created by cookie/kernel/linux.New in goroutine 1
+	cookie/kernel/linux/kernel.go:89 +0x494
+
+goroutine 14 [chan receive]:
+cookie/kernel/linux.(*Kernel).netEvents(0xfeffb4244008, 0xfeffb42161a0?)
+	cookie/kernel/linux/socket.go:93 +0x38
+created by cookie/kernel/linux.(*Kernel).AttachNet in goroutine 1
+	cookie/kernel/linux/socket.go:89 +0x14c
+
+goroutine 16 [select]:
+cookie/kernel/linux.(*Kernel).blockLocked(0xfeffb4244008, 0xfeffb41f0008, 0xfeffb41ee0e0, 0xffffffffffffffff)
+	cookie/kernel/linux/syscall.go:443 +0x148
+cookie/kernel/linux.(*Kernel).sysWait4(0xfeffb4244008, 0xfeffb41f0008, 0xffffffffffffffff, 0x7ffffffef13c, 0x0, 0x0)
+	cookie/kernel/linux/clone.go:322 +0x1e4
+cookie/kernel/linux.(*Kernel).syscall(0xfeffb4244008, 0xfeffb41f0008)
+	cookie/kernel/linux/syscall.go:331 +0x13b0
+cookie/kernel/linux.(*Kernel).serve(0xfeffb4244008, 0xfeffb41f0008)
+	cookie/kernel/linux/proc.go:198 +0x134
+created by cookie/kernel/linux.(*Kernel).startThreadLocked in goroutine 1
+	cookie/kernel/linux/proc.go:164 +0x70
+
+goroutine 33 [chan receive]:
+cookie/kernel/linux.(*Kernel).Wait(0xfeffb4244008, 0xfeffb41f1308)
+	cookie/kernel/linux/proc.go:170 +0x4c
+main.runRootfsWith.func3()
+	cookie/kernel/m00/m04.go:78 +0x2c
+created by main.runRootfsWith in goroutine 1
+	cookie/kernel/m00/m04.go:78 +0x318
+
+goroutine 269 [select]:
+cookie/kernel/linux.(*Kernel).blockLocked(0xfeffb4244008, 0xfeffb4623308, 0xfeffb41ee770, 0xffffffffffffffff)
+	cookie/kernel/linux/syscall.go:443 +0x148
+cookie/kernel/linux.(*Kernel).sysWait4(0xfeffb4244008, 0xfeffb4623308, 0xffffffffffffffff, 0x7ffffffeec9c, 0x0, 0x0)
+	cookie/kernel/linux/clone.go:322 +0x1e4
+cookie/kernel/linux.(*Kernel).syscall(0xfeffb4244008, 0xfeffb4623308)
+	cookie/kernel/linux/syscall.go:331 +0x13b0
+cookie/kernel/linux.(*Kernel).serve(0xfeffb4244008, 0xfeffb4623308)
+	cookie/kernel/linux/proc.go:198 +0x134
+created by cookie/kernel/linux.(*Kernel).startThreadLocked in goroutine 16
+	cookie/kernel/linux/proc.go:164 +0x70
+
+goroutine 274 [sync.Cond.Wait]:
+sync.runtime_notifyListWait(0xfeffb417c150, 0x9d)
+	runtime/sema.go:617 +0x194
+sync.(*Cond).Wait(0xfeffb417c140)
+	sync/cond.go:71 +0xa4
+cookie/kernel/linux.(*Kernel).sysWait4.func1()
+	cookie/kernel/linux/clone.go:316 +0xac
+created by cookie/kernel/linux.(*Kernel).sysWait4 in goroutine 269
+	cookie/kernel/linux/clone.go:313 +0x1c8
+
+goroutine 270 [runnable]:
+cookie/kernel/linux.(*Kernel).deliverSignalsLocked(0xfeffb4244008, 0xfeffb4625908)
+	cookie/kernel/linux/signal.go:217 +0x404
+cookie/kernel/linux.(*Kernel).serve(0xfeffb4244008, 0xfeffb4625908)
+	cookie/kernel/linux/proc.go:211 +0x29c
+created by cookie/kernel/linux.(*Kernel).startThreadLocked in goroutine 269
+	cookie/kernel/linux/proc.go:164 +0x70
+
+goroutine 273 [runnable]:
+cookie/kernel/linux.(*Kernel).serve(0xfeffb4244008, 0xfeffb431ac08)
+	cookie/kernel/linux/proc.go:188 +0x40
+created by cookie/kernel/linux.(*Kernel).startThreadLocked in goroutine 269
+	cookie/kernel/linux/proc.go:164 +0x70
+
+goroutine 256 [sync.Cond.Wait]:
+sync.runtime_notifyListWait(0xfeffb417c150, 0x9c)
+	runtime/sema.go:617 +0x194
+sync.(*Cond).Wait(0xfeffb417c140)
+	sync/cond.go:71 +0xa4
+cookie/kernel/linux.(*Kernel).sysWait4.func1()
+	cookie/kernel/linux/clone.go:316 +0xac
+created by cookie/kernel/linux.(*Kernel).sysWait4 in goroutine 16
+	cookie/kernel/linux/clone.go:313 +0x1c8
+[linux] tty pgrp=0 sid=0 lflag=0105073 edit=0 lines=0 raw=0 in=0 out=3749
+[linux] proc pid=1 ppid=0 pgid=1 sid=1 name=stage2 zombie=false stopped=false exiting=false pending=0x0 vforkers=0 mmusers=1
+[linux]   tid=1 task=8 in_syscall=260 mask=0x0 pending=0x0 pc=0x7fffb7f60854
+[linux] proc pid=91 ppid=1 pgid=1 sid=1 name=sh zombie=false stopped=false exiting=false pending=0x0 vforkers=0 mmusers=1
+[linux]   tid=91 task=9 in_syscall=260 mask=0x0 pending=0x0 pc=0x7fffb7f60854
+[linux] proc pid=92 ppid=91 pgid=1 sid=1 name=python3 zombie=false stopped=false exiting=false pending=0x0 vforkers=0 mmusers=1
+[linux]   tid=92 task=10 in_syscall=-1 mask=0x0 pending=0x0 pc=0x7fffb7f6a648
+[linux] proc pid=93 ppid=91 pgid=1 sid=1 name=curl zombie=false stopped=false exiting=false pending=0x0 vforkers=0 mmusers=1
+[linux]   tid=93 task=11 in_syscall=-1 mask=0x0 pending=0x0 pc=0x7fffb7f6b18c
+[watchdog] end
+hello over http
+http 200 16
+missing 404
+certificate made
+hello over tls
+tls http=1 verify=0
+untrusted-cert curl=60
+New, TLSv1.3
+Verify return code: 0 (ok)
+host-peer
+host-peer curl=0
+== STATUS 50-curl-tls.sh status=0
+== RUN 60-go.sh
+gohello: go1.27.5 linux/arm64 args=[alpine]
+gohello: sums=[199999 300000 400000 499996 599994 700000 799993 900000] sorted="at cookie el0 go on runtime stock" gc=true slept=true
+gohello=3
+gocgo: strlen=19 sums=[19 38 57 76] args=[alpine]
+== STATUS 60-go.sh status=0
+== RUN 70-persist.sh
+boot 1 with-python
+boot 2 with-python
+b2d6f5c8
+640 root shadow
+755 root root
+== STATUS 70-persist.sh status=0
+== RUN 80-perms.sh
+uid=1000(cookie) gid=1000(cookie) groups=1000(cookie)
+cookie
+su-child: Permission denied
+shadow-as-user=1
+mine
+cookie
+drwxr-sr-x cookie cookie
+== STATUS 80-perms.sh status=0
+== RUN 90-interactive.sh
+INTERACTIVE READY
+[?2004hbash$ echo answer $((6*7))
+[?2004lanswer 42
+[?2004hbash$ sleep 2
+[?2004l^Z
+[1]+  Stopped                 sleep 2
+[?2004hbash$ jobs
+[?2004l[1]+  Stopped                 sleep 2
+[?2004hbash$ fg; echo fg=$?
+[?2004lsleep 2
+fg=0
+[?2004hbash$ echo !!:0 history-ok
+[?2004lecho fg history-ok
+fg history-ok
+[?2004hbash$ exit 3
+[?2004lexit
+interactive bash exit=3
+== STATUS 90-interactive.sh status=0
+== END
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 1m40.206s [t=100.2s]
+COOKIE-M07 syscalls served: 13:1517 17:65 19:21 20:4 21:1 22:15 23:3 24:147 25:1673 29:627 32:22 34:13 35:23 36:4 38:4 39:1 40:11 43:2 44:12 46:1 48:2 49:4 51:1 54:1 56:5201 57:4790 59:39 61:598 62:1110 63:5616 64:270 65:7 66:297 71:13 72:155 73:103 78:80 79:5339 80:1426 81:2 93:11 94:151 96:304 98:270 101:301 103:1 113:2189 123:4 124:56 129:4 131:95 132:18 134:1489 135:1841 139:242 142:1 144:10 146:10 151:2 152:2 154:3 155:8 157:1 159:3 160:26 161:1 166:21 167:2 172:254 173:36 174:160 175:75 176:52 177:45 178:40 198:47 199:1 200:3 201:3 203:34 204:72 205:16 206:28 207:82 208:105 209:25 210:8 214:517 215:10900 220:172 221:160 222:12622 226:683 233:12 242:9 260:407 261:11 278:14 283:4 439:22
+COOKIE-M07 upcalls=120541 syscalls=62910 faults=57600 tasks=173
+COOKIE-M07 virtio 0xa003a00 id=1 intid=77 irqs=10
+COOKIE-M07 virtio 0xa003c00 id=2 intid=78 irqs=96383
+COOKIE-M07 virtio 0xa003e00 id=4 intid=79 irqs=0
+COOKIE-M07 net rx=7 tx=8 retransmits=0 resets=1 dropped=0 bad_checksum=0 arp=1
+COOKIE-M07 disk0 reads=63834 writes=32530 flushes=19 dma_pages=18350
+COOKIE-M00 shim after tests: syscalls=3411886 ctxsw=896727 clones=9 faults=53617 frames_peak=27562 signals_requested=3284 irqs=922573 preemptions=1585
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=100287074 traps=4053594 syscalls=3411902 ctx_switches=896729 clones=9 threads_peak=10 futex_waits=471749 futex_wakes=258745 sleeps=475469
+[shim] STATS demand_faults=53617 frames_total=215067 frames_used=21717 frames_peak=27562 pt_frames=32 vmas=19 mmaps=99 munmaps=66 madvises=4699 idle_us=43950537
+[shim] STATS signals_sent=3284 signals_delivered=3284 signals_dropped=0 sigreturns=3284 sig_restarts=216 sig_eintr=20 fault_signals=0 sig_kicks=2904
+[shim] STATS lock_acquires=4343760 lock_contended=1503515 lock_spins=369169219 lock_wait_us=28912360 tlbi_all=2 tlbi_va=49982 locked_faults=0 rng_bytes=15790
+[shim] STATS irqs=922577 timer_irqs=604854 uart_irqs=10 spurious_irqs=1 tables_freed=29 rng_source=1 sgi_irqs=221320 cpus=2 preemptions=1585 idle_wfi=290165
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=6921
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=679
+[shim] SYSCALL nr=64 count=1098
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=740601
+[shim] SYSCALL nr=101 count=475469
+[shim] SYSCALL nr=113 count=2131077
+[shim] SYSCALL nr=123 count=101
+[shim] SYSCALL nr=124 count=40662
+[shim] SYSCALL nr=131 count=3284
+[shim] SYSCALL nr=132 count=20
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=29
+[shim] SYSCALL nr=139 count=3284
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=3284
+[shim] SYSCALL nr=178 count=19
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=9
+[shim] SYSCALL nr=222 count=99
+[shim] SYSCALL nr=233 count=4699
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=373
+[shim] POWEROFF

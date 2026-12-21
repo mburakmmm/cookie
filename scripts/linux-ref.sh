@@ -19,7 +19,7 @@ if [ "${1:-}" = m04 ]; then
   initrd="$ROOT/kernel/m00/initramfs/initramfs.cpio" # the M04 userland, unchanged
 elif [ "${1:-}" = m05 ]; then
   initrd="$ROOT/kernel/m00/initramfs/m05.cpio" rdinit=/sbin/init # BusyBox init as PID 1
-elif [ "${1:-}" = m06 ]; then
+elif [ "${1:-}" = m06 ] || [ "${1:-}" = m07 ]; then
   # The M06 rootfs plus the reference kernel's virtio modules (a second cpio
   # archive; Linux unpacks concatenated archives). Only rcS on Linux loads them.
   mods="$ref/mods"; mkdir -p "$mods"
@@ -29,8 +29,9 @@ elif [ "${1:-}" = m06 ]; then
   fi
   margs=(); for m in "$mods"/*.ko; do margs+=( "/lib/modules/linux/$(basename "$m")=$m" ); done
   python3 -I "$ROOT/scripts/mkcpio.py" "$ref/mods.cpio" "${margs[@]}"
-  cat "$ROOT/kernel/m00/initramfs/m06.cpio" "$ref/mods.cpio" > "$ref/m06-ref.cpio"
-  initrd="$ref/m06-ref.cpio" rdinit=/sbin/init
+  cat "$ROOT/kernel/m00/initramfs/$1.cpio" "$ref/mods.cpio" > "$ref/$1-ref.cpio"
+  initrd="$ref/$1-ref.cpio" rdinit=/sbin/init
+  [ "$1" = m07 ] && rdinit=/init
 else
 python3 -I "$ROOT/scripts/mkcpio.py" "$ref/initramfs.cpio" \
   /init="$ROOT/kernel/m00/userbin/refinit.elf" /hello="$ROOT/kernel/m00/userbin/hello.elf" \

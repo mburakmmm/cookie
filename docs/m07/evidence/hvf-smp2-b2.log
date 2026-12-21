@@ -1,0 +1,228 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x00008000000963d0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=215067
+[shim] firmware memory reservations checked: 0
+[shim] entropy: virtio-rng (virtio-mmio v2) at 0x000000000a003e00
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000610f0000
+[shim] CNTFRQ=24000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 3
+[shim] RTC epoch seconds=1797891065
+[shim] CPUs online=2
+[shim] bootargs: m07
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x00008000000963d0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001efd0
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=m07
+COOKIE-M00 shim: syscalls=361 clones=3 frames_used=180/215067 hwcap=0x212209fb cntfrq=24000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+M00 TEST virtio-net-open        PASS err=<nil> [t=0.0s]
+M00 TEST initramfs-unpack       PASS 1119016 bytes [t=0.0s]
+== BOOT 2
+== RUN 10-alpine.sh
+Alpine Linux v3.21 (3.21.10)
+3.21.10
+-rwxr-xr-x /lib/ld-musl-aarch64.so.1
+musl libc (aarch64)
+BusyBox v1.37.0
+apk-tools 2.14.13
+alpine-baselayout alpine-baselayout-data alpine-keys alpine-release apk-tools bash brotli-libs busybox busybox-binsh c-ares ca-certificates-bundle curl gdbm libbz2 libcap2 libcrypto3 libcurl libexpat libffi libgcc libidn2 libncursesw libpanelw libpsl libssl3 libstdc++ libunistring mpdecimal musl musl-utils 
+/bin/busybox is owned by busybox-1.37.0-r14
+/lib/ld-musl-aarch64.so.1 is owned by musl-1.2.5-r12
+apk db readable
+stage2
+/bin/busybox
+/dev/vda / ext2
+== STATUS 10-alpine.sh status=0
+== RUN 15-locks.sh
+flock EX: ok
+flock other EX|NB: Resource temporarily unavailable
+flock other SH|NB: Resource temporarily unavailable
+after closing a dup, other EX|NB: Resource temporarily unavailable
+downgrade SH: ok
+other SH|NB: ok
+other upgrade EX|NB: Resource temporarily unavailable
+flock UN: ok ok
+flock bad op: Invalid argument
+flock bad fd: Bad file descriptor
+child unlock of the shared description: ok
+after child LOCK_UN, other EX|NB: ok
+parent unlocks
+child blocking flock: ok
+interrupted flock: Interrupted system call
+wrlck [0,100): ok
+rdlck [50,150) same owner: ok
+unlock [20,30): ok
+getlk [0,+0]: write [0,+20] pid=holder
+getlk [20,+10]: unlocked
+getlk [60,+10]: unlocked
+getlk [60,+10]: read [50,+100] pid=holder
+getlk [150,+0]: unlocked
+child wrlck [25,26): ok
+child wrlck [10,11): Resource temporarily unavailable
+child rdlck [100,101): ok
+child wrlck [100,101): Resource temporarily unavailable
+child wrlck [0,EOF) after parent close: ok
+wrlck on O_RDONLY: Bad file descriptor
+bad type: Invalid argument
+negative start: Invalid argument
+negative len: ok
+negative len before 0: Invalid argument
+parent setlkw on child's range: Resource deadlock would occur
+child setlkw: ok
+ofd wrlck: ok
+ofd wrlck other description: Resource temporarily unavailable
+posix wrlck same process: Resource temporarily unavailable
+getlk [0,+0]: write [0,+10] pid=-1
+ofd with l_pid: Invalid argument
+ofd after close of holder: ok
+locktest done
+== STATUS 15-locks.sh status=0
+== RUN 20-apk.sh
+installed: bash
+installed: python3
+installed: curl
+installed: openssl
+installed: openrc
+alpine-baselayout-3.6.8-r1 alpine-baselayout-data-3.6.8-r1 alpine-keys-2.5-r0 alpine-release-3.21.10-r0 apk-tools-2.14.13-r0 bash-5.2.37-r0 brotli-libs-1.1.1-r0 busybox-1.37.0-r14 busybox-binsh-1.37.0-r14 c-ares-1.34.9-r0 ca-certificates-bundle-20261020-r0 curl-8.14.1-r3 gdbm-1.24-r0 libbz2-1.0.8-r6 libcap2-2.78-r0 libcrypto3-3.3.7-r2 libcurl-8.14.1-r3 libexpat-2.11.0-r0 libffi-3.8.2-r0 libgcc-14.2.0-r4 libidn2-2.3.7-r0 libncursesw-6.5_p20241006-r3 libpanelw-6.5_p20241006-r3 libpsl-0.21.5-r3 libssl3-3.3.7-r2 libstdc++-14.2.0-r4 libunistring-1.2-r0 mpdecimal-4.0.0-r0 musl-1.2.5-r12 musl-utils-1.2.5-r12 ncurses-terminfo-base-6.5_p20241006-r3 nghttp2-libs-1.69.0-r0 openrc-0.55.1-r2 openssl-3.3.7-r2 pyc-3.12.16-r0 python3-3.12.16-r0 python3-pyc-3.12.16-r0 python3-pycache-pyc0-3.12.16-r0 readline-8.2.13-r0 scanelf-1.3.8-r1 sqlite-libs-3.48.0-r4 ssl_client-1.37.0-r14 xz-libs-5.8.5-r0 zlib-1.3.2-r1 zstd-libs-1.6.0-r1 
+0
+1 error; 62 MiB in 45 packages
+== STATUS 20-apk.sh status=0
+== RUN 30-bash.sh
+3 y 2 42
+-2
++3
+eikooc
+pipefail=1
+abc
+trapped
+012
+00042
+match oob
+GNU bash, version 5.2.37(1)-release
+== STATUS 30-bash.sh status=0
+== RUN 40-python.sh
+3.12.16 linux aarch64
+sqlite 4950
+[linux] pid 85: unsupported syscall 283 -> ENOSYS
+threads 449985000
+subprocess from-child
+json {"k": [1, 2, {"z": null}]}
+sha256 d7e83e28a04b537e zlib 2329983590
+ssl OpenSSL True
+tmpfile 1000
+socketpair pair
+tcp tcp
+python status=0
+== STATUS 40-python.sh status=0
+== RUN 50-curl-tls.sh
+hello over http
+http 200 16
+missing 404
+certificate made
+hello over tls
+tls http=1 verify=0
+untrusted-cert curl=60
+New, TLSv1.3
+Verify return code: 0 (ok)
+host-peer
+host-peer curl=0
+== STATUS 50-curl-tls.sh status=0
+== RUN 60-go.sh
+gohello: go1.27.5 linux/arm64 args=[alpine]
+gohello: sums=[199999 300000 400000 499996 599994 700000 799993 900000] sorted="at cookie el0 go on runtime stock" gc=true slept=true
+gohello=3
+gocgo: strlen=19 sums=[19 38 57 76] args=[alpine]
+== STATUS 60-go.sh status=0
+== RUN 70-persist.sh
+boot 1 with-python
+boot 2 with-python
+b2d6f5c8
+640 root shadow
+755 root root
+== STATUS 70-persist.sh status=0
+== RUN 80-perms.sh
+uid=1000(cookie) gid=1000(cookie) groups=1000(cookie)
+cookie
+su-child: Permission denied
+shadow-as-user=1
+mine
+cookie
+drwxr-sr-x cookie cookie
+== STATUS 80-perms.sh status=0
+== RUN 90-interactive.sh
+INTERACTIVE READY
+[?2004hbash$ echo answer $((6*7))
+[?2004lanswer 42
+[?2004hbash$ sleep 2
+[?2004l^Z
+[1]+  Stopped                 sleep 2
+[?2004hbash$ jobs
+[?2004l[1]+  Stopped                 sleep 2
+[?2004hbash$ fg; echo fg=$?
+[?2004lsleep 2
+fg=0
+[?2004hbash$ echo !!:0 history-ok
+[?2004lecho fg history-ok
+fg history-ok
+[?2004hbash$ exit 3
+[?2004lexit
+interactive bash exit=3
+== STATUS 90-interactive.sh status=0
+== END
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 8.694s [t=8.7s]
+COOKIE-M07 syscalls served: 13:1517 17:65 19:11 20:4 21:1 22:3 23:3 24:147 25:1503 29:617 32:22 34:13 35:23 36:4 38:4 39:1 40:11 43:2 44:12 46:1 48:2 49:4 51:1 54:1 56:4781 57:4610 59:39 61:598 62:1100 63:5342 64:267 65:7 66:297 71:13 72:155 73:72 78:80 79:5339 80:1306 81:2 93:11 94:130 96:264 98:179 101:192 103:1 113:1424 123:4 124:28 129:4 131:6 132:20 134:1300 135:1586 139:134 142:1 144:10 146:10 151:2 152:2 154:3 155:8 157:1 159:3 160:26 161:1 166:21 167:2 172:165 173:36 174:140 175:55 176:42 177:35 178:42 198:32 199:1 200:3 201:3 203:24 204:52 205:16 206:28 207:84 208:55 209:15 210:8 214:467 215:10685 220:153 221:140 222:12119 226:523 233:45 242:9 260:347 261:11 278:14 283:4 439:22
+COOKIE-M07 upcalls=110369 syscalls=58728 faults=51631 tasks=154
+COOKIE-M07 virtio 0xa003a00 id=1 intid=77 irqs=11
+COOKIE-M07 virtio 0xa003c00 id=2 intid=78 irqs=45407
+COOKIE-M07 net rx=7 tx=8 retransmits=0 resets=1 dropped=0 bad_checksum=0 arp=1
+COOKIE-M07 disk0 reads=38362 writes=7041 flushes=4 dma_pages=18350
+COOKIE-M00 shim after tests: syscalls=1800368 ctxsw=439135 clones=8 faults=67091 frames_peak=27738 signals_requested=1253 irqs=288505 preemptions=7
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=8704666 traps=2014816 syscalls=1800371 ctx_switches=439135 clones=8 threads_peak=9 futex_waits=307325 futex_wakes=154949 sleeps=37459
+[shim] STATS demand_faults=67091 frames_total=215067 frames_used=22639 frames_peak=27738 pt_frames=54 vmas=20 mmaps=100 munmaps=66 madvises=6452 idle_us=14456532
+[shim] STATS signals_sent=1253 signals_delivered=1253 signals_dropped=0 sigreturns=1253 sig_restarts=22 sig_eintr=0 fault_signals=0 sig_kicks=1239
+[shim] STATS lock_acquires=2240228 lock_contended=426648 lock_spins=908030 lock_wait_us=562393 tlbi_all=3 tlbi_va=63530 locked_faults=0 rng_bytes=15390
+[shim] STATS irqs=288505 timer_irqs=66715 uart_irqs=14 spurious_irqs=0 tables_freed=43 rng_source=2 sgi_irqs=176358 cpus=2 preemptions=7 idle_wfi=225411
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=1450
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=112
+[shim] SYSCALL nr=64 count=509
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=462618
+[shim] SYSCALL nr=101 count=37459
+[shim] SYSCALL nr=113 count=1283472
+[shim] SYSCALL nr=123 count=9
+[shim] SYSCALL nr=124 count=3845
+[shim] SYSCALL nr=131 count=1253
+[shim] SYSCALL nr=132 count=18
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=26
+[shim] SYSCALL nr=139 count=1253
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=1253
+[shim] SYSCALL nr=178 count=17
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=8
+[shim] SYSCALL nr=222 count=100
+[shim] SYSCALL nr=233 count=6452
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=323
+[shim] POWEROFF

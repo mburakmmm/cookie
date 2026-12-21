@@ -59,6 +59,7 @@ type inode struct {
 	openCount int                                // open file descriptions referring to it
 	seq       map[string]int                     // stable getdents position of each entry
 	nextSeq   int
+	fdRef     *openFile // /proc/<pid>/fd/N: a magic link to this open file (M07)
 }
 
 // linkTarget is the target of symlink l as seen by p.
@@ -150,7 +151,7 @@ func (v *vfs) unlink(dir *inode, name string) *inode {
 // permitted implements generic_permission for credentials c (fsuid = euid,
 // unless real is set: faccessat without AT_EACCESS uses the real ids).
 func permitted(c Cred, i *inode, mask int, real bool) bool {
-	uid, gid := c.EUID, c.EGID
+	uid, gid := c.FSUID, c.FSGID
 	if real {
 		uid, gid = c.UID, c.GID
 	}
@@ -174,7 +175,7 @@ func mayDelete(c Cred, dir, victim *inode) bool {
 	if !permitted(c, dir, mayWrite|mayExec, false) {
 		return false
 	}
-	if dir.mode&sISVTX != 0 && c.EUID != 0 && c.EUID != victim.uid && c.EUID != dir.uid {
+	if dir.mode&sISVTX != 0 && c.FSUID != 0 && c.FSUID != victim.uid && c.FSUID != dir.uid {
 		return false
 	}
 	return true
@@ -306,6 +307,17 @@ func (k *Kernel) followLocked(t *Thread, dir, l *inode, rest string, rq lookupRe
 		return lookupRes{}, -ELOOP
 	}
 	l.atime = time.Now()
+	if l.fdRef != nil { // magic link: the open file itself, not its name
+		if tg := k.magicTarget(l.fdRef); tg != nil {
+			if rest == "" {
+				return lookupRes{ino: tg}, 0
+			}
+			if tg.isDir() {
+				return k.walkLocked(t, tg, rest, rq, depth+1)
+			}
+			return lookupRes{}, -ENOTDIR
+		}
+	}
 	np := k.linkTarget(t.p, l)
 	if rest != "" {
 		np = strings.TrimSuffix(np, "/") + "/" + rest
@@ -374,14 +386,14 @@ func (k *Kernel) newChildLocked(p *Process, dir *inode, name string, mode uint32
 	if roFS(dir) {
 		return nil, -EROFS
 	}
-	gid := p.cred.EGID
+	gid := p.cred.FSGID
 	if dir.mode&sISGID != 0 {
 		gid = dir.gid
 		if mode&sIFMT == sIFDIR {
 			mode |= sISGID
 		}
 	}
-	i := k.fs.newInode(mode, p.cred.EUID, gid)
+	i := k.fs.newInode(mode, p.cred.FSUID, gid)
 	if dir.x != nil {
 		if err := dir.x.fs.adopt(dir, i); err != nil {
 			return nil, ext2Errno(err)

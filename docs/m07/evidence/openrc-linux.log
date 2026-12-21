@@ -1,0 +1,30 @@
+
+   OpenRC 0.55.1 is starting up Linux 6.12.107+deb13-cloud-arm64 (aarch64)
+
+ * Mounting /proc ... [ ok ]
+ * Mounting /run ... [ ok ]
+ * /run/openrc: creating directory
+ * /run/lock: creating directory
+ * /run/lock: correcting owner
+Service 'hwdrivers' needs non existent service 'dev'
+Service 'machine-id' needs non existent service 'dev'
+ * Caching service dependencies ... [ ok ]
+ * Starting local ... *   Executing "/etc/local.d/cookie.start" ...== OPENRC BOOT
+init
+runlevel: default
+started: 
+/ ext2
+/dev devtmpfs
+/proc proc
+/run tmpfs
+(none)
+== OPENRC END
+== END
+ [ ok ]
+ [ ok ]
+ * Stopping local ... [ ok ]
+The system is going down NOW!
+Sent SIGTERM to all processes
+Sent SIGKILL to all processes
+Requesting system poweroff
+[    4.102878] reboot: Power down

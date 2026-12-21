@@ -421,7 +421,7 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 	}
 	switch typ {
 	case sIFCHR, sIFBLK:
-		if p.cred.EUID != 0 {
+		if p.cred.FSUID != 0 {
 			return -EPERM
 		}
 	case sIFREG, sIFIFO, sIFDIR:
@@ -571,7 +571,7 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 		return -EACCES
 	}
 	// protected_hardlinks (Linux default 1): the owner, or read+write access.
-	if c := t.p.cred; c.EUID != 0 && c.EUID != src.ino.uid &&
+	if c := t.p.cred; c.FSUID != 0 && c.FSUID != src.ino.uid &&
 		(!src.ino.isReg() || src.ino.mode&sISUID != 0 || !permitted(c, src.ino, mayRead|mayWrite, false)) {
 		return -EPERM
 	}
@@ -719,11 +719,11 @@ func (k *Kernel) inodeAt(t *Thread, dirfd int, pathVA uint64, follow bool) (*ino
 
 func (k *Kernel) chmodLocked(t *Thread, i *inode, mode uint32) int64 {
 	c := t.p.cred
-	if c.EUID != 0 && c.EUID != i.uid {
+	if c.FSUID != 0 && c.FSUID != i.uid {
 		return -EPERM
 	}
 	mode &= 07777
-	if c.EUID != 0 && !i.isDir() && c.EGID != i.gid && !c.inGroup(i.gid) {
+	if c.FSUID != 0 && !i.isDir() && c.FSGID != i.gid && !c.inGroup(i.gid) {
 		mode &^= sISGID
 	}
 	i.mode = i.mode&sIFMT | mode
@@ -733,11 +733,11 @@ func (k *Kernel) chmodLocked(t *Thread, i *inode, mode uint32) int64 {
 
 func (k *Kernel) chownLocked(t *Thread, i *inode, uid, gid uint32) int64 {
 	c := t.p.cred
-	if c.EUID != 0 {
+	if c.FSUID != 0 {
 		if uid != ^uint32(0) && uid != i.uid {
 			return -EPERM
 		}
-		if gid != ^uint32(0) && (c.EUID != i.uid || gid != c.EGID && !c.inGroup(gid)) {
+		if gid != ^uint32(0) && (c.FSUID != i.uid || gid != c.FSGID && !c.inGroup(gid)) {
 			return -EPERM
 		}
 	}

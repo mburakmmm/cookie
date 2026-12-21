@@ -1,6 +1,6 @@
 # Cookie — Geliştirme roadmap'i (v0.2)
 
-**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`), M03 PASS (`docs/m03/REPORT.md`), M04 PASS (`docs/m04/REPORT.md`, 2026-12-19); M05 PASS (`docs/m05/REPORT.md`), M06 PASS (`docs/m06/REPORT.md`; CI tam katmanı bekleniyor); sıradaki milestone **M07** (proje sahibi onayıyla). v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
+**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`), M03 PASS (`docs/m03/REPORT.md`), M04 PASS (`docs/m04/REPORT.md`, 2026-12-19); M05 PASS (`docs/m05/REPORT.md`), M06 PASS (`docs/m06/REPORT.md`), M07 PASS (`docs/m07/REPORT.md`); ikisinin de CI tam katmanı bekleniyor; sıradaki milestone **M07.5** (proje sahibi onayıyla). v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
 
 **İlk aktif milestone: M00.** Süre tahmini değil; gözlemlenebilir çıkış kriterleri ve bağımlılıklarla ilerleme planı. Her milestone sonunda kullanıcıya kanıt, known gaps ve karar gerektiren riskler sunulur. Belge, gerçekleştirilmiş işlerin listesi değildir. Tüm fazlar başlangıçta NOT STARTED durumundadır.
 
@@ -16,7 +16,8 @@
 | M05 | Dynamic musl, VFS ve temel rootfs | M04 PASS |
 | M06 | Kalıcı disk, network, VirtIO device core | M05 PASS |
 | M07 | Alpine ARM64 ve ölçülen uygulama uyumu | M06 PASS |
-| M08 | Cookie Base/OS + copkg + bağımsız kernel release | M07 PASS |
+| M07.5 | Performans: ölçüm, G/Ç ve upcall yolu (proje sahibi kararı, 2026-12-21) | M07 PASS |
+| M08 | Cookie Base/OS + copkg + bağımsız kernel release | M07.5 PASS |
 | M09 | glibc ve ilk geniş application MVP | M07 PASS, M08 release altyapısı |
 | M10 | Go-native Cookie Desktop / graphics | M08–M09 |
 | M11 | Arch Linux ARM rootfs | M09 PASS |
@@ -83,6 +84,14 @@
 - Uygun Alpine aarch64 rootfs/paketlerini exact source/hash manifest ile yükle, libc fork yok; PID1/TTY, filesystem, apk veya offline rootfs package integration (test edilen yöntem), network ve permissions.
 - BusyBox, musl dynamic, basic bash/python (varsa L4'ten önce musl build), Go and curl scenarios; package availability ve unsupported flags kayıt. `apk` çalışmıyorsa rootfs boot'u apk-complete diye sunma.
 - **Exit:** Alpine test rootfs boot, interactive shell, selected installed binary + persistent file + local network, L3 compatibility report. Standart Alpine boot/service kapsamını ayrıca belirt.
+
+## M07.5 — Performans (proje sahibi kararı, 2026-12-21)
+
+Neden: M07'de aynı QEMU/TCG profili ve aynı Alpine imajında Cookie aynı senaryoları Linux 6.12'den yaklaşık 3 kat yavaş koşuyor (`docs/m07/REPORT.md`, zamanlama tablosu). Doğruluk açığı değil; ölçülüp kapatılacak bir maliyet.
+
+- Önce ölçüm: senaryo başına Cookie/Linux süreleri; upcall başına maliyet, sayfa hatası, disk isteği ve kilit bekleme sayaçları (shim STATS'a eklenir, raw kanıt dosyada).
+- Ölçümün gösterdiği yerlere iyileştirme (aday): disk readahead ve istek birleştirme, dosya mmap'te fault-around, sık syscall'larda upcall yolunun kısaltılması, shim kilidinde bekleme azaltımı. Her değişiklik ölçümle gerekçelendirilir; sahte hız (atlanan kontrol, cache tutarsızlığı) yasak.
+- **Exit:** M07 senaryolarının Cookie toplam süresi Linux'un ≤ 1,5 katı (sayı ilk ölçümden sonra proje sahibiyle kesinleşir); M00–M07 kapıları ve Linux diferansiyelleri yeşil; güvenlik kontrolleri (copyin/copyout, izinler, izolasyon) değişmeden.
 
 ## M08 — Cookie OS/Base + copkg ve release engineering
 

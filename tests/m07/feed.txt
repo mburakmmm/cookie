@@ -1,0 +1,17 @@
+wait INTERACTIVE READY
+wait bash$ 
+send echo answer $((6*7))\r
+wait bash$ 
+send sleep 2\r
+wait sleep 2
+send \x1a
+wait Stopped
+wait bash$ 
+send jobs\r
+wait bash$ 
+send fg; echo fg=$?\r
+wait fg=
+wait bash$ 
+send echo !!:0 history-ok\r
+wait bash$ 
+send exit 3\r

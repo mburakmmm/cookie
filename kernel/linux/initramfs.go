@@ -143,6 +143,12 @@ func (v *vfs) mkParents(path string) (*inode, string) {
 func (k *Kernel) SpawnInit(path string, argv, envp []string) (*Process, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	return k.spawnInitLocked(path, argv, envp, 0)
+}
+
+// spawnInitLocked starts init from path; a "#!" script runs under its
+// interpreter, as the kernel does for an init script (one level, like execve).
+func (k *Kernel) spawnInitLocked(path string, argv, envp []string, depth int) (*Process, error) {
 	if k.procs[1] != nil {
 		return nil, fmt.Errorf("init already running")
 	}
@@ -170,6 +176,21 @@ func (k *Kernel) SpawnInit(path string, argv, envp []string) (*Process, error) {
 		p.exePath = abs // /proc/<pid>/exe names the file, not the symlink used
 	}
 	img, _ := k.fileBytes(res.ino)
+	if len(img) > 2 && img[0] == '#' && img[1] == '!' && depth < interpDepth {
+		mm.free()
+		k.dropProcessLocked(p)
+		line, _, _ := strings.Cut(string(img[2:min(len(img), 258)]), "\n")
+		interp, arg, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if interp == "" {
+			return nil, fmt.Errorf("init %q: empty #! line", path)
+		}
+		nargv := []string{interp}
+		if arg = strings.Trim(arg, " \t"); arg != "" {
+			nargv = append(nargv, arg)
+		}
+		nargv = append(append(nargv, path), argv[1:]...)
+		return k.spawnInitLocked(interp, nargv, envp, depth+1)
+	}
 	entry, sp, err := k.loadELF(p, img, argv, envp)
 	if err != nil {
 		mm.free()

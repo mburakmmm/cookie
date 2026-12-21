@@ -330,13 +330,7 @@ func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) 
 		if cmd == tcsetsf {
 			t.edit, t.lines, t.raw = nil, nil, nil
 		}
-		if wasCanon && t.tio.lflag&tICANON == 0 { // pending text becomes raw input
-			for _, l := range t.lines {
-				t.raw = append(t.raw, l...)
-			}
-			t.raw = append(t.raw, t.edit...)
-			t.lines, t.edit = nil, nil
-		}
+		t.modeChanged(wasCanon)
 		k.anyChangedLocked()
 		return 0
 	case tiocgwinsz:
@@ -479,5 +473,24 @@ func (k *Kernel) readInput(r io.Reader) {
 		if err != nil {
 			return
 		}
+	}
+}
+
+// modeChanged moves pending input across an ICANON change (n_tty_set_termios):
+// to raw, queued lines and the line being edited become raw input; to
+// canonical, unread raw input is readable at once (pushed, as Linux sets
+// canon_head to read_tail), not only after the next newline.
+func (t *tty) modeChanged(wasCanon bool) {
+	canon := t.tio.lflag&tICANON != 0
+	switch {
+	case wasCanon && !canon:
+		for _, l := range t.lines {
+			t.raw = append(t.raw, l...)
+		}
+		t.raw = append(t.raw, t.edit...)
+		t.lines, t.edit = nil, nil
+	case !wasCanon && canon && len(t.raw) > 0:
+		t.lines = append(t.lines, t.raw)
+		t.raw = nil
 	}
 }

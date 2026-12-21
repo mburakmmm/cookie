@@ -2,7 +2,7 @@
 
 **Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux/arm64 binaries run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
 
-> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes), **M04** (static musl/BusyBox userland) and **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) have **passed**; **M06** (persistent I/O and networking) passes its gate and awaits its CI full run. Next is **M07** (Alpine ARM64 userland). An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
+> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes), **M04** (static musl/BusyBox userland) and **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) have **passed**; **M06** (persistent I/O and networking) and **M07** (Alpine ARM64 base system) pass their gates and await their CI full runs. Next is **M07.5** (performance). An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
 
 [![m00](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml/badge.svg)](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml)
 
@@ -23,6 +23,7 @@
 - **M04:** a VFS in Go: tmpfs filled from an embedded initramfs, Linux path resolution and permission rules, `/dev` nodes, file syscalls, `execve` (incl. `#!` and setuid), pipes/FIFOs, `ppoll`/`pselect6`, a console TTY with termios, line editing, echo, `^C` signals, sessions and controlling terminals. Userland inputs are pinned Alpine 3.21 packages (busybox-static 1.37.0, musl 1.2.5, libc++ 19), downloaded at build time. The same initramfs boots Linux 6.12 for a line-by-line differential (7 scenarios, 0 differences). See [`docs/m04/`](docs/m04/REPORT.md).
 - **M05:** `PT_INTERP` loading with the unmodified musl `ld.so`, private file mappings, real `vfork`, `mount` with procfs/sysfs/tmpfs/devtmpfs, PID 1 semantics for a user init. BusyBox init boots the dynamic Alpine busybox; shared libraries, TLS, `dlopen` and a cgo Go binary work; the same initramfs on Linux 6.12 matches line for line. See [`docs/m05/`](docs/m05/REPORT.md).
 - **M06:** virtio-mmio drivers in Go (virtio-blk, virtio-net) over small shim device primitives; ext2 with a page cache, MAP_SHARED and `mount -t ext2`; an IPv4 stack (ARP, ICMP, UDP, TCP with retransmission) and Linux sockets (AF_INET, AF_UNIX). A disk image survives reboots (`e2fsck` clean after every boot), TCP survives 1-in-7 segment loss, and the same image and network setup on Linux 6.12 give identical output over three boots. See [`docs/m06/`](docs/m06/REPORT.md).
+- **M07:** the official Alpine 3.21 aarch64 minirootfs boots from a virtio disk (initramfs, `switch_root`); `apk` installs bash, python3, curl, openssl and OpenRC from a local copy of the signed repository; bash (interactive, job control), python3, curl with TLS 1.3, Go and accounts work; Alpine's own BusyBox init + OpenRC boot runs; output is identical to Linux 6.12 on the same disk. New kernel features: file locks (flock, POSIX, OFD), `MS_MOVE`, `/proc/<pid>/fd` magic links, `setitimer`, fs ids. See [`docs/m07/`](docs/m07/REPORT.md).
 
 ## Quick start (macOS, Apple Silicon)
 
@@ -39,7 +40,7 @@ make build                     # boot stub + stock Go kernel ELF + bootable imag
 ```
 
 ```bash
-make test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05 test-m06   # host unit tests and the QEMU boot gates
+make test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05 test-m06 test-m07   # host unit tests and the QEMU boot gates
 ```
 
 `./scripts/run.sh` boots the image on the serial console. Arguments after it go to the kernel command line, for example `./scripts/run.sh m01` or `./scripts/run.sh shim.trace=1`. Environment variables select the profile: `SMP=4`, `ACCEL=hvf CPU=host RNG=1`, or `MACHINE=virt,gic-version=3,virtualization=on`.
@@ -90,8 +91,9 @@ Written in Turkish. These are the binding specifications:
 | M03 | Protected EL0, processes, Linux syscall dispatch | ✅ passed |
 | M04 | Static musl/BusyBox userland: VFS, initramfs, execve, pipes, TTY | ✅ passed |
 | M05 | Dynamic ELF, musl loader, procfs/sysfs, PID 1 init | ✅ passed |
-| M06 | Persistent I/O, networking (VirtIO, ext2, page cache, sockets) | ✅ passed (gate; CI full pending) |
-| M07 | Alpine ARM64 userland | next |
+| M06 | Persistent I/O, networking (VirtIO, ext2, page cache, sockets) | ✅ passed (gate); CI full: 1 of 12 checks failed (serialised TCG, 4 vCPUs), under investigation |
+| M07 | Alpine ARM64 userland | ✅ passed (gate; CI full pending) |
+| M07.5 | Performance (measured; I/O and upcall paths) | next |
 | M08+ | Cookie OS, packages, glibc, desktop, x86-64 | planned |
 
 See [ROADMAP.md](ROADMAP.md) for each milestone's exit criteria.

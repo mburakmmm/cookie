@@ -29,7 +29,7 @@ type mount struct {
 
 const (
 	msRdonly, msNosuid, msNodev, msNoexec = 1, 2, 4, 8
-	msRemount, msBind                     = 32, 4096
+	msRemount, msBind, msMove             = 32, 4096, 8192
 	mntForce, mntDetach                   = 1, 2
 )
 
@@ -114,8 +114,11 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		}
 		if m.ext != nil {
 			ro := flags&msRdonly != 0
-			if ro && !m.ext.readOnly {
-				if err := m.ext.sync(); err != nil {
+			if ro != m.ext.readOnly {
+				// Read-only: write back and mark the volume clean (the root
+				// cannot be unmounted, so this is its clean shutdown, as on
+				// Linux); read-write again: not clean until the next one.
+				if err := m.ext.setClean(ro); err != nil {
 					return -EIO
 				}
 			}
@@ -123,6 +126,9 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		}
 		m.flags = flags &^ msRemount
 		return 0
+	}
+	if flags&msMove != 0 {
+		return k.moveMount(t, srcVA, target)
 	}
 	if flags&msBind != 0 {
 		return -EINVAL // bind mounts are not provided
@@ -277,7 +283,9 @@ func mountOpts(m *mount) string {
 
 func (k *Kernel) mountsText(p *Process) string {
 	var b strings.Builder
-	b.WriteString("rootfs / rootfs rw 0 0\n")
+	if _, ok := k.pathOf(p, k.fs.root); ok { // hidden after switch_root/chroot, as on Linux
+		b.WriteString("rootfs / rootfs rw 0 0\n")
+	}
 	for _, m := range k.mounts {
 		path, ok := k.pathOf(p, m.root)
 		if !ok {
@@ -436,6 +444,7 @@ func (k *Kernel) pidDir(o *Process) *inode {
 			}
 			l := k.dynLink(func(k *Kernel, p *Process) string { return k.fdTarget(o, e.f) })
 			l.mode = sIFLNK | 0700
+			l.fdRef = e.f
 			l.uid, l.gid = ouid, ogid
 			return l
 		},
@@ -555,7 +564,7 @@ func procPidStatus(k *Kernel, o *Process) string {
 		"Uid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nFDSize:\t%d\nGroups:\t%s\n"+
 		"VmSize:\t%8d kB\nVmRSS:\t%8d kB\nThreads:\t%d\nSigPnd:\t%016x\nShdPnd:\t%016x\nSigBlk:\t%016x\nSigIgn:\t%016x\nSigCgt:\t%016x\n",
 		comm(o), o.umask, state, o.pid, o.pid, o.ppid,
-		c.UID, c.EUID, c.SUID, c.EUID, c.GID, c.EGID, c.SGID, c.EGID, 64, groups,
+		c.UID, c.EUID, c.SUID, c.FSUID, c.GID, c.EGID, c.SGID, c.FSGID, 64, groups,
 		vsz/1024, o.mm.pagesMapped*4, max(1, len(o.threads)), 0, o.pending, blk, sigIgn, sigCgt)
 }
 
@@ -756,4 +765,37 @@ func procNetRoute(k *Kernel, p *Process) string {
 	}
 	s += fmt.Sprintf("eth0\t%08X\t%08X\t0001\t0\t0\t0\t%08X\t0\t0\t0\n", le(net), 0, le(mask))
 	return s
+}
+
+// moveMount implements MS_MOVE (switch_root moves the new root over "/").
+func (k *Kernel) moveMount(t *Thread, srcVA uint64, target *inode) int64 {
+	src, e := k.pathArg(t, srcVA)
+	if e != 0 {
+		return e
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: src, follow: true})
+	if e != 0 {
+		return e
+	}
+	m := res.ino.mntOf
+	if m == nil || res.ino != m.root {
+		return -EINVAL // the source must be a mount point
+	}
+	for d := target; d != nil; { // no moving a mount below itself
+		if d == m.root {
+			return -ELOOP
+		}
+		if d.mntOf != nil && d == d.mntOf.root {
+			d = d.mntOf.point
+			continue
+		}
+		if d.parent == d {
+			break
+		}
+		d = d.parent
+	}
+	m.point.mounted = m.under
+	m.point, m.under = target, target.mounted
+	target.mounted = m
+	return 0
 }

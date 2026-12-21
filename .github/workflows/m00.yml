@@ -28,6 +28,12 @@ jobs:
       - run: brew install qemu lld dtc llvm e2fsprogs
       - run: ./scripts/toolchain.sh
       - run: ./scripts/verify-goroot.sh
+      # M07 inputs (Alpine minirootfs + locked packages) are fetched once and
+      # verified by sha256 against tests/m07/packages.lock.
+      - uses: actions/cache@v4
+        with:
+          path: build/alpine
+          key: alpine-${{ hashFiles('tests/m07/packages.lock') }}
       - name: select tier
         run: |
           t=quick

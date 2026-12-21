@@ -49,6 +49,8 @@ Exit condition:   PASS (scripts/test-m06.sh gate katmanında 8/8; M00–M05 gate
 
 ### 3a. Test katmanı notu
 
+**CI tam katmanı (2026-12-21, run 50884180125):** M00–M05 PASS; M06 11/12: `tcg-single-smp4` (serileştirilmiş TCG, 4 vCPU) ilk boot'ta 2 senaryodan biri status≠0. İnceleniyor; `m06-pass` tag'i konmadı.
+
 Bu fazda tam katman yerelde fazla sık başlatıldı (her biri ~2 saat, çoğu küçük düzeltmelerden sonra). Proje sahibiyle kararlaştırıldı: milestone'un tam koşusu CI'da yapılır (`workflow_dispatch tier=full`), `m06-pass` tag'i o koşunun yeşil sonucuna bağlanır. Yerelde gate katmanı ve HVF profili yeterli kanıttır. Ham kanıt yerelde `artifacts/logs/m06-20261221T194421Z/`, seçili log'lar `docs/m06/evidence/`.
 
 ## 4. Bulunan ve düzeltilen hatalar

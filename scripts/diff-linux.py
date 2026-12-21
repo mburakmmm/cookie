@@ -6,7 +6,17 @@ import re, sys
 
 def runs(path):
     keep, out, cur = False, {}, None
+    wd, pending = False, ""  # inside a "[watchdog]" dump; output cut by it
     for line in open(path, errors="replace").read().replace("\r", "").split("\n"):
+        i = line.find("[watchdog] begin")
+        if i >= 0:
+            wd, pending = True, line[:i]
+            continue
+        if wd:
+            wd = not line.startswith("[watchdog] end")
+            continue
+        if pending:
+            line, pending = pending + line, ""
         if line.startswith("== RUN "):
             cur = line[7:]
             out[cur] = []

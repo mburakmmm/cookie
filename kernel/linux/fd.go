@@ -103,6 +103,9 @@ func (t *fdTable) close(fd int) int64 {
 		return -EBADF
 	}
 	delete(t.fd, fd)
+	if e.f.ino != nil && e.f.k != nil && e.f.k.locks != nil {
+		e.f.k.posixRelease(t, e.f.ino) // POSIX: any close drops the owner's locks
+	}
 	e.f.release()
 	return 0
 }
@@ -121,6 +124,9 @@ func (f *openFile) release() {
 	f.refs--
 	if f.refs > 0 {
 		return
+	}
+	if f.k != nil && f.k.locks != nil {
+		f.k.ofdRelease(f) // flock and OFD locks belong to the description
 	}
 	f.closeInode()
 	if f.kind == fileSocket {
@@ -356,7 +362,7 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 		return e
 	}
 	ino.mtime, ino.ctime = time.Now(), time.Now()
-	if t.p.cred.EUID != 0 && ino.mode&(sISUID|sISGID) != 0 {
+	if t.p.cred.FSUID != 0 && ino.mode&(sISUID|sISGID) != 0 {
 		ino.mode &^= sISUID // a write by a non-root user drops setuid (and setgid-exec)
 		if ino.mode&0010 != 0 {
 			ino.mode &^= sISGID

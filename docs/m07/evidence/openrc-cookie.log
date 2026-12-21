@@ -1,0 +1,106 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x00008000000963d0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=215067
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 3
+[shim] RTC epoch seconds=1797891011
+[shim] CPUs online=2
+[shim] bootargs: m07
+[shim] initial stack argc=2
+[shim] entering stock Go runtime at ELF entry 0x00008000000963d0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001efd0
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=m07
+COOKIE-M00 shim: syscalls=513 clones=3 frames_used=198/215067 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+M00 TEST virtio-net-open        PASS err=<nil> [t=0.0s]
+M00 TEST initramfs-unpack       PASS 1119016 bytes [t=0.0s]
+
+   OpenRC 0.55.1 is starting up Linux 6.12.0-cookie (aarch64)
+
+ * Mounting /proc ... [ ok ]
+ * Mounting /run ... [ ok ]
+ * /run/openrc: creating directory
+ * /run/lock: creating directory
+ * /run/lock: correcting owner
+Service 'hwdrivers' needs non existent service 'dev'
+Service 'machine-id' needs non existent service 'dev'
+ * Caching service dependencies ... [ ok ]
+ * Starting local ... *   Executing "/etc/local.d/cookie.start" ...== OPENRC BOOT
+init
+runlevel: default
+started: 
+/ ext2
+/dev devtmpfs
+/proc proc
+/run tmpfs
+(none)
+== OPENRC END
+== END
+ [ ok ]
+ [ ok ]
+ * Stopping local ... [ ok ]
+The system is going down NOW!
+Sent SIGTERM to all processes
+Sent SIGKILL to all processes
+Requesting system poweroff
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 11.403s [t=11.4s]
+COOKIE-M07 syscalls served: 17:6 24:545 25:1150 29:209 32:2 34:103 35:33 36:3 40:6 43:1 48:1 49:11 51:1 55:1 56:1107 57:1341 59:83 61:392 62:2 63:2019 64:157 66:116 71:2 73:772 78:10 79:2615 80:45 81:3 94:168 96:261 101:3 113:8 129:3 134:241 135:1024 137:2 139:160 142:2 157:5 160:18 166:6 172:20 173:8 174:37 175:50 176:2 198:14 203:19 206:5 214:200 215:4919 220:168 221:100 222:5293 226:225 260:416
+COOKIE-M07 upcalls=30170 syscalls=24115 faults=6055 tasks=169
+COOKIE-M07 virtio 0xa003a00 id=1 intid=77 irqs=0
+COOKIE-M07 virtio 0xa003c00 id=2 intid=78 irqs=8075
+COOKIE-M07 virtio 0xa003e00 id=4 intid=79 irqs=0
+COOKIE-M07 net rx=0 tx=0 retransmits=0 resets=0 dropped=0 bad_checksum=0 arp=0
+COOKIE-M07 disk0 reads=4928 writes=3142 flushes=5 dma_pages=826
+COOKIE-M00 shim after tests: syscalls=430469 ctxsw=139360 clones=8 faults=17382 frames_peak=6625 signals_requested=877 irqs=117197 preemptions=327
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=11459664 traps=520444 syscalls=430482 ctx_switches=139361 clones=8 threads_peak=9 futex_waits=76316 futex_wakes=38060 sleeps=47488
+[shim] STATS demand_faults=17382 frames_total=215067 frames_used=2921 frames_peak=6625 pt_frames=41 vmas=20 mmaps=97 munmaps=66 madvises=1314 idle_us=10983058
+[shim] STATS signals_sent=877 signals_delivered=877 signals_dropped=0 sigreturns=877 sig_restarts=101 sig_eintr=0 fault_signals=0 sig_kicks=817
+[shim] STATS lock_acquires=585590 lock_contended=236008 lock_spins=44006618 lock_wait_us=1867333 tlbi_all=0 tlbi_va=15745 locked_faults=0 rng_bytes=1584
+[shim] STATS irqs=117201 timer_irqs=48628 uart_irqs=0 spurious_irqs=0 tables_freed=9 rng_source=1 sgi_irqs=60498 cpus=2 preemptions=327 idle_wfi=65145
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=650
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=37
+[shim] SYSCALL nr=64 count=156
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=114794
+[shim] SYSCALL nr=101 count=47488
+[shim] SYSCALL nr=113 count=260729
+[shim] SYSCALL nr=123 count=12
+[shim] SYSCALL nr=124 count=2212
+[shim] SYSCALL nr=131 count=877
+[shim] SYSCALL nr=132 count=18
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=26
+[shim] SYSCALL nr=139 count=877
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=877
+[shim] SYSCALL nr=178 count=17
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=8
+[shim] SYSCALL nr=222 count=97
+[shim] SYSCALL nr=233 count=1314
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=99
+[shim] POWEROFF

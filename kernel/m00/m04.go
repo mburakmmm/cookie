@@ -44,21 +44,28 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 		return
 	}
 	check("initramfs-unpack", true, fmt.Sprintf("%d bytes", len(cpio)))
-	// Watchdog: if init has not powered off after 60 s, dump every
-	// goroutine with a raw write(1) (independent of the kernel lock and of
-	// os.Stdout's own lock), then the process table.
+	// Watchdog: while init has not powered off, at 60, 180, 420 and 900 s
+	// dump every goroutine with a raw write(1) (independent of the kernel
+	// lock and of os.Stdout's own lock), then the tty and process table.
+	// Each dump is bracketed by "[watchdog]" lines, so log comparisons can
+	// drop it exactly (a slow boot under load is not a hang).
 	finished := make(chan struct{})
 	defer close(finished)
 	go func() {
-		select {
-		case <-finished:
-			return
-		case <-time.After(60 * time.Second):
-		}
 		buf := make([]byte, 1<<20)
-		syscall.Write(1, []byte("[linux] no poweroff after 60 s: goroutines\n"))
-		syscall.Write(1, buf[:runtime.Stack(buf, true)])
-		k.DumpProcs(os.Stdout)
+		last := time.Duration(0)
+		for _, at := range []time.Duration{60, 180, 420, 900} {
+			select {
+			case <-finished:
+				return
+			case <-time.After((at - last) * time.Second):
+			}
+			last = at
+			syscall.Write(1, []byte(fmt.Sprintf("[watchdog] begin: no poweroff after %d s: goroutines\n", at)))
+			syscall.Write(1, buf[:runtime.Stack(buf, true)])
+			k.DumpProcs(os.Stdout)
+			syscall.Write(1, []byte("[watchdog] end\n"))
+		}
 	}()
 	reboot := make(chan uint32, 1)
 	k.OnReboot = func(cmd uint32) { reboot <- cmd }

@@ -1,0 +1,17 @@
+#!/bin/sh
+# M07 stage 1 (initramfs, PID 1, identical on Cookie and Linux 6.12): mount
+# the Alpine root from /dev/vda and switch to it.
+mount -t devtmpfs devtmpfs /dev
+case "$(uname -r)" in
+*cookie*) ;;
+*) for m in virtio_mmio failover net_failover virtio_net virtio_blk; do insmod /lib/modules/linux/$m.ko; done
+   n=0; while [ ! -b /dev/vda ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done ;;
+esac
+mkdir -p /newroot
+mount -t ext2 /dev/vda /newroot || { echo "== ROOT MOUNT FAILED"; exec sh; }
+# Default: the M07 test runner; with /cookie/use-openrc on the disk,
+# Alpine's own /sbin/init (BusyBox init + OpenRC, /etc/inittab).
+init=/cookie/stage2
+[ -f /newroot/cookie/use-openrc ] && init=/sbin/init
+mount -o move /dev /newroot/dev # as Alpine's initramfs (nlplug-findfs/mkinitfs init) does
+exec switch_root /newroot $init

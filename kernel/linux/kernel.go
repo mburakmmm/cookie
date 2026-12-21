@@ -26,6 +26,7 @@ import (
 
 // Kernel is the Linux personality. One instance per boot.
 type Kernel struct {
+	locks     map[*inode]*fileLocks // advisory file locks (lock.go)
 	mu        sync.Mutex
 	procs     map[int]*Process
 	byTask    [shim.MaxTasks]*Thread
@@ -74,7 +75,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 		log:      log,
 		enosys:   map[uint64]bool{},
 		nrCount:  map[uint64]uint64{},
-		hostname: "cookie",
+		hostname: "(none)", // UTS_NODENAME, the Linux default until sethostname
 
 		MaxProcessPages: 65536, // 256 MiB
 	}
@@ -125,7 +126,14 @@ type Cred struct {
 	UID, EUID, SUID uint32
 	GID, EGID, SGID uint32
 	Groups          []uint32 // supplementary groups
+	// File system ids (setfsuid/setfsgid): used for every file access
+	// check and for new files' owners. They follow the effective ids
+	// whenever those change (fsSyncUID/fsSyncGID), as on Linux.
+	FSUID, FSGID uint32
 }
+
+func (c *Cred) fsSyncUID() { c.FSUID = c.EUID }
+func (c *Cred) fsSyncGID() { c.FSGID = c.EGID }
 
 // Status describes how a process ended.
 type Status struct {
@@ -195,10 +203,14 @@ func (k *Kernel) DumpProcs(w io.Writer) {
 		pids = append(pids, pid)
 	}
 	sort.Ints(pids)
+	if c := k.console; c != nil {
+		fmt.Fprintf(w, "[linux] tty pgrp=%d sid=%d lflag=%#o edit=%d lines=%d raw=%d in=%d out=%d\n",
+			c.pgrp, c.sid, c.tio.lflag, len(c.edit), len(c.lines), len(c.raw), c.inBytes, c.outBytes)
+	}
 	for _, pid := range pids {
 		p := k.procs[pid]
-		fmt.Fprintf(w, "[linux] proc pid=%d ppid=%d pgid=%d name=%s zombie=%v stopped=%v exiting=%v pending=%#x vforkers=%d mmusers=%d\n",
-			p.pid, p.ppid, p.pgid, p.name, p.zombie, p.stopped, p.exiting, p.pending, len(p.vforkers), mmUsers(p.mm))
+		fmt.Fprintf(w, "[linux] proc pid=%d ppid=%d pgid=%d sid=%d name=%s zombie=%v stopped=%v exiting=%v pending=%#x vforkers=%d mmusers=%d\n",
+			p.pid, p.ppid, p.pgid, p.sid, p.name, p.zombie, p.stopped, p.exiting, p.pending, len(p.vforkers), mmUsers(p.mm))
 		for _, t := range p.threads {
 			fmt.Fprintf(w, "[linux]   tid=%d task=%d in_syscall=%d mask=%#x pending=%#x pc=%#x\n", t.tid, t.task, t.inSys, t.mask, t.pending, t.regs.PC)
 		}

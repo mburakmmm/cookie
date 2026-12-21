@@ -1,0 +1,189 @@
+== BOOT 1
+== RUN 10-alpine.sh
+Alpine Linux v3.21 (3.21.10)
+3.21.10
+-rwxr-xr-x /lib/ld-musl-aarch64.so.1
+musl libc (aarch64)
+BusyBox v1.37.0
+apk-tools 2.14.13
+alpine-baselayout alpine-baselayout-data alpine-keys alpine-release apk-tools busybox busybox-binsh ca-certificates-bundle libcrypto3 libssl3 musl musl-utils scanelf ssl_client zlib 
+/bin/busybox is owned by busybox-1.37.0-r14
+/lib/ld-musl-aarch64.so.1 is owned by musl-1.2.5-r12
+apk db readable
+stage2
+/bin/busybox
+/dev/vda / ext2
+== STATUS 10-alpine.sh status=0
+== RUN 15-locks.sh
+flock EX: ok
+flock other EX|NB: Resource temporarily unavailable
+flock other SH|NB: Resource temporarily unavailable
+after closing a dup, other EX|NB: Resource temporarily unavailable
+downgrade SH: ok
+other SH|NB: ok
+other upgrade EX|NB: Resource temporarily unavailable
+flock UN: ok ok
+flock bad op: Invalid argument
+flock bad fd: Bad file descriptor
+child unlock of the shared description: ok
+after child LOCK_UN, other EX|NB: ok
+parent unlocks
+child blocking flock: ok
+interrupted flock: Interrupted system call
+wrlck [0,100): ok
+rdlck [50,150) same owner: ok
+unlock [20,30): ok
+getlk [0,+0]: write [0,+20] pid=holder
+getlk [20,+10]: unlocked
+getlk [60,+10]: unlocked
+getlk [60,+10]: read [50,+100] pid=holder
+getlk [150,+0]: unlocked
+child wrlck [25,26): ok
+child wrlck [10,11): Resource temporarily unavailable
+child rdlck [100,101): ok
+child wrlck [100,101): Resource temporarily unavailable
+child wrlck [0,EOF) after parent close: ok
+wrlck on O_RDONLY: Bad file descriptor
+bad type: Invalid argument
+negative start: Invalid argument
+negative len: ok
+negative len before 0: Invalid argument
+parent setlkw on child's range: Resource deadlock would occur
+child setlkw: ok
+ofd wrlck: ok
+ofd wrlck other description: Resource temporarily unavailable
+posix wrlck same process: Resource temporarily unavailable
+getlk [0,+0]: write [0,+10] pid=-1
+ofd with l_pid: Invalid argument
+ofd after close of holder: ok
+locktest done
+== STATUS 15-locks.sh status=0
+== RUN 20-apk.sh
+1 error; 62 MiB in 45 packages
+ERROR: ifupdown-ng-0.12.1-r6: package mentioned in index not found (try 'apk update')
+Executing bash-5.2.37-r0.post-install
+Executing busybox-1.37.0-r14.trigger
+Executing openrc-0.55.1-r2.post-install
+Installing bash (5.2.37-r0)
+Installing brotli-libs (1.1.1-r0)
+Installing c-ares (1.34.9-r0)
+Installing curl (8.14.1-r3)
+Installing gdbm (1.24-r0)
+Installing ifupdown-ng (0.12.1-r6)
+Installing libbz2 (1.0.8-r6)
+Installing libcap2 (2.78-r0)
+Installing libcurl (8.14.1-r3)
+Installing libexpat (2.11.0-r0)
+Installing libffi (3.8.2-r0)
+Installing libgcc (14.2.0-r4)
+Installing libidn2 (2.3.7-r0)
+Installing libncursesw (6.5_p20241006-r3)
+Installing libpanelw (6.5_p20241006-r3)
+Installing libpsl (0.21.5-r3)
+Installing libstdc++ (14.2.0-r4)
+Installing libunistring (1.2-r0)
+Installing mpdecimal (4.0.0-r0)
+Installing ncurses-terminfo-base (6.5_p20241006-r3)
+Installing nghttp2-libs (1.69.0-r0)
+Installing openrc (0.55.1-r2)
+Installing openssl (3.3.7-r2)
+Installing pyc (3.12.16-r0)
+Installing python3 (3.12.16-r0)
+Installing python3-pyc (3.12.16-r0)
+Installing python3-pycache-pyc0 (3.12.16-r0)
+Installing readline (8.2.13-r0)
+Installing sqlite-libs (3.48.0-r4)
+Installing xz-libs (5.8.5-r0)
+Installing zstd-libs (1.6.0-r1)
+apk add status=0
+ [1m[32m*[m service local added to runlevel default[K
+installed: bash
+installed: python3
+installed: curl
+installed: openssl
+installed: openrc
+alpine-baselayout-3.6.8-r1 alpine-baselayout-data-3.6.8-r1 alpine-keys-2.5-r0 alpine-release-3.21.10-r0 apk-tools-2.14.13-r0 bash-5.2.37-r0 brotli-libs-1.1.1-r0 busybox-1.37.0-r14 busybox-binsh-1.37.0-r14 c-ares-1.34.9-r0 ca-certificates-bundle-20261020-r0 curl-8.14.1-r3 gdbm-1.24-r0 libbz2-1.0.8-r6 libcap2-2.78-r0 libcrypto3-3.3.7-r2 libcurl-8.14.1-r3 libexpat-2.11.0-r0 libffi-3.8.2-r0 libgcc-14.2.0-r4 libidn2-2.3.7-r0 libncursesw-6.5_p20241006-r3 libpanelw-6.5_p20241006-r3 libpsl-0.21.5-r3 libssl3-3.3.7-r2 libstdc++-14.2.0-r4 libunistring-1.2-r0 mpdecimal-4.0.0-r0 musl-1.2.5-r12 musl-utils-1.2.5-r12 ncurses-terminfo-base-6.5_p20241006-r3 nghttp2-libs-1.69.0-r0 openrc-0.55.1-r2 openssl-3.3.7-r2 pyc-3.12.16-r0 python3-3.12.16-r0 python3-pyc-3.12.16-r0 python3-pycache-pyc0-3.12.16-r0 readline-8.2.13-r0 scanelf-1.3.8-r1 sqlite-libs-3.48.0-r4 ssl_client-1.37.0-r14 xz-libs-5.8.5-r0 zlib-1.3.2-r1 zstd-libs-1.6.0-r1 
+0
+1 error; 62 MiB in 45 packages
+== STATUS 20-apk.sh status=0
+== RUN 30-bash.sh
+3 y 2 42
+-2
++3
+eikooc
+pipefail=1
+abc
+trapped
+012
+00042
+match oob
+GNU bash, version 5.2.37(1)-release
+== STATUS 30-bash.sh status=0
+== RUN 40-python.sh
+3.12.16 linux aarch64
+sqlite 4950
+threads 449985000
+subprocess from-child
+json {"k": [1, 2, {"z": null}]}
+sha256 d7e83e28a04b537e zlib 2329983590
+ssl OpenSSL True
+tmpfile 1000
+socketpair pair
+tcp tcp
+python status=0
+== STATUS 40-python.sh status=0
+== RUN 50-curl-tls.sh
+hello over http
+http 200 16
+missing 404
+certificate made
+hello over tls
+tls http=1 verify=0
+untrusted-cert curl=60
+New, TLSv1.3
+Verify return code: 0 (ok)
+host-peer
+host-peer curl=0
+== STATUS 50-curl-tls.sh status=0
+== RUN 60-go.sh
+gohello: go1.27.5 linux/arm64 args=[alpine]
+gohello: sums=[199999 300000 400000 499996 599994 700000 799993 900000] sorted="at cookie el0 go on runtime stock" gc=true slept=true
+gohello=3
+gocgo: strlen=19 sums=[19 38 57 76] args=[alpine]
+== STATUS 60-go.sh status=0
+== RUN 70-persist.sh
+boot 1 with-python
+b2d6f5c8
+640 root shadow
+755 root root
+== STATUS 70-persist.sh status=0
+== RUN 80-perms.sh
+uid=1000(cookie) gid=1000(cookie) groups=1000(cookie)
+cookie
+su-child: Permission denied
+shadow-as-user=1
+mine
+cookie
+drwxr-sr-x cookie cookie
+== STATUS 80-perms.sh status=0
+== RUN 90-interactive.sh
+INTERACTIVE READY
+[?2004hbash$ echo answer $((6*7))
+[?2004lanswer 42
+[?2004hbash$ sleep 2
+[?2004l^Z
+[1]+  Stopped                 sleep 2
+[?2004hbash$ jobs
+[?2004l[1]+  Stopped                 sleep 2
+[?2004hbash$ fg; echo fg=$?
+[?2004lsleep 2
+fg=0
+[?2004hbash$ echo !!:0 history-ok
+[?2004lecho fg history-ok
+fg history-ok
+[?2004hbash$ exit 3
+[?2004lexit
+interactive bash exit=3
+== STATUS 90-interactive.sh status=0
+== END
+[   12.370921] reboot: Power down

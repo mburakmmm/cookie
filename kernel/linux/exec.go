@@ -68,6 +68,9 @@ func (k *Kernel) sysExecve(t *Thread, pathVA, argvVA, envpVA uint64) (int64, boo
 }
 
 func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth int) (int64, bool) {
+	if depth == 0 {
+		t.execName = baseName(path)
+	}
 	p := t.p
 	res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: path, follow: true})
 	if e != 0 {
@@ -128,10 +131,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		}
 	}
 	image := append([]byte(nil), data...)
-	name := baseName(path)
-	if len(argv) > 0 {
-		name = baseName(argv[0])
-	}
+	name := t.execName // comm: the file named to execve, even for a #! script (Linux: bprm->filename)
 
 	// Point of no return.
 	k.deThreadLocked(t)
@@ -155,6 +155,8 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	if ino.mode&sISGID != 0 && ino.mode&0010 != 0 {
 		p.cred.EGID, p.cred.SGID = ino.gid, ino.gid
 	}
+	p.cred.fsSyncUID()
+	p.cred.fsSyncGID()
 	p.secure = ino.mode&(sISUID|sISGID) != 0
 	p.undumpable = p.secure || p.cred.UID != p.cred.EUID || p.cred.GID != p.cred.EGID
 	if abs, ok := k.realpathLocked(t, path); ok {

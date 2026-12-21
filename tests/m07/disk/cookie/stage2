@@ -1,0 +1,30 @@
+#!/bin/sh
+# M07 stage 2: PID 1 on the Alpine root (after switch_root). Mounts the
+# virtual file systems, configures the network, runs the scenarios, then
+# remounts / read-only (its clean shutdown) and powers off.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=linux LANG=C.UTF-8
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+grep -q " /dev " /proc/mounts || mount -t devtmpfs devtmpfs /dev # moved here by stage 1
+for l in fd:/proc/self/fd stdin:/proc/self/fd/0 stdout:/proc/self/fd/1 stderr:/proc/self/fd/2; do
+	ln -sf "${l#*:}" "/dev/${l%%:*}" # as Alpine's devfs service does
+done
+mkdir -p /dev/shm /dev/pts && mount -t tmpfs -o mode=1777 shm /dev/shm
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /run
+ifconfig lo 127.0.0.1 up
+ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
+route add default gw 10.0.2.2
+hostname cookie-alpine
+boot=$(( $(cat /cookie/boots 2>/dev/null || echo 0) + 1 )); echo $boot > /cookie/boots
+echo "== BOOT $boot"
+for t in /cookie/tests/[0-9][0-9]-*.sh; do
+	echo "== RUN ${t##*/}"
+	sh "$t" "$boot" 2>&1
+	echo "== STATUS ${t##*/} status=$?"
+done
+cd /
+sync
+mount -o remount,ro / || echo "== REMOUNT RO FAILED"
+echo "== END"
+poweroff -f

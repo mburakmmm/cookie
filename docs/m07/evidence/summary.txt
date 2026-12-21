@@ -1,0 +1,10 @@
+PASS m07-smp1-1 (2 boots: apk install, then persisted; e2fsck clean after each)
+PASS m07-smp1-2 (2 boots: apk install, then persisted; e2fsck clean after each)
+PASS m07-smp2-1 (2 boots: apk install, then persisted; e2fsck clean after each)
+PASS m07-smp2-2 (2 boots: apk install, then persisted; e2fsck clean after each)
+PASS m07-smp4-1 (2 boots: apk install, then persisted; e2fsck clean after each)
+PASS m07-smp4-2 (2 boots: apk install, then persisted; e2fsck clean after each)
+PASS linux-differential (2 boots, 327 lines, 0 differences; Linux e2fsck clean)
+PASS openrc-boot (Alpine /sbin/init + OpenRC, 28 lines identical to Linux 6.12; e2fsck clean)
+SKIP hvf-secondary (Hypervisor.framework unavailable or disabled)
+TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/m07-20261221T215228Z

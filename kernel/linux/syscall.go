@@ -29,6 +29,8 @@ const (
 // Linux/arm64 syscall numbers (asm-generic/unistd.h).
 const (
 	nrGetcwd, nrDup, nrDup3, nrFcntl, nrIoctl, nrOpenat, nrClose            = 17, 23, 24, 25, 29, 56, 57
+	nrFlock                                                                 = 32
+	nrSetfsuid, nrSetfsgid                                                  = 151, 152
 	nrRead, nrWrite, nrReadv, nrWritev, nrExit, nrExitGroup, nrSetTIDAddr   = 63, 64, 65, 66, 93, 94, 96
 	nrFutex, nrNanosleep, nrClockGettime, nrClockGetres                     = 98, 101, 113, 114
 	nrSchedGetaffinity, nrSchedYield, nrKill, nrTkill, nrTgkill             = 123, 124, 129, 130, 131
@@ -228,7 +230,24 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrDup3:
 		set(t.p.fds.dup3(int(int32(a[0])), int(int32(a[1])), int(a[2])))
 	case nrFcntl:
-		set(t.p.fds.fcntl(int(int32(a[0])), int(a[1]), a[2]))
+		if isLockCmd(int(a[1])) {
+			set(k.sysFcntlLock(t, int(int32(a[0])), int(a[1]), a[2]))
+		} else {
+			set(t.p.fds.fcntl(int(int32(a[0])), int(a[1]), a[2]))
+		}
+	case nrSetxattr, nrLsetxattr, nrFsetxattr, nrGetxattr, nrLgetxattr, nrFgetxattr,
+		nrListxattr, nrLlistxattr, nrFlistxattr, nrRemovexattr, nrLremovexattr, nrFremovexattr:
+		set(k.sysXattr(t, nr, a[0]))
+	case nrSetfsuid:
+		set(setfs(&t.p.cred, uint32(a[0]), false))
+	case nrSetfsgid:
+		set(setfs(&t.p.cred, uint32(a[0]), true))
+	case nrGetitimer:
+		set(k.sysGetitimer(t, int(int32(a[0])), a[1]))
+	case nrSetitimer:
+		set(k.sysSetitimer(t, int(int32(a[0])), a[1], a[2]))
+	case nrFlock:
+		set(k.sysFlock(t, int(int32(a[0])), int(a[1])))
 	case nrIoctl:
 		set(k.sysIoctl(t, int(int32(a[0])), uint32(a[1]), a[2]))
 	case nrGetcwd:

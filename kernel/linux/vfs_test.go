@@ -89,7 +89,7 @@ func TestInitramfsAndLookup(t *testing.T) {
 			t.Errorf("%q: %d want %d", path, e, want)
 		}
 	}
-	th.p.cred = Cred{UID: 1000, EUID: 1000, GID: 1000, EGID: 1000}
+	th.p.cred = Cred{UID: 1000, EUID: 1000, GID: 1000, EGID: 1000, FSUID: 1000, FSGID: 1000}
 	if _, e := look("/root/secret", true); e != -EACCES {
 		t.Errorf("search permission: %d", e)
 	}
@@ -106,10 +106,10 @@ func (k *Kernel) pathOfOK(th *Thread, p string) string {
 
 func TestPermissions(t *testing.T) {
 	f := &inode{mode: sIFREG | 0640, uid: 1000, gid: 100}
-	owner := Cred{UID: 1000, EUID: 1000, GID: 1000, EGID: 1000}
-	group := Cred{UID: 2000, EUID: 2000, GID: 100, EGID: 100}
-	other := Cred{UID: 3000, EUID: 3000, GID: 3000, EGID: 3000}
-	supp := Cred{UID: 3000, EUID: 3000, GID: 3000, EGID: 3000, Groups: []uint32{100}}
+	owner := Cred{UID: 1000, EUID: 1000, GID: 1000, EGID: 1000, FSUID: 1000, FSGID: 1000}
+	group := Cred{UID: 2000, EUID: 2000, GID: 100, EGID: 100, FSUID: 2000, FSGID: 100}
+	other := Cred{UID: 3000, EUID: 3000, GID: 3000, EGID: 3000, FSUID: 3000, FSGID: 3000}
+	supp := Cred{UID: 3000, EUID: 3000, GID: 3000, EGID: 3000, FSUID: 3000, FSGID: 3000, Groups: []uint32{100}}
 	if !permitted(owner, f, mayRead|mayWrite, false) || permitted(owner, f, mayExec, false) ||
 		!permitted(group, f, mayRead, false) || permitted(group, f, mayWrite, false) ||
 		permitted(other, f, mayRead, false) || !permitted(supp, f, mayRead, false) {
@@ -121,7 +121,7 @@ func TestPermissions(t *testing.T) {
 	if !permitted(Cred{}, &inode{mode: sIFDIR | 0}, mayExec, false) {
 		t.Error("root searches any directory")
 	}
-	setuidRoot := Cred{UID: 1000, EUID: 0, GID: 1000, EGID: 1000}
+	setuidRoot := Cred{UID: 1000, EUID: 0, GID: 1000, EGID: 1000, FSUID: 0, FSGID: 1000}
 	if !permitted(setuidRoot, f, mayWrite, false) || permitted(setuidRoot, &inode{mode: sIFREG | 0600}, mayRead, true) {
 		t.Error("access(2) uses the real ids")
 	}
@@ -164,5 +164,19 @@ func TestTTYLineDiscipline(t *testing.T) {
 	tt.feed([]byte("raw\n"))
 	if string(tt.raw) != "raw\n" || tt.ready()&epollIn == 0 {
 		t.Error("non-canonical input")
+	}
+	// back to canonical with unread raw input: readable at once
+	tt.raw = []byte("typed")
+	tt.tio.lflag |= tICANON
+	tt.modeChanged(false)
+	if len(tt.lines) != 1 || string(tt.lines[0]) != "typed" || len(tt.raw) != 0 || tt.ready()&epollIn == 0 {
+		t.Errorf("raw -> canonical: lines=%q raw=%q", tt.lines, tt.raw)
+	}
+	// and to raw again: queued lines and the edit buffer become raw input
+	tt.lines, tt.edit = [][]byte{[]byte("a\n")}, []byte("bc")
+	tt.tio.lflag &^= tICANON
+	tt.modeChanged(true)
+	if string(tt.raw) != "a\nbc" || len(tt.lines) != 0 || len(tt.edit) != 0 {
+		t.Errorf("canonical -> raw: raw=%q", tt.raw)
 	}
 }
