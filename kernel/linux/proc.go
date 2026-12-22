@@ -3,6 +3,7 @@ package linux
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"cookie/shim"
@@ -60,6 +61,7 @@ type Thread struct {
 	task       int
 	p          *Process
 	ev         chan struct{} // upcall arrived
+	sentAt     atomic.Int64  // dispatcher signalled ev (M07.5 latency)
 	intr       chan struct{} // a signal may need attention (wakes blocking syscalls)
 	regs       shim.UserRegs
 	mask       uint64
@@ -156,7 +158,7 @@ func (k *Kernel) newThreadLocked(p *Process, r *shim.UserRegs) (*Thread, error) 
 		k.nextPID++
 	}
 	p.threads[t.tid] = t
-	k.byTask[task&(shim.MaxTasks-1)] = t
+	k.byTask[task&(shim.MaxTasks-1)].Store(t)
 	return t, nil
 }
 
@@ -186,19 +188,40 @@ func (p *Process) PID() int { return p.pid }
 // services them and resumes the task.
 func (k *Kernel) serve(t *Thread) {
 	for range t.ev {
+		if s := t.sentAt.Swap(0); s != 0 {
+			k.perf.handNs.Add(time.Now().UnixNano() - s)
+			k.perf.hands.Add(1)
+		}
 		if !shim.GetRegs(t.task, &t.regs) {
 			fmt.Fprintf(k.log, "[linux] tid %d: task %d not waiting\n", t.tid, t.task)
 			continue
 		}
+		t0 := time.Now()
 		k.mu.Lock()
+		t1 := time.Now()
+		k.perf.lockWait += t1.Sub(t0)
+		if t1.Sub(t0) > 20*time.Microsecond {
+			k.perf.lockWaits++
+		}
 		switch t.regs.Kind {
 		case shim.UpSyscall:
 			k.syscalls.Add(1)
 			t.p.syscalls++
+			nr := t.regs.X[8]
 			k.syscall(t)
+			if k.perf.nr == nil {
+				k.perf.nr = map[uint64]*perfCount{}
+			}
+			c := k.perf.nr[nr]
+			if c == nil {
+				c = &perfCount{}
+				k.perf.nr[nr] = c
+			}
+			c.add(time.Since(t1))
 		case shim.UpFault:
 			k.faults.Add(1)
 			k.fault(t)
+			k.perf.fault.add(time.Since(t1))
 		case shim.UpAsync:
 			k.forceSignalLocked(t, sigBUS, busObjerr, 0, "SError from EL0")
 		case shim.UpInterrupt:
@@ -215,6 +238,7 @@ func (k *Kernel) serve(t *Thread) {
 			k.mu.Unlock()
 			return
 		}
+		k.perf.service += time.Since(t1)
 		k.mu.Unlock()
 		shim.SetRegs(t.task, &t.regs)
 		shim.Resume(t.task)
@@ -242,7 +266,7 @@ func (k *Kernel) threadExitLocked(t *Thread) {
 	}
 	p.deadCPU += time.Duration(shim.TaskCPUNs(t.task))
 	shim.FreeTask(t.task)
-	k.byTask[t.task&(shim.MaxTasks-1)] = nil
+	k.byTask[t.task&(shim.MaxTasks-1)].Store(nil)
 	delete(p.threads, t.tid)
 	t.exited = true
 	k.changedLocked() // execve's de_thread waits for this

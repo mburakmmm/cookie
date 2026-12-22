@@ -174,6 +174,7 @@ func userTrap(ctx uintptr, async bool) {
 func upcall(t *thread, kind uint32) {
 	t.upKind = kind
 	t.state = tsUpcall
+	t.upAt = monoTicks()
 	upRing[upTail&(maxThreads-1)] = int32(threadIndex(t))
 	upTail++
 	upcalls++
@@ -181,6 +182,7 @@ func upcall(t *thread, kind uint32) {
 	for i := 0; i < maxThreads; i++ {
 		w := th(i)
 		if w.state == tsFutex && w.futex == uintptr(unsafe.Pointer(&upcallSeq)) {
+			w.upAt = monoTicks() // dispatcher wake latency (switchTo)
 			w.state = tsRunnable
 			w.deadline, w.futex = 0, 0
 		}
@@ -653,6 +655,11 @@ func GetRegs(task int, r *UserRegs) bool {
 			r.V[q] = ctxField(ctx, ctxQ0+uintptr(q)*8)
 		}
 		r.ESR, r.FAR, r.Kind = ctxField(ctx, ctxESR), ctxField(ctx, ctxFAR), t.upKind
+		if t.state == tsUpcall && t.upAt != 0 && !t.upGot {
+			upPickTicks += monoTicks() - t.upAt // upcall -> the kernel reads it
+			upPicks++
+			t.upGot = true
+		}
 	}
 	apiUnlock(d)
 	return t != nil
@@ -692,11 +699,20 @@ func Resume(task int) bool {
 	d := apiLock()
 	t := userTask(task, tsUpcall, tsStopped)
 	if t != nil {
+		if t.state == tsUpcall && t.upAt != 0 {
+			now := monoTicks()
+			upServeTicks += now - t.upAt // upcall -> Resume
+			upServes++
+			t.upAt = now
+		}
+		t.upGot = false
 		t.state = tsRunnable
 	}
 	apiUnlock(d)
 	return t != nil
 }
+
+var upPickTicks, upServeTicks, upRunTicks, upPicks, upServes, upWakeTicks, upWakes uint64
 
 // Kick makes a running or runnable task trap to the kernel (UpInterrupt)
 // before it executes more EL0 code; no effect while it waits for the kernel.

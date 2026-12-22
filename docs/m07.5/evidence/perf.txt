@@ -1,0 +1,26 @@
+boot 1: scenario cookie_s linux_s ratio
+  10-alpine.sh           1.01     0.16   6.31
+  15-locks.sh            1.66     1.57   1.06
+  20-apk.sh             24.78     3.87   6.40
+  30-bash.sh             0.81     0.10   8.10
+  40-python.sh           1.51     0.56   2.70
+  50-curl-tls.sh         7.55     1.53   4.93
+  60-go.sh               0.53     0.13   4.08
+  70-persist.sh          0.52     0.05  10.40
+  80-perms.sh            0.61     0.13   4.69
+  90-interactive.sh      2.47     3.26   0.76
+  TOTAL                 41.45    11.36   3.65
+  wall: cookie wall_s=42.6 linux wall_s=12.8
+boot 2: scenario cookie_s linux_s ratio
+  10-alpine.sh           2.15     0.46   4.67
+  15-locks.sh            1.66     1.57   1.06
+  20-apk.sh             10.43     2.29   4.55
+  30-bash.sh             0.93     0.09  10.33
+  40-python.sh           1.49     0.53   2.81
+  50-curl-tls.sh         7.61     1.52   5.01
+  60-go.sh               0.52     0.13   4.00
+  70-persist.sh          0.41     0.05   8.20
+  80-perms.sh            0.50     0.05  10.00
+  90-interactive.sh      2.51     3.22   0.78
+  TOTAL                 28.21     9.91   2.85
+  wall: cookie wall_s=29.3 linux wall_s=11.4

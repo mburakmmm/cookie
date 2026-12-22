@@ -152,15 +152,15 @@ func (k *Kernel) mapSegments(m *addrSpace, im *elfImage, image []byte, bias uint
 		m.insert(vma{start: start, end: stop, prot: prot, kind: vmaImage, off: s.off &^ (pageSize - 1), name: name})
 		// Every page that holds file bytes is mapped now with its contents;
 		// pure-bss pages are backed on first touch.
-		fileEnd := uintptr(s.vaddr + bias + s.filesz)
+		segVA := uintptr(s.vaddr + bias)
+		fileEnd := segVA + uintptr(s.filesz)
 		for pg := start; pg < stop && pg < fileEnd; pg += pageSize {
+			// The page holds the file bytes of [segVA, fileEnd) that fall
+			// in it; the rest (before the segment, bss) stays zero.
 			var page [pageSize]byte
-			for i := uintptr(0); i < pageSize; i++ {
-				va := pg + i
-				if va >= uintptr(s.vaddr+bias) && va < fileEnd {
-					page[i] = image[s.off+uint64(va-uintptr(s.vaddr+bias))]
-				}
-			}
+			lo, hi := max(pg, segVA), min(pg+pageSize, fileEnd)
+			fo := s.off + uint64(lo-segVA)
+			copy(page[lo-pg:hi-pg], image[fo:fo+uint64(hi-lo)])
 			if r := shim.Map(m.id, pg, prot, ptr(&page[0]), pageSize); r != 0 {
 				return 0, fmt.Errorf("map segment page %#x: shim error %d", pg, r)
 			}

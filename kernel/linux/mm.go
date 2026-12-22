@@ -3,6 +3,7 @@ package linux
 import (
 	"errors"
 	"sort"
+	"sync/atomic"
 	"unsafe"
 
 	"cookie/shim"
@@ -212,7 +213,63 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 	default:
 		return sigSEGV, segvMaperr
 	}
+	if v.file != nil && !write {
+		m.faultAround(v, pageDown(va))
+	}
 	return 0, 0
+}
+
+// faultAroundPages is the window a read fault on a private file mapping
+// also backs, as Linux's fault_around_bytes (64 KiB, aligned).
+const faultAroundPages = 16
+
+var faultAroundMapped atomic.Uint64 // pages backed by faultAround ([perf])
+
+// faultAround backs the other pages of the aligned window around a read
+// or exec fault at va in the private file mapping v, as Linux's
+// filemap_map_pages: only pages already in the page cache (no I/O), only
+// inside v and before EOF, never past the resident quota, and never over
+// a page that is already mapped. Each page is a private copy with v's
+// protection, exactly what a fault on it would install, so a later
+// write, mprotect or munmap sees the same state as without fault-around.
+func (m *addrSpace) faultAround(v vma, va uintptr) {
+	win := uintptr(faultAroundPages * pageSize)
+	lo, hi := max(va&^(win-1), v.start), min(va&^(win-1)+win, v.end)
+	size := uint64(len(v.file.data))
+	x := v.file.x
+	if x != nil {
+		size = uint64(x.size)
+	}
+	for p := lo; p < hi; p += pageSize {
+		if p == va {
+			continue
+		}
+		if m.maxPages != 0 && m.pagesMapped >= m.maxPages {
+			return
+		}
+		fo := v.off + uint64(p-v.start)
+		if fo >= size {
+			return
+		}
+		var page [pageSize]byte
+		if x != nil {
+			c := x.pages[int64(fo/pageSize)]
+			if c == nil {
+				continue // not cached: left to a real fault (no read-ahead here)
+			}
+			copy(page[:], pageBytes(c)[:min(size-fo, pageSize)])
+		} else {
+			copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
+		}
+		switch shim.Map(m.id, p, v.prot, unsafe.Pointer(&page[0]), pageSize) {
+		case 0:
+			m.pagesMapped++
+			faultAroundMapped.Add(1)
+		case 2: // already mapped: keep it (it may hold private writes)
+		default:
+			return // out of frames or no mm: the real fault reports it
+		}
+	}
 }
 
 // copyIn copies len(dst) bytes from user va, backing absent pages that the

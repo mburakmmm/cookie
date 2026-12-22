@@ -1,0 +1,8 @@
+cookie-b1 wall_s=42.6
+cookie-b1 e2fsck clean
+cookie-b2 wall_s=29.3
+cookie-b2 e2fsck clean
+linux-b1 wall_s=12.8
+linux-b1 e2fsck clean
+linux-b2 wall_s=11.4
+linux-b2 e2fsck clean

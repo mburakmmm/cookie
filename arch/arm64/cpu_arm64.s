@@ -444,3 +444,20 @@ TEXT ·MMIOWrite32(SB),NOSPLIT|NOFRAME,$0-12
 	DSB	$0xe	// st
 	MOVW	R1, (R0)
 	RET
+
+// func PTimerArm(cval uint64)  -- CNTP_CVAL_EL0 = cval, CNTP_CTL_EL0 = ENABLE
+// (the EL1 physical timer: used only by the shim's sampling profiler)
+TEXT ·PTimerArm(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	cval+0(FP), R0
+	MSR	R0, CNTP_CVAL_EL0
+	MOVD	$1, R1
+	MSR	R1, CNTP_CTL_EL0
+	ISB	$15
+	RET
+
+// func ReadCNTPCT() uint64
+TEXT ·ReadCNTPCT(SB),NOSPLIT|NOFRAME,$0-8
+	ISB	$15
+	MRS	CNTPCT_EL0, R0
+	MOVD	R0, ret+0(FP)
+	RET

@@ -15,10 +15,12 @@ import (
 	knet "cookie/kernel/net"
 	"io"
 	"os"
+	"runtime"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"cookie/shim"
@@ -29,7 +31,7 @@ type Kernel struct {
 	locks     map[*inode]*fileLocks // advisory file locks (lock.go)
 	mu        sync.Mutex
 	procs     map[int]*Process
-	byTask    [shim.MaxTasks]*Thread
+	byTask    [shim.MaxTasks]atomic.Pointer[Thread] // written with mu held; the dispatcher reads it without mu
 	nextPID   int
 	waitq     *sync.Cond // process state changes (exit, stop, continue)
 	gen       uint64     // bumped with every waitq broadcast
@@ -56,6 +58,7 @@ type Kernel struct {
 	hostname  string
 
 	upcalls, syscalls, faults atomic.Uint64
+	perf                      perf // upcall cost accounting (perf.go)
 
 	// MaxProcessPages is the resident-page quota of each new process (the
 	// role of a memory cgroup limit); exceeding it OOM-kills the process.
@@ -96,25 +99,43 @@ func New(console io.Writer, log io.Writer) *Kernel {
 func (k *Kernel) dispatch() {
 	word := shim.UpcallWord()
 	var buf [shim.MaxTasks]int32
+	handed := false
 	for {
 		seen := atomic.LoadUint32(word)
 		n := shim.TakeUpcalls(&buf)
+		if n == 0 && handed {
+			// The goroutines just signalled sit in this P's run queue
+			// (runnext). Let them run before this goroutine blocks in
+			// the futex: a P blocked in a syscall keeps its queue until
+			// sysmon retakes it (M07.5: ~150 us per upcall otherwise).
+			handed = false
+			runtime.Gosched()
+			continue
+		}
 		if n == 0 {
 			syscall.Syscall6(98 /* futex (linux/arm64) */, uintptr(unsafe.Pointer(word)), 0|128, uintptr(seen), 0, 0, 0)
-			continue
+			woke := time.Now()
+			n = shim.TakeUpcalls(&buf)
+			k.perf.takeNs.Add(int64(time.Since(woke)))
+			k.perf.takes.Add(1)
+			if n == 0 {
+				continue
+			}
 		}
 		for i := 0; i < n; i++ {
 			k.upcalls.Add(1)
 			task := int(buf[i])
-			k.mu.Lock()
-			t := k.byTask[task&(shim.MaxTasks-1)]
-			k.mu.Unlock()
+			// No k.mu here: a syscall holds it for its whole service,
+			// and the dispatcher must not wait behind it (M07.5).
+			t := k.byTask[task&(shim.MaxTasks-1)].Load()
 			if t == nil {
 				fmt.Fprintf(k.log, "[linux] upcall for unknown task %d\n", task)
 				continue
 			}
+			t.sentAt.Store(time.Now().UnixNano())
 			select {
 			case t.ev <- struct{}{}:
+				handed = true
 			default: // already signalled; the goroutine re-reads the state
 			}
 		}

@@ -284,7 +284,7 @@ func (k *Kernel) sysFsync(t *Thread, fd int) int64 {
 		return -EINVAL
 	}
 	if x := e.f.ino.x; x != nil {
-		return ext2Errno(x.fs.sync())
+		return ext2Errno(x.fs.fsync(e.f.ino))
 	}
 	return 0 // tmpfs: nothing to write back
 }

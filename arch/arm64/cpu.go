@@ -133,6 +133,12 @@ func GICAck() uint32
 func GICEOI(intid uint32)
 func TimerArm(cval uint64)
 func TimerDisarm()
+
+// PTimerArm programs the EL1 physical timer (sampling profiler).
+func PTimerArm(cval uint64)
+
+// ReadCNTPCT reads the physical counter.
+func ReadCNTPCT() uint64
 func WFI()
 func ReadMPIDR() uint64
 func DSBSY()

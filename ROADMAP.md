@@ -1,6 +1,6 @@
 # Cookie — Geliştirme roadmap'i (v0.2)
 
-**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`), M03 PASS (`docs/m03/REPORT.md`), M04 PASS (`docs/m04/REPORT.md`, 2026-12-19); M05 PASS (`docs/m05/REPORT.md`), M06 PASS (`docs/m06/REPORT.md`), M07 PASS (`docs/m07/REPORT.md`); ikisinin de CI tam katmanı bekleniyor; sıradaki milestone **M07.5** (proje sahibi onayıyla). v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
+**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`), M03 PASS (`docs/m03/REPORT.md`), M04 PASS (`docs/m04/REPORT.md`, 2026-12-19); M05 PASS (`docs/m05/REPORT.md`), M06 PASS (`docs/m06/REPORT.md`), M07 PASS (`docs/m07/REPORT.md`), M07.5 PASS (`docs/m07.5/REPORT.md`, 2026-12-22); M06–M07.5 CI tam katmanı bekleniyor; sıradaki milestone **M07H** (proje sahibi onayıyla). v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
 
 **İlk aktif milestone: M00.** Süre tahmini değil; gözlemlenebilir çıkış kriterleri ve bağımlılıklarla ilerleme planı. Her milestone sonunda kullanıcıya kanıt, known gaps ve karar gerektiren riskler sunulur. Belge, gerçekleştirilmiş işlerin listesi değildir. Tüm fazlar başlangıçta NOT STARTED durumundadır.
 
@@ -17,7 +17,8 @@
 | M06 | Kalıcı disk, network, VirtIO device core | M05 PASS |
 | M07 | Alpine ARM64 ve ölçülen uygulama uyumu | M06 PASS |
 | M07.5 | Performans: ölçüm, G/Ç ve upcall yolu (proje sahibi kararı, 2026-12-21) | M07 PASS |
-| M08 | Cookie Base/OS + copkg + bağımsız kernel release | M07.5 PASS |
+| M07H | Alpine hardening: kendi init'iyle gerçek kullanım, ölçülen eksiklerin giderilmesi (proje sahibi kararı, 2026-12-22) | M07.5 PASS |
+| M08 | Cookie Base/OS + copkg + bağımsız kernel release | M07H PASS |
 | M09 | glibc ve ilk geniş application MVP | M07 PASS, M08 release altyapısı |
 | M10 | Go-native Cookie Desktop / graphics | M08–M09 |
 | M11 | Arch Linux ARM rootfs | M09 PASS |
@@ -91,7 +92,16 @@ Neden: M07'de aynı QEMU/TCG profili ve aynı Alpine imajında Cookie aynı sena
 
 - Önce ölçüm: senaryo başına Cookie/Linux süreleri; upcall başına maliyet, sayfa hatası, disk isteği ve kilit bekleme sayaçları (shim STATS'a eklenir, raw kanıt dosyada).
 - Ölçümün gösterdiği yerlere iyileştirme (aday): disk readahead ve istek birleştirme, dosya mmap'te fault-around, sık syscall'larda upcall yolunun kısaltılması, shim kilidinde bekleme azaltımı. Her değişiklik ölçümle gerekçelendirilir; sahte hız (atlanan kontrol, cache tutarsızlığı) yasak.
-- **Exit:** M07 senaryolarının Cookie toplam süresi Linux'un ≤ 1,5 katı (sayı ilk ölçümden sonra proje sahibiyle kesinleşir); M00–M07 kapıları ve Linux diferansiyelleri yeşil; güvenlik kontrolleri (copyin/copyout, izinler, izolasyon) değişmeden.
+- **Exit:** M07 senaryolarının Cookie toplam süresi Linux'un ≤ 3 katı (ikinci, kurulu boot; aynı TCG profili); M00–M07 kapıları ve Linux diferansiyelleri yeşil; güvenlik kontrolleri (copyin/copyout, izinler, izolasyon) değişmeden. Oran ilk ölçümden sonra proje sahibiyle kesinleşti (2026-12-22): taslaktaki ≤ 1,5×, upcall mimarisi ve büyük çekirdek kilidi değişmeden TCG altında ulaşılabilir değil; bu iki iş ileride ayrı onayla ele alınır.
+
+## M07H — Alpine hardening (proje sahibi kararı, 2026-12-22)
+
+Neden: M07, Alpine'i bir test betiğiyle (`stage2`) sürdü. Kernel release'ten (M08) önce Alpine kendi init'i, servisleri ve gündelik araçlarıyla serbest kullanımda denenir; eksikler tahminle değil ölçümle listelenip giderilir.
+
+- Gerçek kullanım: Alpine kendi init'iyle (PID 1) açılış, getty ile oturum, syslogd, udhcpc, crond, sshd; ardından apk ile çok paket kurulumu, gcc/make derlemesi, git, python, nginx+curl, sqlite, tmux/vi.
+- Eksik envanteri: her açılışta ENOSYS/EINVAL/ENODEV/EOPNOTSUPP dönen syscall ve bayrakların otomatik kaydı; Linux diferansiyellerinin genişletilmesi; uygun LTP alt kümesi.
+- Bilinen eksikler (M07/M07.5 raporlarından): paylaşımlı anonim ve tmpfs MAP_SHARED eşlemeleri; eşlemenin dosyayı canlı tutması (silinen çalışan dosya); sayfa önbelleği geri kazanımı (eviction); ASLR. ext4 ve ince taneli kilitler büyük kalemlerdir; release'e girip girmeyeceklerine proje sahibi karar verir.
+- **Exit:** Alpine kendi init'iyle açılır ve yukarıdaki iş yüklerini Linux ile aynı sonuçlarla bitirir; uzun süreli yük testinde bellek/kaynak sızıntısı yok; envanterdeki her açık ya giderilmiş ya da gerekçesiyle "desteklenmiyor" olarak belgelenmiş; M00–M07.5 kapıları yeşil.
 
 ## M08 — Cookie OS/Base + copkg ve release engineering
 

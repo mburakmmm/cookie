@@ -47,7 +47,9 @@ func trapDispatch(kind, ctx uintptr) {
 	}
 	switch kind {
 	case kindSP0IRQ, kindLowerIRQ:
+		profCtx = ctx
 		handleIRQ()
+		profCtx = 0
 	case kindSP0Sync:
 		handleSync(ctx)
 	case kindLowerSync:
@@ -273,6 +275,7 @@ func dumpCtx(ctx uintptr) {
 //
 //go:nosplit
 func report() {
+	profReport()
 	up := monoNs()
 	puts("[shim] STATS uptime_us=")
 	putDec(up / 1000)
@@ -368,6 +371,21 @@ func report() {
 	putDec(preemptions)
 	puts(" idle_wfi=")
 	putDec(idleWFIs)
+	putc('\n')
+	puts("[shim] STATS upcall_pick_us=")
+	putDec(ticksToNs(upPickTicks) / 1000)
+	puts(" picks=")
+	putDec(upPicks)
+	puts(" upcall_to_resume_us=")
+	putDec(ticksToNs(upServeTicks) / 1000)
+	puts(" resumes=")
+	putDec(upServes)
+	puts(" resume_to_run_us=")
+	putDec(ticksToNs(upRunTicks) / 1000)
+	puts(" dispatcher_wake_us=")
+	putDec(ticksToNs(upWakeTicks) / 1000)
+	puts(" wakes=")
+	putDec(upWakes)
 	putc('\n')
 	for nr := 0; nr < maxSyscall; nr++ {
 		if c := syscallCount[nr]; c != 0 {

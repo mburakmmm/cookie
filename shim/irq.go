@@ -136,6 +136,10 @@ func irqInit(blob fdt.Blob) uintptr {
 		return 25
 	}
 	timerINTID = id
+	if pid, _, ok := fdtIRQ(blob, tn, 1); ok && pid >= 16 && pid <= 31 {
+		profINTID = pid // non-secure EL1 physical timer (sampling profiler)
+	}
+	profPeriod = arm64.UDiv(cntFreq, profHz)
 	arm64.TimerDisarm()
 	if !gic.EnablePPI(bootRD, timerINTID, irqPrioTimer, true) || !gic.EnableSGI(bootRD, sgiWake, irqPrioSGI) {
 		return 26
@@ -173,6 +177,8 @@ func ackIRQs() {
 		switch {
 		case id == sgiWake:
 			sgiIRQs++ // wake-up only: the run queue is re-checked by the caller
+		case profINTID != 0 && id == profINTID:
+			profTick()
 		case id == timerINTID:
 			timerIRQs++
 			arm64.TimerDisarm() // deassert; armTimer reprograms at trap exit

@@ -19,9 +19,12 @@ hostname cookie-alpine
 boot=$(( $(cat /cookie/boots 2>/dev/null || echo 0) + 1 )); echo $boot > /cookie/boots
 echo "== BOOT $boot"
 for t in /cookie/tests/[0-9][0-9]-*.sh; do
+	read -r t0 _ < /proc/uptime
 	echo "== RUN ${t##*/}"
 	sh "$t" "$boot" 2>&1
 	echo "== STATUS ${t##*/} status=$?"
+	read -r t1 _ < /proc/uptime
+	echo "== TIME ${t##*/} start=$t0 end=$t1"
 done
 cd /
 sync

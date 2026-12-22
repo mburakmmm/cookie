@@ -256,6 +256,7 @@ func secondaryMain(cpu uintptr) {
 		fatalMsg("secondary CPU GIC initialisation failed, CPU", uint64(cpu))
 	}
 	arm64.TimerDisarm()
+	profStart(c.rd)
 	c.online = true
 	cur = -1
 	curAcct = false

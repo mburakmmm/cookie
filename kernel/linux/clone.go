@@ -170,7 +170,7 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 		flags&cloneChildSettid != 0 && k.copyOutLocked(p, ctid, b[:]) != nil {
 		shim.FreeTask(c.task)
 		delete(p.threads, c.tid)
-		k.byTask[c.task&(shim.MaxTasks-1)] = nil
+		k.byTask[c.task&(shim.MaxTasks-1)].Store(nil)
 		return -EFAULT
 	}
 	k.startThreadLocked(c)

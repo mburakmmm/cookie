@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -67,6 +68,19 @@ type ext2FS struct {
 	devID      uint32
 	orphans    map[uint32]*inode // unlinked, still open: freed when closed
 	errs       int
+	// Metadata caches (M07.5). Both mirror the disk exactly: every write
+	// of a cached block goes to the device too, and a freed block leaves
+	// the cache. ind holds indirect blocks read through readBlock; itab
+	// holds inode-table blocks, so an inode write needs no read and is
+	// skipped when its bytes are unchanged.
+	ind  map[uint32][]byte
+	itab map[int64][]byte
+	io   ext2IO
+}
+
+// ext2IO counts device requests by kind (M07.5 evidence; [perf] lines).
+type ext2IO struct {
+	dataR, dataW, indR, indW, inoR, inoW, inoSkip, metaW, raReqs uint64
 }
 
 type cpage struct {
@@ -86,27 +100,62 @@ type extInode struct {
 	dirDirty  bool
 	pages     map[int64]*cpage
 	shared    bool // MAP_SHARED at least once: written back whole at sync
+	dirtyPg   bool // some page may be dirty (sync scans pages only then)
 	freed     bool
 }
 
 func le16(b []byte) uint16 { return binary.LittleEndian.Uint16(b) }
 
+// readBlock returns a private copy of metadata block n (indirect blocks;
+// the bitmaps are read once at mount), from the cache when present.
 func (fs *ext2FS) readBlock(n uint32) ([]byte, error) {
 	if n == 0 || n >= fs.nblocks {
 		return nil, fmt.Errorf("%w: block %d out of range", errExt2, n)
 	}
 	b := make([]byte, fs.bs)
+	if c := fs.ind[n]; c != nil {
+		copy(b, c)
+		return b, nil
+	}
+	fs.io.indR++
 	if err := fs.dev.ReadAt(b, int64(n)*fs.bs); err != nil {
 		return nil, err
 	}
+	fs.ind[n] = append([]byte(nil), b...)
 	return b, nil
 }
 
+// writeBlock writes block n; a cached copy is updated only once the device
+// accepted the write, so the cache never holds bytes the disk does not.
 func (fs *ext2FS) writeBlock(n uint32, b []byte) error {
 	if n == 0 || n >= fs.nblocks {
 		return fmt.Errorf("%w: write to block %d", errExt2, n)
 	}
-	return fs.dev.WriteAt(b, int64(n)*fs.bs)
+	err := fs.dev.WriteAt(b, int64(n)*fs.bs)
+	if c := fs.ind[n]; c != nil {
+		if err != nil {
+			delete(fs.ind, n)
+		} else {
+			copy(c, b)
+		}
+	}
+	return err
+}
+
+// itabBlock returns the cached inode-table block holding byte loc, and loc's
+// offset in it.
+func (fs *ext2FS) itabBlock(loc int64) ([]byte, int64, error) {
+	blk := loc / fs.bs
+	b := fs.itab[blk]
+	if b == nil {
+		b = make([]byte, fs.bs)
+		fs.io.inoR++
+		if err := fs.dev.ReadAt(b, blk*fs.bs); err != nil {
+			return nil, 0, err
+		}
+		fs.itab[blk] = b
+	}
+	return b, loc - blk*fs.bs, nil
 }
 
 // mountExt2 reads the superblock and group descriptors of dev.
@@ -118,7 +167,8 @@ func (k *Kernel) mountExt2(dev BlockDevice, devID uint32, ro bool) (*ext2FS, *in
 	if le16(sb[56:]) != ext2Magic {
 		return nil, nil, fmt.Errorf("%w: bad magic", errExt2)
 	}
-	fs := &ext2FS{k: k, dev: dev, sb: sb, inodes: map[uint32]*inode{}, orphans: map[uint32]*inode{}, devID: devID, readOnly: ro}
+	fs := &ext2FS{k: k, dev: dev, sb: sb, inodes: map[uint32]*inode{}, orphans: map[uint32]*inode{}, devID: devID, readOnly: ro,
+		ind: map[uint32][]byte{}, itab: map[int64][]byte{}}
 	logbs := le32(sb[24:])
 	if logbs > 2 {
 		return nil, nil, fmt.Errorf("%w: block size %d", errExt2, 1024<<logbs)
@@ -207,12 +257,11 @@ func (fs *ext2FS) iget(no uint32) (*inode, error) {
 	if err != nil {
 		return nil, err
 	}
-	sec := loc &^ 511
-	raw := make([]byte, 1024)
-	if err := fs.dev.ReadAt(raw, sec); err != nil {
+	blk, off, err := fs.itabBlock(loc)
+	if err != nil {
 		return nil, err
 	}
-	r := raw[loc-sec:]
+	r := blk[off : off+fs.inodeSize]
 	i := &inode{ino: uint64(no), mode: uint32(le16(r)), nlink: uint32(le16(r[26:]))}
 	i.uid = uint32(le16(r[2:])) | uint32(le16(r[120:]))<<16
 	i.gid = uint32(le16(r[24:])) | uint32(le16(r[122:]))<<16
@@ -364,6 +413,7 @@ func (fs *ext2FS) freeBlock(blk uint32) {
 		fs.errs++ // double free: the volume is inconsistent
 		return
 	}
+	delete(fs.ind, blk) // the block may come back as file data
 	gr.bb[bit/8] &^= 1 << (bit % 8)
 	gr.freeBlocks++
 	gr.dirty = true
@@ -443,6 +493,72 @@ func (fs *ext2FS) page(x *extInode, pg int64) (*cpage, error) {
 	if c := x.pages[pg]; c != nil {
 		return c, nil
 	}
+	if fs.bs == pageSize && (pg == 0 || x.pages[pg-1] != nil) {
+		if c := fs.readAhead(x, pg); c != nil {
+			return c, nil
+		}
+		// I/O error or no frame: the single-page path below reports it
+	}
+	return fs.page1(x, pg)
+}
+
+// raPages bounds read-ahead (pages, one device request). The page cache
+// has no eviction yet, so it stays small and only follows sequential
+// access (the previous page is cached, or the first page of the file).
+const raPages = 8
+
+// readAhead fills page pg and the uncached pages after it, up to raPages
+// and EOF, whose blocks follow pg's on the disk, with one device read
+// (bs == pageSize: one block per page). It returns pg's page, or nil
+// after any error, having cached nothing (the caller then reads pg alone).
+func (fs *ext2FS) readAhead(x *extInode, pg int64) *cpage {
+	last := (x.size - 1) / pageSize
+	first, err := fs.bmap(x, pg, false)
+	if err != nil || first == 0 || pg > last {
+		return nil // hole, error or EOF: the plain path handles it
+	}
+	n := int64(1)
+	for n < raPages && pg+n <= last && x.pages[pg+n] == nil {
+		blk, err := fs.bmap(x, pg+n, false)
+		if err != nil || blk != first+uint32(n) {
+			break
+		}
+		n++
+	}
+	if n == 1 {
+		return nil
+	}
+	buf := make([]byte, n*pageSize)
+	if err := fs.dev.ReadAt(buf, int64(first)*fs.bs); err != nil {
+		return nil
+	}
+	pages := make([]*cpage, 0, n)
+	for i := int64(0); i < n; i++ {
+		pa, va := shim.DMAAlloc()
+		if pa == 0 {
+			for _, c := range pages {
+				shim.DMAFree(c.pa)
+			}
+			return nil
+		}
+		c := &cpage{pa: pa, va: va}
+		dst := pageBytes(c)
+		copy(dst, buf[i*pageSize:(i+1)*pageSize])
+		if end := x.size - (pg+i)*pageSize; end < pageSize {
+			clear(dst[end:]) // bytes past EOF read as zero
+		}
+		pages = append(pages, c)
+	}
+	for i, c := range pages {
+		x.pages[pg+int64(i)] = c
+	}
+	fs.io.dataR += uint64(n)
+	fs.io.raReqs++
+	return pages[0]
+}
+
+// page1 reads page pg alone, block by block.
+func (fs *ext2FS) page1(x *extInode, pg int64) (*cpage, error) {
 	pa, va := shim.DMAAlloc()
 	if pa == 0 {
 		return nil, errNoSpace
@@ -463,6 +579,7 @@ func (fs *ext2FS) page(x *extInode, pg int64) (*cpage, error) {
 		if blk == 0 {
 			continue // hole: zero
 		}
+		fs.io.dataR++
 		if err := fs.dev.ReadAt(buf[b*fs.bs:(b+1)*fs.bs], int64(blk)*fs.bs); err != nil {
 			shim.DMAFree(pa)
 			return nil, err
@@ -517,7 +634,7 @@ func (fs *ext2FS) writeFile(x *extInode, off int64, b []byte) error {
 			}
 		}
 		copy(pageBytes(c)[po:po+m], b[:m])
-		c.dirty = true
+		c.dirty, x.dirtyPg = true, true
 		off, b = off+m, b[m:]
 		if off > x.size {
 			x.size = off
@@ -540,7 +657,7 @@ func (fs *ext2FS) truncate(x *extInode, size int64) error {
 				delete(x.pages, pg)
 			} else if pg*pageSize+pageSize > size {
 				clear(pageBytes(c)[size-pg*pageSize:])
-				c.dirty = true
+				c.dirty, x.dirtyPg = true, true
 			}
 		}
 		keep := (size + fs.bs - 1) / fs.bs
@@ -744,12 +861,12 @@ func (fs *ext2FS) writeInode(i *inode) error {
 	if err != nil {
 		return err
 	}
-	sec := loc &^ 511
-	raw := make([]byte, 1024)
-	if err := fs.dev.ReadAt(raw, sec); err != nil {
+	blk, off, err := fs.itabBlock(loc)
+	if err != nil {
 		return err
 	}
-	r := raw[loc-sec : loc-sec+fs.inodeSize]
+	cur := blk[off : off+fs.inodeSize]
+	r := append([]byte(nil), cur...)
 	if i.isLink() && x.blocks512 == 0 {
 		x.size = int64(len(i.target)) // fast symlink: i_size is the target length
 	}
@@ -784,7 +901,21 @@ func (fs *ext2FS) writeInode(i *inode) error {
 	}
 	binary.LittleEndian.PutUint16(r[120:], uint16(i.uid>>16))
 	binary.LittleEndian.PutUint16(r[122:], uint16(i.gid>>16))
-	return fs.dev.WriteAt(raw, sec)
+	if bytes.Equal(r, cur) {
+		fs.io.inoSkip++
+		return nil // the disk already holds exactly these bytes
+	}
+	// Write the 512-byte sectors that hold the inode, from a copy of the
+	// cached block with the new bytes; the cache changes only on success.
+	nb := append([]byte(nil), blk...)
+	copy(nb[off:], r)
+	s, e := off&^511, (off+fs.inodeSize+511)&^511
+	fs.io.inoW++
+	if err := fs.dev.WriteAt(nb[s:e], loc-off+s); err != nil {
+		return err
+	}
+	copy(cur, r)
+	return nil
 }
 
 // adopt gives a new VFS inode created in an ext2 directory its on-disk
@@ -828,25 +959,17 @@ func (fs *ext2FS) release(i *inode) {
 	delete(fs.orphans, x.no)
 }
 
-// sync writes back dirty pages, directories, inodes, bitmaps, group
-// descriptors and the superblock, then flushes the device.
-func (fs *ext2FS) sync() error {
-	if fs.readOnly {
-		return nil
-	}
-	nos := make([]uint32, 0, len(fs.inodes))
-	for no := range fs.inodes {
-		nos = append(nos, no)
-	}
-	sort.Slice(nos, func(a, b int) bool { return nos[a] < nos[b] })
-	for _, no := range nos {
-		i := fs.inodes[no]
-		x := i.x
-		if i.isDir() && x.dirDirty {
-			if err := fs.writeDir(i); err != nil {
-				return err
-			}
+// syncInode writes back one inode: its directory entries, dirty pages
+// (allocating their blocks: indirect blocks are written as they change)
+// and the on-disk inode (skipped when unchanged).
+func (fs *ext2FS) syncInode(i *inode) error {
+	x := i.x
+	if i.isDir() && x.dirDirty {
+		if err := fs.writeDir(i); err != nil {
+			return err
 		}
+	}
+	if x.dirtyPg || x.shared {
 		pgs := make([]int64, 0, len(x.pages))
 		for pg, c := range x.pages {
 			if c.dirty || x.shared {
@@ -867,13 +990,45 @@ func (fs *ext2FS) sync() error {
 				if err != nil {
 					return err
 				}
+				fs.io.dataW++
 				if err := fs.writeBlock(blk, buf[b*fs.bs:(b+1)*fs.bs]); err != nil {
 					return err
 				}
 			}
 			c.dirty = false
 		}
-		if err := fs.writeInode(i); err != nil {
+		x.dirtyPg = false
+	}
+	return fs.writeInode(i)
+}
+
+// fsync writes back one file as Linux's ext2 does (generic_file_fsync):
+// its data, indirect blocks and inode, then a device flush. Bitmaps and
+// group descriptors follow at the next sync, as on Linux (ext2 has no
+// journal; after a crash e2fsck reconciles them).
+func (fs *ext2FS) fsync(i *inode) error {
+	if fs.readOnly {
+		return nil
+	}
+	if err := fs.syncInode(i); err != nil {
+		return err
+	}
+	return fs.dev.Flush()
+}
+
+// sync writes back dirty pages, directories, inodes, bitmaps, group
+// descriptors and the superblock, then flushes the device.
+func (fs *ext2FS) sync() error {
+	if fs.readOnly {
+		return nil
+	}
+	nos := make([]uint32, 0, len(fs.inodes))
+	for no := range fs.inodes {
+		nos = append(nos, no)
+	}
+	sort.Slice(nos, func(a, b int) bool { return nos[a] < nos[b] })
+	for _, no := range nos {
+		if err := fs.syncInode(fs.inodes[no]); err != nil {
 			return err
 		}
 	}

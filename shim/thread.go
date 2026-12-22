@@ -53,6 +53,8 @@ type thread struct {
 	mm     int    // address space of a user task
 	copyMM int    // runtime thread copying to/from this process (CopyIn/Out)
 	upKind uint32 // why the task waits for the kernel
+	upAt   uint64 // CNTVCT at the upcall / at Resume (latency counters)
+	upGot  bool
 	kick   bool   // trap to the kernel before running EL0 code again
 }
 
@@ -80,6 +82,15 @@ func switchTo(i int) {
 	}
 	accountCur(monoTicks())
 	cur = i
+	if t := th(i); t.upAt != 0 {
+		if t.user {
+			upRunTicks += monoTicks() - t.upAt // Resume -> running at EL0 again
+		} else {
+			upWakeTicks += monoTicks() - t.upAt // upcall -> dispatcher thread runs
+			upWakes++
+		}
+		t.upAt = 0
+	}
 	th(i).state = tsRunning
 	th(i).cpu = thisCPU
 	curAcct = true

@@ -386,6 +386,11 @@ func buildInitialStack() (uintptr, bool) {
 		}
 		tok := bootargsPtr + s
 		if hasPrefix(tok, n, "shim.") {
+			if hasPrefix(tok, n, "shim.prof=1") {
+				profOn = true
+				profStart(bootRD)
+				logs("sampling profiler enabled")
+			}
 			if hasPrefix(tok, n, "shim.trace=1") {
 				traceSyscalls = true
 				logs("syscall trace enabled")
@@ -415,7 +420,8 @@ func buildInitialStack() (uintptr, bool) {
 		*(*uint64)(unsafe.Pointer(random + k)) = v
 	}
 
-	const nauxv = 18
+	vdso := vdsoSetup()
+	const nauxv = 19 // the auxv() calls below, AT_NULL included
 	words := uintptr(1+bootArgc+1+bootEnvc+1) + 2*nauxv
 	sp := (stackCursor - words*8) &^ 15
 	wcur = sp
@@ -445,7 +451,12 @@ func buildInitialStack() (uintptr, bool) {
 	auxv(23, 0)   // AT_SECURE
 	auxv(25, uint64(random))
 	auxv(31, uint64(execfn)) // AT_EXECFN
-	auxv(0, 0)               // AT_NULL
+	if vdso != 0 {
+		auxv(33, uint64(vdso)) // AT_SYSINFO_EHDR: the runtime domain's vDSO (vdso.go)
+	} else {
+		auxv(1, 0) // AT_IGNORE: no vDSO (never a fake AT_SYSINFO_EHDR)
+	}
+	auxv(0, 0) // AT_NULL
 	if wcur > stackCursor {
 		return 0, false
 	}

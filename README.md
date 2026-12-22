@@ -2,7 +2,7 @@
 
 **Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux/arm64 binaries run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
 
-> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes), **M04** (static musl/BusyBox userland) and **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) have **passed**; **M06** (persistent I/O and networking) and **M07** (Alpine ARM64 base system) pass their gates and await their CI full runs. Next is **M07.5** (performance). An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
+> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes), **M04** (static musl/BusyBox userland) and **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) have **passed**; **M06** (persistent I/O and networking) and **M07** (Alpine ARM64 base system) and **M07.5** (performance: 4.6× → 2.85× of Linux 6.12 on the same TCG profile) pass their gates and await their CI full runs. Next is **M07H** (Alpine hardening before the kernel release). An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
 
 [![m00](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml/badge.svg)](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml)
 
@@ -93,7 +93,8 @@ Written in Turkish. These are the binding specifications:
 | M05 | Dynamic ELF, musl loader, procfs/sysfs, PID 1 init | ✅ passed |
 | M06 | Persistent I/O, networking (VirtIO, ext2, page cache, sockets) | ✅ passed (gate); CI full: 1 of 12 checks failed (serialised TCG, 4 vCPUs), under investigation |
 | M07 | Alpine ARM64 userland | ✅ passed (gate; CI full pending) |
-| M07.5 | Performance (measured; I/O and upcall paths) | next |
+| M07.5 | Performance (measured; I/O and upcall paths) | gate passed |
+| M07H | Alpine hardening: own init, real workloads, measured gaps | next |
 | M08+ | Cookie OS, packages, glibc, desktop, x86-64 | planned |
 
 See [ROADMAP.md](ROADMAP.md) for each milestone's exit criteria.

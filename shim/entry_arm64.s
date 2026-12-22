@@ -448,3 +448,88 @@ TEXT ·sigreturnTrampPC(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	$·sigreturnTramp(SB), R0
 	MOVD	R0, ret+0(FP)
 	RET
+
+// vdsoText is the code of the vDSO's __kernel_clock_gettime (vdso.go): it
+// is copied into the vDSO page and runs there, so it is position
+// independent (no literal pool, no symbol references) and finds its data
+// block at a fixed distance before itself. The stock runtime calls it with
+// the C ABI: R0 = clockid, R1 = *timespec, result in R0; it uses R0-R9 and
+// no stack. The clocks the shim computes from the virtual counter alone
+// (sysClockGettimeImpl: REALTIME[_COARSE], MONOTONIC[_RAW|_COARSE],
+// BOOTTIME) are read here with exactly its arithmetic (ticksToNs); any
+// other id makes the real clock_gettime call. The BRK after the last RET
+// marks the end of the code for the copy and is never executed.
+TEXT ·vdsoText(SB),NOSPLIT|NOFRAME,$0-0
+vstart:
+	CMP	$7, R0
+	BHI	fallback	// unsigned: also every negative (CPU-clock) id
+	CMP	$2, R0
+	BEQ	fallback	// CLOCK_PROCESS_CPUTIME_ID
+	CMP	$3, R0
+	BEQ	fallback	// CLOCK_THREAD_CPUTIME_ID
+	ADR	vstart, R9
+	SUB	$0x100, R9, R9	// data: bootCount, cntFreq, realtimeBase (vdsoDataOff)
+	ISB	$15
+	MRS	CNTVCT_EL0, R2
+	MOVD	0(R9), R3
+	SUB	R3, R2, R2		// ticks since boot
+	MOVD	8(R9), R3		// counter frequency
+	UDIV	R3, R2, R4		// s = ticks / freq
+	MSUB	R3, R2, R4, R5		// r = ticks - s*freq
+	MOVD	$0xca00, R6
+	MOVK	$(0x3b9a<<16), R6	// 1e9
+	MUL	R6, R5, R5
+	UDIV	R3, R5, R5		// r*1e9 / freq
+	MADD	R6, R5, R4, R2		// ns = s*1e9 + r*1e9/freq
+	CBZ	R0, realtime
+	CMP	$5, R0
+	BNE	store
+realtime:
+	MOVD	16(R9), R3
+	ADD	R3, R2, R2
+store:
+	UDIV	R6, R2, R3		// tv_sec
+	MSUB	R6, R2, R3, R4		// tv_nsec
+	MOVD	R3, 0(R1)
+	MOVD	R4, 8(R1)
+	MOVD	$0, R0
+	RET
+fallback:
+	MOVD	$113, R8		// clock_gettime
+	SVC
+	RET
+	WORD	$0xd4224680		// brk #0x1234: end marker
+
+// func vdsoTextPC() uintptr
+TEXT ·vdsoTextPC(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	$·vdsoText(SB), R0
+	MOVD	R0, ret+0(FP)
+	RET
+
+// func vdsoCallAt(fn uintptr, id int64, ts *[2]int64) int64  -- host test:
+// calls the copied vDSO code as the runtime does (C ABI)
+TEXT ·vdsoCallAt(SB),NOSPLIT,$16-32
+	MOVD	fn+0(FP), R10
+	MOVD	id+8(FP), R0
+	MOVD	ts+16(FP), R1
+	CALL	(R10)
+	MOVD	R0, ret+24(FP)
+	RET
+
+// func vdsoSyncCode(va, n uintptr)  -- make code written through a data
+// alias visible to instruction fetch: DC CVAU per line, IC IALLUIS.
+TEXT ·vdsoSyncCode(SB),NOSPLIT|NOFRAME,$0-16
+	MOVD	va+0(FP), R0
+	MOVD	n+8(FP), R1
+	ADD	R0, R1, R1
+	BIC	$63, R0, R0
+sync:
+	WORD	$0xd50b7b20		// dc cvau, x0
+	ADD	$64, R0, R0
+	CMP	R1, R0
+	BLO	sync
+	DSB	$0xb
+	WORD	$0xd508711f		// ic ialluis
+	DSB	$0xb
+	ISB	$15
+	RET
