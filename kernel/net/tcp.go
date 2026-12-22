@@ -67,9 +67,13 @@ type TCPConn struct {
 	finQueued           bool   // shutdown(WR)/close: FIN after sbuf
 	finSent             bool
 	mss                 int
+	dupAcks             int    // consecutive duplicate ACKs (fast retransmit at 3)
+	recovering          bool   // loss recovery until sndUna reaches recover
+	recover             uint32 // sndNxt when recovery began (RFC 6582)
 	// receive
 	irs, rcvNxt uint32
 	rbuf        []byte
+	ooo         []oooSeg // out-of-order data within the window, by seq
 	finRcvd     bool
 	rdShut      bool
 
@@ -80,6 +84,12 @@ type TCPConn struct {
 	twUntil   time.Time
 	closed    bool // the socket was closed by the user (no fd any more)
 	NoDelay   bool
+}
+
+// oooSeg is received data that starts after rcvNxt (held until the gap fills).
+type oooSeg struct {
+	seq  uint32
+	data []byte
 }
 
 // NewTCP creates an unbound TCP socket.
@@ -530,18 +540,26 @@ func (c *TCPConn) tick(now time.Time) {
 		c.send(c.iss, tcpSYN, nil, true)
 	case stSynRcvd:
 		c.send(c.iss, tcpSYN|tcpACK, nil, true)
-	default: // go back to sndUna
-		c.sndNxt = c.sndUna
-		if c.finSent {
-			c.finSent = false
-			switch c.state {
-			case stFinWait1, stClosing:
-				c.state = stEstablished
-			case stLastAck:
-				c.state = stCloseWait
-			}
-		}
-		c.output()
+	default:
+		// Resend the oldest unacknowledged segment only and recover the
+		// rest by partial ACKs (RFC 6582), as Linux does after an RTO
+		// (cwnd = 1): resending the whole window repeats the losses.
+		c.recovering, c.recover, c.dupAcks = true, c.sndNxt, 0
+		c.retransmitFirst()
+	}
+}
+
+// retransmitFirst resends the segment at sndUna: data, or the FIN once all
+// data is acknowledged.
+func (c *TCPConn) retransmitFirst() {
+	data := int(c.sndNxt - c.sndUna)
+	if c.finSent {
+		data--
+	}
+	if n := min(data, len(c.sbuf), c.mss); n > 0 {
+		c.send(c.sndUna, tcpACK|tcpPSH, c.sbuf[:n], false)
+	} else if c.finSent {
+		c.send(c.sndNxt-1, tcpFIN|tcpACK, nil, false)
 	}
 }
 
@@ -692,8 +710,16 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 		c.sbuf = c.sbuf[acked:]
 		c.sndUna = ack
 		c.retries, c.rto = 0, max(rtoMin, c.rto/2)
+		c.dupAcks = 0
 		if c.sndUna != c.sndNxt {
 			c.rtoAt = time.Now().Add(c.rto)
+		}
+		if c.recovering {
+			if seqLT(ack, c.recover) {
+				c.retransmitFirst() // partial ACK: the next hole
+			} else {
+				c.recovering = false
+			}
 		}
 		if c.finSent && ack == c.sndNxt {
 			switch c.state {
@@ -707,14 +733,30 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 			}
 		}
 	}
+	if ack == c.sndUna && c.sndUna != c.sndNxt && len(data) == 0 && flags&(tcpSYN|tcpFIN) == 0 && wnd == c.sndWnd {
+		// Duplicate ACK (RFC 5681 §2): the third one triggers fast
+		// retransmit of the oldest segment.
+		c.dupAcks++
+		if c.dupAcks == 3 && !c.recovering {
+			c.recovering, c.recover = true, c.sndNxt
+			c.s.Stats.TCPRetransmits++
+			c.retransmitFirst()
+		}
+	}
 	c.sndWnd = wnd
 	if wnd > 0 {
 		c.persistAt = time.Time{}
 	}
-	// Data, in order only.
+	if len(data) > 0 && seqLT(seq, c.rcvNxt) && seqLT(c.rcvNxt, seq+uint32(len(data))) {
+		data = data[c.rcvNxt-seq:] // partly old: keep the new tail
+		seq = c.rcvNxt
+	}
 	if len(data) > 0 || flags&tcpFIN != 0 {
 		if seq != c.rcvNxt {
-			c.send(c.sndNxt, tcpACK, nil, false) // out of order / duplicate
+			if len(data) > 0 && seqLT(c.rcvNxt, seq) && !c.finRcvd {
+				c.holdOutOfOrder(seq, data)
+			}
+			c.send(c.sndNxt, tcpACK, nil, false) // duplicate ACK for the gap
 			return
 		}
 		if len(data) > 0 && !c.finRcvd {
@@ -729,6 +771,7 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 				c.output()
 				return
 			}
+			c.drainOutOfOrder()
 		}
 		if flags&tcpFIN != 0 && !c.finRcvd {
 			c.finRcvd = true
@@ -745,6 +788,55 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 		c.send(c.sndNxt, tcpACK, nil, false)
 	}
 	c.output()
+}
+
+// holdOutOfOrder keeps data that starts after rcvNxt, if it lies within
+// the advertised window (the bytes are counted against the receive
+// buffer, so the window still bounds memory).
+func (c *TCPConn) holdOutOfOrder(seq uint32, data []byte) {
+	held := 0
+	for _, o := range c.ooo {
+		if o.seq == seq {
+			return // already held
+		}
+		held += len(o.data)
+	}
+	end := int(seq-c.rcvNxt) + len(data)
+	if end > tcpBuf-len(c.rbuf) || held+len(data) > tcpBuf-len(c.rbuf) {
+		return // beyond the window: dropped, the peer retransmits
+	}
+	i := 0
+	for i < len(c.ooo) && seqLT(c.ooo[i].seq, seq) {
+		i++
+	}
+	c.ooo = append(c.ooo, oooSeg{})
+	copy(c.ooo[i+1:], c.ooo[i:])
+	c.ooo[i] = oooSeg{seq, append([]byte(nil), data...)}
+}
+
+// drainOutOfOrder appends held data that has become in order.
+func (c *TCPConn) drainOutOfOrder() {
+	for len(c.ooo) > 0 {
+		o := c.ooo[0]
+		end := o.seq + uint32(len(o.data))
+		if seqLT(c.rcvNxt, o.seq) {
+			return // still a gap
+		}
+		c.ooo = c.ooo[1:]
+		if !seqLT(c.rcvNxt, end) {
+			continue // entirely old
+		}
+		d := o.data[c.rcvNxt-o.seq:]
+		n := min(tcpBuf-len(c.rbuf), len(d))
+		if !c.rdShut {
+			c.rbuf = append(c.rbuf, d[:n]...)
+		}
+		c.rcvNxt += uint32(n)
+		if n < len(d) {
+			c.ooo = nil // no room: the peer retransmits from rcvNxt
+			return
+		}
+	}
 }
 
 func (c *TCPConn) enterTimeWait() {
