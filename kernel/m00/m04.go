@@ -6,6 +6,7 @@ package main
 // differential comparison (scripts/linux-ref.sh m04).
 
 import (
+	"cookie/kernel/virtio"
 	_ "embed"
 	"fmt"
 	"os"
@@ -64,6 +65,7 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 			syscall.Write(1, []byte(fmt.Sprintf("[watchdog] begin: no poweroff after %d s: goroutines\n", at)))
 			syscall.Write(1, buf[:runtime.Stack(buf, true)])
 			k.DumpProcs(os.Stdout)
+			syscall.Write(1, []byte(virtio.DumpState()))
 			syscall.Write(1, []byte("[watchdog] end\n"))
 		}
 	}()

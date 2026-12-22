@@ -4,13 +4,18 @@
 // come from the shim (shim/dev.go).
 //
 // Device-supplied data is not trusted: used-ring ids and lengths are
-// checked against what is in flight, a request that does not complete in
-// time fails with ErrTimeout and the device is reset (no further use).
+// checked against what is in flight; a protocol violation, or a device
+// that reports DEVICE_NEEDS_RESET or drops DRIVER_OK, puts it out of
+// service. A request that is merely slow is waited for, as Linux's
+// virtio-blk does (blk-mq timeout -> BLK_EH_RESET_TIMER): under a slow
+// emulator (serialised TCG) a healthy device can take longer than any
+// fixed deadline (M07: the M06 CI failure).
 package virtio
 
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -21,27 +26,28 @@ import (
 
 // MMIO register offsets (virtio 1.2 §4.2.2).
 const (
-	regMagic          = 0x000
-	regVersion        = 0x004
-	regDeviceID       = 0x008
-	regDeviceFeatures = 0x010
-	regDevFeatSel     = 0x014
-	regDriverFeatures = 0x020
-	regDrvFeatSel     = 0x024
-	regQueueSel       = 0x030
-	regQueueNumMax    = 0x034
-	regQueueNum       = 0x038
-	regQueueReady     = 0x044
-	regQueueNotify    = 0x050
-	regStatus         = 0x070
-	regQueueDescLo    = 0x080
-	regQueueDescHi    = 0x084
-	regQueueDriverLo  = 0x090
-	regQueueDriverHi  = 0x094
-	regQueueDeviceLo  = 0x0a0
-	regQueueDeviceHi  = 0x0a4
-	regConfigGen      = 0x0fc
-	regConfig         = 0x100
+	regMagic           = 0x000
+	regVersion         = 0x004
+	regDeviceID        = 0x008
+	regDeviceFeatures  = 0x010
+	regDevFeatSel      = 0x014
+	regDriverFeatures  = 0x020
+	regDrvFeatSel      = 0x024
+	regQueueSel        = 0x030
+	regQueueNumMax     = 0x034
+	regQueueNum        = 0x038
+	regQueueReady      = 0x044
+	regQueueNotify     = 0x050
+	regStatus          = 0x070
+	regInterruptStatus = 0x060 // read only: the shim acknowledges (shim/dev.go)
+	regQueueDescLo     = 0x080
+	regQueueDescHi     = 0x084
+	regQueueDriverLo   = 0x090
+	regQueueDriverHi   = 0x094
+	regQueueDeviceLo   = 0x0a0
+	regQueueDeviceHi   = 0x0a4
+	regConfigGen       = 0x0fc
+	regConfig          = 0x100
 
 	statusAck, statusDriver, statusDriverOK, statusFeaturesOK = 1, 2, 4, 8
 	statusNeedsReset, statusFailed                            = 64, 128
@@ -55,7 +61,7 @@ const (
 )
 
 var (
-	ErrTimeout = errors.New("virtio: request timed out (device reset)")
+	ErrTimeout = errors.New("virtio: device failed (needs reset)")
 	ErrDevice  = errors.New("virtio: device misbehaved (device reset)")
 	ErrBroken  = errors.New("virtio: device is unusable")
 )
@@ -68,6 +74,9 @@ type Device struct {
 	mu       sync.Mutex
 	queues   []*Queue
 	broken   bool
+	slow     uint64 // deadlines passed with the device healthy (Do)
+	// poll diagnostics (watchdog): how each futex wait ended
+	pollWakes, pollTimeouts, pollChanged uint64
 }
 
 func (d *Device) r32(off uintptr) uint32      { return shim.MMIORead32(d.Info.VA + off) }
@@ -130,6 +139,9 @@ func Open(info shim.Dev, want uint64) (*Device, error) {
 		d.w32(regStatus, statusFailed)
 		return nil, fmt.Errorf("virtio: %#x: interrupt %d could not be enabled", info.PA, info.INTID)
 	}
+	registry.Lock()
+	registry.devs = append(registry.devs, d)
+	registry.Unlock()
 	return d, nil
 }
 
@@ -175,7 +187,15 @@ func (d *Device) poll() {
 		// FUTEX_WAIT_PRIVATE on the event word, with a timeout as a safety
 		// net against a lost interrupt (the rings are then polled again).
 		ts := syscall.Timespec{Sec: 0, Nsec: 50_000_000}
-		syscall.Syscall6(98, uintptr(unsafe.Pointer(d.events)), 0|128, uintptr(seen), uintptr(unsafe.Pointer(&ts)), 0, 0)
+		_, _, e := syscall.Syscall6(98, uintptr(unsafe.Pointer(d.events)), 0|128, uintptr(seen), uintptr(unsafe.Pointer(&ts)), 0, 0)
+		switch e {
+		case syscall.ETIMEDOUT:
+			d.pollTimeouts++
+		case syscall.EAGAIN:
+			d.pollChanged++
+		default:
+			d.pollWakes++
+		}
 	}
 }
 
@@ -208,15 +228,16 @@ type result struct {
 // Queue is a split virtqueue with descriptor, avail and used rings in
 // three DMA frames.
 type Queue struct {
-	d                 *Device
-	idx, size         uint16
-	desc, avail, used uintptr // VAs
-	free              []uint16
-	pend              map[uint16]*inflight
-	nextAvail         uint16
-	lastUsed          uint16
-	notifyMu          sync.Mutex
-	cond              *sync.Cond
+	d                    *Device
+	idx, size            uint16
+	desc, avail, used    uintptr // VAs
+	free                 []uint16
+	pend                 map[uint16]*inflight
+	nextAvail            uint16
+	lastUsed             uint16
+	notifyMu             sync.Mutex
+	doCount, doNs, doMax uint64 // Do latency (watchdog diagnostics)
+	cond                 *sync.Cond
 }
 
 // Queue sets up virtqueue idx with at most size entries (a power of two).
@@ -270,17 +291,46 @@ func put64(va uintptr, v uint64) { *(*uint64)(unsafe.Pointer(va)) = v }
 // Do submits a descriptor chain and waits for its completion (or timeout).
 // It returns the number of bytes the device reports written.
 func (q *Queue) Do(bufs []Buf, timeout time.Duration) (uint32, error) {
+	start := time.Now()
 	done, err := q.Submit(bufs)
 	if err != nil {
 		return 0, err
 	}
-	select {
-	case r := <-done:
-		return r.n, r.err
-	case <-time.After(timeout):
-		q.d.reset(ErrTimeout)
-		return 0, ErrTimeout
+	defer func() {
+		ns := uint64(time.Since(start))
+		q.d.mu.Lock()
+		q.doCount++
+		q.doNs += ns
+		if ns > q.doMax {
+			q.doMax = ns
+		}
+		q.d.mu.Unlock()
+	}()
+	for {
+		select {
+		case r := <-done:
+			return r.n, r.err
+		case <-time.After(timeout):
+		}
+		// Past the deadline: re-check the rings (a lost interrupt), then
+		// the device itself. Only a device that says it failed is reset.
+		if err := q.drain(); err != nil {
+			q.d.reset(err)
+		}
+		if st := q.d.r32(regStatus); st&statusNeedsReset != 0 || st&statusDriverOK == 0 {
+			q.d.reset(ErrTimeout)
+		}
+		q.d.mu.Lock()
+		q.d.slow++
+		q.d.mu.Unlock()
 	}
+}
+
+// SlowRequests counts deadlines that passed while the device stayed healthy.
+func (d *Device) SlowRequests() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.slow
 }
 
 // Submit queues a descriptor chain; the channel receives its completion.
@@ -415,4 +465,37 @@ func Find(id uint32) []shim.Dev {
 func (q *Queue) SubmitOrdered(bufs []Buf, ch chan Completion, token int) error {
 	_, err := q.submit(bufs, ch, token)
 	return err
+}
+
+var registry struct {
+	sync.Mutex
+	devs []*Device
+}
+
+// DumpState describes every open device and queue for a hang report (the
+// kernel watchdog). It takes no driver lock, so it works while a driver is
+// stuck holding one; the values are a racy but useful snapshot.
+func DumpState() string {
+	registry.Lock()
+	devs := append([]*Device(nil), registry.devs...)
+	registry.Unlock()
+	var b strings.Builder
+	for _, d := range devs {
+		fmt.Fprintf(&b, "[virtio] dev pa=%#x id=%d status=%#x isr=%#x events=%d broken=%v slow=%d poll(wake=%d timeout=%d changed=%d)\n",
+			d.Info.PA, d.Info.DeviceID, d.r32(regStatus), d.r32(regInterruptStatus), *(*uint32)(unsafe.Pointer(d.events)), d.broken, d.slow, d.pollWakes, d.pollTimeouts, d.pollChanged)
+		for _, q := range d.queues {
+			heads := make([]uint16, 0, 8)
+			for h := range q.pend {
+				if len(heads) < 8 {
+					heads = append(heads, h)
+				}
+			}
+			if q.doCount > 0 {
+				fmt.Fprintf(&b, "[virtio]   q%d do: n=%d avg=%dus max=%dus\n", q.idx, q.doCount, q.doNs/q.doCount/1000, q.doMax/1000)
+			}
+			fmt.Fprintf(&b, "[virtio]   q%d size=%d avail_idx=%d next_avail=%d used_idx=%d last_used=%d pend=%d free=%d avail_flags=%#x used_flags=%#x heads=%v\n",
+				q.idx, q.size, get16(q.avail+2), q.nextAvail, get16(q.used+2), q.lastUsed, len(q.pend), len(q.free), get16(q.avail), get16(q.used), heads)
+		}
+	}
+	return b.String()
 }
