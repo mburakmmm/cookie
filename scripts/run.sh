@@ -5,12 +5,30 @@
 #      MEM (guest RAM), INPUT (file fed to the serial console after INPUT_DELAY s),
 #      DISK (raw image: virtio-blk), NET=1 (virtio-net on QEMU user networking;
 #      NETFWD extra ",guestfwd=..." / ",hostfwd=..." options).
+#      EFI=1: boot through UEFI firmware (EDK2, the image as an EFI
+#      application; acpi=off so the firmware hands over the FDT). With the
+#      image as -kernel the firmware loads it itself and passes the boot
+#      arguments as LoadOptions; EFI_VARS=<file> gives a persistent
+#      variable store (pflash), EFI_NOKERNEL=1 boots from the disk's ESP
+#      by the firmware's boot entries instead.
 . "$(dirname "$0")/common.sh"
 img="${IMG:-$BUILD/cookie-m00.img}"
 timeout_s="${TIMEOUT:-120}"
 log="${LOG:-$BUILD/last-run.log}"
-args=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-$QEMU_ACCEL}" -m "${MEM:-$QEMU_MEM}" -smp "${SMP:-$QEMU_SMP}"
-       -nographic -monitor none -serial stdio -no-reboot -kernel "$img" )
+machine="${MACHINE:-$QEMU_MACHINE}"
+[ "${EFI:-0}" = 1 ] && machine="$machine,acpi=off"
+args=( -M "$machine" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-$QEMU_ACCEL}" -m "${MEM:-$QEMU_MEM}" -smp "${SMP:-$QEMU_SMP}"
+       -nographic -monitor none -serial stdio -no-reboot )
+[ "${EFI_NOKERNEL:-0}" = 1 ] || args+=( -kernel "$img" )
+if [ "${EFI:-0}" = 1 ]; then
+  edk2="${EDK2_CODE:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-code.fd}"
+  if [ -n "${EFI_VARS:-}" ]; then
+    args+=( -drive "if=pflash,format=raw,readonly=on,file=$edk2" -drive "if=pflash,format=raw,file=$EFI_VARS" )
+  else
+    args+=( -bios "$edk2" )
+  fi
+  [ "${NET:-0}" = 1 ] || args+=( -nic none ) # no firmware network boot attempts
+fi
 [ "${RNG:-0}" = 1 ] && args+=( -device virtio-rng-device )
 [ -n "${DISK:-}" ] && args+=( -drive "file=$DISK,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-device,drive=d0 )
 [ "${NET:-0}" = 1 ] && args+=( -netdev "user,id=n0,net=10.0.2.0/24,restrict=on${NETFWD:-}" -device virtio-net-device,netdev=n0,mac=52:54:00:12:34:56 )

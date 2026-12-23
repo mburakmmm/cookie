@@ -46,6 +46,8 @@ const (
 	biBootEntryVA = 408
 	biCurrentEL   = 416
 	biSecondaryPA = 424
+	biCmdlinePA   = 432 // EFI stub: command line (0: FDT /chosen/bootargs)
+	biEFIPA       = 440 // EFI stub: handoff block (0: not booted through UEFI)
 	biSize        = 512
 )
 
@@ -109,10 +111,26 @@ func bootInit(info uintptr) uintptr {
 	return 0
 }
 
+// fdtLimit bounds the FDT by its own totalsize (recorded by the stub):
+// UEFI firmware pads the tree it hands over (EDK2: several MiB); QEMU's
+// is under 1 MiB. At most 16 MiB.
+//
+//go:nosplit
+func fdtLimit() uint32 {
+	n := uint32(min(bi(biDTBSize), 16<<20))
+	if n < 1<<20 {
+		n = 1 << 20
+	}
+	if n > 16<<20 {
+		n = 16 << 20
+	}
+	return n
+}
+
 //go:nosplit
 func bootInitPlatform() uintptr {
 	// PSCI conduit first, so every later failure can power off cleanly.
-	blob, ok := fdt.Open(physOff+uintptr(bi(biDTBPA)), 1<<20)
+	blob, ok := fdt.Open(physOff+uintptr(bi(biDTBPA)), fdtLimit())
 	if !ok {
 		logs("FATAL: FDT invalid")
 		return 4
@@ -212,7 +230,7 @@ func bootInitPlatform() uintptr {
 //go:nosplit
 func bootInitRuntime() uintptr {
 	userInit(true) // PAN + user-copy fixup PCs (M03); sets the runtime SPSR
-	blob, _ := fdt.Open(physOff+uintptr(bi(biDTBPA)), 1<<20)
+	blob, _ := fdt.Open(physOff+uintptr(bi(biDTBPA)), fdtLimit())
 	// Drop the stub's identity mapping from TTBR0 (2 MiB blocks).
 	if !unmapIdentity(uintptr(bi(biIdentStart)), uintptr(bi(biIdentEnd))) {
 		logs("FATAL: identity map removal failed")
@@ -294,6 +312,18 @@ var bootargsPtr, bootargsLen uintptr
 
 //go:nosplit
 func parseBootargs(b fdt.Blob) {
+	if pa := uintptr(bi(biCmdlinePA)); pa != 0 { // UEFI load options (EFI stub)
+		bootargsPtr = physOff + pa
+		for bootargsLen < 4095 && *(*byte)(unsafe.Pointer(bootargsPtr + bootargsLen)) != 0 {
+			bootargsLen++
+		}
+		puts("[shim] bootargs (EFI): ")
+		for i := uintptr(0); i < bootargsLen; i++ {
+			putc(*(*byte)(unsafe.Pointer(bootargsPtr + i)))
+		}
+		putc('\n')
+		return
+	}
 	n, ok := b.FindNode("/chosen")
 	if !ok {
 		return

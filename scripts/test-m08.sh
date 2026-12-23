@@ -3,7 +3,8 @@
 # itself, as Linux does with root=: no initramfs; a GPT disk (cmd/mkgpt)
 # whose partition 1 is the Alpine 3.21 ext4 root; boot arguments
 #   boot root=PARTUUID=<guid> rootfstype=ext4 rw init=/cookie/stage2
-# Two boots of one disk (install, then persistence), e2fsck of the
+# Three boots of one disk (install, persistence, and the same through UEFI
+# firmware: EDK2 starts the image as an EFI application), e2fsck of the
 # partition after each; a wrong PARTUUID fails cleanly; the release
 # tool packs, signs (ephemeral OpenSSH key, deleted after the run) and
 # verifies the image. Raw logs: artifacts/logs/m08-<stamp>/.
@@ -39,9 +40,10 @@ partfsck() { # boot -> rc
   rm -f "$out/part.img"; return $rc
 }
 args="boot root=PARTUUID=$root_guid rootfstype=ext4 rw init=/cookie/stage2"
-for b in 1 2; do
+for b in 1 2 3; do
   log="$out/cookie-b$b.log"
-  env TIMEOUT="${TIMEOUT:-900}" FEED="$feed" DISK="$out/disk.img" NET=1 RNG=1 SMP="${SMP:-2}" LOG="$log" "$ROOT/scripts/run.sh" $args >/dev/null 2>&1
+  efi=0; [ $b = 3 ] && efi=1 # boot 3: through UEFI firmware (EDK2), the image as an EFI application
+  env EFI=$efi TIMEOUT="${TIMEOUT:-900}" FEED="$feed" DISK="$out/disk.img" NET=1 RNG=1 SMP="${SMP:-2}" LOG="$log" "$ROOT/scripts/run.sh" $args >/dev/null 2>&1
   rc=$?
   t=$(tr -d '\r' < "$log")
   why=""
@@ -55,8 +57,13 @@ for b in 1 2; do
   [ -z "$why" ] && ! grep -q "^== BOOT $b$" <<<"$t" && why="not boot $b of the disk"
   [ -z "$why" ] && grep -qE '== REMOUNT RO FAILED|^MISSING: |Traceback' <<<"$t" && why="a check failed"
   [ -z "$why" ] && ! grep -qF "init-poweroff          PASS" <<<"$t" && why="no clean poweroff"
+  if [ $efi = 1 ] && [ -z "$why" ]; then
+    grep -q 'Cookie EFI stub' <<<"$t" || why="not started by the firmware as an EFI application"
+    grep -qF "[shim] bootargs (EFI): $args" <<<"$t" || why="${why:+$why; }boot arguments not from the UEFI load options"
+  fi
   partfsck $b || why="${why:+$why; }e2fsck of vda1 not clean"
-  if [ -z "$why" ]; then ok "release-boot-$b (root=PARTUUID, no initramfs, $n/$nscen scenarios, e2fsck clean)"; else bad "release-boot-$b: $why"; fi
+  how="root=PARTUUID, no initramfs"; [ $efi = 1 ] && how="UEFI (EDK2) -> EFI stub, $how"
+  if [ -z "$why" ]; then ok "release-boot-$b ($how, $n/$nscen scenarios, e2fsck clean)"; else bad "release-boot-$b: $why"; fi
 done
 
 # A root that does not exist: a clear failure, no init.

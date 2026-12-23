@@ -202,7 +202,8 @@ func main() {
 	}
 
 	elfOff := (uint64(len(flat)) + pageSize - 1) &^ (pageSize - 1)
-	img := make([]byte, elfOff+uint64(len(kraw)))
+	imgSize := (elfOff + uint64(len(kraw)) + pageSize - 1) &^ (pageSize - 1)
+	img := make([]byte, imgSize) // padded to a page: the PE section's FileAlignment
 	copy(img, flat)
 	copy(img[elfOff:], kraw)
 	le := binary.LittleEndian
@@ -210,9 +211,11 @@ func main() {
 	le.PutUint64(img[poff+16:], uint64(len(kraw)))
 	le.PutUint64(img[poff+24:], vec)
 	le.PutUint64(img[poff+32:], entry)
-	imgSize := (uint64(len(img)) + pageSize - 1) &^ (pageSize - 1)
 	le.PutUint64(img[16:], imgSize) // Image header image_size
-	if !bytes.Equal(img[elfOff:], kraw) {
+	if err := patchPE(img, imgSize); err != nil {
+		die("stub: %v", err)
+	}
+	if !bytes.Equal(img[elfOff:elfOff+uint64(len(kraw))], kraw) {
 		die("internal: Go ELF bytes changed")
 	}
 	if err := os.WriteFile(*outPath, img, 0o644); err != nil {
@@ -239,4 +242,38 @@ func main() {
 	}
 	fmt.Printf("mkimage: %s (%d bytes) sha256=%s\n", *outPath, len(img), m.ImageSHA256)
 	fmt.Printf("mkimage: kernel %s sha256=%s go=%s entry=%s vectors=%s\n", *kernelPath, m.KernelSHA256, bi.GoVersion, m.Entry, m.VectorsVA)
+}
+
+// patchPE fills in the sizes of the stub's PE32+ header (the Image is also
+// an EFI application, arch/arm64/boot/boot.S): one section from 0x1000 to
+// the end of the page-padded image.
+func patchPE(img []byte, size uint64) error {
+	le := binary.LittleEndian
+	if string(img[:2]) != "MZ" {
+		return errors.New("no MZ signature in the Image header")
+	}
+	pe := uint64(le.Uint32(img[0x3c:]))
+	if pe+24 > 0x1000 || string(img[pe:pe+4]) != "PE\x00\x00" || le.Uint16(img[pe+4:]) != 0xaa64 || le.Uint16(img[pe+6:]) != 1 {
+		return errors.New("bad PE header")
+	}
+	opt := pe + 24
+	optSize := uint64(le.Uint16(img[pe+20:]))
+	sec := opt + optSize
+	if le.Uint16(img[opt:]) != 0x20b || sec+40 > 0x1000 || string(img[sec:sec+8]) != ".text\x00\x00\x00" ||
+		le.Uint32(img[sec+12:]) != 0x1000 || le.Uint32(img[sec+20:]) != 0x1000 {
+		return errors.New("bad PE optional header or section table")
+	}
+	if size > 1<<32-1 {
+		return fmt.Errorf("image of %d bytes too large for PE32+", size)
+	}
+	entry := uint64(le.Uint32(img[opt+16:]))
+	if entry < 0x1000 || entry >= size {
+		return fmt.Errorf("EFI entry %#x outside the PE section", entry)
+	}
+	body := uint32(size - 0x1000)
+	le.PutUint32(img[opt+4:], body)          // SizeOfCode
+	le.PutUint32(img[opt+56:], uint32(size)) // SizeOfImage
+	le.PutUint32(img[sec+8:], body)          // VirtualSize
+	le.PutUint32(img[sec+16:], body)         // SizeOfRawData
+	return nil
 }

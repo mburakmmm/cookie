@@ -9,5 +9,6 @@ SECTIONS
 	}
 	.rodata : ALIGN(16) { *(.rodata .rodata.*) }
 	.data : ALIGN(4096) { *(.data .data.*) }
+	.efi : ALIGN(4096) { *(.efi) }  /* EFI stub: inside the PE section (>= 0x1000) */
 	/DISCARD/ : { *(.comment) *(.note*) *(.ARM.attributes) }
 }

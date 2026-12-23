@@ -40,15 +40,18 @@
 	.section .text.head, "ax"
 	.globl _head
 _head:
-	/* Linux arm64 Image header (Documentation/arch/arm64/booting.rst). */
-	b	stub_start              /* code0 */
-	.long	0                       /* code1 */
+	/* Linux arm64 Image header (Documentation/arch/arm64/booting.rst),
+	 * which is also a PE/COFF image (UEFI): code0 begins with the bytes
+	 * "MZ" (an instruction that only sets flags), res5 holds the offset
+	 * of the PE header. */
+	.inst	0xfa405a4d              /* code0: ccmp x18, #0, #0xd, pl ("MZ") */
+	b	stub_start              /* code1 */
 	.quad	0x80000                 /* text_offset */
 	.quad	0                       /* image_size: patched by cmd/mkimage */
 	.quad	0x2                     /* flags: LE, 4K pages, 2MiB-aligned base */
 	.quad	0, 0, 0                 /* res2..res4 */
 	.ascii	"ARM\x64"               /* magic */
-	.long	0                       /* res5 */
+	.long	pe_header - _head       /* res5: PE header offset */
 
 	/* Parameters patched by cmd/mkimage (found via the cookie_params symbol). */
 	.balign 8
@@ -60,12 +63,56 @@ p_elf_size:	.quad 0
 p_vectors_va:	.quad 0
 p_entry_va:	.quad 0
 
+	/* PE32+ header (PE/COFF spec; UEFI 2.10 §2.1.1): one RWX section from
+	 * 0x1000 to the end of the image; SizeOfCode, SizeOfImage and the
+	 * section sizes are patched by cmd/mkimage. No base relocations: the
+	 * code is position independent. Entry: efi_entry (efi.S). */
+	.balign 8
+pe_header:
+	.ascii	"PE\0\0"
+	.short	0xaa64                  /* Machine: ARM64 */
+	.short	1                       /* NumberOfSections */
+	.long	0, 0, 0                 /* TimeDateStamp, symbol table, symbols */
+	.short	pe_opt_end - pe_opt     /* SizeOfOptionalHeader */
+	.short	0x0206                  /* EXECUTABLE_IMAGE | LINE_NUMS_STRIPPED | DEBUG_STRIPPED */
+pe_opt:
+	.short	0x20b                   /* PE32+ */
+	.byte	0, 0                    /* linker version */
+	.long	0                       /* SizeOfCode (patched) */
+	.long	0, 0                    /* SizeOf(Un)InitializedData */
+	.long	efi_entry               /* AddressOfEntryPoint (linked at 0: an offset) */
+	.long	0x1000                  /* BaseOfCode */
+	.quad	0                       /* ImageBase */
+	.long	0x1000, 0x1000          /* SectionAlignment, FileAlignment */
+	.short	0, 0, 0, 0, 0, 0        /* OS, image, subsystem versions */
+	.long	0                       /* Win32VersionValue */
+	.long	0                       /* SizeOfImage (patched) */
+	.long	0x1000                  /* SizeOfHeaders */
+	.long	0                       /* CheckSum */
+	.short	10                      /* Subsystem: EFI application */
+	.short	0                       /* DllCharacteristics */
+	.quad	0, 0, 0, 0              /* stack/heap reserve/commit */
+	.long	0                       /* LoaderFlags */
+	.long	6                       /* NumberOfRvaAndSizes */
+	.quad	0, 0, 0, 0, 0, 0        /* data directories: none */
+pe_opt_end:
+	.ascii	".text\0\0\0"
+	.long	0                       /* VirtualSize (patched) */
+	.long	0x1000                  /* VirtualAddress */
+	.long	0                       /* SizeOfRawData (patched) */
+	.long	0x1000                  /* PointerToRawData */
+	.long	0, 0
+	.short	0, 0
+	.long	0xe0000020              /* CODE | EXECUTE | READ | WRITE */
+
 	.text
 stub_start:
 	mov	x19, x0                 /* FDT PA */
 	adr	x20, _head              /* image start PA */
 	adrp	x21, bootinfo
 	add	x21, x21, :lo12:bootinfo
+	str	x1, [x21, #BI_CMDLINE_PA] /* EFI stub: command line (0: FDT bootargs) */
+	str	x2, [x21, #BI_EFI_PA]   /* EFI stub: handoff block (0: none) */
 	mov	x23, #0                 /* UART unknown until FDT parsed */
 
 	/* Boot stack (SP_EL1 / SP_EL2 as the current EL selects). */
@@ -116,6 +163,22 @@ at_el1:
 	/* ---- FDT ---- */
 	mov	x0, x19
 	bl	fdt_parse               /* fills BI_MEM_*, BI_UART_PA, BI_DTB_* ; sets x23 */
+	/* Booted by the EFI stub: RAM is the free run it chose (the FDT's
+	 * /memory also covers firmware runtime regions). */
+	ldr	x0, [x21, #BI_EFI_PA]
+	cbz	x0, 1f
+	ldr	x1, [x0]
+	ldr	x2, =0x314946454b4f4f43  /* "COOKEFI1" */
+	cmp	x1, x2
+	adr	x0, err_efi
+	b.ne	fatal
+	ldr	x0, [x21, #BI_EFI_PA]
+	ldr	x1, [x0, #16]
+	ldr	x2, [x0, #24]
+	str	x1, [x21, #BI_MEM_BASE]
+	sub	x2, x2, x1
+	str	x2, [x21, #BI_MEM_SIZE]
+1:
 	adr	x0, msg_hello
 	bl	puts
 	adr	x0, msg_mem
@@ -169,7 +232,14 @@ at_el1:
 3:	cmp	x5, x20
 	adr	x0, err_dtboverlap
 	b.hi	fatal
-4:	mov	x22, x3                 /* x22 = bump pointer */
+4:	/* EFI stub: the command line and the handoff block follow the FDT;
+	 * the handoff block is last (efi.S). Allocate after it. */
+	ldr	x4, [x21, #BI_EFI_PA]
+	cbz	x4, 5f
+	add	x4, x4, #4096
+	cmp	x4, x3
+	csel	x3, x4, x3, hi
+5:	mov	x22, x3                 /* x22 = bump pointer */
 	str	x22, [x21, #BI_ALLOC_START]
 
 	/* ---- Page table roots ---- */
@@ -936,6 +1006,7 @@ msg_exc:	.asciz "cookie-boot: early exception ESR/ELR/FAR "
 err_fdt:	.asciz "invalid FDT"
 err_cells:	.asciz "root #address-cells/#size-cells != 2/2"
 err_nomem:	.asciz "no /memory node"
+err_efi:	.asciz "bad EFI handoff block"
 err_nouart:	.asciz "no arm,pl011 node"
 err_memalign:	.asciz "RAM base/size not 2MiB aligned"
 err_imgram:	.asciz "image not inside RAM"
@@ -970,3 +1041,5 @@ boot_stack_hi:
 	.balign 4096
 	.globl _stub_end
 _stub_end:
+
+#include "efi.S"

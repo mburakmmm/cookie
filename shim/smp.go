@@ -177,7 +177,7 @@ func smpInit() uintptr {
 //
 //go:nosplit
 func cpuMPIDR(i int) (uint64, bool) {
-	blob, ok := fdt.Open(physOff+uintptr(bi(biDTBPA)), 1<<20)
+	blob, ok := fdt.Open(physOff+uintptr(bi(biDTBPA)), fdtLimit())
 	if !ok {
 		return 0, false
 	}
