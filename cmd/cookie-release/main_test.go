@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -280,6 +282,109 @@ func TestHardwareSignature(t *testing.T) {
 	_, files := release(t, "testing", touched.sign)
 	if _, s, err := verify(files, touched.pub); err != nil || s.count != 7 {
 		t.Fatalf("testing release: %v", err)
+	}
+}
+
+// ecAuthenticator stands in for a P-256 security key (the macOS Secure
+// Enclave through ssh-keychain.dylib, or a FIDO2 P-256 key).
+type ecAuthenticator struct {
+	priv  *ecdsa.PrivateKey
+	pub   *sshPub
+	flags byte
+}
+
+func newECAuthenticator(t *testing.T, flags byte) *ecAuthenticator {
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	point, _ := priv.PublicKey.Bytes()
+	var blob bytes.Buffer
+	sshStr(&blob, []byte(typeSKEC))
+	sshStr(&blob, []byte("nistp256"))
+	sshStr(&blob, point)
+	sshStr(&blob, []byte("ssh:"))
+	pub, err := parsePubBlob(blob.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &ecAuthenticator{priv: priv, pub: pub, flags: flags}
+}
+
+func (a *ecAuthenticator) line() string {
+	return typeSKEC + " " + base64.StdEncoding.EncodeToString(a.pub.blob) + " test"
+}
+
+func (a *ecAuthenticator) sign(msg []byte) ([]byte, error) {
+	h := sha512.Sum512(msg)
+	var signed bytes.Buffer
+	signed.WriteString("SSHSIG")
+	sshStr(&signed, []byte(sigNamespace))
+	sshStr(&signed, nil)
+	sshStr(&signed, []byte("sha512"))
+	sshStr(&signed, h[:])
+	app := sha256.Sum256([]byte(a.pub.app))
+	m := sha256.Sum256(signed.Bytes())
+	var d bytes.Buffer
+	d.Write(app[:])
+	d.WriteByte(a.flags)
+	binary.Write(&d, binary.BigEndian, uint32(3))
+	d.Write(m[:])
+	dh := sha256.Sum256(d.Bytes())
+	r, s, err := ecdsa.Sign(rand.Reader, a.priv, dh[:])
+	if err != nil {
+		return nil, err
+	}
+	mpint := func(b *bytes.Buffer, v []byte) { // RFC 4251 mpint: a leading 0 if the top bit is set
+		if len(v) > 0 && v[0]&0x80 != 0 {
+			v = append([]byte{0}, v...)
+		}
+		sshStr(b, v)
+	}
+	var rs bytes.Buffer
+	mpint(&rs, r.Bytes())
+	mpint(&rs, s.Bytes())
+	var sig bytes.Buffer
+	sshStr(&sig, []byte(typeSKEC))
+	sshStr(&sig, rs.Bytes())
+	sig.WriteByte(a.flags)
+	binary.Write(&sig, binary.BigEndian, uint32(3))
+	var out bytes.Buffer
+	out.WriteString("SSHSIG")
+	binary.Write(&out, binary.BigEndian, uint32(1))
+	sshStr(&out, a.pub.blob)
+	sshStr(&out, []byte(sigNamespace))
+	sshStr(&out, nil)
+	sshStr(&out, []byte("sha512"))
+	sshStr(&out, sig.Bytes())
+	return pem.EncodeToMemory(&pem.Block{Type: "SSH SIGNATURE", Bytes: out.Bytes()}), nil
+}
+
+// TestSecureEnclaveSignature: the P-256 security-key signature layout
+// (sk-ecdsa-sha2-nistp256); OpenSSH's verifier agrees with ours.
+func TestSecureEnclaveSignature(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen (OpenSSH) not installed")
+	}
+	msg := []byte(`{"format":"cookie-kernel-release/1"}`)
+	for i := 0; i < 8; i++ { // r and s with and without the top bit set
+		a := newECAuthenticator(t, skUserPresent|skUserVerified)
+		sig, _ := a.sign(msg)
+		if err := opensshVerify(t, a.line(), sig, msg); err != nil {
+			t.Fatalf("OpenSSH rejects the sk-ecdsa layout: %v", err)
+		}
+		if s, err := checkSig(sig, msg, a.pub, "stable"); err != nil || s.count != 3 {
+			t.Fatalf("our verifier: %v", err)
+		}
+		if _, err := checkSig(sig, append(msg, ' '), a.pub, "stable"); err == nil {
+			t.Fatal("changed message verified")
+		}
+		other := newECAuthenticator(t, skUserPresent)
+		if _, err := verifySSHSig(sig, msg, other.pub); err == nil {
+			t.Fatal("another key's signature verified")
+		}
+	}
+	a := newECAuthenticator(t, skUserPresent)
+	_, files := release(t, "stable", a.sign)
+	if _, _, err := verify(files, a.pub); err != nil {
+		t.Fatalf("stable release signed by a P-256 security key: %v", err)
 	}
 }
 

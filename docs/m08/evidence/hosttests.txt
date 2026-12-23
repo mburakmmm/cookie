@@ -1,2 +1,2 @@
 Go test: 61 passed in 3 packages
-Go test: 7 passed in 4 packages
+Go test: 8 passed in 4 packages

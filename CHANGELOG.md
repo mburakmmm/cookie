@@ -13,8 +13,8 @@ First release (pre-alpha research software; see SECURITY.md).
 - Root: GPT partitions (vda1...), root=PARTUUID=<guid> or root=vdaN with
   rootfstype=, ro/rw and init=; the kernel mounts the root and devtmpfs
   itself, so a plain Linux root file system boots without an initramfs.
-- Release: OpenSSH-signed manifest (testing/stable: FIDO2 hardware key with
-  user presence), SHA256SUMS, ABI syscall table, build config, debug
+- Release: OpenSSH-signed manifest (testing/stable: a hardware security key
+  with user presence: the Secure Enclave or FIDO2), SHA256SUMS, ABI syscall table, build config, debug
   symbols; `cookie-release verify` rejects any change.
 - Processes: Linux/arm64 EL0 processes and threads, signals, futex, clone,
   execve with ASLR, static and dynamic (musl) ELF, vDSO clocks, settable

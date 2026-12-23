@@ -3,8 +3,9 @@
 #   CHANNEL=nightly|testing|stable (default nightly)  KEY=<ssh key file>
 # The version comes from VERSION, the commit and its time from git (the
 # release's only timestamp, so packing is reproducible). testing and stable
-# need a clean tree and KEY, a FIDO2 hardware key (ed25519-sk, see
-# docs/RELEASE_KEYS.md): ssh-keygen -Y sign asks for a touch (and PIN).
+# need a clean tree and KEY, a hardware security key (the Secure Enclave
+# key ~/.ssh/cookie-release with SSH_SK_PROVIDER=/usr/lib/ssh-keychain.dylib,
+# or a FIDO2 key; docs/RELEASE_KEYS.md): signing asks for Touch ID / a touch.
 # nightly may be unsigned or signed with any ed25519 key. KEY must be
 # outside the repository (cookie-release refuses otherwise); SSH_KEYGEN
 # picks an ssh-keygen built with FIDO2 support. Output:

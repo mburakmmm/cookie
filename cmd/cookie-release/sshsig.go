@@ -12,7 +12,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -20,6 +22,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 )
 
@@ -27,19 +30,22 @@ const (
 	sigNamespace   = "cookie-release"
 	typeEd25519    = "ssh-ed25519"
 	typeSKEd       = "sk-ssh-ed25519@openssh.com"
+	typeSKEC       = "sk-ecdsa-sha2-nistp256@openssh.com" // FIDO2 P-256; also the macOS Secure Enclave (ssh-keychain.dylib)
 	skUserPresent  = 0x01
 	skUserVerified = 0x04
 )
 
-// sshPub is a parsed OpenSSH public key (ed25519 or its FIDO2 form).
+// sshPub is a parsed OpenSSH public key: ed25519, or a security-key
+// (FIDO2 or Secure Enclave) ed25519 or P-256 key.
 type sshPub struct {
 	typ  string
 	key  ed25519.PublicKey
-	app  string // FIDO2 application ("ssh:..."); sk keys only
+	ec   *ecdsa.PublicKey
+	app  string // security-key application ("ssh:..."); sk keys only
 	blob []byte // wire encoding, compared byte for byte
 }
 
-func (p *sshPub) hardware() bool { return p.typ == typeSKEd }
+func (p *sshPub) hardware() bool { return p.typ == typeSKEd || p.typ == typeSKEC }
 
 // fingerprint is OpenSSH's SHA256 fingerprint (ssh-keygen -l).
 func (p *sshPub) fingerprint() string {
@@ -113,13 +119,26 @@ func parsePubBlob(blob []byte) (*sshPub, error) {
 	case typeSKEd:
 		p.key = r.str()
 		p.app = string(r.str())
+	case typeSKEC:
+		curve, point := string(r.str()), r.str()
+		p.app = string(r.str())
+		if r.err == nil {
+			if curve != "nistp256" {
+				return nil, fmt.Errorf("public key: curve %q", curve)
+			}
+			ec, err := ecdsa.ParseUncompressedPublicKey(elliptic256(), point)
+			if err != nil {
+				return nil, fmt.Errorf("public key: %v", err)
+			}
+			p.ec = ec
+		}
 	default:
-		return nil, fmt.Errorf("key type %q (want %s or %s)", p.typ, typeSKEd, typeEd25519)
+		return nil, fmt.Errorf("key type %q (want %s, %s or %s)", p.typ, typeSKEd, typeSKEC, typeEd25519)
 	}
 	if err := r.done(); err != nil {
 		return nil, fmt.Errorf("public key: %v", err)
 	}
-	if len(p.key) != ed25519.PublicKeySize {
+	if p.ec == nil && len(p.key) != ed25519.PublicKeySize {
 		return nil, errors.New("public key: bad ed25519 key")
 	}
 	return p, nil
@@ -200,7 +219,7 @@ func verifySSHSig(armored, msg []byte, trusted *sshPub) (*sshSig, error) {
 	data := signed.Bytes()
 	switch {
 	case styp == typeEd25519 && trusted.typ == typeEd25519:
-	case styp == typeSKEd && trusted.typ == typeSKEd:
+	case styp == typeSKEd && trusted.typ == typeSKEd, styp == typeSKEC && trusted.typ == typeSKEC:
 		// The authenticator signs sha256(application) || flags ||
 		// counter || sha256(message) (PROTOCOL.u2f).
 		out.flags, out.count = sr.byte1(), sr.u32()
@@ -218,8 +237,23 @@ func verifySSHSig(armored, msg []byte, trusted *sshPub) (*sshSig, error) {
 	if err := sr.done(); err != nil {
 		return nil, fmt.Errorf("signature: %v", err)
 	}
+	if trusted.ec != nil {
+		// The ECDSA signature is (mpint r, mpint s) over sha256(data) (RFC 5656).
+		er := &reader{b: sig}
+		rb, sb := er.str(), er.str()
+		if err := er.done(); err != nil {
+			return nil, fmt.Errorf("ecdsa signature: %v", err)
+		}
+		h := sha256.Sum256(data)
+		if !ecdsa.Verify(trusted.ec, h[:], new(big.Int).SetBytes(rb), new(big.Int).SetBytes(sb)) {
+			return nil, errors.New("BAD SIGNATURE")
+		}
+		return out, nil
+	}
 	if len(sig) != ed25519.SignatureSize || !ed25519.Verify(trusted.key, data, sig) {
 		return nil, errors.New("BAD SIGNATURE")
 	}
 	return out, nil
 }
+
+func elliptic256() elliptic.Curve { return elliptic.P256() }

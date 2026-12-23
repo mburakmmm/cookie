@@ -271,7 +271,7 @@ func sshSigner(key, channel string) (func([]byte) ([]byte, error), error) {
 		return nil, fmt.Errorf("%s.pub: %v", key, err)
 	}
 	if channel != "nightly" && !pub.hardware() {
-		return nil, fmt.Errorf("a %s release must be signed with a hardware key (%s), not %s", channel, typeSKEd, pub.typ)
+		return nil, fmt.Errorf("a %s release must be signed with a hardware key (%s or %s), not %s", channel, typeSKEd, typeSKEC, pub.typ)
 	}
 	return func(manifest []byte) ([]byte, error) {
 		tool := os.Getenv("SSH_KEYGEN") // e.g. Homebrew's OpenSSH, built with libfido2

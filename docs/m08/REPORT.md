@@ -70,10 +70,10 @@ Kanal kuralları:
 - testing ve stable imzasız olamaz ve kirli bir çalışma ağacından paketlenemez.
 - nightly imzasız olabilir.
 
-İmza (proje sahibi kararı: **donanım anahtarı**, `docs/RELEASE_KEYS.md`):
+İmza (proje sahibi kararı: **donanım anahtarı**; FIDO2 cihaz olmadığı için Mac'in Secure Enclave'i, `docs/RELEASE_KEYS.md`):
 - `manifest.json.sig` bir OpenSSH imzasıdır (PROTOCOL.sshsig, ad alanı `cookie-release`). `pack`, `ssh-keygen -Y sign`'ı çağırır: FIDO2 `ed25519-sk` anahtarında özel anahtar cihazdan çıkmaz ve her imza dokunma (ve PIN) ister. Araç hiçbir zaman özel anahtar görmez.
 - `verify` dışarıdan verilen güvenilir açık anahtarla Go stdlib'de doğrular; paketin içindeki bir anahtara güvenmez. Reddettiği durumlar: imza, anahtar, ad alanı, her dosyanın boyutu ve SHA-256'sı, eksik dosya, fazla dosya, tar içinde dizin dışı giriş.
-- testing ve stable için anahtar türü `sk-ssh-ed25519@openssh.com` olmalı ve imzada kullanıcı varlığı bayrağı bulunmalı. Bu kural imzalı kanal alanına bağlıdır, yani paketin her kopyasında geçerlidir.
+- testing ve stable için anahtar bir güvenlik anahtarı olmalı (`sk-ecdsa-sha2-nistp256@openssh.com`: Secure Enclave veya FIDO2 P-256; `sk-ssh-ed25519@openssh.com`: FIDO2) ve imzada kullanıcı varlığı bayrağı bulunmalı. Bu kural imzalı kanal alanına bağlıdır, yani paketin her kopyasında geçerlidir.
 - Depo içindeki bir anahtar yolu reddedilir.
 
 Kanıt:
@@ -84,14 +84,24 @@ Kanıt:
 
 Not: `ssh-keygen -Y verify` dokunma bayrağını denetlemiyor; bu kuralı yalnızca `cookie-release verify` uyguluyor.
 
-Kurulmamış olanlar:
-- Gerçek anahtar **oluşturulmadı**: cihaz dokunma ve PIN istiyor, proje sahibi kuracak (`docs/RELEASE_KEYS.md`).
-- Gerçek bir FIDO2 cihazıyla uçtan uca imza henüz denenmedi.
-- Yedek anahtar ve rotasyon uygulanmadı: şimdilik tek güvenilir anahtar var.
+Anahtar (proje sahibinin izniyle kuruldu):
+- Secure Enclave'de `p-256-ne` (dışarı aktarılamaz), erişim `bio` (Touch ID).
+- Açık anahtar `keys/cookie-release.pub`, parmak izi `SHA256:1EZrXvNqmz6szMK/t+Y8by6e4LWTBhZ9QSJMKmhPTaI`.
+
+Gerçek cihazla uçtan uca deneme:
+- `cookie-release verify`: "hardware key, flags=0x21 counter=1".
+- OpenSSH `-Y verify`: "Good signature".
+- Tek bayt değiştirilmiş imaj reddedildi.
+
+Ek kanıt: `TestSecureEnclaveSignature`; P-256 imza düzeni OpenSSH ile aynı sonuca varıyor, `r`/`s` en üst biti olan ve olmayan durumlar dahil.
+
+Kalan:
+- Yedek anahtar ve rotasyon uygulanmadı.
+- Anahtar bu Mac'e bağlı; kaybolursa yeni anahtar ve CHANGELOG duyurusu gerekir.
 
 ## 4. Test düzeni ve kapı
 
-- Host: `go test ./kernel/linux ./kernel/net ./shim` 61 test, `./cmd/...` 7 test, 0 fail. `make host-tests` artık `./cmd/...`'ı da kapsıyor.
+- Host: `go test ./kernel/linux ./kernel/net ./shim` 61 test, `./cmd/...` 8 test, 0 fail. `make host-tests` artık `./cmd/...`'ı da kapsıyor.
 - Guest: `scripts/test-m08.sh` (yeni; `make test-m08`, `tier.sh` gate listesinde).
 - Faz sonu `make gate`: `evidence/gate.txt`.
 
@@ -102,6 +112,6 @@ Kurulmamış olanlar:
 | UEFI/FAT ESP boot, A/B kernel girdileri, boot health marker, rollback | sonraki dilim. arm64 `Image`'a EFI stub veya ayrı bir yükleyici gerekiyor |
 | Cookie OS ayrı repo, Cookie Base (Go init/servis yönetimi) | sonraki dilim. Yeni GitHub reposu proje sahibinin onayını gerektiriyor |
 | copkg istemci/sunucu, registry, transactional install/rollback | sonraki dilimler |
-| Üretim imzalama anahtarı | karar: FIDO2 donanım anahtarı; kurulum proje sahibinde (`docs/RELEASE_KEYS.md`), `keys/cookie-release.pub` bekleniyor; yedek anahtar ve rotasyon yok |
+| Üretim imzalama anahtarı | Secure Enclave anahtarı kuruldu ve gerçek imza doğrulandı (`keys/cookie-release.pub`); yedek anahtar ve rotasyon yok, anahtar tek Mac'e bağlı |
 | MBR bölüm tabloları | okunmuyor (belgelenmiş); release diski GPT |
 | CI tam katman: m02 tcg-single-smp4 (a4cb155) | yerelde 4/4 tekrar edilemedi; CI ham log artifact'ı indirilmedi |
