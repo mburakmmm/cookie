@@ -1,6 +1,6 @@
 # Cookie — Geliştirme roadmap'i (v0.2)
 
-**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`), M03 PASS (`docs/m03/REPORT.md`), M04 PASS (`docs/m04/REPORT.md`, 2026-12-19); M05 PASS (`docs/m05/REPORT.md`), M06 PASS (`docs/m06/REPORT.md`), M07 PASS (`docs/m07/REPORT.md`), M07.5 PASS (`docs/m07.5/REPORT.md`, 2026-12-22), M07H PASS (`docs/m07h/REPORT.md`, 2026-12-23); M06–M07H CI tam katmanı bekleniyor; sıradaki milestone **M08** (proje sahibi onayıyla). v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
+**Durum (2026-12-18):** M00 PASS (`docs/m00/REPORT.md`), M01 PASS (`docs/m01/REPORT.md`), M02 PASS (`docs/m02/REPORT.md`), M03 PASS (`docs/m03/REPORT.md`), M04 PASS (`docs/m04/REPORT.md`, 2026-12-19); M05 PASS (`docs/m05/REPORT.md`), M06 PASS (`docs/m06/REPORT.md`), M07 PASS (`docs/m07/REPORT.md`), M07.5 PASS (`docs/m07.5/REPORT.md`, 2026-12-22), M07H PASS (`docs/m07h/REPORT.md`, 2026-12-23), M07R PASS (`docs/m07r/REPORT.md`); M08 devam ediyor (dilim 1: `docs/m08/REPORT.md`); M06–M08 CI tam katmanı bekleniyor. v0.2 değişikliği: M00 raporunda bulunan ve önceki sürümde bir faza bağlanmamış işler ilgili fazlara eklendi (aşağıda "v0.2 eki" ile işaretli) ve depo/CI kuralı tanımlandı.
 
 **İlk aktif milestone: M00.** Süre tahmini değil; gözlemlenebilir çıkış kriterleri ve bağımlılıklarla ilerleme planı. Her milestone sonunda kullanıcıya kanıt, known gaps ve karar gerektiren riskler sunulur. Belge, gerçekleştirilmiş işlerin listesi değildir. Tüm fazlar başlangıçta NOT STARTED durumundadır.
 
@@ -123,6 +123,7 @@ Kernel hâlâ bağımsız kullanılabilir, Cookie OS ayrı repo. Resmi boot arti
 - copkg Server: Go API, PostgreSQL, OrbStack isolated workers; external SSD paths sources/artifacts/packages/cache/backups; authentication & publish policy, no arbitrary build host execution, quota, signed release, restore-tested backup; secrets/key storage ayrı. ARM64 native, AMD64 cross/emulated veya native worker; architecture-matched tests required.
 - Kernel upgrade: new version install, retain previous boot entry, signature/checksum, boot health marker, reboot, fallback. Live patching yok. Stable/testing/nightly channels; independent component SemVer (compat break documented).
 - **Exit:** Clean Cookie OS image + package install/update/remove, tam sahte olmayan registry roundtrip, interrupted transaction/rollback, iki kernel boot revision ve rollback, package tamper reject. Kernel independently bootable with non-Cookie rootfs.
+- **Durum (dilim 1, 2026-12-23):** kernel 0.1.0 imzalı release artifact'ı (`cmd/cookie-release`) ve GPT `root=PARTUUID` ile initramfs'siz Alpine kök boot'u PASS; ince taneli kilitler faz 2 release'te. UEFI/ESP + A/B rollback, Cookie OS reposu ve copkg sonraki dilimler (`docs/m08/REPORT.md`).
 
 ## M09 — glibc ve ilk geniş uygulama MVP'si (GATE 3)
 

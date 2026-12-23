@@ -1,0 +1,1 @@
+Good "cookie-release" signature for rel@test with ED25519 key SHA256:pA442GKAOs0aJJC7YQ29/UlNLLLPYFpVhexbcax5TUk

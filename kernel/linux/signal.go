@@ -690,6 +690,7 @@ func (k *Kernel) fault(t *Thread) {
 				k.forceSignalLocked(t, sigSEGV, segvAccerr, far, "access to kernel address")
 				return
 			}
+			k.prefetchFaultLocked(t.p.mm, uintptr(far)) // file pages: the disk read without k.mu (pageio.go)
 			sig, code := k.faultInLocked(t.p.mm, uintptr(far), write, exec)
 			switch sig {
 			case 0:

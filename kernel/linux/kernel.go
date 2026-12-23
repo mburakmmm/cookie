@@ -58,9 +58,11 @@ type Kernel struct {
 	nrCount     map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
 	mounts      []*mount
 	rootMnt     *mount          // the initial tmpfs root ("rootfs")
+	initRoot    *mount          // root= mounted by the kernel (boot.go): init's root and cwd
 	pc          pageCache       // ext2 page-cache reclaim (pagecache.go)
 	mountAt     map[mkey]*mount // top mount attached at (parent mount, point)
 	disks       []BlockDevice
+	blocks      []*blockDev // disks and their partitions, by registration (gpt.go)
 	net         *knet.Stack
 	netNIC      bool
 	abstract    map[string]*unixSock

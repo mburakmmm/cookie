@@ -1,0 +1,65 @@
+{
+  "format": "cookie-kernel-release/1",
+  "name": "cookie-kernel",
+  "version": "0.1.0",
+  "channel": "nightly",
+  "arch": "arm64",
+  "abi_profile": "linux-6.12-arm64",
+  "commit": "bd112ccfeff12f29c07bda8b0a5322a3285d0b78",
+  "dirty": true,
+  "source_date": "2026-12-23T09:09:41Z",
+  "toolchain": {
+    "cgo": "0",
+    "go": "go1.27.5",
+    "go_archive_sha256": "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0",
+    "goarch": "arm64",
+    "goos": "linux"
+  },
+  "files": [
+    {
+      "name": "Image",
+      "size": 25631733,
+      "sha256": "e55ea0a0f2771930082a7b8f6509ec9c90760cd09c2486e082f0d5410d82fdf3"
+    },
+    {
+      "name": "kernel.elf",
+      "size": 25598965,
+      "sha256": "0fc3bfb83553d89227a228d1119889c5a015b5565fce903ec6e68cbcd819012e"
+    },
+    {
+      "name": "provenance.json",
+      "size": 1631,
+      "sha256": "bd14c6a58b6e0a222c488baf92bdd9a7ad120585d27a6e4c01cf08cc02d0dfc0"
+    },
+    {
+      "name": "config.txt",
+      "size": 460,
+      "sha256": "43c545ca99abebb55d6aa390c667e1bdd27c35df10e100c3d3ba6d33d380a55a"
+    },
+    {
+      "name": "abi.json",
+      "size": 8826,
+      "sha256": "0e8b53524d99e25ce08c6b6447f80b041dc75a625867558ddec062d1ca9c58a7"
+    },
+    {
+      "name": "CHANGELOG.md",
+      "size": 1969,
+      "sha256": "626bbc09451816337b262ac6380efc82447a262637e991ba3e9b649bc8a26060"
+    },
+    {
+      "name": "LICENSE",
+      "size": 1505,
+      "sha256": "e84827eb583f7f19f5adce296a4b7d903f4f7bf6999a709da0032489552a9903"
+    },
+    {
+      "name": "NOTICE",
+      "size": 2011,
+      "sha256": "05f3f01b80120de0c385aed0a1ef629977639d363b94434274dc0c3f8c29037d"
+    },
+    {
+      "name": "SHA256SUMS",
+      "size": 609,
+      "sha256": "7a585198463941de90aedd04050273f9323757ed7d9f1f0406a336cdab20a0fd"
+    }
+  ]
+}

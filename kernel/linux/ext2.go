@@ -54,6 +54,7 @@ type ext2Group struct {
 }
 
 type ext2FS struct {
+	unmounted  bool
 	k          *Kernel
 	dev        BlockDevice
 	bs         int64  // block size
@@ -120,6 +121,7 @@ type extInode struct {
 	shared    bool // MAP_SHARED at least once: written back whole at sync
 	dirtyPg   bool // some page may be dirty (sync scans pages only then)
 	freed     bool
+	dgen      uint64 // bumped by every data change (write, truncate, release): pageio.go
 
 	// ext4 (ext4.go)
 	isExt, extLoaded, extDirty bool
@@ -869,6 +871,7 @@ func (fs *ext2FS) writeFile(x *extInode, off int64, b []byte) error {
 	if fs.readOnly {
 		return errReadOnly
 	}
+	x.dgen++
 	for len(b) > 0 {
 		c, err := fs.page(x, off/pageSize)
 		if err != nil {
@@ -901,6 +904,7 @@ func (fs *ext2FS) truncate(x *extInode, size int64) error {
 	if fs.readOnly {
 		return errReadOnly
 	}
+	x.dgen++
 	if size < x.size { // zero the tail of the last kept page; drop later pages
 		for pg, c := range x.pages {
 			if pg*pageSize >= size {
@@ -1457,6 +1461,7 @@ func (fs *ext2FS) unmount() error {
 			delete(i.x.pages, pg)
 		}
 	}
+	fs.unmounted = true // an unlocked prefetch still running drops its pages (pageio.go)
 	return fs.dev.Flush()
 }
 

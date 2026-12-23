@@ -1,0 +1,5 @@
+PASS release-boot-1 (root=PARTUUID, no initramfs, 10/10 scenarios, e2fsck clean)
+PASS release-boot-2 (root=PARTUUID, no initramfs, 10/10 scenarios, e2fsck clean)
+PASS missing-root (reported, init not started)
+PASS release-pack-verify (SSH signature; verified by cookie-release and OpenSSH; a one-byte change rejected)
+TOTAL pass=4 fail=0 logs=artifacts/logs/m08-20261223T110603Z

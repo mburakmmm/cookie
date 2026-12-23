@@ -40,11 +40,13 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 		setup(k)
 	}
 	t0 := time.Now()
-	if err := k.LoadInitramfs(cpio); err != nil {
-		check("initramfs-unpack", false, err.Error())
-		return
+	if cpio != nil { // nil: setup mounted root= (the release boot, runBoot)
+		if err := k.LoadInitramfs(cpio); err != nil {
+			check("initramfs-unpack", false, err.Error())
+			return
+		}
+		check("initramfs-unpack", true, fmt.Sprintf("%d bytes", len(cpio)))
 	}
-	check("initramfs-unpack", true, fmt.Sprintf("%d bytes", len(cpio)))
 	// Watchdog: while init has not powered off, at 60, 180, 420 and 900 s
 	// dump every goroutine with a raw write(1) (independent of the kernel
 	// lock and of os.Stdout's own lock), then the tty and process table.

@@ -328,6 +328,9 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 	case filePipe:
 		return k.pipeRead(t, f.pipe, f, buf, n)
 	case fileInode:
+		f.refs++ // a close by another thread meanwhile must not end the description (pageio.go)
+		defer f.release()
+		k.prefetchLocked(f.ino, f.off, int64(n)) // the disk read without k.mu (pageio.go)
 		r := k.readInodeLocked(t, f.ino, f.off, buf, n)
 		if r > 0 {
 			f.off += r
@@ -536,7 +539,11 @@ func (k *Kernel) sysPrw(t *Thread, fd int, buf, n uint64, off int64, write bool)
 	if write {
 		return k.writeInodeLocked(t, e.f.ino, off, buf, n)
 	}
-	return k.readInodeLocked(t, e.f.ino, off, buf, n)
+	f := e.f
+	f.refs++
+	defer f.release()
+	k.prefetchLocked(f.ino, off, int64(n)) // the disk read without k.mu (pageio.go)
+	return k.readInodeLocked(t, f.ino, off, buf, n)
 }
 
 func (k *Kernel) sysLseek(t *Thread, fd int, off int64, whence int) int64 {

@@ -1,0 +1,3 @@
+M00 TEST root-mount             FAIL root=PARTUUID=00000000-0000-0000-0000-000000000000 rootfstype=ext4 rw=false err=root=PARTUUID=00000000-0000-0000-0000-000000000000: no such block device [t=0.0s]
+M00 TEST init-spawn             FAIL init "/sbin/init": not found (-2) [t=0.0s]
+COOKIE-M00 RESULT: FAIL (2)

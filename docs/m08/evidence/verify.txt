@@ -1,0 +1,1 @@
+OK cookie-kernel 0.1.0 (nightly) commit bd112ccfeff1, 9 files, SHA256:pA442GKAOs0aJJC7YQ29/UlNLLLPYFpVhexbcax5TUk software key

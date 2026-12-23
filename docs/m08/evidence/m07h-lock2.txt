@@ -1,0 +1,5 @@
+cookie boot 1: 1/1 scenarios status=0, e2fsck clean, wall 44s
+cookie boot 2: 17/17 scenarios status=0, e2fsck clean, wall 245s
+[perf] upcall syscalls=623696 syscall_ms=3044258 faults=19109 fault_ms=5121 lock_waits=16331 lock_wait_ms=24372 service_ms=2992235
+[perf] fast_faults n=264880 ms=1474
+[perf] prefetch pages=46367 dropped=6 unlocked_ms=5547

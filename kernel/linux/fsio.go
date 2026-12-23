@@ -67,6 +67,7 @@ func (k *Kernel) setSize(i *inode, size int64) int64 {
 				return -EROFS
 			}
 			i.x.size = size
+			i.x.dgen++
 			return 0
 		}
 		return ext2Errno(i.x.fs.truncate(i.x, size))

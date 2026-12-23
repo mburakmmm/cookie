@@ -87,6 +87,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	if !permitted(p.cred, ino, mayExec, false) {
 		return -EACCES, false
 	}
+	k.prefetchPinnedLocked(ino) // read from the disk without k.mu (pageio.go)
 	data, de := k.fileBytes(ino)
 	if de != 0 {
 		return de, false
@@ -129,6 +130,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		if !ir.ino.isReg() || !permitted(p.cred, ir.ino, mayExec, false) || ir.mnt != nil && ir.mnt.flags&msNoexec != 0 {
 			return -EACCES, false
 		}
+		k.prefetchPinnedLocked(ir.ino)
 		idata, _ := k.fileBytes(ir.ino)
 		if ii, err := parseELF(idata); err != nil || !ii.dyn || ii.interp != "" {
 			return -ELIBBAD, false

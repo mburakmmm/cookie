@@ -170,10 +170,8 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		if e != 0 {
 			return e
 		}
-		for _, x := range k.mounts {
-			if x.ext != nil && x.ext.dev == dev {
-				return -EBUSY
-			}
+		if k.blockBusy(dev) {
+			return -EBUSY
 		}
 		fs, r, err := k.mountExt2(dev, k.diskID(dev), flags&msRdonly != 0, fstype)
 		if err != nil {
@@ -465,10 +463,10 @@ func (k *Kernel) populateDev(d *inode) {
 		i.rdev = n.major<<8 | n.minor
 		k.fs.link(d, n.name, i)
 	}
-	for idx := range k.disks { // virtio-blk: vda, vdb... (major 254, 16 minors each)
+	for _, b := range k.blocks { // virtio-blk: vda, vda1..., vdb... (major 254, 16 minors each)
 		i := k.fs.newInode(sIFBLK|0600, 0, 0) // as devtmpfs on Linux: brw------- root root
-		i.rdev = 254<<8 | uint32(idx*16)
-		k.fs.link(d, "vd"+string(rune('a'+idx)), i)
+		i.rdev = b.rdev
+		k.fs.link(d, b.name, i)
 	}
 }
 
@@ -489,16 +487,17 @@ func (k *Kernel) procRoot() *inode {
 		}),
 	}
 	fixed := map[string]*inode{
-		"self":    k.dynLink(func(k *Kernel, p *Process) string { return strconv.Itoa(p.pid) }),
-		"meminfo": k.dynFile(procMeminfo, 0444),
-		"cpuinfo": k.dynFile(procCpuinfo, 0444),
-		"uptime":  k.dynFile(procUptime, 0444),
-		"loadavg": k.dynFile(procLoadavg, 0444),
-		"version": k.dynFile(func(*Kernel, *Process) string { return procVersion }, 0444),
-		"stat":    k.dynFile(procStat, 0444),
-		"mounts":  k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
+		"self":       k.dynLink(func(k *Kernel, p *Process) string { return strconv.Itoa(p.pid) }),
+		"meminfo":    k.dynFile(procMeminfo, 0444),
+		"cpuinfo":    k.dynFile(procCpuinfo, 0444),
+		"uptime":     k.dynFile(procUptime, 0444),
+		"loadavg":    k.dynFile(procLoadavg, 0444),
+		"version":    k.dynFile(func(*Kernel, *Process) string { return procVersion() }, 0444),
+		"stat":       k.dynFile(procStat, 0444),
+		"mounts":     k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
+		"partitions": k.dynFile(procPartitions, 0444),
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
-			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\n\text2\n"
+			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\n\text3\n\text2\n\text4\n"
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444)})}),
@@ -857,10 +856,20 @@ func procStat(k *Kernel, p *Process) string {
 	return b.String()
 }
 
-const (
-	unameRelease = "6.12.0-cookie"
-	procVersion  = "Linux version 6.12.0-cookie (cookie@cookie) (go1.27.5) #1 SMP PREEMPT Cookie\n"
+// unameRelease is the Linux ABI profile applications see (uname -r);
+// the Cookie Kernel's own version is Version.
+const unameRelease = "6.12.0-cookie"
+
+// Version and Commit identify the Cookie Kernel build: set by
+// scripts/build.sh from VERSION and git with the stock linker's -X.
+var (
+	Version = "0.0.0-unreleased"
+	Commit  = "unknown"
 )
+
+func procVersion() string {
+	return "Linux version 6.12.0-cookie (cookie@cookie) (go1.27.5) #1 SMP PREEMPT Cookie " + Version + "\n"
+}
 
 // ---------------------------------------------------------------------------
 // sysfs (read-only subset)
@@ -896,27 +905,37 @@ func (k *Kernel) blockSource(t *Thread, src string) (BlockDevice, int64) {
 	if !permitted(t.p.cred, res.ino, mayRead, false) {
 		return nil, -EACCES
 	}
-	major, minor := res.ino.rdev>>8, res.ino.rdev&0xff
-	if major != 254 || minor%16 != 0 || int(minor/16) >= len(k.disks) {
+	b := k.blockByRdev(res.ino.rdev)
+	if b == nil {
 		return nil, -ENXIO
 	}
-	return k.disks[minor/16], 0
+	return b.dev, 0
 }
 
 func (k *Kernel) diskID(d BlockDevice) uint32 {
-	for i, x := range k.disks {
-		if x == d {
-			return 254<<8 | uint32(i*16)
-		}
+	if b := k.blockByDev(d); b != nil {
+		return b.rdev
 	}
 	return 0
 }
 
-// AddDisk registers a block device (vda, vdb... in devtmpfs).
+// AddDisk registers a block device (vda, vdb... in devtmpfs) and the
+// partitions of its GPT (vda1...; gpt.go).
 func (k *Kernel) AddDisk(d BlockDevice) {
 	k.mu.Lock()
+	defer k.mu.Unlock()
+	idx := len(k.disks)
 	k.disks = append(k.disks, d)
-	k.mu.Unlock()
+	name := "vd" + string(rune('a'+idx))
+	k.blocks = append(k.blocks, &blockDev{rdev: 254<<8 | uint32(idx*16), name: name, dev: d, disk: d})
+	parts, err := readGPT(d)
+	if err != nil {
+		return // no partition table: the whole disk only
+	}
+	for _, p := range parts {
+		k.blocks = append(k.blocks, &blockDev{rdev: 254<<8 | uint32(idx*16+p.index), name: fmt.Sprintf("%s%d", name, p.index), dev: p, part: p, disk: d})
+	}
+	fmt.Fprintf(k.log, "[linux] %s: GPT, %d partitions\n", name, len(parts))
 }
 
 func procNetDev(k *Kernel, p *Process) string {
@@ -981,4 +1000,22 @@ func (k *Kernel) moveMount(t *Thread, srcVA uint64, tm *mount, target *inode) in
 	m.detached = false
 	k.attach(m, tm, target)
 	return 0
+}
+
+// blockBusy reports whether a mounted file system or an open-for-write
+// raw device uses bytes of dev (blockdev.go).
+func (k *Kernel) blockBusy(dev BlockDevice) bool {
+	b := k.blockByDev(dev)
+	for _, x := range k.mounts {
+		if x.ext == nil {
+			continue
+		}
+		if x.ext.dev == dev {
+			return true
+		}
+		if xb := k.blockByDev(x.ext.dev); b != nil && xb != nil && b.overlaps(xb) {
+			return true
+		}
+	}
+	return false
 }

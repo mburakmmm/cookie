@@ -100,8 +100,43 @@ func runM06() { runVirtio("M06", initramfsM06, "/sbin/init") }
 // runM07 boots the stage-1 initramfs that switches to the Alpine root.
 func runM07() { runVirtio("M07", initramfsM07, "/init") }
 
+// runBoot is the release boot (M08): no initramfs; the kernel mounts
+// root= (vda3, PARTUUID=<guid>) of rootfstype= (default ext4), read-only
+// unless "rw" is given, and starts init= (default /sbin/init) in it, as
+// Linux does with the same arguments.
+func runBoot() {
+	root := os.Getenv("root")
+	if root == "" {
+		check("root-mount", false, "no root= boot argument")
+		return
+	}
+	fstype := os.Getenv("rootfstype")
+	if fstype == "" {
+		fstype = "ext4"
+	}
+	initPath := os.Getenv("init")
+	if initPath == "" {
+		initPath = "/sbin/init"
+	}
+	rw := false
+	for _, a := range os.Args[1:] {
+		switch a {
+		case "rw":
+			rw = true
+		case "ro":
+			rw = false
+		}
+	}
+	runVirtioWith("BOOT", nil, initPath, func(k *linux.Kernel) {
+		err := k.MountRoot(root, fstype, rw)
+		check("root-mount", err == nil, fmt.Sprintf("root=%s rootfstype=%s rw=%v err=%v", root, fstype, rw, err))
+	})
+}
+
 // runVirtio attaches the virtio disks and NIC, then boots cpio's init.
-func runVirtio(tag string, cpio []byte, initPath string) {
+func runVirtio(tag string, cpio []byte, initPath string) { runVirtioWith(tag, cpio, initPath, nil) }
+
+func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.Kernel)) {
 	disks := virtio.Find(virtio.DeviceBlock)
 	var blks []*virtio.Blk
 	for _, d := range disks {
@@ -140,6 +175,9 @@ func runVirtio(tag string, cpio []byte, initPath string) {
 		}
 		if st != nil {
 			k.AttachNet(st)
+		}
+		if after != nil {
+			after(k)
 		}
 	})
 	for _, d := range shim.Devices() {

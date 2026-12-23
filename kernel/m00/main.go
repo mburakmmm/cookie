@@ -13,6 +13,7 @@
 package main
 
 import (
+	"cookie/kernel/linux"
 	"fmt"
 	"os"
 	"runtime"
@@ -279,6 +280,7 @@ func main() {
 		mode = os.Args[1]
 	}
 	st := shim.Snapshot()
+	fmt.Printf("Cookie Kernel %s (commit %.12s)\n", linux.Version, linux.Commit)
 	fmt.Printf("COOKIE-M00 kernel main: go=%s GOOS=%s GOARCH=%s GOMAXPROCS=%d NumCPU=%d mode=%s\n",
 		runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), runtime.NumCPU(), mode)
 	fmt.Printf("COOKIE-M00 shim: syscalls=%d clones=%d frames_used=%d/%d hwcap=%#x cntfrq=%d\n",
@@ -321,6 +323,9 @@ func main() {
 		finish()
 	case "m07":
 		runM07()
+		finish()
+	case "boot":
+		runBoot()
 		finish()
 	case "m06blk":
 		runM06Blk()

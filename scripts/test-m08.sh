@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# M08 release boot: the kernel boots a non-Cookie root file system by
+# itself, as Linux does with root=: no initramfs; a GPT disk (cmd/mkgpt)
+# whose partition 1 is the Alpine 3.21 ext4 root; boot arguments
+#   boot root=PARTUUID=<guid> rootfstype=ext4 rw init=/cookie/stage2
+# Two boots of one disk (install, then persistence), e2fsck of the
+# partition after each; a wrong PARTUUID fails cleanly; the release
+# tool packs, signs (ephemeral OpenSSH key, deleted after the run) and
+# verifies the image. Raw logs: artifacts/logs/m08-<stamp>/.
+. "$(dirname "$0")/common.sh"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+out="$ROOT/artifacts/logs/m08-$stamp"
+mkdir -p "$out"
+[ -f "$BUILD/cookie-m00.img" ] || { echo "no image; run scripts/build.sh" >&2; exit 1; }
+cp "$BUILD/cookie-m00.manifest.json" "$out/"
+"$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null
+E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
+export NETFWD=",guestfwd=tcp:10.0.2.100:80-cmd:$ROOT/tests/m07/host-peer.sh"
+feed="$ROOT/tests/m07/feed.txt"
+nscen=$(ls "$ROOT"/tests/m07/disk/cookie/tests/[0-9][0-9]-*.sh | wc -l | tr -d ' ')
+pass=0; fail=0
+summary="$out/summary.txt"; : > "$summary"
+record() { echo "$1" | tee -a "$summary"; }
+ok() { pass=$((pass+1)); record "PASS $1"; }
+bad() { fail=$((fail+1)); record "FAIL $1"; }
+
+( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/mkgpt" ./cmd/mkgpt )
+disk_guid=6b6f6f63-6965-4d30-3800-000000000000
+root_guid=6b6f6f63-6965-4d30-3800-000000000003
+FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.ext4" >/dev/null
+rootsize=$(stat -f %z "$out/root.ext4" 2>/dev/null || stat -c %s "$out/root.ext4")
+"$BUILD/mkgpt" -out "$out/disk.img" -size $(( rootsize / 1048576 + 4 ))M -disk-guid $disk_guid \
+  -part "name=root,type=linux,guid=$root_guid,file=$out/root.ext4" > "$out/mkgpt.txt"
+rm -f "$out/root.ext4"
+first=$(sed -nE 's/^root +LBA +([0-9]+)-.*/\1/p' "$out/mkgpt.txt")
+partfsck() { # boot -> rc
+  dd if="$out/disk.img" of="$out/part.img" bs=512 skip="$first" count=$(( rootsize / 512 )) 2>/dev/null
+  LC_ALL=C "$E2/e2fsck" -fn "$out/part.img" > "$out/b$1.fsck" 2>&1; local rc=$?
+  rm -f "$out/part.img"; return $rc
+}
+args="boot root=PARTUUID=$root_guid rootfstype=ext4 rw init=/cookie/stage2"
+for b in 1 2; do
+  log="$out/cookie-b$b.log"
+  env TIMEOUT="${TIMEOUT:-900}" FEED="$feed" DISK="$out/disk.img" NET=1 RNG=1 SMP="${SMP:-2}" LOG="$log" "$ROOT/scripts/run.sh" $args >/dev/null 2>&1
+  rc=$?
+  t=$(tr -d '\r' < "$log")
+  why=""
+  [ $rc = 0 ] || why="qemu exit status $rc"
+  [ -z "$why" ] && ! grep -q "^Cookie Kernel $(cat "$ROOT/VERSION") (commit " <<<"$t" && why="no version banner"
+  [ -z "$why" ] && ! grep -q '\[linux\] vda: GPT, 1 partitions' <<<"$t" && why="GPT not read"
+  [ -z "$why" ] && ! grep -q '\[linux\] VFS: mounted root (ext4 filesystem) read-write on device vda1' <<<"$t" && why="root not mounted"
+  [ -z "$why" ] && grep -qF 'initramfs-unpack' <<<"$t" && why="an initramfs was used"
+  n=$(grep -c '^== STATUS .* status=0$' <<<"$t" || true)
+  [ -z "$why" ] && [ "$n" != "$nscen" ] && why="$n/$nscen scenarios with status 0"
+  [ -z "$why" ] && ! grep -q "^== BOOT $b$" <<<"$t" && why="not boot $b of the disk"
+  [ -z "$why" ] && grep -qE '== REMOUNT RO FAILED|^MISSING: |Traceback' <<<"$t" && why="a check failed"
+  [ -z "$why" ] && ! grep -qF "init-poweroff          PASS" <<<"$t" && why="no clean poweroff"
+  partfsck $b || why="${why:+$why; }e2fsck of vda1 not clean"
+  if [ -z "$why" ]; then ok "release-boot-$b (root=PARTUUID, no initramfs, $n/$nscen scenarios, e2fsck clean)"; else bad "release-boot-$b: $why"; fi
+done
+
+# A root that does not exist: a clear failure, no init.
+log="$out/cookie-noroot.log"
+TIMEOUT=120 DISK="$out/disk.img" LOG="$log" "$ROOT/scripts/run.sh" boot root=PARTUUID=00000000-0000-0000-0000-000000000000 >/dev/null 2>&1
+t=$(tr -d '\r' < "$log")
+if grep -q 'root-mount .*FAIL' <<<"$t" && grep -q 'no such block device' <<<"$t" && ! grep -q '== BOOT' <<<"$t"; then ok "missing-root (reported, init not started)"
+else bad "missing-root"; fi
+rm -f "$out/disk.img"
+
+# Release pack + verify: an ephemeral OpenSSH ed25519 key (nightly; the
+# testing/stable hardware-key path is covered by TestHardwareSignature and
+# needs the owner's FIDO2 key), outside the repository, deleted after.
+key=$(mktemp -d "${TMPDIR:-/tmp}/cookie-m08key.XXXXXX")
+trap 'rm -rf "$key"' EXIT
+( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/cookie-release" ./cmd/cookie-release )
+ssh-keygen -q -t ed25519 -N "" -C cookie-m08-test -f "$key/id"
+rel="$key/rel"
+if "$BUILD/cookie-release" pack -build "$BUILD" -root "$ROOT" -version "$(cat "$ROOT/VERSION")" -channel nightly \
+     -commit "$(git -C "$ROOT" rev-parse HEAD)" -source-date "$(git -C "$ROOT" log -1 --format=%ct)" \
+     $( [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] && echo -dirty ) -key "$key/id" -out "$rel/r" > "$out/pack.txt" 2>&1 &&
+   "$BUILD/cookie-release" verify -pub "$key/id.pub" "$rel"/cookie-kernel-*.tar > "$out/verify.txt" 2>&1 &&
+   ssh-keygen -Y verify -f <(echo "rel@test $(cat "$key/id.pub")") -I rel@test -n cookie-release \
+     -s "$rel/r/manifest.json.sig" < "$rel/r/manifest.json" > "$out/verify-openssh.txt" 2>&1; then
+  cp "$rel/r/manifest.json" "$out/release-manifest.json"
+  # Tamper: one byte of the image.
+  printf 'X' | dd of="$rel/r/Image" bs=1 seek=4096 conv=notrunc 2>/dev/null
+  if "$BUILD/cookie-release" verify -pub "$key/id.pub" "$rel/r" > "$out/verify-tampered.txt" 2>&1; then bad "release-verify: a tampered image verified"
+  else ok "release-pack-verify (SSH signature; verified by cookie-release and OpenSSH; a one-byte change rejected)"; fi
+else bad "release-pack-verify (see pack.txt, verify.txt, verify-openssh.txt)"; fi
+
+record "TOTAL pass=$pass fail=$fail logs=$out"
+[ $fail = 0 ]

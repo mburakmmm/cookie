@@ -139,6 +139,10 @@ func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Proc
 	p.sig = &sigHand{}
 	p.cwd, p.root, p.umask, p.sid = k.fs.root, k.fs.root, 022, p.pid
 	p.cwdM, p.rootM = k.rootMnt, k.rootMnt
+	if k.initRoot != nil { // root=: init starts in the mounted root (boot.go)
+		p.cwd, p.root = k.initRoot.root, k.initRoot.root
+		p.cwdM, p.rootM = k.initRoot, k.initRoot
+	}
 	p.rlim = defaultRlimits()
 	if parent != nil {
 		p.cwd, p.root, p.umask, p.sid, p.ctty = parent.cwd, parent.root, parent.umask, parent.sid, parent.ctty

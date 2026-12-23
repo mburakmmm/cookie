@@ -1,0 +1,7 @@
+cookie crash: killed after 100+ churn steps; needs journal recovery: 1
+cookie crash -> cookie replay: e2fsck clean; synced files intact: yes;churn files checked: yes;churn files with foreign or stale bytes: 0;
+  [ext4] journal: replayed 23 blocks (transactions to 10)
+cookie crash -> linux replay: e2fsck clean; synced files intact: yes;churn files checked: yes;churn files with foreign or stale bytes: 0;
+linux crash: killed after 900+ churn steps; needs journal recovery: 1
+linux crash -> cookie replay: e2fsck clean; synced files intact: yes;churn files checked: yes;churn files with foreign or stale bytes: 0;
+  [ext4] journal: replayed 381 blocks (transactions to 22)

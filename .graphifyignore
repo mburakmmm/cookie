@@ -6,3 +6,4 @@ graphify-out/
 *.elf
 *.o
 *.log
+dist/

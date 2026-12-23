@@ -87,7 +87,7 @@ python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m05.cpio" \
 python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m06.cpio" \
   "$S/bin/busybox" "$D6/userbin" "$ROOT/tests/m06" m06 "$S/lib/ld-musl-aarch64.so.1" "$D/lib"
 ( cd "$ROOT" && GOOS=$GOOS GOARCH=$GOARCH GOARM64=$GOARM64 CGO_ENABLED=$CGO_ENABLED \
-  go build -buildvcs=false -ldflags="-buildid= -T 0x800000011000" -o "$BUILD/kernel-m00.elf" ./kernel/m00 )
+  go build -buildvcs=false -ldflags="-buildid= -T 0x800000011000 -X cookie/kernel/linux.Version=$(cat "$ROOT/VERSION") -X cookie/kernel/linux.Commit=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)" -o "$BUILD/kernel-m00.elf" ./kernel/m00 )
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/mkimage" ./cmd/mkimage \
   && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/shimcheck" ./cmd/shimcheck )
 "$BUILD/shimcheck" -go "$GOROOT/bin/go" "$BUILD/kernel-m00.elf"
