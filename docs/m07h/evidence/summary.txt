@@ -1,0 +1,7 @@
+cookie boot 1: 1/1 scenarios status=0, e2fsck clean, wall 60s
+cookie boot 2: 11/11 scenarios status=0, e2fsck clean, wall 175s
+linux boot 1: 1/1 scenarios status=0, e2fsck clean, wall 10s
+linux boot 2: 11/11 scenarios status=0, e2fsck clean, wall 93s
+linux differential boot 1: same (DIFF-LINUX programs=1 compared_lines=29 differences=0)
+linux differential boot 2: same (DIFF-LINUX programs=11 compared_lines=91 differences=0)
+errno inventory: 16 entries (abi.txt)

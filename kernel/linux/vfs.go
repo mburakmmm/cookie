@@ -56,6 +56,7 @@ type inode struct {
 	mntOf     *mount                             // set on the root of a mounted fs
 	synth     bool                               // part of procfs/sysfs: no creation or removal
 	x         *extInode                          // ext2 backing (nil: tmpfs/proc/sys), M06
+	mem       *shmObj                            // tmpfs content in frames once mapped MAP_SHARED (shm.go)
 	openCount int                                // open file descriptions referring to it
 	seq       map[string]int                     // stable getdents position of each entry
 	nextSeq   int

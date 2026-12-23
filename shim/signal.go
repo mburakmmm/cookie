@@ -155,7 +155,7 @@ func discardAtSend(mask uint64, sig int64) bool {
 func flushPending(sig int64) {
 	b := sigBit(sig)
 	procPending &^= b
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		th(i).sigPending &^= b
 	}
 }
@@ -195,8 +195,8 @@ func sendSignal(t *thread, sig int64) uint64 {
 	if th(cur).sigmask&b == 0 && th(cur).state == tsRunning {
 		return 0
 	}
-	for k := 1; k <= maxThreads; k++ {
-		w := th((cur + k) & (maxThreads - 1))
+	for k, hi, c := 1, slotHi, wrapStart(cur, slotHi); k <= hi; k++ {
+		w := th(wrapSlot(c+k, hi))
 		if w.state != tsFree && !w.user && w.sigmask&b == 0 {
 			notifyTarget(w, sig)
 			break

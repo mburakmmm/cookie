@@ -250,6 +250,7 @@ func bootInitRuntime() uintptr {
 	t.cpu = 0
 	cur = 0
 	liveThreads, maxLive = 1, 1
+	slotHi = 1
 	arm64.SetTPIDREL1(uint64(uintptr(unsafe.Pointer(t))))
 	now := monoTicks()
 	cpuAt(0).cur, cpuAt(0).curAcct, cpuAt(0).runStart, cpuAt(0).sliceEnd = 0, true, now, now+sliceTicks

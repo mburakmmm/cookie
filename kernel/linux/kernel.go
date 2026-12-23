@@ -28,23 +28,30 @@ import (
 
 // Kernel is the Linux personality. One instance per boot.
 type Kernel struct {
-	locks     map[*inode]*fileLocks // advisory file locks (lock.go)
-	mu        sync.Mutex
-	procs     map[int]*Process
-	byTask    [shim.MaxTasks]atomic.Pointer[Thread] // written with mu held; the dispatcher reads it without mu
-	nextPID   int
-	waitq     *sync.Cond // process state changes (exit, stop, continue)
-	gen       uint64     // bumped with every waitq broadcast
-	futex     map[futexKey][]*futexWaiter
-	fdChange  chan struct{} // closed (and replaced) on every file readiness change
-	out       io.Writer     // raw serial output
-	console   *tty          // the console TTY
-	fs        *vfs
-	OnReboot  func(cmd uint32)
-	rebootCmd uint32
-	stdin     io.Reader
-	log       io.Writer
-	enosys    map[uint64]bool
+	locks      map[*inode]*fileLocks // advisory file locks (lock.go)
+	mu         sync.Mutex
+	procs      map[int]*Process
+	byTask     [shim.MaxTasks]atomic.Pointer[Thread] // written with mu held; the dispatcher reads it without mu
+	nextPID    int
+	waitq      *sync.Cond // process state changes (exit, stop, continue)
+	gen        uint64     // bumped with every waitq broadcast
+	futex      map[futexKey][]*futexWaiter
+	fdChange   chan struct{} // closed (and replaced) on every file readiness change
+	out        io.Writer     // raw serial output
+	console    *tty          // the console TTY
+	fs         *vfs
+	OnReboot   func(cmd uint32)
+	rebootCmd  uint32
+	stdin      io.Reader
+	log        io.Writer // k.klog: the console log, recorded for syslog(2)
+	klog       *klog
+	nl         nlNet                     // netlink sockets and the link/address state the stack lacks
+	ptys       []*pty                    // by index (pty.go)
+	async      map[*openFile]*asyncState // O_ASYNC files (async.go)
+	mapOrphans map[*inode]bool           // unlinked, closed ext2 inodes still mapped (fsio.go)
+	inAsync    bool
+	devpts     []*devpts // mounted devpts instances
+	enosys     map[uint64]bool
 
 	rtQueued int // queued real-time signal instances (all processes)
 
@@ -75,7 +82,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 		out:      console,
 		fs:       newVFS(),
 		stdin:    os.Stdin,
-		log:      log,
+		log:      newKlog(log),
 		enosys:   map[uint64]bool{},
 		nrCount:  map[uint64]uint64{},
 		hostname: "(none)", // UTS_NODENAME, the Linux default until sethostname
@@ -90,6 +97,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 	go k.dispatch()
 	go k.readInput(k.stdin)
 	go k.writeback()
+	k.klog = k.log.(*klog)
 	return k
 }
 
@@ -199,6 +207,7 @@ func (k *Kernel) changedLocked() {
 
 // anyChangedLocked wakes every wait on file readiness.
 func (k *Kernel) anyChangedLocked() {
+	k.asyncNotifyLocked()
 	close(k.fdChange)
 	k.fdChange = make(chan struct{})
 }

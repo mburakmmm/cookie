@@ -34,11 +34,21 @@ type epItem struct {
 	events  uint32
 	data    uint64
 	lastGen uint64 // generation of f when last reported (edge-triggered)
+	seen    uint32 // readiness bits seen since the last report (edge-triggered)
 	off     bool   // EPOLLONESHOT fired: disabled until EPOLL_CTL_MOD
 }
 
 type epollSet struct {
-	items map[int]*epItem
+	items map[epKey]*epItem
+}
+
+// epKey: an epoll item is the pair (fd, open file description), as on Linux.
+// A closed fd whose number is reused for another file is a different item;
+// an item stays registered while its file lives (a dup elsewhere) and is
+// dropped once the file is released.
+type epKey struct {
+	fd int
+	f  *openFile
 }
 
 // fileChangedLocked records a readiness change of f and wakes every wait.
@@ -112,7 +122,7 @@ func (k *Kernel) sysEpollCreate1(t *Thread, flags int) int64 {
 	if flags&^oCloexec != 0 {
 		return -EINVAL
 	}
-	f := &openFile{k: k, kind: fileEpoll, flags: oRDWR, ep: &epollSet{items: map[int]*epItem{}}}
+	f := &openFile{k: k, kind: fileEpoll, flags: oRDWR, ep: &epollSet{items: map[epKey]*epItem{}}}
 	return t.p.fds.install(f, flags&oCloexec != 0)
 }
 
@@ -138,13 +148,23 @@ func (k *Kernel) sysEpollCtl(t *Thread, epfd, op, fd int, evp uint64) int64 {
 		}
 		events, data = le32(b[:]), le64(b[8:])
 	}
-	it := set.items[fd]
+	if r := set.ctl(op, fd, o.f, events, data); r != 0 {
+		return r
+	}
+	k.fileChangedLocked(e.f) // a waiter must re-evaluate the set
+	return 0
+}
+
+// ctl applies one EPOLL_CTL_* operation for (fd, f).
+func (set *epollSet) ctl(op, fd int, f *openFile, events uint32, data uint64) int64 {
+	key := epKey{fd, f}
+	it := set.items[key]
 	switch op {
 	case epollCtlAdd:
 		if it != nil {
 			return -EEXIST
 		}
-		set.items[fd] = &epItem{fd: fd, f: o.f, events: events, data: data, lastGen: ^uint64(0)}
+		set.items[key] = &epItem{fd: fd, f: f, events: events, data: data, lastGen: ^uint64(0)}
 	case epollCtlMod:
 		if it == nil {
 			return -ENOENT
@@ -152,41 +172,46 @@ func (k *Kernel) sysEpollCtl(t *Thread, epfd, op, fd int, evp uint64) int64 {
 		if events&epollExclusive != 0 {
 			return -EINVAL
 		}
-		it.events, it.data, it.off, it.lastGen = events, data, false, ^uint64(0)
+		it.events, it.data, it.off, it.lastGen, it.seen = events, data, false, ^uint64(0), 0
 	case epollCtlDel:
 		if it == nil {
 			return -ENOENT
 		}
-		delete(set.items, fd)
+		delete(set.items, key)
 	default:
 		return -EINVAL
 	}
-	k.fileChangedLocked(e.f) // a waiter must re-evaluate the set
 	return 0
 }
 
 // collect returns the ready events of set (at most max).
 func (set *epollSet) collect(max int) (out [][2]uint64) {
-	for fd, it := range set.items {
+	for key, it := range set.items {
 		if len(out) == max {
 			break
 		}
 		if it.f.refs == 0 { // the file was closed: Linux drops it from the set
-			delete(set.items, fd)
+			delete(set.items, key)
 			continue
 		}
 		if it.off {
 			continue
 		}
 		r := it.f.readyLocked() & (it.events | epollErr | epollHup)
-		if r == 0 {
-			continue
-		}
 		if it.events&epollET != 0 {
-			if it.lastGen == it.f.gen {
+			// An edge is new activity on the file (its generation moved: an
+			// I/O call, an eventfd write) or a readiness bit that was not
+			// there before (a FIN, data or send space arriving from the
+			// peer or the network). Bits that dropped are forgotten so a
+			// later rise is an edge again.
+			rising := r &^ it.seen
+			it.seen &= r
+			if r == 0 || it.lastGen == it.f.gen && rising == 0 {
 				continue // no new edge since the last report
 			}
-			it.lastGen = it.f.gen
+			it.lastGen, it.seen = it.f.gen, r
+		} else if r == 0 {
+			continue
 		}
 		if it.events&epollOneshot != 0 {
 			it.off = true

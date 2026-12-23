@@ -1,0 +1,11 @@
+== RUN 10-services.sh	== STATUS 10-services.sh status=0
+== RUN 20-syslog.sh	== STATUS 20-syslog.sh status=0
+== RUN 30-ssh.sh	== STATUS 30-ssh.sh status=0
+== RUN 40-nginx.sh	== STATUS 40-nginx.sh status=0
+== RUN 50-gcc.sh	== STATUS 50-gcc.sh status=0
+== RUN 60-git.sh	== STATUS 60-git.sh status=0
+== RUN 70-sqlite.sh	== STATUS 70-sqlite.sh status=0
+== RUN 80-tmux-vim.sh	== STATUS 80-tmux-vim.sh status=0
+== RUN 85-mapdel.sh	== STATUS 85-mapdel.sh status=0
+== RUN 90-python.sh	== STATUS 90-python.sh status=0
+== RUN 95-soak.sh	== STATUS 95-soak.sh status=0

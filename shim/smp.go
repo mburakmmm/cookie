@@ -115,7 +115,7 @@ func unlockShim() {
 //go:nosplit
 func kickIdle() {
 	n := 0
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		if th(i).state == tsRunnable {
 			n++
 		}

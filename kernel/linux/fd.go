@@ -29,21 +29,22 @@ const (
 )
 
 type openFile struct {
-	refs     int
-	flags    int // access mode | status flags
-	k        *Kernel
-	kind     int
-	gen      uint64 // readiness generation (epoll edge detection)
-	ev       *eventfd
-	ep       *epollSet
-	ino      *inode
-	off      int64
-	dpos     int // getdents cursor
-	dev      chardev
-	pipe     *pipe
-	pathOnly bool
-	path     string // resolved name at open (for /proc/<pid>/fd)
-	sock     *socket
+	refs       int
+	flags      int // access mode | status flags
+	k          *Kernel
+	kind       int
+	gen        uint64 // readiness generation (epoll edge detection)
+	ev         *eventfd
+	ep         *epollSet
+	ino        *inode
+	off        int64
+	dpos       int // getdents cursor
+	dev        chardev
+	asyncOwner *asyncState // F_SETOWN / O_ASYNC (async.go)
+	pipe       *pipe
+	pathOnly   bool
+	path       string // resolved name at open (for /proc/<pid>/fd)
+	sock       *socket
 }
 
 func (f *openFile) readable() bool { return !f.pathOnly && f.flags&oAccmode != oWRONLY }
@@ -55,20 +56,22 @@ type fdEntry struct {
 }
 
 type fdTable struct {
-	fd map[int]*fdEntry
+	fd    map[int]*fdEntry
+	limit int // RLIMIT_NOFILE soft limit (<= maxFDs)
 }
 
-func newFDTable() *fdTable { return &fdTable{fd: map[int]*fdEntry{}} }
+func newFDTable() *fdTable { return &fdTable{fd: map[int]*fdEntry{}, limit: maxFDs} }
 
 // newConsoleFDs gives a kernel-spawned process stdin/stdout/stderr on the
 // console TTY (one open file description, like /dev/console for init).
 func newConsoleFDs(k *Kernel) *fdTable {
 	f := &openFile{refs: 3, flags: oRDWR, k: k, kind: fileDevice, dev: k.console}
-	return &fdTable{fd: map[int]*fdEntry{0: {f: f}, 1: {f: f}, 2: {f: f}}}
+	return &fdTable{fd: map[int]*fdEntry{0: {f: f}, 1: {f: f}, 2: {f: f}}, limit: maxFDs}
 }
 
 func (t *fdTable) clone() *fdTable {
 	n := newFDTable()
+	n.limit = t.limit
 	for i, e := range t.fd {
 		e.f.refs++
 		n.fd[i] = &fdEntry{f: e.f, cloexec: e.cloexec}
@@ -79,7 +82,7 @@ func (t *fdTable) clone() *fdTable {
 func (t *fdTable) valid(fd int) bool { return t.fd[fd] != nil }
 
 func (t *fdTable) lowest(from int) int {
-	for i := from; i < maxFDs; i++ {
+	for i := from; i < t.limit; i++ {
 		if t.fd[i] == nil {
 			return i
 		}
@@ -129,6 +132,19 @@ func (f *openFile) release() {
 		f.k.ofdRelease(f) // flock and OFD locks belong to the description
 	}
 	f.closeInode()
+	if f.k != nil && f.flags&oAsync != 0 {
+		delete(f.k.async, f)
+	}
+	if f.kind == fileDevice {
+		switch d := f.dev.(type) {
+		case *ptyMaster:
+			d.closeDev(f.k)
+		case *tty:
+			if d.pty != nil {
+				d.pty.slaveClosed(f.k)
+			}
+		}
+	}
 	if f.kind == fileSocket {
 		f.sock.close()
 		f.k.anyChangedLocked()
@@ -154,6 +170,34 @@ func (t *fdTable) closeAll() {
 	}
 }
 
+const closeRangeUnshare, closeRangeCloexec = 2, 4
+
+// closeRange is close_range(2): closes, or with CLOSE_RANGE_CLOEXEC marks
+// close-on-exec, every open descriptor in [first, last]. CLOSE_RANGE_UNSHARE
+// asks for a private table first; a process's threads always share one
+// table here (CLONE_FILES alone is refused), so it is honoured only when
+// the caller is the process's only thread (EINVAL otherwise, rather than
+// closing descriptors the other threads still use).
+func (t *fdTable) closeRange(first, last uint32, flags uint32, threads int) int64 {
+	if flags&^(closeRangeUnshare|closeRangeCloexec) != 0 || first > last {
+		return -EINVAL
+	}
+	if flags&closeRangeUnshare != 0 && threads > 1 {
+		return -EINVAL
+	}
+	for fd, e := range t.fd {
+		if uint32(fd) < first || uint32(fd) > last {
+			continue
+		}
+		if flags&closeRangeCloexec != 0 {
+			e.cloexec = true
+		} else {
+			t.close(fd)
+		}
+	}
+	return 0
+}
+
 func (t *fdTable) closeOnExec() {
 	for fd, e := range t.fd {
 		if e.cloexec {
@@ -167,7 +211,7 @@ func (t *fdTable) dup(fd, from int, cloexec bool) int64 {
 	if e == nil {
 		return -EBADF
 	}
-	if from < 0 || from >= maxFDs {
+	if from < 0 || from >= t.limit {
 		return -EINVAL
 	}
 	n := t.lowest(from)
@@ -184,8 +228,11 @@ func (t *fdTable) dup3(old, nfd, flags int) int64 {
 	if e == nil {
 		return -EBADF
 	}
-	if old == nfd || flags&^oCloexec != 0 || nfd < 0 || nfd >= maxFDs {
+	if old == nfd || flags&^oCloexec != 0 {
 		return -EINVAL
+	}
+	if nfd < 0 || nfd >= t.limit {
+		return -EBADF // as Linux: newfd beyond RLIMIT_NOFILE
 	}
 	if t.fd[nfd] != nil {
 		t.close(nfd)
@@ -228,7 +275,12 @@ func (t *fdTable) fcntl(fd, cmd int, arg uint64) int64 {
 		}
 		m := oAppend | oNonblock | oNoatime | oDirect
 		e.f.flags = e.f.flags&^m | int(arg)&m
+		if e.f.k != nil && (e.f.flags&oAsync != 0) != (int(arg)&oAsync != 0) {
+			e.f.k.setAsyncLocked(e.f, int(arg)&oAsync != 0)
+		}
 		return 0
+	case fGetown:
+		return int64(ownerOf(e.f))
 	case fGetpipeSz:
 		if e.f.kind != filePipe {
 			return -EBADF
@@ -260,6 +312,8 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 		return -EINVAL
 	case fileSocket:
 		data, _, _, e := k.sockRecv(t, f, f.sock, int(min(n, 1<<20)), 0)
+		releaseFiles(t.scmIn) // read(2) drops passed descriptions
+		t.scmIn = nil
 		if e != 0 {
 			return e
 		}
@@ -347,6 +401,10 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 	if n == 0 {
 		return 0
 	}
+	n, e := k.fsizeCheck(t, off, n)
+	if e != 0 {
+		return e
+	}
 	end := off + int64(n)
 	if end < off || end > tmpfsLimit && ino.x == nil {
 		return -EFBIG
@@ -373,11 +431,15 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 
 // resizeLocked sets the size of a regular file, accounting tmpfs space.
 func (k *Kernel) resizeLocked(ino *inode, size int64) int64 {
-	delta := size - int64(len(ino.data))
+	delta := size - k.isize(ino)
 	if delta > 0 && k.fs.used+delta > tmpfsLimit {
 		return -ENOSPC
 	}
 	k.fs.used += delta
+	if ino.mem != nil {
+		ino.mem.truncate(uint64(size))
+		return 0
+	}
 	if size <= int64(cap(ino.data)) {
 		old := len(ino.data)
 		ino.data = ino.data[:size]
@@ -557,6 +619,10 @@ func (k *Kernel) openDevice(t *Thread, ino *inode) (chardev, int64) {
 		return memDev{int(minor)}, 0
 	case major == 5 && minor == 1: // /dev/console
 		return k.console, 0
+	case major == 5 && minor == 2:
+		return k.openPtmx(t)
+	case major == ptyMajor:
+		return k.openPtySlave(int(minor))
 	case major == 5 && minor == 0: // /dev/tty: the controlling terminal
 		if t.p.ctty == nil {
 			return nil, -ENXIO

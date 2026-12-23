@@ -22,6 +22,7 @@ type perf struct {
 	// dispatcher stages (atomic: no k.mu): futex return -> upcalls taken,
 	// and ev signalled -> the thread's goroutine runs
 	takeNs, takes, handNs, hands atomic.Int64
+	abi                          map[abiKey]*abiSeen // M07H errno inventory
 }
 
 type perfCount struct {
@@ -33,6 +34,56 @@ func (c *perfCount) add(d time.Duration) { c.n++; c.ns += d }
 
 // PerfReport writes the upcall cost table: per syscall, sorted by total time.
 // Lines start with "[perf]" so log comparisons can drop them.
+// abiGapErrnos are the results that may mean "not implemented" rather
+// than a caller error; M07H inventories them per syscall (first caller
+// and arguments kept for triage). Other errnos are only counted.
+var abiGapErrnos = map[int]string{ENOSYS: "ENOSYS", EINVAL: "EINVAL", EOPNOTSUPP: "EOPNOTSUPP", ENODEV: "ENODEV", ENOMEM: "ENOMEM", EAFNOSUPPORT: "EAFNOSUPPORT", EPROTONOSUPPORT: "EPROTONOSUPPORT"}
+
+type abiKey struct {
+	nr    uint64
+	errno int
+}
+
+type abiSeen struct {
+	n     uint64
+	first string // pid, name and the first three arguments of the first call
+}
+
+// abiGap records a syscall that failed with errno (k.mu held).
+func (k *Kernel) abiGap(t *Thread, nr uint64, errno int, a [31]uint64) {
+	if _, ok := abiGapErrnos[errno]; !ok {
+		return
+	}
+	key := abiKey{nr, errno}
+	s := k.perf.abi[key]
+	if s == nil {
+		if k.perf.abi == nil {
+			k.perf.abi = map[abiKey]*abiSeen{}
+		}
+		s = &abiSeen{first: fmt.Sprintf("pid=%d comm=%q a0=%#x a1=%#x a2=%#x", t.p.pid, t.p.name, a[0], a[1], a[2])}
+		k.perf.abi[key] = s
+	}
+	s.n++
+}
+
+// ABIReport prints the inventory of possibly-unimplemented results.
+func (k *Kernel) ABIReport(w io.Writer) {
+	keys := make([]abiKey, 0, len(k.perf.abi))
+	for key := range k.perf.abi {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].nr != keys[j].nr {
+			return keys[i].nr < keys[j].nr
+		}
+		return keys[i].errno < keys[j].errno
+	})
+	for _, key := range keys {
+		s := k.perf.abi[key]
+		fmt.Fprintf(w, "[abi] nr=%d %s n=%d first: %s\n", key.nr, abiGapErrnos[key.errno], s.n, s.first)
+	}
+}
+
 func (k *Kernel) PerfReport(w io.Writer, top int) {
 	k.mu.Lock()
 	defer k.mu.Unlock()

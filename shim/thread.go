@@ -15,7 +15,7 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	maxThreads = 64
+	maxThreads = 512 // power of two (index masks); shared by runtime Ms and EL0 tasks (M07H: was 64)
 
 	tsFree     = 0
 	tsRunnable = 1
@@ -55,7 +55,7 @@ type thread struct {
 	upKind uint32 // why the task waits for the kernel
 	upAt   uint64 // CNTVCT at the upcall / at Resume (latency counters)
 	upGot  bool
-	kick   bool   // trap to the kernel before running EL0 code again
+	kick   bool // trap to the kernel before running EL0 code again
 }
 
 var (
@@ -69,6 +69,44 @@ var (
 
 //go:nosplit
 func th(i int) *thread { return &threads[i&(maxThreads-1)] }
+
+// slotHi bounds the thread table scans: every slot at or above it is free.
+// Slots are taken lowest-first (sysClone, NewTask), so the used slots stay
+// dense and a scan costs the live threads, not maxThreads. Shim lock.
+var slotHi int
+
+//go:nosplit
+func slotTaken(i int) {
+	if i+1 > slotHi {
+		slotHi = i + 1
+	}
+}
+
+// wrapStart / wrapSlot: round-robin over [0, hi) from c (no division in
+// nosplit code). Slots at or above slotHi are free, so a cur there starts at 0.
+//
+//go:nosplit
+func wrapStart(c, hi int) int {
+	if c >= hi {
+		return 0
+	}
+	return c
+}
+
+//go:nosplit
+func wrapSlot(i, hi int) int { // i < 2*hi
+	if i >= hi {
+		i -= hi
+	}
+	return i
+}
+
+//go:nosplit
+func slotFreed() {
+	for slotHi > 0 && th(slotHi-1).state == tsFree {
+		slotHi--
+	}
+}
 
 //go:nosplit
 func curCtx() uintptr { return uintptr(unsafe.Pointer(th(cur))) }
@@ -161,8 +199,8 @@ func block(st uint32) {
 //go:nosplit
 func schedule() {
 	for {
-		for k := 1; k <= maxThreads; k++ {
-			i := (cur + k) & (maxThreads - 1)
+		for k, hi, c := 1, slotHi, wrapStart(cur, slotHi); k <= hi; k++ {
+			i := wrapSlot(c+k, hi)
 			t := th(i)
 			if t.state == tsRunnable || (i == cur && t.state == tsRunning && t.cpu == thisCPU) {
 				switchTo(i)
@@ -178,7 +216,7 @@ func schedule() {
 //go:nosplit
 func earliestDeadline() uint64 {
 	var earliest uint64
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		t := th(i)
 		if (t.state == tsFutex || t.state == tsSleep || t.state == tsEpollWait) && t.deadline != 0 {
 			if earliest == 0 || t.deadline < earliest {
@@ -193,7 +231,7 @@ func earliestDeadline() uint64 {
 //
 //go:nosplit
 func expireDeadlines(now uint64) {
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		t := th(i)
 		if (t.state == tsFutex || t.state == tsSleep || t.state == tsEpollWait) && t.deadline != 0 && now >= t.deadline {
 			if t.state == tsFutex {
@@ -211,7 +249,7 @@ func expireDeadlines(now uint64) {
 //
 //go:nosplit
 func otherRunnable() bool {
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		if i != cur && th(i).state == tsRunnable {
 			return true
 		}
@@ -234,7 +272,7 @@ func accountCur(now uint64) {
 //
 //go:nosplit
 func anyState(st uint32) bool {
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		if th(i).state == st {
 			return true
 		}
@@ -374,8 +412,8 @@ func sysFutex(ctx uintptr) {
 			return
 		}
 		woken := 0
-		for k := 1; k <= maxThreads && woken < n; k++ {
-			i := (cur + k) & (maxThreads - 1)
+		for k, hi, c := 1, slotHi, wrapStart(cur, slotHi); k <= hi && woken < n; k++ {
+			i := wrapSlot(c+k, hi)
 			t := th(i)
 			if t.state == tsFutex && t.futex == addr {
 				t.state = tsRunnable
@@ -445,7 +483,7 @@ func sysClone(ctx uintptr) {
 		return
 	}
 	slot := -1
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < maxThreads; i++ { // full range: a free slot may be above slotHi
 		if th(i).state == tsFree {
 			slot = i
 			break
@@ -455,6 +493,7 @@ func sysClone(ctx uintptr) {
 		setRet(ctx, negErrno(EAGAIN))
 		return
 	}
+	slotTaken(slot)
 	parent := th(cur)
 	child := th(slot)
 	child.ctx = parent.ctx // full register/FP/TPIDR_EL0 state at the SVC
@@ -501,7 +540,7 @@ func sysExitThread(ctx uintptr) {
 	if t.clearTID != 0 {
 		if accessOK(t.clearTID, 4, true) {
 			*(*int32)(unsafe.Pointer(t.clearTID)) = 0
-			for k := 0; k < maxThreads; k++ {
+			for k := 0; k < slotHi; k++ {
 				w := th(k)
 				if w.state == tsFutex && w.futex == t.clearTID {
 					w.state = tsRunnable
@@ -520,6 +559,7 @@ func sysExitThread(ctx uintptr) {
 	}
 	t.state = tsFree
 	t.tid = 0
+	slotFreed()
 	threadExits++
 }
 

@@ -36,17 +36,18 @@ type vma struct {
 	start, end uintptr
 	prot       int
 	kind       vmaKind
-	file       *inode // MAP_PRIVATE file mapping (nil: anonymous)
-	off        uint64 // file offset of start
-	name       string // what /proc/<pid>/maps shows for loader-mapped images
-	shared     bool   // MAP_SHARED file mapping (page-cache frames)
-	mayWrite   bool   // the file was open for writing (mprotect PROT_WRITE)
+	file       *inode  // MAP_PRIVATE file mapping (nil: anonymous)
+	off        uint64  // file offset of start
+	name       string  // what /proc/<pid>/maps shows for loader-mapped images
+	shared     bool    // MAP_SHARED file mapping (page-cache frames)
+	shm        *shmObj // MAP_SHARED|MAP_ANONYMOUS: the shared frames (off: offset in it)
+	mayWrite   bool    // the file was open for writing (mprotect PROT_WRITE)
 }
 
 // sub returns the part [s, e) of v, keeping the file offset consistent.
 func (v vma) sub(s, e uintptr) vma {
 	w := v
-	if w.file != nil {
+	if w.file != nil || w.shm != nil {
 		w.off += uint64(s - v.start)
 	}
 	w.start, w.end = s, e
@@ -62,7 +63,8 @@ type addrSpace struct {
 	freed            bool
 	users            int // processes sharing it (vfork: parent and child)
 	pagesMapped      uint64
-	maxPages         uint64 // resident page quota (0: none)
+	maxPages         uint64           // resident page quota (0: none)
+	shm              map[*shmObj]bool // shared anonymous objects its VMAs map (shm.go)
 }
 
 var errNoMM = errors.New("no free address space")
@@ -82,6 +84,8 @@ func (m *addrSpace) free() {
 		}
 		m.freed = true
 		shim.FreeMM(m.id)
+		m.vmas = nil
+		m.syncShm() // after the page tables are gone
 	}
 }
 
@@ -114,6 +118,9 @@ func (m *addrSpace) insert(v vma) {
 	m.vmas = append(m.vmas, vma{})
 	copy(m.vmas[i+1:], m.vmas[i:])
 	m.vmas[i] = v
+	if v.shm != nil {
+		m.syncShm()
+	}
 }
 
 // carve removes [start, end) from the VMAs (splitting them) and unmaps it.
@@ -133,6 +140,9 @@ func (m *addrSpace) carve(start, end uintptr) {
 	}
 	m.vmas = out
 	shim.Unmap(m.id, start, end-start)
+	if len(m.shm) > 0 {
+		m.syncShm()
+	}
 }
 
 // findGap returns a free, page-aligned range of n bytes, top-down below top.
@@ -172,14 +182,31 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 	if m.maxPages != 0 && m.pagesMapped >= m.maxPages {
 		return sigKILL, 0 // quota exhausted: the process is OOM-killed
 	}
+	if v.shm != nil { // shared anonymous page: the object's frame itself
+		o := uint64(pageDown(va)-v.start) + v.off
+		if o >= (v.shm.size+pageSize-1)&^(pageSize-1) {
+			return sigBUS, busAdrerr // the whole page lies past the end
+		}
+		pa, fresh := v.shm.frame(int64(o / pageSize))
+		if pa == 0 {
+			return sigKILL, 0 // no frame left outside the kernel's reserve: OOM
+		}
+		if fresh {
+			m.pagesMapped++ // charged to the address space that first touched it
+		}
+		switch shim.MapFrame(m.id, pageDown(va), pa, v.prot) {
+		case 0, 2:
+			return 0, 0
+		case 3:
+			return sigKILL, 0
+		}
+		return sigSEGV, segvMaperr
+	}
 	var src unsafe.Pointer
 	var n uintptr
 	if v.file != nil { // file page
 		fo := v.off + uint64(pageDown(va)-v.start)
-		size := uint64(len(v.file.data))
-		if v.file.x != nil {
-			size = uint64(v.file.x.size)
-		}
+		size := uint64(inodeSize(v.file))
 		if fo >= (size+pageSize-1)&^(pageSize-1) {
 			return sigBUS, busAdrerr // the whole page lies beyond EOF
 		}
@@ -199,6 +226,8 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 				return sigSEGV, segvMaperr
 			}
 			copy(page[:], pageBytes(c)[:min(size-fo, pageSize)])
+		} else if v.file.mem != nil {
+			copy(page[:], v.file.mem.read(int64(fo), pageSize))
 		} else {
 			copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
 		}
@@ -235,11 +264,8 @@ var faultAroundMapped atomic.Uint64 // pages backed by faultAround ([perf])
 func (m *addrSpace) faultAround(v vma, va uintptr) {
 	win := uintptr(faultAroundPages * pageSize)
 	lo, hi := max(va&^(win-1), v.start), min(va&^(win-1)+win, v.end)
-	size := uint64(len(v.file.data))
+	size := uint64(inodeSize(v.file))
 	x := v.file.x
-	if x != nil {
-		size = uint64(x.size)
-	}
 	for p := lo; p < hi; p += pageSize {
 		if p == va {
 			continue
@@ -258,6 +284,8 @@ func (m *addrSpace) faultAround(v vma, va uintptr) {
 				continue // not cached: left to a real fault (no read-ahead here)
 			}
 			copy(page[:], pageBytes(c)[:min(size-fo, pageSize)])
+		} else if v.file.mem != nil {
+			copy(page[:], v.file.mem.read(int64(fo), pageSize))
 		} else {
 			copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
 		}
@@ -415,18 +443,28 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 	switch flags & mapSharedValidate {
 	case mapPrivate:
 	case mapShared, mapSharedValidate:
-		// Shared mappings use page-cache frames: ext2 files only. Anonymous
-		// and tmpfs shared mappings are refused (no shared anonymous pages).
-		if file == nil || file.x == nil {
-			return -ENODEV
+		// Shared file mappings use page-cache frames (ext2) or move a tmpfs
+		// file's content into frames (shm.go); anonymous ones get an shmObj.
+		if file == nil {
+			shared = true
+			break
+		}
+		if file.x == nil && (file.gen != nil || file.synth) {
+			return -ENODEV // generated procfs/sysfs content
 		}
 		e := t.p.fds.fd[int(fd)]
 		mayWrite = e.f.writable() && !roFS(file)
 		if prot&shim.ProtWrite != 0 && !mayWrite {
 			return -EACCES
 		}
+		if file.x == nil {
+			if r := k.toFrames(file); r != 0 {
+				return r
+			}
+		} else {
+			file.x.shared = true
+		}
 		shared = true
-		file.x.shared = true
 	default:
 		return -EINVAL
 	}
@@ -464,7 +502,14 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 			return -ENOMEM
 		}
 	}
-	m.insert(vma{start: at, end: at + n, prot: prot, kind: vmaAnon, file: file, off: off, shared: shared, mayWrite: mayWrite})
+	nv := vma{start: at, end: at + n, prot: prot, kind: vmaAnon, file: file, off: off, shared: shared, mayWrite: mayWrite}
+	switch {
+	case shared && file == nil:
+		nv.shm, nv.off, nv.shared, nv.mayWrite = newShm(uint64(n)), 0, false, true
+	case shared && file.x == nil:
+		nv.shm = file.mem // the tmpfs file's frames (off: the file offset)
+	}
+	m.insert(nv)
 	if flags&mapPopulate != 0 && prot != 0 {
 		for p := at; p < at+n; p += pageSize {
 			if sig, _ := m.faultIn(p, false, false); sig != 0 {
@@ -569,6 +614,7 @@ const (
 	madvNormal, madvRandom, madvSequential, madvWillneed = 0, 1, 2, 3
 	madvDontneed                                         = 4
 	madvFree                                             = 8
+	madvDontdump, madvDodump                             = 16, 17
 )
 
 func (k *Kernel) sysMadvise(t *Thread, addr, length uint64, advice int) int64 {
@@ -583,6 +629,17 @@ func (k *Kernel) sysMadvise(t *Thread, addr, length uint64, advice int) int64 {
 	m := t.p.mm
 	switch advice {
 	case madvNormal, madvRandom, madvSequential, madvWillneed:
+		return 0
+	case madvDontdump, madvDodump:
+		// Only what a core dump would contain; no core dumps are written
+		// here, so this is the range check alone (ENOMEM on a hole, as Linux).
+		for p := a; p < a+n; {
+			i := m.find(p)
+			if i < 0 {
+				return -ENOMEM
+			}
+			p = m.vmas[i].end
+		}
 		return 0
 	case madvDontneed, madvFree:
 		for p := a; p < a+n; {

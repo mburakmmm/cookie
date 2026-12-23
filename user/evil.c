@@ -67,9 +67,9 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	if (streq(m, "forkbomb")) {
 		/* Children live until the parent has hit the limit (independent of
 		 * how fast forks are), then the parent kills and reaps them all. */
-		int n = 0; i64 e = 0, kids[64];
-		for (;;) { i64 c = fork(); if (c == 0) { for (;;) msleep(1000); } if (c < 0) { e = c; break; } if (n < 64) kids[n] = c; n++; }
-		for (int i = 0; i < n && i < 64; i++) sys2(SYS_kill, kids[i], SIGKILL);
+		int n = 0; i64 e = 0, kids[256]; /* the shim has 255 process address spaces */
+		for (;;) { i64 c = fork(); if (c == 0) { for (;;) msleep(1000); } if (c < 0) { e = c; break; } if (n < 256) kids[n] = c; n++; }
+		for (int i = 0; i < n && i < 256; i++) sys2(SYS_kill, kids[i], SIGKILL);
 		int st; while (wait4(-1, &st, 0) > 0) {}
 		os("EVIL FORKBOMB forked="); od(n); os(" err="); od(e); oc('\n');
 		return n > 0 && e == -EAGAIN ? 0 : 1;

@@ -1,0 +1,4 @@
+cookie-b1 wall=60s
+cookie-b2 wall=175s
+linux-b1 wall=10s
+linux-b2 wall=93s

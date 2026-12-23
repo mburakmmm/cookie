@@ -7,13 +7,34 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// futex (FUTEX_WAIT / FUTEX_WAKE, private and shared: one key per address
-// space and user address; no PI, requeue or bitset variants in M03)
+// futex (FUTEX_WAIT / FUTEX_WAKE; no PI, requeue or bitset variants). The
+// key is the address space and address, except for a shared (not
+// FUTEX_PRIVATE_FLAG) futex in a MAP_SHARED mapping, which is keyed by the
+// shared object and offset so that processes mapping it at different
+// addresses meet (get_futex_key: inode/page offset).
 // ---------------------------------------------------------------------------
 
 type futexKey struct {
 	mm   int
+	obj  any // shared futex: the *shmObj or page-cache *inode (mm is then 0)
 	addr uint64
+}
+
+// futexKeyOf: the key for uaddr in p (shared: not FUTEX_PRIVATE_FLAG).
+func futexKeyOf(p *Process, uaddr uint64, shared bool) futexKey {
+	if shared {
+		if i := p.mm.find(uintptr(uaddr)); i >= 0 {
+			v := p.mm.vmas[i]
+			off := v.off + uint64(uintptr(uaddr)-v.start)
+			if v.shm != nil {
+				return futexKey{obj: v.shm, addr: off}
+			}
+			if v.shared && v.file != nil {
+				return futexKey{obj: v.file, addr: off}
+			}
+		}
+	}
+	return futexKey{mm: p.mm.id, addr: uaddr}
 }
 
 type futexWaiter struct {
@@ -31,7 +52,7 @@ func (k *Kernel) sysFutex(t *Thread, uaddr uint64, op int, val uint32, ts, uaddr
 	if uaddr&3 != 0 {
 		return -EINVAL
 	}
-	key := futexKey{t.p.mm.id, uaddr}
+	key := futexKeyOf(t.p, uaddr, op&futexPrivate == 0)
 	switch cmd {
 	case futexWaitOp:
 		if op&futexClockRealtime != 0 {
@@ -66,13 +87,17 @@ func (k *Kernel) sysFutex(t *Thread, uaddr uint64, op int, val uint32, ts, uaddr
 		// ERESTARTSYS without a timeout, ERESTART_RESTARTBLOCK with one.
 		return k.restartOrEINTR(t, ts == 0, orig)
 	case futexWakeOp:
-		return int64(k.futexWakeLocked(t.p, uaddr, int(int32(val))))
+		return int64(k.futexWakeKeyLocked(key, int(int32(val))))
 	}
 	return -ENOSYS
 }
 
+// futexWakeLocked: a shared wake (clear_child_tid, as mm_release).
 func (k *Kernel) futexWakeLocked(p *Process, uaddr uint64, n int) int {
-	key := futexKey{p.mm.id, uaddr}
+	return k.futexWakeKeyLocked(futexKeyOf(p, uaddr, true), n)
+}
+
+func (k *Kernel) futexWakeKeyLocked(key futexKey, n int) int {
 	ws := k.futex[key]
 	woken := 0
 	for len(ws) > 0 && woken < n {
@@ -155,6 +180,9 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 	if flags&cloneSettls != 0 {
 		r.TPIDR = tls
 	}
+	if k.nprocOver(p) {
+		return -EAGAIN // RLIMIT_NPROC
+	}
 	c, err := k.newThreadLocked(p, &r)
 	if err != nil {
 		return -EAGAIN
@@ -179,6 +207,9 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 
 func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ctid uint64) int64 {
 	p := t.p
+	if k.nprocOver(p) {
+		return -EAGAIN // RLIMIT_NPROC
+	}
 	var mm *addrSpace
 	if flags&cloneVM != 0 {
 		// vfork / CLONE_VM process: the child runs in the parent's address
@@ -195,6 +226,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 			return -ENOMEM
 		}
 		mm.vmas = append([]vma(nil), p.mm.vmas...)
+		mm.syncShm() // the child's page tables share the parent's shared frames
 		mm.maxPages, mm.pagesMapped = p.mm.maxPages, p.mm.pagesMapped
 		mm.brkStart, mm.brkCur = p.mm.brkStart, p.mm.brkCur
 	}

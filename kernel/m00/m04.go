@@ -101,4 +101,6 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 	us := shim.ReadUserStats()
 	fmt.Printf("COOKIE-%s upcalls=%d syscalls=%d faults=%d tasks=%d\n", tag, up, sc, fl, us.Tasks)
 	k.PerfReport(os.Stdout, 25)
+	k.ABIReport(os.Stdout)
+	k.ResourceReport(os.Stdout)
 }

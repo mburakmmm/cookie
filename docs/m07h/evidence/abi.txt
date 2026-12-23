@@ -1,0 +1,16 @@
+ * Setting system clock using the hardware clock [UTC] ...[linux] pid 486: unsupported syscall 170 -> ENOSYS
+ * Starting nginx ...[linux] pid 570: unsupported syscall 0 -> ENOSYS
+[abi] nr=0 ENOSYS n=2 first: pid=570 comm="nginx" a0=0x20 a1=0x555555685278 a2=0xfffffff8
+[abi] nr=134 EINVAL n=32 first: pid=1 comm="init" a0=0x13 a1=0x7ffffffefc60 a2=0x0
+[abi] nr=167 EINVAL n=88 first: pid=514 comm="start-stop-daemon" a0=0x17 a1=0x30 a2=0x0
+[abi] nr=170 ENOSYS n=1 first: pid=486 comm="hwclock" a0=0x0 a1=0x7ffffffefa00 a2=0x7ffffffef210
+[abi] nr=198 EAFNOSUPPORT n=31 first: pid=601 comm="sshd" a0=0xa a1=0x80002 a2=0x11
+[abi] nr=283 ENOSYS n=15 first: pid=981 comm="t" a0=0x10 a1=0x0 a2=0x0
+[abi] nr=39 EINVAL n=1 first: pid=335 comm="umount" a0=0x7ffffffeffd1 a1=0x0 a2=0x1
+[abi] nr=40 EINVAL n=1 first: pid=334 comm="mount" a0=0x7ffffffeffd0 a1=0x7ffffffeffd2 a2=0x0
+[abi] nr=62 EINVAL n=1 first: pid=823 comm="ssh" a0=0x4 a1=0xffffffffffffffff a2=0x2
+[abi] nr=71 EINVAL n=1 first: pid=70 comm="cat" a0=0x1 a1=0x0 a2=0x0
+[abi] nr=71 EINVAL n=1 first: pid=975 comm="cat" a0=0x1 a1=0x0 a2=0x0
+[abi] nr=78 EINVAL n=15 first: pid=28 comm="add-shell" a0=0xffffffffffffff9c a1=0x555555640b40 a2=0x555555640d30
+[abi] nr=78 EINVAL n=812 first: pid=17 comm="mountinfo" a0=0xffffffffffffff9c a1=0x7ffffffedab8 a2=0x7ffffffeeab8
+[linux] pid 981: unsupported syscall 283 -> ENOSYS

@@ -67,6 +67,15 @@ apks=$(python3 -I "$ROOT/scripts/alpine.py" fetch "$BUILD/alpine")
 python3 -I "$ROOT/scripts/mkalpine.py" "$D7/alpine-root.tar" "$BUILD/alpine/alpine-minirootfs-3.21.10-aarch64.tar.gz" \
   "$ROOT/tests/m07/disk" gohello="$BUILD/m04/userbin/gohello" gocgo="$D/userbin/gocgo" locktest="$D7/locktest" -- $apks
 python3 -I "$ROOT/scripts/tar2ext2.py" "$D7/alpine-root.tar" "$D7/root.d" "$D7/owners.debugfs"
+# M07H: the same minirootfs with the wider package set (tests/m07h/packages.lock)
+# and the hardening workloads; recomposed only when an input changed (~100 MB).
+D7H="$BUILD/m07h"; mkdir -p "$D7H"
+if [ ! -f "$D7H/owners.debugfs" ] || [ -n "$(find "$ROOT/tests/m07h" "$ROOT/scripts/mkalpine.py" "$D7/locktest" -newer "$D7H/owners.debugfs" -print -quit)" ]; then
+  apksh=$(ALPINE_LOCK="$ROOT/tests/m07h/packages.lock" python3 -I "$ROOT/scripts/alpine.py" fetch "$BUILD/alpine")
+  python3 -I "$ROOT/scripts/mkalpine.py" "$D7H/alpine-root.tar" "$BUILD/alpine/alpine-minirootfs-3.21.10-aarch64.tar.gz" \
+    "$ROOT/tests/m07h/disk" locktest="$D7/locktest" -- $apksh
+  python3 -I "$ROOT/scripts/tar2ext2.py" "$D7H/alpine-root.tar" "$D7H/root.d" "$D7H/owners.debugfs"
+fi
 bb="$S/bin/busybox.static"
 largs=( /bin/busybox="$bb" /init="$ROOT/tests/m07/stage1/init" )
 python3 -I "$ROOT/scripts/mkcpio.py" "$ROOT/kernel/m00/initramfs/m07.cpio" "${largs[@]}"

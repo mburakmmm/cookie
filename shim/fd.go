@@ -212,7 +212,7 @@ var wakePending bool
 //go:nosplit
 func wakeWaiters() bool {
 	woke := false
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		t := th(i)
 		switch t.state {
 		case tsEventfdRead:
@@ -242,7 +242,7 @@ func wakeWaiters() bool {
 //
 //go:nosplit
 func anyConsoleWaiter() bool {
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		t := th(i)
 		if t.state == tsRead {
 			return true

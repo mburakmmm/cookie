@@ -1,0 +1,743 @@
+package linux
+
+import (
+	"encoding/binary"
+	"math/bits"
+
+	knet "cookie/kernel/net"
+)
+
+// NETLINK_ROUTE sockets (rtnetlink, M07H): what ip(8), ifupdown and DHCP
+// client scripts use to see and set links, IPv4 addresses and routes.
+// The model is the one the stack has: "lo" (index 1) and "eth0" (index 2,
+// when there is a NIC), one IPv4 address on eth0, the loopback address on
+// lo, and in the main table the connected eth0 subnet plus a default
+// route. Requests outside it (a second address, other routes, renaming,
+// MTU changes, other families) are refused with EOPNOTSUPP rather than
+// accepted without effect. Changes need privilege (CAP_NET_ADMIN: uid 0).
+// Notifications go to sockets bound to RTMGRP_LINK, RTMGRP_IPV4_IFADDR
+// and RTMGRP_IPV4_ROUTE.
+
+const (
+	afPacket = 17
+
+	netlinkRoute = 0
+
+	nlmsgNoop, nlmsgError, nlmsgDone = 1, 2, 3
+
+	nlmFRequest, nlmFMulti, nlmFAck = 1, 2, 4
+	nlmFDump                        = 0x300
+	nlmFReplace, nlmFExcl           = 0x100, 0x200
+	nlmFCreate                      = 0x400
+
+	rtmNewlink, rtmDellink, rtmGetlink, rtmSetlink = 16, 17, 18, 19
+	rtmNewaddr, rtmDeladdr, rtmGetaddr             = 20, 21, 22
+	rtmNewroute, rtmDelroute, rtmGetroute          = 24, 25, 26
+
+	iflaAddress, iflaBroadcast, iflaIfname, iflaMtu = 1, 2, 3, 4
+	iflaTxqlen, iflaOperstate, iflaLinkmode         = 13, 16, 17
+	ifaAddress, ifaLocal, ifaLabel, ifaBroadcast    = 1, 2, 3, 4
+	rtaDst, rtaOif, rtaGateway, rtaPriority         = 1, 4, 5, 6
+	rtaPrefsrc, rtaTable                            = 7, 15
+
+	iffLowerUp = 0x10000 // the other IFF_* and ARPHRD_* are in socket.go
+
+	ifOperUnknown, ifOperDown = 0, 2
+	ifOperUp                  = 6
+
+	rtTableMain, rtTableLocal          = 254, 255
+	rtprotKernel, rtprotBoot           = 2, 3
+	rtScopeUniverse, rtScopeLink       = 0, 253
+	rtScopeHost                        = 254
+	rtnUnicast, rtnLocal, rtnBroadcast = 1, 2, 3
+
+	rtmgrpLink, rtmgrpIPv4Ifaddr, rtmgrpIPv4Route = 0x1, 0x10, 0x40
+)
+
+type netlinkSock struct {
+	k      *Kernel
+	proto  int
+	portID uint32
+	groups uint32
+	q      [][]byte // queued datagrams (one per reply or notification)
+}
+
+// nlNet is the kernel-side netlink state the stack does not keep.
+type nlNet struct {
+	socks    []*netlinkSock
+	loAddr   bool   // 127.0.0.1/8 on lo (added, or lo brought up: as Linux)
+	gwMetric uint32 // RTA_PRIORITY of the default route
+	nextPort uint32
+}
+
+func (k *Kernel) newNetlink(t *Thread, typ, proto int) (*netlinkSock, int64) {
+	if typ != sockRaw && typ != sockDgram {
+		return nil, -ESOCKTNOSUPPORT
+	}
+	if proto != netlinkRoute {
+		return nil, -EPROTONOSUPPORT // NETLINK_ROUTE only (no uevent, audit, generic...)
+	}
+	n := &netlinkSock{k: k, proto: proto}
+	k.nl.socks = append(k.nl.socks, n)
+	return n, 0
+}
+
+func (n *netlinkSock) autobind(pid int) {
+	if n.portID != 0 {
+		return
+	}
+	used := func(id uint32) bool {
+		for _, o := range n.k.nl.socks {
+			if o.portID == id {
+				return true
+			}
+		}
+		return false
+	}
+	if id := uint32(pid); !used(id) { // the first socket of a process gets its pid, as Linux
+		n.portID = id
+		return
+	}
+	for {
+		n.k.nl.nextPort++
+		if id := 0x80000000 | n.k.nl.nextPort; !used(id) {
+			n.portID = id
+			return
+		}
+	}
+}
+
+func (n *netlinkSock) sockaddr() []byte {
+	b := make([]byte, 12)
+	binary.LittleEndian.PutUint16(b, afNetlink)
+	put32(b[4:], n.portID)
+	put32(b[8:], n.groups)
+	return b
+}
+
+func (n *netlinkSock) bind(t *Thread, a []byte) int64 {
+	if len(a) < 12 || binary.LittleEndian.Uint16(a) != afNetlink {
+		return -EINVAL
+	}
+	pid, groups := le32(a[4:]), le32(a[8:])
+	if groups&^(rtmgrpLink|rtmgrpIPv4Ifaddr|rtmgrpIPv4Route) != 0 {
+		return -EOPNOTSUPP // other multicast groups carry nothing here
+	}
+	if pid != 0 {
+		if n.portID != 0 && n.portID != pid {
+			return -EINVAL
+		}
+		for _, o := range n.k.nl.socks {
+			if o != n && o.portID == pid {
+				return -EADDRINUSE
+			}
+		}
+		n.portID = pid
+	} else {
+		n.autobind(t.p.pid)
+	}
+	n.groups = groups
+	return 0
+}
+
+func (n *netlinkSock) ready() uint32 {
+	r := uint32(epollOut)
+	if len(n.q) > 0 {
+		r |= epollIn
+	}
+	return r
+}
+
+func (n *netlinkSock) close() {
+	s := n.k.nl.socks
+	for i, o := range s {
+		if o == n {
+			n.k.nl.socks = append(s[:i], s[i+1:]...)
+			break
+		}
+	}
+	n.q = nil
+}
+
+func (n *netlinkSock) recv(k *Kernel, t *Thread, f *openFile, s *socket, size, flags int) ([]byte, []byte, int, int64) {
+	ok, e := k.waitSock(t, f, flags&msgDontwait != 0, s.rcvtimeo, func() bool { return len(n.q) > 0 })
+	if !ok {
+		return nil, nil, 0, e
+	}
+	d := n.q[0]
+	if flags&msgPeek == 0 {
+		n.q = n.q[1:]
+	}
+	from := make([]byte, 12) // the kernel: port 0, no groups
+	binary.LittleEndian.PutUint16(from, afNetlink)
+	return d[:min(size, len(d))], from, len(d), 0
+}
+
+// send handles every request in b and queues the replies.
+func (n *netlinkSock) send(t *Thread, b []byte, to []byte) int64 {
+	if len(to) >= 12 && le32(to[4:]) != 0 {
+		return -EOPNOTSUPP // only the kernel (port 0) is reachable here
+	}
+	n.autobind(t.p.pid)
+	for off := 0; off+16 <= len(b); {
+		l := int(le32(b[off:]))
+		if l < 16 || off+l > len(b) {
+			break
+		}
+		n.k.nlRequest(t, n, b[off:off+l])
+		off += (l + 3) &^ 3
+	}
+	n.k.anyChangedLocked()
+	return int64(len(b))
+}
+
+// --- message building ---
+
+type nlMsg struct{ b []byte }
+
+func newNlMsg(typ, flags uint16, seq, pid uint32, body []byte) *nlMsg {
+	m := &nlMsg{b: make([]byte, 16, 256)}
+	binary.LittleEndian.PutUint16(m.b[4:], typ)
+	binary.LittleEndian.PutUint16(m.b[6:], flags)
+	put32(m.b[8:], seq)
+	put32(m.b[12:], pid)
+	m.b = append(m.b, body...)
+	m.align()
+	return m
+}
+
+func (m *nlMsg) align() {
+	for len(m.b)%4 != 0 {
+		m.b = append(m.b, 0)
+	}
+}
+
+func (m *nlMsg) attr(typ uint16, v []byte) {
+	h := make([]byte, 4)
+	binary.LittleEndian.PutUint16(h, uint16(4+len(v)))
+	binary.LittleEndian.PutUint16(h[2:], typ)
+	m.b = append(append(m.b, h...), v...)
+	m.align()
+}
+
+func (m *nlMsg) attr32(typ uint16, v uint32) {
+	var b [4]byte
+	put32(b[:], v)
+	m.attr(typ, b[:])
+}
+
+func (m *nlMsg) bytes() []byte {
+	put32(m.b, uint32(len(m.b)))
+	return m.b
+}
+
+func parseAttrs(b []byte) map[uint16][]byte {
+	a := map[uint16][]byte{}
+	for len(b) >= 4 {
+		l := int(binary.LittleEndian.Uint16(b))
+		if l < 4 || l > len(b) {
+			break
+		}
+		a[binary.LittleEndian.Uint16(b[2:])&0x3fff] = b[4:l]
+		b = b[min(len(b), (l+3)&^3):]
+	}
+	return a
+}
+
+func (k *Kernel) nlErr(n *netlinkSock, req []byte, errno int64) {
+	body := make([]byte, 4, 20)
+	put32(body, uint32(int32(errno)))
+	body = append(body, req[:16]...)
+	n.q = append(n.q, newNlMsg(nlmsgError, 0, le32(req[8:]), n.portID, body).bytes())
+}
+
+// --- the model ---
+
+func (k *Kernel) nlLinks() []int {
+	if k.netNIC {
+		return []int{1, 2}
+	}
+	return []int{1}
+}
+
+func (k *Kernel) nlLinkMsg(typ uint16, flags uint16, seq, pid uint32, idx int) []byte {
+	_, _, _, up, loUp := k.net.Config()
+	body := make([]byte, 16)
+	var name string
+	var iff uint32
+	var hw []byte
+	oper := byte(ifOperDown)
+	if idx == 1 {
+		name, iff, hw = "lo", iffLoopback, make([]byte, 6)
+		binary.LittleEndian.PutUint16(body[2:], arphrdLoopback)
+		if loUp {
+			iff |= iffUp | iffRunning | iffLowerUp
+			oper = ifOperUnknown
+		}
+	} else {
+		name, iff, hw = "eth0", iffBroadcast|iffMulticast, k.net.MAC[:]
+		binary.LittleEndian.PutUint16(body[2:], arphrdEther)
+		if up {
+			iff |= iffUp | iffRunning | iffLowerUp
+			oper = ifOperUp
+		}
+	}
+	put32(body[4:], uint32(idx))
+	put32(body[8:], iff)
+	m := newNlMsg(typ, flags, seq, pid, body)
+	m.attr(iflaIfname, append([]byte(name), 0))
+	m.attr32(iflaTxqlen, 1000)
+	m.attr(iflaOperstate, []byte{oper})
+	m.attr(iflaLinkmode, []byte{0})
+	m.attr32(iflaMtu, map[bool]uint32{true: 65536, false: 1500}[idx == 1])
+	m.attr(iflaAddress, hw)
+	if idx == 1 {
+		m.attr(iflaBroadcast, make([]byte, 6))
+	} else {
+		m.attr(iflaBroadcast, []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
+	}
+	return m.bytes()
+}
+
+type nlAddr struct {
+	idx    int
+	ip     knet.IP
+	prefix int
+}
+
+func (k *Kernel) nlAddrs() []nlAddr {
+	ip, mask, _, _, loUp := k.net.Config()
+	var r []nlAddr
+	if k.nl.loAddr || loUp {
+		r = append(r, nlAddr{1, knet.IP{127, 0, 0, 1}, 8})
+	}
+	if k.netNIC && !ip.IsZero() {
+		r = append(r, nlAddr{2, ip, maskLen(mask)})
+	}
+	return r
+}
+
+func maskLen(m knet.IP) int { return bits.OnesCount32(binary.BigEndian.Uint32(m[:])) }
+
+func lenMask(n int) knet.IP {
+	var m knet.IP
+	binary.BigEndian.PutUint32(m[:], ^uint32(0)<<(32-n))
+	if n == 0 {
+		m = knet.IP{}
+	}
+	return m
+}
+
+func (k *Kernel) nlAddrMsg(typ, flags uint16, seq, pid uint32, a nlAddr) []byte {
+	body := make([]byte, 8)
+	body[0], body[1] = afInet, byte(a.prefix)
+	body[2] = 0x80 // IFA_F_PERMANENT
+	if a.idx == 1 {
+		body[3] = rtScopeHost
+	}
+	put32(body[4:], uint32(a.idx))
+	m := newNlMsg(typ, flags, seq, pid, body)
+	m.attr(ifaAddress, a.ip[:])
+	m.attr(ifaLocal, a.ip[:])
+	if a.idx == 2 {
+		bc := a.ip
+		mk := lenMask(a.prefix)
+		for i := range bc {
+			bc[i] |= ^mk[i]
+		}
+		m.attr(ifaBroadcast, bc[:])
+		m.attr(ifaLabel, []byte("eth0\x00"))
+	} else {
+		m.attr(ifaLabel, []byte("lo\x00"))
+	}
+	return m.bytes()
+}
+
+type nlRoute struct {
+	dst     knet.IP
+	dstLen  int
+	gw      knet.IP
+	src     knet.IP
+	proto   byte
+	scope   byte
+	metric  uint32
+	hasPrio bool
+}
+
+func (k *Kernel) nlRoutes() []nlRoute {
+	ip, mask, gw, up, _ := k.net.Config()
+	if !k.netNIC || !up || ip.IsZero() {
+		return nil
+	}
+	var r []nlRoute
+	if !gw.IsZero() {
+		r = append(r, nlRoute{gw: gw, proto: rtprotBoot, scope: rtScopeUniverse, metric: k.nl.gwMetric, hasPrio: k.nl.gwMetric != 0})
+	}
+	var net knet.IP
+	for i := range net {
+		net[i] = ip[i] & mask[i]
+	}
+	r = append(r, nlRoute{dst: net, dstLen: maskLen(mask), src: ip, proto: rtprotKernel, scope: rtScopeLink})
+	return r
+}
+
+func (k *Kernel) nlRouteMsg(typ, flags uint16, seq, pid uint32, rt nlRoute) []byte {
+	body := make([]byte, 12)
+	body[0], body[1], body[4], body[5], body[6], body[7] = afInet, byte(rt.dstLen), rtTableMain, rt.proto, rt.scope, rtnUnicast
+	m := newNlMsg(typ, flags, seq, pid, body)
+	m.attr32(rtaTable, rtTableMain)
+	if rt.dstLen > 0 {
+		m.attr(rtaDst, rt.dst[:])
+	}
+	if rt.hasPrio {
+		m.attr32(rtaPriority, rt.metric)
+	}
+	if !rt.src.IsZero() {
+		m.attr(rtaPrefsrc, rt.src[:])
+	}
+	if !rt.gw.IsZero() {
+		m.attr(rtaGateway, rt.gw[:])
+	}
+	m.attr32(rtaOif, 2)
+	return m.bytes()
+}
+
+// nlNotify sends a change to the sockets in group.
+func (k *Kernel) nlNotify(group uint32, msg func(seq, pid uint32) []byte) {
+	for _, s := range k.nl.socks {
+		if s.groups&group != 0 {
+			s.q = append(s.q, msg(0, 0))
+		}
+	}
+}
+
+// --- requests ---
+
+func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
+	typ := binary.LittleEndian.Uint16(req[4:])
+	flags := binary.LittleEndian.Uint16(req[6:])
+	seq := le32(req[8:])
+	pid := n.portID
+	body := req[16:]
+	if flags&nlmFRequest == 0 || typ < 16 {
+		return // not a request (or NOOP/DONE/ERROR from userspace): ignored, as Linux
+	}
+	dump := flags&nlmFDump == nlmFDump
+	reply := func(msgs ...[]byte) {
+		var d []byte
+		for _, m := range msgs {
+			d = append(d, m...)
+		}
+		if dump {
+			done := newNlMsg(nlmsgDone, nlmFMulti, seq, pid, make([]byte, 4))
+			d = append(d, done.bytes()...)
+		}
+		if len(d) > 0 {
+			n.q = append(n.q, d)
+		}
+	}
+	result := func(e int64) {
+		if e != 0 || flags&nlmFAck != 0 {
+			k.nlErr(n, req, e)
+		}
+	}
+	switch typ {
+	case rtmGetlink, rtmGetaddr, rtmGetroute:
+	default:
+		if t.p.cred.EUID != 0 {
+			result(-EPERM)
+			return
+		}
+	}
+	switch typ {
+	case rtmGetlink:
+		var msgs [][]byte
+		if dump {
+			for _, i := range k.nlLinks() {
+				msgs = append(msgs, k.nlLinkMsg(rtmNewlink, nlmFMulti, seq, pid, i))
+			}
+			reply(msgs...)
+			return
+		}
+		idx, e := k.nlLinkIndex(body)
+		if e != 0 {
+			result(e)
+			return
+		}
+		reply(k.nlLinkMsg(rtmNewlink, 0, seq, pid, idx))
+	case rtmGetaddr:
+		if !dump {
+			result(-EOPNOTSUPP)
+			return
+		}
+		fam := byte(0)
+		if len(body) > 0 {
+			fam = body[0]
+		}
+		var msgs [][]byte
+		if fam == 0 || fam == afInet {
+			for _, a := range k.nlAddrs() {
+				msgs = append(msgs, k.nlAddrMsg(rtmNewaddr, nlmFMulti, seq, pid, a))
+			}
+		}
+		reply(msgs...)
+	case rtmGetroute:
+		if !dump {
+			result(-EOPNOTSUPP) // route lookups (ip route get) are not provided
+			return
+		}
+		fam := byte(0)
+		if len(body) > 0 {
+			fam = body[0]
+		}
+		var msgs [][]byte
+		if fam == 0 || fam == afInet {
+			for _, r := range k.nlRoutes() {
+				msgs = append(msgs, k.nlRouteMsg(rtmNewroute, nlmFMulti, seq, pid, r))
+			}
+		}
+		reply(msgs...)
+	case rtmNewlink, rtmSetlink:
+		result(k.nlSetLink(body))
+	case rtmNewaddr, rtmDeladdr:
+		result(k.nlChangeAddr(typ == rtmNewaddr, flags, body))
+	case rtmNewroute, rtmDelroute:
+		result(k.nlChangeRoute(typ == rtmNewroute, flags, body))
+	case rtmDellink:
+		result(-EOPNOTSUPP)
+	default:
+		result(-EOPNOTSUPP)
+	}
+}
+
+func (k *Kernel) nlLinkIndex(body []byte) (int, int64) {
+	if len(body) < 16 {
+		return 0, -EINVAL
+	}
+	idx := int(int32(le32(body[4:])))
+	if name, ok := parseAttrs(body[16:])[iflaIfname]; ok && idx == 0 {
+		switch string(trimNul(name)) {
+		case "lo":
+			idx = 1
+		case "eth0":
+			idx = 2
+		default:
+			return 0, -ENODEV
+		}
+	}
+	if idx != 1 && !(idx == 2 && k.netNIC) {
+		return 0, -ENODEV
+	}
+	return idx, 0
+}
+
+func trimNul(b []byte) []byte {
+	for i, c := range b {
+		if c == 0 {
+			return b[:i]
+		}
+	}
+	return b
+}
+
+// nlSetLink: "ip link set DEV up|down" (IFF_UP in ifi_change).
+func (k *Kernel) nlSetLink(body []byte) int64 {
+	idx, e := k.nlLinkIndex(body)
+	if e != 0 {
+		return e
+	}
+	for typ, v := range parseAttrs(body[16:]) {
+		switch typ {
+		case iflaIfname:
+			if want := map[int]string{1: "lo", 2: "eth0"}[idx]; string(trimNul(v)) != want {
+				return -EOPNOTSUPP // renaming is not provided
+			}
+		case iflaMtu:
+			if want := map[int]uint32{1: 65536, 2: 1500}[idx]; len(v) < 4 || le32(v) != want {
+				return -EOPNOTSUPP // fixed MTU
+			}
+		default:
+			return -EOPNOTSUPP
+		}
+	}
+	change, iff := le32(body[12:]), le32(body[8:])
+	if change == 0 {
+		change = ^uint32(0) // 0 means "all flags given" (old semantics)
+	}
+	if change&^iffUp != 0 && change != ^uint32(0) {
+		return -EOPNOTSUPP // promiscuous, multicast... flags are not settable
+	}
+	if change&iffUp == 0 {
+		return 0
+	}
+	on := iff&iffUp != 0
+	if idx == 1 {
+		_, _, _, _, was := k.net.Config()
+		k.net.SetLoopback(on)
+		if on {
+			k.nl.loAddr = true // Linux gives lo 127.0.0.1 when it comes up
+		}
+		if was != on {
+			k.nlNotify(rtmgrpLink, func(s, p uint32) []byte { return k.nlLinkMsg(rtmNewlink, 0, s, p, 1) })
+		}
+		return 0
+	}
+	_, _, _, was, _ := k.net.Config()
+	k.net.SetUp(on)
+	if was != on {
+		k.nlNotify(rtmgrpLink, func(s, p uint32) []byte { return k.nlLinkMsg(rtmNewlink, 0, s, p, 2) })
+	}
+	return 0
+}
+
+func (k *Kernel) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
+	if len(body) < 8 {
+		return -EINVAL
+	}
+	if body[0] != afInet {
+		return -EAFNOSUPPORT // IPv4 only
+	}
+	prefix, idx := int(body[1]), int(le32(body[4:]))
+	at := parseAttrs(body[8:])
+	raw := at[ifaLocal]
+	if raw == nil {
+		raw = at[ifaAddress]
+	}
+	if len(raw) != 4 || prefix > 32 {
+		return -EINVAL
+	}
+	ip := knet.IP(raw)
+	for typ := range at {
+		if typ != ifaLocal && typ != ifaAddress && typ != ifaBroadcast && typ != ifaLabel && typ != 8 /* IFA_FLAGS */ && typ != 6 /* IFA_CACHEINFO */ {
+			return -EOPNOTSUPP
+		}
+	}
+	cur, mask, _, _, _ := k.net.Config()
+	switch {
+	case idx == 1:
+		if ip != (knet.IP{127, 0, 0, 1}) || prefix != 8 {
+			return -EOPNOTSUPP // lo carries 127.0.0.1/8 only
+		}
+		if add {
+			if k.nl.loAddr && flags&nlmFExcl != 0 {
+				return -EEXIST
+			}
+			k.nl.loAddr = true
+		} else {
+			if !k.nl.loAddr {
+				return -EADDRNOTAVAIL
+			}
+			k.nl.loAddr = false
+		}
+		k.nlNotify(rtmgrpIPv4Ifaddr, func(s, p uint32) []byte {
+			return k.nlAddrMsg(map[bool]uint16{true: rtmNewaddr, false: rtmDeladdr}[add], 0, s, p, nlAddr{1, ip, 8})
+		})
+		return 0
+	case idx == 2 && k.netNIC:
+	default:
+		return -ENODEV
+	}
+	if add {
+		if !cur.IsZero() {
+			if cur == ip && maskLen(mask) == prefix {
+				if flags&nlmFExcl != 0 {
+					return -EEXIST
+				}
+				return 0
+			}
+			return -EOPNOTSUPP // one IPv4 address per interface here
+		}
+		if prefix == 0 {
+			prefix = 32
+		}
+		k.net.SetAddr(ip, lenMask(prefix))
+	} else {
+		if cur.IsZero() || cur != ip {
+			return -EADDRNOTAVAIL
+		}
+		k.net.SetAddr(knet.IP{}, knet.IP{})
+		k.net.SetGateway(knet.IP{}) // its routes go with it, as Linux
+	}
+	k.nlNotify(rtmgrpIPv4Ifaddr, func(s, p uint32) []byte {
+		return k.nlAddrMsg(map[bool]uint16{true: rtmNewaddr, false: rtmDeladdr}[add], 0, s, p, nlAddr{2, ip, prefix})
+	})
+	return 0
+}
+
+func (k *Kernel) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
+	if len(body) < 12 {
+		return -EINVAL
+	}
+	if body[0] != afInet {
+		return -EAFNOSUPPORT
+	}
+	dstLen, table := int(body[1]), body[4]
+	at := parseAttrs(body[12:])
+	if t, ok := at[rtaTable]; ok && len(t) >= 4 {
+		table = byte(le32(t))
+	}
+	if table != rtTableMain && table != 0 {
+		return -EOPNOTSUPP // the main table only
+	}
+	if o, ok := at[rtaOif]; ok && (len(o) < 4 || le32(o) != 2) {
+		return -EOPNOTSUPP
+	}
+	ip, mask, gw, _, _ := k.net.Config()
+	if dstLen != 0 {
+		// The connected subnet exists while eth0 has its address.
+		d := at[rtaDst]
+		if len(d) != 4 || ip.IsZero() || dstLen != maskLen(mask) || at[rtaGateway] != nil {
+			return -EOPNOTSUPP // other routes are not provided
+		}
+		for i := range d {
+			if d[i] != ip[i]&mask[i] {
+				return -EOPNOTSUPP
+			}
+		}
+		if add {
+			return -EEXIST
+		}
+		return -EOPNOTSUPP // removed with the address (ip addr del)
+	}
+	if add {
+		g := at[rtaGateway]
+		if len(g) != 4 {
+			return -EOPNOTSUPP // a default route needs a gateway on eth0
+		}
+		if !gw.IsZero() {
+			if flags&nlmFExcl != 0 || flags&nlmFReplace == 0 {
+				return -EEXIST
+			}
+		}
+		if ip.IsZero() {
+			return -ENETUNREACH // the gateway is not on a connected subnet
+		}
+		nw := knet.IP(g)
+		for i := range nw {
+			if nw[i]&mask[i] != ip[i]&mask[i] {
+				return -ENETUNREACH
+			}
+		}
+		k.nl.gwMetric = 0
+		if p := at[rtaPriority]; len(p) >= 4 {
+			k.nl.gwMetric = le32(p)
+		}
+		k.net.SetGateway(nw)
+	} else {
+		if gw.IsZero() {
+			return -ESRCH
+		}
+		if g := at[rtaGateway]; len(g) == 4 && knet.IP(g) != gw {
+			return -ESRCH
+		}
+		k.net.SetGateway(knet.IP{})
+	}
+	r := nlRoute{gw: gw, proto: rtprotBoot, metric: k.nl.gwMetric, hasPrio: k.nl.gwMetric != 0}
+	if add {
+		r.gw = knet.IP(at[rtaGateway]) // checked above: 4 bytes
+	}
+	k.nlNotify(rtmgrpIPv4Route, func(s, p uint32) []byte {
+		return k.nlRouteMsg(map[bool]uint16{true: rtmNewroute, false: rtmDelroute}[add], 0, s, p, r)
+	})
+	return 0
+}

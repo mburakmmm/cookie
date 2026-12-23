@@ -168,6 +168,10 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		root = r
 		root.parent = root
 		mExt = fs
+	case "devpts":
+		if root, e = k.mountDevpts(t, data); e != 0 {
+			return e
+		}
 	case "tmpfs", "devtmpfs":
 		root = k.fs.newInode(sIFDIR|01777, 0, 0)
 		if fstype == "devtmpfs" {
@@ -218,6 +222,9 @@ func (k *Kernel) sysUmount2(t *Thread, dirVA uint64, flags int) int64 {
 			fmt.Fprintf(k.log, "[linux] umount ext2: %v\n", err)
 			return -EIO
 		}
+	}
+	if m.fstype == "devpts" {
+		k.devptsUnmounted(m.root)
 	}
 	m.point.mounted = m.under
 	for i, x := range k.mounts {
@@ -306,7 +313,7 @@ func (k *Kernel) populateDev(d *inode) {
 		name         string
 		major, minor uint32
 		mode         uint32
-	}{{"console", 5, 1, 0600}, {"tty", 5, 0, 0666}, {"null", 1, 3, 0666}, {"zero", 1, 5, 0666},
+	}{{"console", 5, 1, 0600}, {"tty", 5, 0, 0666}, {"ptmx", 5, 2, 0666}, {"null", 1, 3, 0666}, {"zero", 1, 5, 0666},
 		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}} {
 		i := k.fs.newInode(sIFCHR|n.mode, 0, 0)
 		i.rdev = n.major<<8 | n.minor
@@ -329,6 +336,10 @@ func (k *Kernel) procRoot() *inode {
 		"ostype":    k.dynFile(func(*Kernel, *Process) string { return "Linux\n" }, 0444),
 		"osrelease": k.dynFile(func(*Kernel, *Process) string { return unameRelease + "\n" }, 0444),
 		"pid_max":   k.dynFile(func(*Kernel, *Process) string { return "4194304\n" }, 0644),
+		"pty": k.staticDir(map[string]*inode{
+			"nr":  k.dynFile(func(k *Kernel, p *Process) string { return fmt.Sprintf("%d\n", k.ptysInUse()) }, 0444),
+			"max": k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", ptyMax) }, 0444),
+		}),
 	}
 	fixed := map[string]*inode{
 		"self":    k.dynLink(func(k *Kernel, p *Process) string { return strconv.Itoa(p.pid) }),
@@ -340,9 +351,10 @@ func (k *Kernel) procRoot() *inode {
 		"stat":    k.dynFile(procStat, 0444),
 		"mounts":  k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
-			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\n\text2\n"
+			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\n\text2\n"
 		}, 0444),
-		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys)}),
+		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
+			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444)})}),
 		"net": k.staticDir(map[string]*inode{"dev": k.dynFile(procNetDev, 0444), "route": k.dynFile(procNetRoute, 0444)}),
 	}
 	root := k.fs.newInode(sIFDIR|0555, 0, 0)
@@ -484,8 +496,19 @@ func (k *Kernel) fdTarget(o *Process, f *openFile) string {
 		}
 		return "anon_inode:[file]"
 	case fileDevice:
-		if _, ok := f.dev.(*tty); ok {
+		switch d := f.dev.(type) {
+		case *tty:
+			if d.pty != nil {
+				return fmt.Sprintf("/dev/pts/%d", d.pty.idx)
+			}
 			return "/dev/console"
+		case *ptyMaster:
+			return "/dev/ptmx"
+		}
+		if f.ino != nil {
+			if s, ok := k.pathOf(o, f.ino); ok {
+				return s
+			}
 		}
 		return "/dev/null"
 	case filePipe:
@@ -494,6 +517,8 @@ func (k *Kernel) fdTarget(o *Process, f *openFile) string {
 		return "anon_inode:[eventfd]"
 	case fileEpoll:
 		return "anon_inode:[eventpoll]"
+	case fileSocket:
+		return fmt.Sprintf("socket:[%d]", f.sock.id)
 	}
 	return "anon_inode:[unknown]"
 }
@@ -581,8 +606,13 @@ func procMaps(k *Kernel, o *Process) string {
 		if v.prot&shim.ProtExec != 0 {
 			perm[2] = 'x'
 		}
+		if v.shared || v.shm != nil {
+			perm[3] = 's'
+		}
 		name := ""
 		switch {
+		case v.shm != nil && v.file == nil:
+			name = "/dev/zero (deleted)" // as Linux shows a shared anonymous mapping
 		case v.name != "":
 			name = v.name
 		case v.file != nil:

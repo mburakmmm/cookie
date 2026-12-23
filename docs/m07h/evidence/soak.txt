@@ -1,0 +1,22 @@
+== RUN 95-soak.sh
+soak scp: identical
+soak curl: identical
+soak iterations=12
+soak fds delta=0
+soak ptys delta=0
+soak procs delta=0
+INFO soak fds=94->94 file-nr=36->36 ptys=0->0 procs=17->17 memfree_kb=727204->727084
+== STATUS 95-soak.sh status=0
+--- linux 6.12
+== RUN 95-soak.sh
+soak scp: identical
+soak curl: identical
+soak iterations=12
+soak fds delta=0
+soak ptys delta=0
+soak procs delta=0
+INFO soak fds=97->97 file-nr=9->6 ptys=0->0 procs=81->81 memfree_kb=863072->869088
+== STATUS 95-soak.sh status=0
+--- cookie [res] at power-off
+[res] procs=2 zombies=1 threads=1 user_tasks=2168 user_pages=385 shared_pages=0 files=1 ptys=0
+[res] futex_keys=0 async=0 netlink=0 tcp=0 udp=0 packet=0 shm_maps=0 devpts=1

@@ -433,7 +433,7 @@ func sysClockGettimeImpl(ctx uintptr) {
 	case 2: // CLOCK_PROCESS_CPUTIME_ID: all live threads + exited threads
 		accountCur(monoTicks())
 		t := deadCPUTicks
-		for i := 0; i < maxThreads; i++ {
+		for i := 0; i < slotHi; i++ {
 			if th(i).state != tsFree {
 				t += th(i).cpuTicks
 			}
@@ -488,7 +488,7 @@ func sysNanosleepImpl(ctx uintptr) {
 
 //go:nosplit
 func threadByTID(tid int64) *thread {
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		t := th(i)
 		if t.state != tsFree && int64(t.tid) == tid {
 			return t
@@ -499,7 +499,7 @@ func threadByTID(tid int64) *thread {
 
 //go:nosplit
 func tidExists(tid int64) bool {
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		t := th(i)
 		if t.state != tsFree && int64(t.tid) == tid {
 			return true

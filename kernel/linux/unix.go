@@ -7,8 +7,8 @@ import (
 
 // AF_UNIX sockets: stream (connected pairs with 64 KiB per direction) and
 // datagram; addresses are filesystem paths (an S_IFSOCK inode created by
-// bind) or abstract names (leading NUL); socketpair. No SCM_RIGHTS or
-// SO_PEERCRED (report).
+// bind) or abstract names (leading NUL); socketpair. SCM_RIGHTS and
+// SO_PEERCRED: scm.go.
 
 const unixBuf = 64 << 10
 
@@ -28,11 +28,16 @@ type unixSock struct {
 	rdShut    bool
 	closed    bool
 	connected bool
+	peerCred  ucred        // SO_PEERCRED
+	ownCred   ucred        // the listener's, given to connecting clients
+	rxBase    int64        // stream offset of rx[0]
+	rights    []rightsMark // SCM_RIGHTS on rx
 }
 
 type unixDgram struct {
-	from string
-	data []byte
+	from  string
+	data  []byte
+	files []*openFile // SCM_RIGHTS
 }
 
 func (u *unixSock) addr(peer bool) ([]byte, bool) {
@@ -140,14 +145,14 @@ func (k *Kernel) unixBind(t *Thread, u *unixSock, va, n uint64) int64 {
 	return 0
 }
 
-func (k *Kernel) unixListen(u *unixSock, backlog int) int64 {
+func (k *Kernel) unixListen(t *Thread, u *unixSock, backlog int) int64 {
 	if u.path == "" {
 		return -EINVAL
 	}
 	if backlog <= 0 || backlog > 4096 {
 		backlog = 16
 	}
-	u.listening, u.backlog = true, backlog
+	u.listening, u.backlog, u.ownCred = true, backlog, credOf(t.p)
 	return 0
 }
 
@@ -178,8 +183,8 @@ func (k *Kernel) unixConnect(t *Thread, s *socket, va, n uint64) int64 {
 		return -EAGAIN // Linux: EAGAIN for a full AF_UNIX backlog
 	}
 	// The server side of the connection, waiting in the accept queue.
-	n2 := &unixSock{typ: sockStream, path: srv.path, peer: u, connected: true}
-	u.peer, u.connected = n2, true
+	n2 := &unixSock{typ: sockStream, path: srv.path, peer: u, connected: true, peerCred: credOf(t.p)}
+	u.peer, u.connected, u.peerCred = n2, true, srv.ownCred
 	srv.accept = append(srv.accept, n2)
 	k.anyChangedLocked()
 	return 0
@@ -204,6 +209,9 @@ func (k *Kernel) unixAccept(t *Thread, f *openFile, s *socket, va, lenVA uint64,
 
 func (k *Kernel) unixSend(t *Thread, f *openFile, s *socket, b []byte, nonblock bool, to string, flags int) int64 {
 	u := s.ux
+	files := t.scmOut // SCM_RIGHTS from sendmsg: attached to the first bytes queued
+	t.scmOut = nil
+	defer func() { releaseFiles(files) }()
 	if u.typ == sockDgram {
 		dst := u.peer
 		if to != "" {
@@ -225,7 +233,8 @@ func (k *Kernel) unixSend(t *Thread, f *openFile, s *socket, b []byte, nonblock 
 		if !ok {
 			return e
 		}
-		dst.dq = append(dst.dq, unixDgram{u.path, append([]byte(nil), b...)})
+		dst.dq = append(dst.dq, unixDgram{u.path, append([]byte(nil), b...), files})
+		files = nil
 		dst.dqBytes += len(b)
 		k.anyChangedLocked()
 		return int64(len(b))
@@ -258,6 +267,11 @@ func (k *Kernel) unixSend(t *Thread, f *openFile, s *socket, b []byte, nonblock 
 			continue
 		}
 		n := min(unixBuf-len(p.rx), len(b)-done)
+		if files != nil {
+			at := p.rxBase + int64(len(p.rx))
+			p.rights = append(p.rights, rightsMark{at, at + int64(n), files})
+			files = nil
+		}
 		p.rx = append(p.rx, b[done:done+n]...)
 		done += n
 		k.anyChangedLocked()
@@ -277,6 +291,9 @@ func (k *Kernel) unixRecv(t *Thread, f *openFile, s *socket, n int, flags int) (
 		if flags&msgPeek == 0 {
 			u.dq = u.dq[1:]
 			u.dqBytes -= len(d.data)
+			t.scmIn = d.files
+		} else {
+			t.scmIn = refFiles(d.files)
 		}
 		k.anyChangedLocked()
 		return d.data[:min(n, len(d.data))], sockaddrUn(d.from), len(d.data), 0
@@ -291,9 +308,29 @@ func (k *Kernel) unixRecv(t *Thread, f *openFile, s *socket, n int, flags int) (
 		return nil, nil, 0, e
 	}
 	m := min(n, len(u.rx))
+	// Descriptions in flight: returned with the bytes they came with; the
+	// read stops at the end of those bytes, and before the next ones.
+	for i, r := range u.rights {
+		if r.at >= u.rxBase+int64(m) {
+			break
+		}
+		if r.at > u.rxBase {
+			m = int(r.at - u.rxBase) // stop before them
+			break
+		}
+		m = min(m, int(r.end-u.rxBase))
+		if flags&msgPeek == 0 {
+			t.scmIn = r.files
+			u.rights = append(u.rights[:i:i], u.rights[i+1:]...)
+		} else {
+			t.scmIn = refFiles(r.files)
+		}
+		break
+	}
 	out := append([]byte(nil), u.rx[:m]...)
 	if flags&msgPeek == 0 {
 		u.rx = u.rx[m:]
+		u.rxBase += int64(m)
 	}
 	k.anyChangedLocked()
 	return out, nil, m, 0
@@ -339,8 +376,22 @@ func (u *unixSock) ready() uint32 {
 	return r
 }
 
+func refFiles(fs []*openFile) []*openFile {
+	for _, f := range fs {
+		f.refs++
+	}
+	return append([]*openFile(nil), fs...)
+}
+
 func (u *unixSock) close() {
 	u.closed = true
+	for _, r := range u.rights { // in flight to us: nobody will receive them
+		releaseFiles(r.files)
+	}
+	for _, d := range u.dq {
+		releaseFiles(d.files)
+	}
+	u.rights, u.dq = nil, nil
 	if u.peer != nil && u.typ == sockStream {
 		u.peer.peerGone = true
 	}
@@ -361,8 +412,8 @@ func (k *Kernel) sysSocketpair(t *Thread, family, typ, proto int, sv uint64) int
 	if proto != 0 {
 		return -EPROTONOSUPPORT
 	}
-	a := &unixSock{typ: typ, connected: true}
-	b := &unixSock{typ: typ, connected: true, peer: a}
+	a := &unixSock{typ: typ, connected: true, peerCred: credOf(t.p)}
+	b := &unixSock{typ: typ, connected: true, peer: a, peerCred: credOf(t.p)}
 	a.peer = b
 	fa := k.installSocket(t, &socket{family: afUnix, typ: typ, ux: a}, flags)
 	if fa < 0 {

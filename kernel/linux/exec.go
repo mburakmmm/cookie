@@ -131,14 +131,14 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		}
 	}
 	image := append([]byte(nil), data...)
-	name := t.execName // comm: the file named to execve, even for a #! script (Linux: bprm->filename)
-
-	// Point of no return.
-	k.deThreadLocked(t)
-	mm, err := newAddrSpace()
+	name := t.execName        // comm: the file named to execve, even for a #! script (Linux: bprm->filename)
+	mm, err := newAddrSpace() // before the point of no return: a failure leaves the caller intact
 	if err != nil {
 		return -ENOMEM, false
 	}
+
+	// Point of no return.
+	k.deThreadLocked(t)
 	if t.clearTID != 0 {
 		var z [4]byte
 		if k.copyOutLocked(p, t.clearTID, z[:]) == nil {
@@ -174,7 +174,8 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		k.terminateLocked(p, sigKILL, "execve: task address space switch failed")
 		return 0, true
 	}
-	old.free()                     // a vfork parent keeps the old space alive
+	old.free() // a vfork parent keeps the old space alive
+	k.reapMapOrphansLocked()
 	for _, v := range p.vforkers { // exec releases the vfork parent
 		close(v)
 	}

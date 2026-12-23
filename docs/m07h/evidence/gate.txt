@@ -1,0 +1,12 @@
+tier=gate  (1163 s total)
+m00  gate  PASS    3s  TOTAL pass=6 fail=0 boots=6 logs=artifacts/logs/m00-20261223T064606Z
+m01  gate  FAIL    7s  TOTAL pass=21 fail=1 skip=1 logs=artifacts/logs/m01-20261223T064609Z
+m02  gate  PASS   69s  TOTAL pass=13 fail=0 skip=1 logs=artifacts/logs/m02-20261223T064616Z
+m03  gate  PASS   14s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/m03-20261223T064725Z
+m04  gate  PASS   17s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/m04-20261223T064739Z
+m05  gate  PASS   14s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/m05-20261223T064756Z
+m06  gate  PASS  190s  TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/m06-20261223T064810Z
+m07  gate  PASS  840s  TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/m07-20261223T065121Z
+m01 rerun after the madvise-unmapped test fix (RUNS=10, CPU 1/2/4):
+TOTAL pass=46 fail=0 skip=1 logs=artifacts/logs/m01-20261223T070620Z
+M07H trial: m07h-20261223T063700Z

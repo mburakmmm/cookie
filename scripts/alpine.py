@@ -3,17 +3,19 @@ closure of the extra packages, resolved from APKINDEX and locked by file
 name and sha256 in tests/m07/packages.lock.
 
   alpine.py lock CACHE PKG...   resolve, download, (re)write the lock
+  alpine.py size CACHE PKG...   resolve only: package count and download size
   alpine.py fetch CACHE         download what the lock names, verify sha256
+ALPINE_LOCK selects another lock file (M07H: tests/m07h/packages.lock).
 Packages already in the minirootfs (its /lib/apk/db/installed) are left out.
 """
-import hashlib, io, os, sys, tarfile, urllib.request
+import hashlib, io, os, re, sys, tarfile, urllib.request
 
 REL = "3.21"
 ARCH = "aarch64"
 MINI = ("alpine-minirootfs-3.21.10-aarch64.tar.gz",
         "fc957a820e80660eec7c1dde2b619385f153f1c04d0eb537449eb6b6c24ba107")
 BASE = f"https://dl-cdn.alpinelinux.org/alpine/v{REL}"
-LOCK = os.path.join(os.path.dirname(__file__), "..", "tests", "m07", "packages.lock")
+LOCK = os.environ.get("ALPINE_LOCK") or os.path.join(os.path.dirname(__file__), "..", "tests", "m07", "packages.lock")
 
 def get(url, path):
     if not os.path.exists(path):
@@ -59,15 +61,21 @@ def installed(mini):
                 provides.update(x.split("=")[0] for x in line[2:].split())
     return names, provides
 
-def lock(cache, want):
+def resolve(cache, want):
     mini = minirootfs(cache)
     have, haveprov = installed(mini)
     pk = [(r, e) for r in ("main", "community") for e in index(cache, r)]
-    by_name, by_prov = {}, {}
+    # Several packages may provide one name (isl25 and isl26 both provide
+    # so:libisl.so.23): apk takes the highest provided version, so do we.
+    def vkey(v):
+        return [int(x) for x in re.findall(r"\d+", v)]
+    by_name, by_prov, prov_ver = {}, {}, {}
     for r, e in pk:
         by_name.setdefault(e["P"], (r, e))
         for p in e.get("p", "").split():
-            by_prov.setdefault(p.split("=")[0], (r, e))
+            name, _, ver = p.partition("=")
+            if name not in by_prov or vkey(ver) > prov_ver[name]:
+                by_prov[name], prov_ver[name] = (r, e), vkey(ver)
     out, seen = [], set()
     todo = list(want)
     while todo:
@@ -108,6 +116,17 @@ def lock(cache, want):
                 added = True
         if not added:
             break
+    sizes = {e["P"]: int(e.get("S", 0)) for _, e in pk}
+    return out, sizes
+
+def size(cache, want):
+    out, sizes = resolve(cache, want)
+    print(f"{len(out)} packages, {sum(sizes[n] for _, n, _ in out) / 1e6:.1f} MB")
+    for r, n, v in sorted(out, key=lambda x: -sizes[x[1]])[:12]:
+        print(f"  {sizes[n] / 1e6:7.1f} MB  {n}-{v}")
+
+def lock(cache, want):
+    out, _ = resolve(cache, want)
     lines = []
     for r in sorted({r for r, _, _ in out}):  # the signed index apk resolves against
         f = f"APKINDEX-{r}.tar.gz"
@@ -117,7 +136,7 @@ def lock(cache, want):
         p = get(f"{BASE}/{r}/{ARCH}/{f}", os.path.join(cache, f))
         lines.append(f"{r} {f} {sha256(p)}")
     with open(LOCK, "w") as fh:
-        fh.write(f"# Alpine {REL} {ARCH} packages for M07 (scripts/alpine.py lock); minirootfs {MINI[0]} {MINI[1]}\n")
+        fh.write(f"# Alpine {REL} {ARCH} packages (scripts/alpine.py lock {' '.join(want)}); minirootfs {MINI[0]} {MINI[1]}\n")
         fh.write("\n".join(lines) + "\n")
     print(f"{len(lines)} packages locked")
 
@@ -140,5 +159,7 @@ if __name__ == "__main__":
     os.makedirs(cache, exist_ok=True)
     if sys.argv[1] == "lock":
         lock(cache, sys.argv[3:])
+    elif sys.argv[1] == "size":
+        size(cache, sys.argv[3:])
     else:
         fetch(cache)

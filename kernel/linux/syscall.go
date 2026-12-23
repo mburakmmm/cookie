@@ -22,6 +22,7 @@ const (
 	ENOTSOCK, EDESTADDRREQ, EMSGSIZE, EPROTOTYPE, ENOPROTOOPT                 = 88, 89, 90, 91, 92
 	EPROTONOSUPPORT, ESOCKTNOSUPPORT, EAFNOSUPPORT, EADDRINUSE, EADDRNOTAVAIL = 93, 94, 97, 98, 99
 	ENETUNREACH, ECONNRESET, EISCONN, ENOTCONN, ECONNREFUSED                  = 101, 104, 106, 107, 111
+	ENETDOWN, ENOBUFS                                                         = 100, 105
 	EHOSTUNREACH, EALREADY, EINPROGRESS, EDOM                                 = 113, 114, 115, 33
 	ERESTARTSYS                                                               = 512 // internal: restart or EINTR
 )
@@ -29,6 +30,7 @@ const (
 // Linux/arm64 syscall numbers (asm-generic/unistd.h).
 const (
 	nrGetcwd, nrDup, nrDup3, nrFcntl, nrIoctl, nrOpenat, nrClose            = 17, 23, 24, 25, 29, 56, 57
+	nrCloseRange, nrSyslog                                                  = 436, 116
 	nrFlock                                                                 = 32
 	nrSetfsuid, nrSetfsgid                                                  = 151, 152
 	nrRead, nrWrite, nrReadv, nrWritev, nrExit, nrExitGroup, nrSetTIDAddr   = 63, 64, 65, 66, 93, 94, 96
@@ -39,6 +41,7 @@ const (
 	nrGetpid, nrGetppid, nrGetuid, nrGeteuid, nrGetgid, nrGetegid           = 172, 173, 174, 175, 176, 177
 	nrGettid, nrBrk, nrMunmap, nrClone, nrExecve, nrMmap, nrMprotect        = 178, 214, 215, 220, 221, 222, 226
 	nrMadvise, nrWait4, nrPrlimit64, nrGetrandom                            = 233, 260, 261, 278
+	nrSetrlimit                                                             = 164
 	nrGetpgid, nrSetpgid                                                    = 155, 154
 	nrPrctl                                                                 = 167
 	nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait                    = 19, 20, 21, 22
@@ -70,7 +73,23 @@ func (k *Kernel) syscall(t *Thread) {
 		k.nrCount[nr]++
 	}
 	a := r.X
-	set := func(v int64) { r.X[0] = uint64(v) }
+	set := func(v int64) {
+		r.X[0] = uint64(v)
+		if v < 0 && v >= -4095 {
+			k.abiGap(t, nr, int(-v), a)
+		}
+		switch nr {
+		case nrRead, nrWrite, nrReadv, nrWritev, nrPread64, nrPwrite64, nrSendfile,
+			nrSendto, nrRecvfrom, nrSendmsg, nrRecvmsg, nrAccept, nrAccept4, nrConnect:
+			// Edge-triggered epoll: I/O on the file re-arms its edge, so
+			// readiness that returns after a drain or a short write (EAGAIN,
+			// a full socket buffer) is reported again, as Linux's wakeup
+			// callbacks do (epoll.go).
+			if e := t.p.fds.fd[int(int32(a[0]))]; e != nil {
+				e.f.gen++
+			}
+		}
+	}
 	t.inSys = int64(nr)
 	defer func() { t.inSys = -1 }()
 	credBefore := t.p.cred
@@ -213,6 +232,7 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysReboot(t, uint32(a[0]), uint32(a[1]), uint32(a[2])))
 	case nrMremap:
 		set(k.sysMremap(t, a[0], a[1], a[2], int(int32(a[3])), a[4]))
+		k.reapMapOrphansLocked()
 	case nrClockNanosleep:
 		set(k.sysClockNanosleep(t, int(int32(a[0])), int(int32(a[1])), a[2], a[3]))
 	case nrRtSigsuspend:
@@ -225,6 +245,10 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysOpenat(t, int(int32(a[0])), a[1], int(int32(a[2])), uint32(a[3])))
 	case nrClose:
 		set(t.p.fds.close(int(int32(a[0]))))
+	case nrSyslog:
+		set(k.sysSyslog(t, int(int32(a[0])), a[1], int(int32(a[2]))))
+	case nrCloseRange:
+		set(t.p.fds.closeRange(uint32(a[0]), uint32(a[1]), uint32(a[2]), len(t.p.threads)))
 	case nrDup:
 		set(t.p.fds.dup(int(int32(a[0])), 0, false))
 	case nrDup3:
@@ -232,6 +256,8 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrFcntl:
 		if isLockCmd(int(a[1])) {
 			set(k.sysFcntlLock(t, int(int32(a[0])), int(a[1]), a[2]))
+		} else if e := t.p.fds.fd[int(int32(a[0]))]; int(a[1]) == fSetown && e != nil {
+			set(k.setOwnerLocked(t, e.f, int(int32(a[2]))))
 		} else {
 			set(t.p.fds.fcntl(int(int32(a[0])), int(a[1]), a[2]))
 		}
@@ -315,8 +341,10 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysBrk(t, a[0]))
 	case nrMmap:
 		set(k.sysMmap(t, a[0], a[1], int(int32(a[2])), int(int32(a[3])), int64(int32(a[4])), a[5]))
+		k.reapMapOrphansLocked() // MAP_FIXED may replace a mapping
 	case nrMunmap:
 		set(k.sysMunmap(t, a[0], a[1]))
+		k.reapMapOrphansLocked()
 	case nrMprotect:
 		set(k.sysMprotect(t, a[0], a[1], int(int32(a[2]))))
 	case nrMadvise:
@@ -383,6 +411,8 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysGetrandom(t, a[0], a[1], uint32(a[2])))
 	case nrGetrlimit:
 		set(k.sysPrlimit(t, 0, int(a[0]), 0, a[1]))
+	case nrSetrlimit:
+		set(k.sysSetrlimit(t, int(a[0]), a[1]))
 	case nrPrlimit64:
 		set(k.sysPrlimit(t, int(int32(a[0])), int(a[1]), a[2], a[3]))
 	default:
@@ -608,45 +638,34 @@ func (k *Kernel) sysGetrandom(t *Thread, buf, n uint64, flags uint32) int64 {
 	return int64(n)
 }
 
-// prlimit64 (get only): the limits the kernel enforces.
-func (k *Kernel) sysPrlimit(t *Thread, pid, res int, newl, oldl uint64) int64 {
-	if pid != 0 && pid != t.p.pid {
-		if k.procs[pid] == nil {
-			return -ESRCH
-		}
-		return -EPERM
-	}
-	if newl != 0 {
-		return -EPERM // changing limits is not supported in M03
-	}
-	const inf = ^uint64(0)
-	var cur, max uint64
-	switch res {
-	case 3: // RLIMIT_STACK
-		cur, max = stackSize, stackSize
-	case 7: // RLIMIT_NOFILE
-		cur, max = maxFDs, maxFDs
-	case 0, 1, 2, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15:
-		cur, max = inf, inf
-	default:
-		return -EINVAL
-	}
-	if oldl != 0 {
-		var b [16]byte
-		put64(b[:], cur)
-		put64(b[8:], max)
-		if k.copyOutLocked(t.p, oldl, b[:]) != nil {
-			return -EFAULT
-		}
-	}
-	return 0
-}
-
-// prctl: thread names; PR_SET_VMA fails as with CONFIG_ANON_VMA_NAME=n;
-// every other option is EINVAL (unknown or not provided in M03).
+// prctl: thread names; PR_CAPBSET_READ; PR_SET_VMA fails as with
+// CONFIG_ANON_VMA_NAME=n; every other option is EINVAL (unknown or not
+// provided yet: PR_CAPBSET_DROP included, so the bounding set stays full).
 func (k *Kernel) sysPrctl(t *Thread, op int, arg uint64) int64 {
-	const prSetName, prGetName = 15, 16
+	const prSetName, prGetName, prCapbsetRead = 15, 16, 23
+	const prGetDumpable, prSetDumpable = 3, 4
+	const capLastCap = 40 // CAP_CHECKPOINT_RESTORE, Linux 6.12
 	switch op {
+	case prGetDumpable:
+		if t.p.undumpable {
+			return 0
+		}
+		return 1
+	case prSetDumpable:
+		// The flag decides who owns /proc/<pid> (procfs.go); it would also
+		// guard core dumps and ptrace attach, which this kernel lacks.
+		if arg > 1 {
+			return -EINVAL // SUID_DUMP_ROOT (2) cannot be set, as Linux
+		}
+		t.p.undumpable = arg == 0
+		return 0
+	case prCapbsetRead:
+		// Capabilities are not split from uid 0 here; the bounding set is
+		// the full one every Linux process starts with and nothing drops.
+		if arg > capLastCap {
+			return -EINVAL
+		}
+		return 1
 	case prSetName:
 		var b [16]byte
 		for i := range b {

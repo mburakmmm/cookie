@@ -84,6 +84,8 @@ type TCPConn struct {
 	twUntil   time.Time
 	closed    bool // the socket was closed by the user (no fd any more)
 	NoDelay   bool
+	corked    bool      // TCP_CORK: hold a partial segment...
+	corkUntil time.Time // ...for at most 200 ms, as Linux
 }
 
 // oooSeg is received data that starts after rcvNxt (held until the gap fills).
@@ -470,6 +472,9 @@ func (c *TCPConn) output() {
 		if unsent <= 0 || wnd <= 0 {
 			break
 		}
+		if c.corked && unsent < c.mss && !c.finQueued && time.Now().Before(c.corkUntil) {
+			break // corked: only full segments go out
+		}
 		n := min(unsent, wnd, c.mss)
 		c.send(c.sndNxt, tcpACK|tcpPSH, c.sbuf[inFlight:inFlight+n], false)
 		if c.sndUna == c.sndNxt {
@@ -497,8 +502,27 @@ func (c *TCPConn) output() {
 	}
 }
 
+// SetCork sets TCP_CORK; clearing it sends what was held.
+func (c *TCPConn) SetCork(on bool) {
+	s := c.s
+	s.mu.Lock()
+	defer s.unlock()
+	c.corked = on
+	if on {
+		c.corkUntil = time.Now().Add(200 * time.Millisecond)
+	} else {
+		c.output()
+	}
+}
+
+// Corked reports TCP_CORK.
+func (c *TCPConn) Corked() bool { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.corked }
+
 // tick runs the timers of c (s.mu held).
 func (c *TCPConn) tick(now time.Time) {
+	if c.corked && !now.Before(c.corkUntil) {
+		c.output() // the cork's 200 ms ceiling
+	}
 	switch {
 	case c.state == stTimeWait:
 		if now.After(c.twUntil) {
@@ -869,3 +893,10 @@ func (c *TCPConn) PeerAddr() (Addr, bool) {
 
 // Listening reports whether c is a listening socket.
 func (c *TCPConn) Listening() bool { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.state == stListen }
+
+// Queued is the number of received bytes not yet read (FIONREAD/SIOCINQ).
+func (c *TCPConn) Queued() int {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return len(c.rbuf)
+}

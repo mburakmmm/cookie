@@ -237,14 +237,51 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 			e.f.flags &^= oNonblock
 		}
 		return 0
+	case fioasync, fiosetown, siocspgrp:
+		var b [4]byte
+		if k.copyInLocked(t.p, arg, b[:]) != nil {
+			return -EFAULT
+		}
+		v := int(int32(le32(b[:])))
+		if cmd == fioasync {
+			k.setAsyncLocked(e.f, v != 0)
+			return 0
+		}
+		return k.setOwnerLocked(t, e.f, v)
+	case fiogetown, siocgpgrp:
+		var b [4]byte
+		put32(b[:], uint32(int32(ownerOf(e.f))))
+		if k.copyOutLocked(t.p, arg, b[:]) != nil {
+			return -EFAULT
+		}
+		return 0
 	}
 	switch e.f.kind {
 	case fileSocket:
 		if cmd == fionread {
 			var b [4]byte
-			if s := e.f.sock; s.tcp != nil || s.ux != nil {
-				put32(b[:], 0) // queued byte counts are not exported (report)
+			n := 0
+			switch s := e.f.sock; {
+			case s.tcp != nil:
+				if s.tcp.Listening() {
+					return -EINVAL // as Linux on a listening TCP socket
+				}
+				n = s.tcp.Queued()
+			case s.udp != nil:
+				n = s.udp.NextSize()
+			case s.ux != nil:
+				if s.ux.listening {
+					return -EINVAL
+				}
+				if s.ux.typ == sockStream {
+					n = len(s.ux.rx)
+				} else if len(s.ux.dq) > 0 {
+					n = len(s.ux.dq[0].data) // the next datagram (unix_inq_len)
+				}
+			default:
+				return -ENOTTY // netlink, packet, raw: SIOCINQ is not provided
 			}
+			put32(b[:], uint32(n))
 			if k.copyOutLocked(t.p, arg, b[:]) != nil {
 				return -EFAULT
 			}
@@ -435,6 +472,12 @@ func (k *Kernel) sysMremap(t *Thread, old, oldSize, newSize uint64, flags int, n
 	nv := v // a moved file mapping keeps its file offset
 	nv.start, nv.end = dst, dst+nn
 	m.insert(nv)
+	if v.shared || v.shm != nil {
+		// Shared pages are not copied: the moved range faults the same
+		// page-cache or shared frames back in (copying would unshare them).
+		m.carve(a, a+on)
+		return int64(dst)
+	}
 	page := make([]byte, pageSize)
 	for off := uintptr(0); off < min(on, nn); off += pageSize {
 		if present, _ := shim.Present(m.id, a+off); !present {

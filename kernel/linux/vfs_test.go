@@ -180,3 +180,55 @@ func TestTTYLineDiscipline(t *testing.T) {
 		t.Errorf("canonical -> raw: raw=%q", tt.raw)
 	}
 }
+
+// Unix98 pty pair: allocation, devpts node, lock, input/echo through the
+// slave's line discipline, hangup on master close.
+func TestPtyPair(t *testing.T) {
+	k := &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{})}
+	th := &Thread{p: &Process{pid: 5, cred: Cred{EUID: 1000}}}
+	if _, e := k.mountDevpts(th, 0); e != 0 {
+		t.Fatal(e)
+	}
+	d, e := k.openPtmx(th)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	m := d.(*ptyMaster)
+	n := k.devpts[0].root.ents["0"]
+	if n == nil || n.rdev != ptyMajor<<8 || n.uid != 1000 {
+		t.Fatalf("/dev/pts/0: %+v", n)
+	}
+	if _, e := k.openPtySlave(0); e != -EIO {
+		t.Fatalf("locked slave opened: %d", e)
+	}
+	m.p.locked = false
+	sd, e := k.openPtySlave(0)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	sd.(*tty).pty.slaveOpened()
+	s := sd.(*tty)
+	m.p.slave.feed([]byte("ls\r"))
+	if len(s.lines) != 1 || string(s.lines[0]) != "ls\n" || string(m.p.out) != "ls\r\n" {
+		t.Fatalf("input %q, echo %q", s.lines, m.p.out)
+	}
+	if m.ready()&epollIn == 0 || s.ready()&epollIn == 0 {
+		t.Fatal("readiness")
+	}
+	m.p.out = nil
+	s.emit([]byte("ok\n"))
+	if string(m.p.out) != "ok\r\n" {
+		t.Fatalf("output %q", m.p.out)
+	}
+	m.closeDev(k)
+	if s.ready()&epollHup == 0 || k.devpts[0].root.ents["0"] != nil {
+		t.Fatal("master close did not hang up the slave")
+	}
+	if _, e := k.openPtySlave(0); e != -EIO {
+		t.Fatal("reopened a hung-up slave")
+	}
+	m.p.slaveClosed(k)
+	if k.ptys[0] != nil {
+		t.Fatal("pty not freed")
+	}
+}

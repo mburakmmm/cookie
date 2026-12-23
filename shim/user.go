@@ -24,7 +24,10 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	maxMMs = 16 // mm 0 = runtime domain (ASID 0); 1..15 processes
+	// mm 0 = runtime domain (ASID 0); 1..255 processes. The index is the
+	// ASID: TCR_EL1.AS=0 (boot.S) gives 8-bit ASIDs, so 256 is the most
+	// without ASID recycling. A power of two (mmAt masks).
+	maxMMs = 256
 
 	tsUpcall  = 8 // user task waiting for the kernel
 	tsStopped = 9 // created, not started yet
@@ -179,7 +182,7 @@ func upcall(t *thread, kind uint32) {
 	upTail++
 	upcalls++
 	upcallSeq++
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		w := th(i)
 		if w.state == tsFutex && w.futex == uintptr(unsafe.Pointer(&upcallSeq)) {
 			w.upAt = monoTicks() // dispatcher wake latency (switchTo)
@@ -299,7 +302,7 @@ func FreeMM(id int) bool {
 
 //go:nosplit
 func mmInUse(id int) bool {
-	for i := 0; i < maxThreads; i++ {
+	for i := 0; i < slotHi; i++ {
 		t := th(i)
 		if t.state != tsFree && (t.user && t.mm == id || !t.user && t.copyMM == id) {
 			return true
@@ -584,7 +587,7 @@ func NewTask(id int, r *UserRegs) int {
 	d := apiLock()
 	slot := -1
 	if id > 0 && id < maxMMs && mmAt(id).used {
-		for i := 0; i < maxThreads; i++ {
+		for i := 0; i < maxThreads; i++ { // full range: a free slot may be above slotHi
 			if th(i).state == tsFree {
 				slot = i
 				break
@@ -592,6 +595,7 @@ func NewTask(id int, r *UserRegs) int {
 		}
 	}
 	if slot >= 0 {
+		slotTaken(slot)
 		t := th(slot)
 		*t = thread{}
 		t.user, t.mm, t.state = true, id, tsStopped
@@ -740,6 +744,7 @@ func FreeTask(task int) bool {
 	if t != nil {
 		*t = thread{}
 		t.state = tsFree
+		slotFreed()
 	}
 	apiUnlock(d)
 	return t != nil
@@ -814,11 +819,13 @@ func CopyOut(id int, dst uintptr, src unsafe.Pointer, n uintptr) uintptr {
 // UserStats: process-side counters for the kernel's reports.
 type UserStats struct {
 	Upcalls, Tasks, Pages, CopyFaults, OOM uint64
+	SharedPages                            uint64 // shared user frames (UserFrameAlloc) still held
 	PAN                                    bool
 }
 
 func ReadUserStats() UserStats {
-	return UserStats{Upcalls: upcalls, Tasks: userTasks, Pages: userPages, CopyFaults: userCopyFaults, OOM: userOOM, PAN: panEnabled}
+	return UserStats{Upcalls: upcalls, Tasks: userTasks, Pages: userPages, CopyFaults: userCopyFaults, OOM: userOOM,
+		SharedPages: sharedPages, PAN: panEnabled}
 }
 
 // TaskCPUNs is the CPU time a user task has run (CLOCK_THREAD_CPUTIME_ID).

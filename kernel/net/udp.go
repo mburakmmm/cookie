@@ -210,3 +210,14 @@ func (s *Stack) udpInput(src, dst IP, b []byte) {
 		return
 	}
 }
+
+// NextSize is the length of the next queued datagram (FIONREAD/SIOCINQ on
+// a UDP socket, as Linux: the first datagram, not the whole queue).
+func (c *UDPConn) NextSize() int {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	if len(c.q) == 0 {
+		return 0
+	}
+	return len(c.q[0].data)
+}

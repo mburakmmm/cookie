@@ -132,8 +132,8 @@ func TestFDTable(t *testing.T) {
 func TestEpollReadiness(t *testing.T) {
 	k := &Kernel{fdChange: make(chan struct{})}
 	ev := &openFile{k: k, kind: fileEventfd, refs: 1, ev: &eventfd{}}
-	set := &epollSet{items: map[int]*epItem{
-		3: {fd: 3, f: ev, events: epollIn | epollET, data: 33, lastGen: ^uint64(0)},
+	set := &epollSet{items: map[epKey]*epItem{
+		{3, ev}: {fd: 3, f: ev, events: epollIn | epollET, data: 33, lastGen: ^uint64(0)},
 	}}
 	if got := set.collect(8); len(got) != 0 {
 		t.Fatalf("empty eventfd reported: %v", got)
@@ -146,11 +146,11 @@ func TestEpollReadiness(t *testing.T) {
 	if got := set.collect(8); len(got) != 0 {
 		t.Fatalf("edge-triggered reported twice without a new edge: %v", got)
 	}
-	set.items[3].events = epollIn // level-triggered: reported while readable
+	set.items[epKey{3, ev}].events = epollIn // level-triggered: reported while readable
 	if len(set.collect(8)) != 1 || len(set.collect(8)) != 1 {
 		t.Error("level-triggered")
 	}
-	set.items[3].events = epollIn | epollOneshot
+	set.items[epKey{3, ev}].events = epollIn | epollOneshot
 	if len(set.collect(8)) != 1 || len(set.collect(8)) != 0 {
 		t.Error("EPOLLONESHOT")
 	}
@@ -160,7 +160,99 @@ func TestEpollReadiness(t *testing.T) {
 	}
 }
 
+// Edge-triggered: a readiness bit rising without any I/O call on the file
+// (a peer's FIN or data arriving from the network) is an edge, as on Linux;
+// a bit that stays up is not reported again.
+func TestEpollEdgeOnRisingBit(t *testing.T) {
+	k := &Kernel{fdChange: make(chan struct{})}
+	ev := &openFile{k: k, kind: fileEventfd, refs: 1, ev: &eventfd{}}
+	set := &epollSet{items: map[epKey]*epItem{
+		{3, ev}: {fd: 3, f: ev, events: epollIn | epollOut | epollET, data: 33, lastGen: ^uint64(0)},
+	}}
+	if got := set.collect(8); len(got) != 1 || got[0][0] != epollOut {
+		t.Fatalf("first report: %v", got)
+	}
+	ev.ev.count = 1 // becomes readable; f.gen does not move
+	if got := set.collect(8); len(got) != 1 || got[0][0] != epollIn|epollOut {
+		t.Fatalf("rising EPOLLIN not reported: %v", got)
+	}
+	if got := set.collect(8); len(got) != 0 {
+		t.Fatalf("no new edge, reported again: %v", got)
+	}
+	ev.ev.count = 0 // drops (seen while waiting), then rises again
+	set.collect(8)
+	ev.ev.count = 1
+	if got := set.collect(8); len(got) != 1 {
+		t.Fatalf("second rise not reported: %v", got)
+	}
+}
+
+// A closed fd whose number is reused for another file is a new epoll item
+// (nginx: accept after close); the closed file's item is not in the way.
+func TestEpollFdReuse(t *testing.T) {
+	k := &Kernel{fdChange: make(chan struct{})}
+	a := &openFile{k: k, kind: fileEventfd, refs: 1, ev: &eventfd{}}
+	b := &openFile{k: k, kind: fileEventfd, refs: 1, ev: &eventfd{}}
+	set := &epollSet{items: map[epKey]*epItem{}}
+	if r := set.ctl(epollCtlAdd, 10, a, epollIn|epollET, 1); r != 0 {
+		t.Fatal(r)
+	}
+	if r := set.ctl(epollCtlAdd, 10, a, epollIn, 1); r != -EEXIST {
+		t.Fatalf("same (fd, file) twice: %d", r)
+	}
+	a.refs = 0 // closed
+	if r := set.ctl(epollCtlMod, 10, b, epollIn, 2); r != -ENOENT {
+		t.Fatalf("MOD of an unregistered file at a reused fd: %d", r)
+	}
+	if r := set.ctl(epollCtlAdd, 10, b, epollIn|epollET, 2); r != 0 {
+		t.Fatalf("ADD at a reused fd: %d", r)
+	}
+	b.ev.count = 1
+	if got := set.collect(8); len(got) != 1 || got[0][1] != 2 || len(set.items) != 1 {
+		t.Fatalf("reused fd: %v, %d items", got, len(set.items))
+	}
+}
+
 func withBytes(b []byte, off int, s string) []byte {
 	copy(b[off:], s)
 	return b
+}
+
+// Shared anonymous objects stay referenced while any address space maps
+// any part of them (shm.go): split VMAs count once, a fork copy adds a
+// reference, and the last address space dropping it releases it.
+func TestShmRefs(t *testing.T) {
+	o := newShm(4 * pageSize)
+	parent := &addrSpace{}
+	parent.vmas = []vma{{start: 0x10000000, end: 0x10004000, shm: o}}
+	parent.syncShm()
+	if o.refs != 1 {
+		t.Fatalf("after mmap: refs=%d", o.refs)
+	}
+	v := parent.vmas[0]
+	parent.vmas = []vma{v.sub(v.start, v.start+pageSize), v.sub(v.start+2*pageSize, v.end)} // munmap of one page
+	parent.syncShm()
+	if o.refs != 1 || parent.vmas[1].off != 2*pageSize {
+		t.Fatalf("after a split: refs=%d off=%#x", o.refs, parent.vmas[1].off)
+	}
+	child := &addrSpace{vmas: append([]vma(nil), parent.vmas...)}
+	child.syncShm()
+	if o.refs != 2 {
+		t.Fatalf("after fork: refs=%d", o.refs)
+	}
+	parent.vmas = nil
+	parent.syncShm()
+	if o.refs != 1 {
+		t.Fatalf("after the parent's exit: refs=%d", o.refs)
+	}
+	child.vmas = child.vmas[:1]
+	child.syncShm()
+	if o.refs != 1 {
+		t.Fatalf("child still maps a part: refs=%d", o.refs)
+	}
+	child.vmas = nil
+	child.syncShm()
+	if o.refs != 0 {
+		t.Fatalf("after the last unmap: refs=%d", o.refs)
+	}
 }

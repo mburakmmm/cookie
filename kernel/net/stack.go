@@ -76,6 +76,7 @@ type Stack struct {
 	listen  map[uint16][]*TCPConn
 	nextEph uint16
 	loopq   [][]byte
+	packet  []*PacketConn // AF_PACKET sockets (packet.go)
 	changed chan struct{}
 
 	// DropEvery drops every n-th outbound TCP segment (test hook for
@@ -197,6 +198,9 @@ func (s *Stack) Input(frame []byte) {
 	dst := frame[0:6]
 	if !(isBroadcast(dst) || [6]byte(dst) == s.MAC) {
 		return
+	}
+	if len(s.packet) > 0 {
+		s.packetInput(frame)
 	}
 	switch binary.BigEndian.Uint16(frame[12:]) {
 	case ethARP:
@@ -420,4 +424,15 @@ func (s *Stack) timers() {
 		}
 		s.unlock()
 	}
+}
+
+// Counts reports the live connections (resource accounting): TCP
+// connections in any state (TIME_WAIT included), UDP and packet sockets.
+func (s *Stack) Counts() (tcp, udp, packet int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.udp {
+		udp += len(l)
+	}
+	return len(s.tcp), udp, len(s.packet)
 }

@@ -28,6 +28,7 @@ type Process struct {
 	umask      int
 	sid        int
 	ctty       *tty
+	rlim       rlimits
 	secure     bool // AT_SECURE: started through a set-user/group-ID image
 	execed     bool // has called execve (setpgid by the parent: EACCES)
 	execTime   time.Time
@@ -55,8 +56,10 @@ type Process struct {
 
 // Thread is one Linux thread: a shim EL0 task plus its servicing goroutine.
 type Thread struct {
-	execName   string // execve: base name of the file asked for (the new comm)
-	lockWait   any    // F_SETLKW: the lock owner this thread waits for (deadlock detection)
+	scmOut     []*openFile // SCM_RIGHTS being sent (sendmsg -> unixSend)
+	scmIn      []*openFile // SCM_RIGHTS received (unixRecv -> recvmsg)
+	execName   string      // execve: base name of the file asked for (the new comm)
+	lockWait   any         // F_SETLKW: the lock owner this thread waits for (deadlock detection)
 	tid        int
 	task       int
 	p          *Process
@@ -131,8 +134,11 @@ func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Proc
 	p.fds = newConsoleFDs(k)
 	p.sig = &sigHand{}
 	p.cwd, p.root, p.umask, p.sid = k.fs.root, k.fs.root, 022, p.pid
+	p.rlim = defaultRlimits()
 	if parent != nil {
 		p.cwd, p.root, p.umask, p.sid, p.ctty = parent.cwd, parent.root, parent.umask, parent.sid, parent.ctty
+		p.rlim = parent.rlim
+		p.undumpable = parent.undumpable // mm flags are inherited by fork
 	}
 	k.procs[p.pid] = p
 	return p
@@ -295,6 +301,7 @@ func (k *Kernel) processDeadLocked(p *Process) {
 	}
 	p.mm.free()
 	p.fds.closeAll()
+	k.reapMapOrphansLocked()
 	if p.ctty != nil && p.sid == p.pid { // the session leader is gone: hang up
 		p.ctty.signalPgrp(sigHUP)
 		p.ctty.signalPgrp(sigCONT)

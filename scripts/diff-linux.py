@@ -1,6 +1,7 @@
 """Compare an M03 differential run on Cookie with the Linux 6.12 reference.
 Usage: diff-linux.py cookie.log linux.log. Only program output and the
-"== RUN/STATUS" framing count; kernel/boot noise is ignored. Exit 1 on any
+"== RUN/STATUS" framing count; kernel/boot noise and "INFO " lines (measurements
+that differ by nature, such as memory figures) are ignored. Exit 1 on any
 difference."""
 import re, sys
 
@@ -25,7 +26,7 @@ def runs(path):
             out[cur].append(line)
             cur = None
             continue
-        if cur is not None and not re.match(r"^\[(shim|linux|run\.sh)\]|^M00 TEST |^COOKIE-|^\[ *[0-9]+\.[0-9]+\] |^\t|^goroutine |^main\.|^created by |^cookie/|^syscall\.|^runtime\.|^qemu-system|^TIMING ", line) and line:
+        if cur is not None and not re.match(r"^\[(shim|linux|run\.sh)\]|^M00 TEST |^COOKIE-|^\[ *[0-9]+\.[0-9]+\] |^\t|^goroutine |^main\.|^created by |^cookie/|^syscall\.|^runtime\.|^qemu-system|^TIMING |^INFO ", line) and line:
             out[cur].append(line)
     return out
 

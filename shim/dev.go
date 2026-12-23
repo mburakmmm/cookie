@@ -145,7 +145,7 @@ func devIRQ(intid uint32) bool {
 		d.events++
 		d.irqs++
 		w := uintptr(unsafe.Pointer(&d.events))
-		for j := 0; j < maxThreads; j++ {
+		for j := 0; j < slotHi; j++ {
 			t := th(j)
 			if t.state == tsFutex && t.futex == w {
 				t.state = tsRunnable
@@ -188,6 +188,36 @@ func DMAAlloc() (pa, va uintptr) {
 	}
 	return p, p2v(p)
 }
+
+// UserFrameAlloc returns a zeroed frame for memory a process shares
+// (MAP_SHARED|MAP_ANONYMOUS) and maps with MapFrame, or 0 when only the
+// kernel's reserve is left (the same rule as Map: a process cannot starve
+// the runtime domain). Free it with UserFrameFree.
+func UserFrameAlloc() uintptr {
+	d := apiLock()
+	var p uintptr
+	if framesTotal-framesUsed < userReserveFrames {
+		userOOM++
+	} else if p = allocFrame(); p != 0 {
+		sharedPages++
+	}
+	apiUnlock(d)
+	return p
+}
+
+// UserFrameFree returns a frame from UserFrameAlloc; no page table may
+// still map it.
+func UserFrameFree(pa uintptr) {
+	d := apiLock()
+	freeFrame(pa)
+	sharedPages--
+	apiUnlock(d)
+}
+
+var sharedPages uint64
+
+// PhysToVirt is the kernel (physmap) address of a frame from UserFrameAlloc.
+func PhysToVirt(pa uintptr) uintptr { return p2v(pa) }
 
 // DMAFree returns a frame from DMAAlloc.
 //

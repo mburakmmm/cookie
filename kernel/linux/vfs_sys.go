@@ -123,6 +123,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			return e
 		}
 		f.kind, f.dev = fileDevice, d
+		if tt, ok := d.(*tty); ok && tt.pty != nil {
+			tt.pty.slaveOpened() // released in openFile.release
+		}
 		if tt, ok := d.(*tty); ok && flags&oNoctty == 0 && ino.rdev != 5<<8|1 {
 			// open of a terminal by a session leader without one makes it
 			// the controlling terminal (/dev/console never does).
@@ -194,7 +197,14 @@ func (k *Kernel) fileInode(f *openFile) *inode {
 	if f.kind == fileDevice {
 		mode = sIFCHR | 0620
 	}
-	return &inode{ino: 1, mode: mode, nlink: 1, atime: bootTime, mtime: bootTime, ctime: bootTime}
+	ino := uint64(1)
+	switch {
+	case f.kind == fileSocket && f.sock != nil && f.sock.id != 0:
+		ino = f.sock.id
+	case f.kind == filePipe && f.pipe != nil:
+		ino = f.pipe.id
+	}
+	return &inode{ino: ino, mode: mode, nlink: 1, atime: bootTime, mtime: bootTime, ctime: bootTime}
 }
 
 func ts(b []byte, tm time.Time) {
@@ -211,10 +221,7 @@ func statBytes(i *inode) []byte {
 	put32(b[24:], i.uid)
 	put32(b[28:], i.gid)
 	put64(b[32:], uint64(newEncodeDev(i.rdev)))
-	size := int64(len(i.data))
-	if i.x != nil {
-		size = i.x.size
-	}
+	size := inodeSize(i)
 	if i.isLink() {
 		size = int64(len(i.target))
 	}
@@ -223,7 +230,7 @@ func statBytes(i *inode) []byte {
 	}
 	put64(b[48:], uint64(size))
 	put32(b[56:], pageSize)
-	put64(b[64:], uint64((len(i.data)+511)/512))
+	put64(b[64:], uint64((inodeSize(i)+511)/512))
 	if i.x != nil {
 		put64(b[0:], uint64(fsKey(i)))
 		put64(b[64:], uint64(i.x.blocks512))
@@ -500,7 +507,7 @@ func (k *Kernel) sysUnlinkat(t *Thread, dirfd int, pathVA uint64, flags int) int
 	}
 	k.fs.unlink(res.parent, res.last)
 	if v.unlinked && v.isReg() && v.x == nil {
-		k.fs.used -= int64(len(v.data)) // freed when the last open file closes (Go GC)
+		k.fs.used -= k.isize(v) // freed when the last open file closes (Go GC; frames: dropInodeMem)
 	}
 	if v.unlinked {
 		k.linkGone(v)
@@ -858,6 +865,10 @@ func (k *Kernel) truncateLocked(t *Thread, i *inode, size int64) int64 {
 	if size < 0 {
 		return -EINVAL
 	}
+	if lim := t.p.rlim[rlimFSIZE].cur; lim != rlimInf && uint64(size) > lim && size > k.isize(i) {
+		k.sendThreadSignalLocked(t, sigXFSZ, sigInfo{code: siKernel})
+		return -EFBIG // inode_newsize_ok
+	}
 	if i.isDir() {
 		return -EISDIR
 	}
@@ -1068,6 +1079,8 @@ func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
 		f.off = end
 		f.ino.mtime = time.Now()
 		return int64(len(b))
+	case fileSocket:
+		return k.sockSend(t, f, f.sock, b, 0, nil, "")
 	case fileDevice:
 		if tt, ok := f.dev.(*tty); ok {
 			tt.emit(b)

@@ -47,6 +47,7 @@ type tty struct {
 	edit     []byte   // canonical line being edited
 	lines    [][]byte // completed canonical lines (an empty one is EOF)
 	raw      []byte   // non-canonical input
+	pty      *pty     // the pair this is the slave of (nil: the console)
 	pgrp     int      // foreground process group
 	sid      int      // session this is the controlling terminal of (0: none)
 	inBytes  uint64
@@ -258,6 +259,9 @@ func (t *tty) read(k *Kernel, th *Thread, f *openFile, buf, n uint64) int64 {
 				deadline = time.Now().Add(time.Duration(vtime) * 100 * time.Millisecond)
 			}
 		}
+		if t.pty != nil && t.pty.masters == 0 {
+			return 0 // hung up: end of file
+		}
 		if f.flags&oNonblock != 0 {
 			return -EAGAIN
 		}
@@ -283,6 +287,19 @@ func (t *tty) write(k *Kernel, th *Thread, f *openFile, buf, n uint64) int64 {
 	if n > 1<<20 {
 		n = 1 << 20
 	}
+	if p := t.pty; p != nil {
+		if p.masters == 0 {
+			return -EIO // hung up
+		}
+		ok, e := k.waitDev(th, f, func() bool { return p.masters == 0 || len(p.out) < ptyBufMax })
+		if !ok {
+			return e
+		}
+		if p.masters == 0 {
+			return -EIO
+		}
+		n = min(n, uint64(ptyBufMax-len(p.out)))
+	}
 	b := make([]byte, n)
 	if k.copyInLocked(th.p, buf, b) != nil {
 		return -EFAULT
@@ -292,7 +309,13 @@ func (t *tty) write(k *Kernel, th *Thread, f *openFile, buf, n uint64) int64 {
 }
 
 func (t *tty) ready() uint32 {
+	if t.pty != nil && t.pty.masters == 0 {
+		return epollIn | epollOut | epollHup | epollErr
+	}
 	r := uint32(epollOut)
+	if t.pty != nil && len(t.pty.out) >= ptyBufMax {
+		r = 0
+	}
 	if len(t.lines) > 0 || t.tio.lflag&tICANON == 0 && len(t.raw) > 0 {
 		r |= epollIn
 	}
@@ -443,6 +466,9 @@ func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) 
 		case 1:
 		default:
 			return -EINVAL
+		}
+		if t.pty != nil && arg != 0 {
+			t.pty.out = nil // TCOFLUSH: output the master has not read yet
 		}
 		return 0
 	case tcsbrk, tcxonc:

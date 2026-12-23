@@ -71,11 +71,16 @@ func testMemorySemantics() {
 	_, e = raw(syscall.SYS_MUNMAP, p+1, 4096)
 	ok, d := errIs(e, syscall.EINVAL)
 	check("munmap-unaligned", ok, d)
-	_, e = raw(syscall.SYS_MUNMAP, p, n)
+	// Unmap the middle page only and probe the hole: another M (GC, heap
+	// growth on another CPU) may mmap a freed range at once, but the runtime
+	// allocates 64 KiB or more, so a one-page hole between our own pages
+	// stays unmapped.
+	_, e = raw(syscall.SYS_MUNMAP, p+4096, 4096)
 	check("munmap", e == 0, fmt.Sprint(e))
-	_, e = raw(syscall.SYS_MADVISE, p, 4096, syscall.MADV_DONTNEED)
+	_, e = raw(syscall.SYS_MADVISE, p+4096, 4096, syscall.MADV_DONTNEED)
 	ok, d = errIs(e, syscall.ENOMEM)
 	check("madvise-unmapped", ok, d)
+	raw(syscall.SYS_MUNMAP, p, n) // the rest (the hole is ignored, as on Linux)
 	_, e = raw(syscall.SYS_MMAP, 0, 0, syscall.PROT_READ, syscall.MAP_PRIVATE|syscall.MAP_ANONYMOUS, ^uintptr(0), 0)
 	ok, d = errIs(e, syscall.EINVAL)
 	check("mmap-len0", ok, d)
