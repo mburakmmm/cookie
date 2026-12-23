@@ -19,6 +19,8 @@ Kaynak: Cookie'nin her boot sonunda bastığı `[abi]` envanteri. Envanter, kull
 
 ## 2. Bu fazda kapatılmayan açıklar (proje sahibi kararı bekliyor)
 
+> **M07R güncellemesi (2026-12-23):** Linux AIO dışındaki tüm kalemler M07R'de kapatıldı; ayrıntı ve kanıt [`docs/m07r/REPORT.md`](../m07r/REPORT.md). İnce taneli kilitlerde yalnızca ilk ayrıştırma (anonim sayfa hataları `k.mu` dışında) yapıldı; kalan büyük tutucular orada listeleniyor. Aşağıdaki tablo M07H anındaki durumdur.
+
 | Açık | Neden kapatılmadı | Etki |
 |---|---|---|
 | Bind mount (`MS_BIND`) | VFS'te bağlama kökü inode'a bağlı (`inode.mntOf`); `..` çözümü inode'un tek bağlamasından geçiyor. Aynı dizinin iki bağlamanın kökü olması (mount, inode) çifti ile yol yürüyüşü ister (Linux vfsmount+dentry). Mimari değişiklik | OpenRC bootmisc uyarısı; chroot/konteyner kurulumları |

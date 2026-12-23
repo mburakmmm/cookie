@@ -15,6 +15,7 @@ type Process struct {
 	name            string
 	cred            Cred
 	mm              *addrSpace
+	mmFast          atomic.Pointer[addrSpace] // p.mm, for the fast fault path (fastfault.go)
 	threads         map[int]*Thread
 	fds             *fdTable
 	sig             *sigHand
@@ -25,6 +26,8 @@ type Process struct {
 	children        map[int]*Process
 
 	cwd, root  *inode
+	cwdM       *mount // the mounts cwd and root are reached through
+	rootM      *mount
 	umask      int
 	sid        int
 	ctty       *tty
@@ -33,8 +36,9 @@ type Process struct {
 	execed     bool // has called execve (setpgid by the parent: EACCES)
 	execTime   time.Time
 	startTime  time.Time
-	inProcRead bool // reading its own /proc entry (shown as running)
-	undumpable bool // credentials changed (or set-id exec): /proc entries owned by root
+	inProcRead bool   // reading its own /proc entry (shown as running)
+	undumpable bool   // credentials changed (or set-id exec): /proc entries owned by root
+	persona    uint32 // personality(2) (aslr.go)
 	argv       []string
 	envp       []string
 	exePath    string
@@ -96,7 +100,7 @@ func (k *Kernel) Spawn(name string, image []byte, argv, envp []string, cred Cred
 		k.dropProcessLocked(p)
 		return nil, err
 	}
-	p.mm = mm
+	p.setMM(mm)
 	mm.maxPages = k.MaxProcessPages
 	entry, sp, err := k.loadELF(p, image, argv, envp)
 	if err != nil {
@@ -134,11 +138,14 @@ func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Proc
 	p.fds = newConsoleFDs(k)
 	p.sig = &sigHand{}
 	p.cwd, p.root, p.umask, p.sid = k.fs.root, k.fs.root, 022, p.pid
+	p.cwdM, p.rootM = k.rootMnt, k.rootMnt
 	p.rlim = defaultRlimits()
 	if parent != nil {
 		p.cwd, p.root, p.umask, p.sid, p.ctty = parent.cwd, parent.root, parent.umask, parent.sid, parent.ctty
+		p.cwdM, p.rootM = parent.cwdM, parent.rootM
 		p.rlim = parent.rlim
 		p.undumpable = parent.undumpable // mm flags are inherited by fork
+		p.persona = parent.persona
 	}
 	k.procs[p.pid] = p
 	return p
@@ -200,6 +207,14 @@ func (k *Kernel) serve(t *Thread) {
 		}
 		if !shim.GetRegs(t.task, &t.regs) {
 			fmt.Fprintf(k.log, "[linux] tid %d: task %d not waiting\n", t.tid, t.task)
+			continue
+		}
+		if t.regs.Kind == shim.UpFault && k.fastFault(t) {
+			k.faults.Add(1)
+			shim.Resume(t.task) // registers unchanged: the instruction retries
+			if len(t.intr) > 0 {
+				shim.Kick(t.task) // notified meanwhile: trap into the k.mu path (fastfault.go)
+			}
 			continue
 		}
 		t0 := time.Now()

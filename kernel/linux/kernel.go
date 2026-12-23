@@ -55,14 +55,19 @@ type Kernel struct {
 
 	rtQueued int // queued real-time signal instances (all processes)
 
-	nrCount   map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
-	mounts    []*mount
-	disks     []BlockDevice
-	net       *knet.Stack
-	netNIC    bool
-	abstract  map[string]*unixSock
-	unixBound map[*inode]*unixSock
-	hostname  string
+	nrCount     map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
+	mounts      []*mount
+	rootMnt     *mount          // the initial tmpfs root ("rootfs")
+	pc          pageCache       // ext2 page-cache reclaim (pagecache.go)
+	mountAt     map[mkey]*mount // top mount attached at (parent mount, point)
+	disks       []BlockDevice
+	net         *knet.Stack
+	netNIC      bool
+	abstract    map[string]*unixSock
+	unixBound   map[*inode]*unixSock
+	hostname    string
+	randomizeVA int           // /proc/sys/kernel/randomize_va_space (aslr.go)
+	realtimeSet chan struct{} // closed and renewed when CLOCK_REALTIME is set (clock.go)
 
 	upcalls, syscalls, faults atomic.Uint64
 	perf                      perf // upcall cost accounting (perf.go)
@@ -75,20 +80,24 @@ type Kernel struct {
 // New creates the kernel personality and starts its upcall dispatcher.
 func New(console io.Writer, log io.Writer) *Kernel {
 	k := &Kernel{
-		procs:    map[int]*Process{},
-		nextPID:  2, // 1 is init: the runtime domain itself
-		futex:    map[futexKey][]*futexWaiter{},
-		fdChange: make(chan struct{}),
-		out:      console,
-		fs:       newVFS(),
-		stdin:    os.Stdin,
-		log:      newKlog(log),
-		enosys:   map[uint64]bool{},
-		nrCount:  map[uint64]uint64{},
-		hostname: "(none)", // UTS_NODENAME, the Linux default until sethostname
+		procs:       map[int]*Process{},
+		nextPID:     2, // 1 is init: the runtime domain itself
+		futex:       map[futexKey][]*futexWaiter{},
+		fdChange:    make(chan struct{}),
+		out:         console,
+		fs:          newVFS(),
+		stdin:       os.Stdin,
+		log:         newKlog(log),
+		enosys:      map[uint64]bool{},
+		nrCount:     map[uint64]uint64{},
+		hostname:    "(none)", // UTS_NODENAME, the Linux default until sethostname
+		randomizeVA: 2,
+		realtimeSet: make(chan struct{}),
 
 		MaxProcessPages: 65536, // 256 MiB
 	}
+	k.rootMnt = &mount{fstype: "rootfs", source: "rootfs", root: k.fs.root}
+	k.mountAt = map[mkey]*mount{}
 	k.waitq = sync.NewCond(&k.mu)
 	k.console = newTTY(k, console)
 	k.net = knet.New(nil, [6]byte{}) // loopback only, until AttachNet

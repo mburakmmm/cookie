@@ -136,7 +136,7 @@ func (k *Kernel) unixBind(t *Thread, u *unixSock, va, n uint64) int64 {
 	if !permitted(t.p.cred, res.parent, mayWrite|mayExec, false) {
 		return -EACCES
 	}
-	i, e := k.newChildLocked(t.p, res.parent, res.last, sIFSOCK|(0777&^uint32(t.p.umask)))
+	i, e := k.newChildLocked(t.p, res.pmnt, res.parent, res.last, sIFSOCK|(0777&^uint32(t.p.umask)))
 	if e != 0 {
 		return e
 	}

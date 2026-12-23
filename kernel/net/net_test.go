@@ -3,6 +3,7 @@ package net
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"testing"
 	"time"
@@ -42,8 +43,8 @@ func pair(t *testing.T, drop int) (*Stack, *Stack) {
 			a.Input(f)
 		}
 	}()
-	a.Configure(IP{10, 0, 2, 15}, IP{255, 255, 255, 0}, IP{10, 0, 2, 2}, true)
-	b.Configure(IP{10, 0, 2, 2}, IP{255, 255, 255, 0}, IP{}, true)
+	a.Configure(V4(10, 0, 2, 15), V4(255, 255, 255, 0), V4(10, 0, 2, 2), true)
+	b.Configure(V4(10, 0, 2, 2), V4(255, 255, 255, 0), Any4, true)
 	return a, b
 }
 
@@ -64,13 +65,13 @@ func TestUDPAndARP(t *testing.T) {
 		t.Fatal(err)
 	}
 	cl := a.NewUDP()
-	if _, err := cl.SendTo([]byte("query"), &Addr{IP{10, 0, 2, 2}, 53}); err != nil {
+	if _, err := cl.SendTo([]byte("query"), &Addr{IP: V4(10, 0, 2, 2), Port: 53}); err != nil {
 		t.Fatal(err)
 	}
 	wait(t, "datagram", srv.Readable)
 	buf := make([]byte, 3)
 	n, full, from, err := srv.RecvFrom(buf)
-	if err != nil || n != 3 || full != 5 || from.IP != (IP{10, 0, 2, 15}) || from.Port != cl.LocalAddr().Port {
+	if err != nil || n != 3 || full != 5 || from.IP != (V4(10, 0, 2, 15)) || from.Port != cl.LocalAddr().Port {
 		t.Fatalf("recvfrom: %d %d %v %v", n, full, from, err)
 	}
 	if err := (b.NewUDP()).Bind(Addr{Port: 53}); !errors.Is(err, ErrAddrInUse) {
@@ -92,7 +93,7 @@ func transfer(t *testing.T, drop int, size int) {
 	}
 	l.Listen(4)
 	c := a.NewTCP()
-	if err := c.Connect(Addr{IP{10, 0, 2, 2}, 7777}); !errors.Is(err, ErrInProgress) {
+	if err := c.Connect(Addr{IP: V4(10, 0, 2, 2), Port: 7777}); !errors.Is(err, ErrInProgress) {
 		t.Fatal(err)
 	}
 	wait(t, "connect", c.Connected)
@@ -142,13 +143,13 @@ func TestTCPTransferWithLoss(t *testing.T) { transfer(t, 20, 256<<10) }
 func TestTCPRefusedAndUnreachable(t *testing.T) {
 	a, _ := pair(t, 0)
 	c := a.NewTCP()
-	c.Connect(Addr{IP{10, 0, 2, 2}, 9})
+	c.Connect(Addr{IP: V4(10, 0, 2, 2), Port: 9})
 	wait(t, "refused", func() bool { return c.st() == stClosed })
 	if err := c.Pending(); !errors.Is(err, ErrConnRefused) {
 		t.Errorf("want ECONNREFUSED, got %v", err)
 	}
 	u := a.NewTCP()
-	u.Connect(Addr{IP{10, 0, 2, 99}, 80}) // nobody answers ARP
+	u.Connect(Addr{IP: V4(10, 0, 2, 99), Port: 80}) // nobody answers ARP
 	wait(t, "unreachable", func() bool { return u.st() == stClosed })
 	if err := u.Pending(); !errors.Is(err, ErrHostUnreach) {
 		t.Errorf("want EHOSTUNREACH, got %v", err)
@@ -159,19 +160,154 @@ func TestLoopback(t *testing.T) {
 	s := New(nil, [6]byte{})
 	s.SetLoopback(true)
 	l := s.NewTCP()
-	l.Bind(Addr{IP{127, 0, 0, 1}, 80}, false)
+	l.Bind(Addr{IP: V4(127, 0, 0, 1), Port: 80}, false)
 	l.Listen(1)
 	c := s.NewTCP()
-	c.Connect(Addr{IP{127, 0, 0, 1}, 80})
+	c.Connect(Addr{IP: V4(127, 0, 0, 1), Port: 80})
 	wait(t, "loopback connect", c.Connected)
 	var srv *TCPConn
 	wait(t, "accept", func() bool { srv, _ = l.Accept(); return srv != nil })
 	c.Write([]byte("ping"))
 	buf := make([]byte, 8)
 	wait(t, "data", func() bool { n, _ := srv.Read(buf); return n == 4 })
-	if c.Connect(Addr{IP{127, 0, 0, 1}, 80}) != ErrIsConn {
+	if c.Connect(Addr{IP: V4(127, 0, 0, 1), Port: 80}) != ErrIsConn {
 		t.Error("connect twice")
 	}
 }
 
 func (c *TCPConn) st() int { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.state }
+
+// IPv6: link-local addresses from the MACs after DAD, neighbor discovery,
+// TCP and UDP over IPv6, ::1, dual-stack sockets and IPV6_V6ONLY.
+func TestIPv6(t *testing.T) {
+	a, b := pair(t, 0)
+	a.SetLoopback(true)
+	lla := func(s *Stack) IP { return eui64(IP{[16]byte{0: 0xfe, 1: 0x80}}, s.MAC) }
+	wait(t, "DAD", func() bool {
+		for _, s := range []*Stack{a, b} {
+			s.mu.Lock()
+			ok := s.local6(lla(s))
+			s.mu.Unlock()
+			if !ok {
+				return false
+			}
+		}
+		return true
+	})
+	if got := lla(a).String(); got != "fe80::ff:fe00:1" {
+		t.Fatalf("EUI-64 link-local %s", got)
+	}
+	// UDP a -> b over link-local (neighbor discovery first).
+	srv := b.NewUDP6()
+	if err := srv.Bind(Addr{IP: Any6, Port: 53}); err != nil {
+		t.Fatal(err)
+	}
+	cl := a.NewUDP6()
+	if _, err := cl.SendTo([]byte("q6"), &Addr{IP: lla(b), Port: 53}); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 16)
+	var from Addr
+	wait(t, "UDP over IPv6", func() bool {
+		n, _, f, err := srv.RecvFrom(buf)
+		from = f
+		return err == nil && n == 2
+	})
+	if from.IP != lla(a) {
+		t.Fatalf("from %v", from.IP)
+	}
+	// TCP over IPv6, accepted by a dual-stack listener.
+	l := b.NewTCP6()
+	l.Bind(Addr{IP: Any6, Port: 80}, false)
+	l.Listen(4)
+	c := a.NewTCP6()
+	if err := c.Connect(Addr{IP: lla(b), Port: 80}); !errors.Is(err, ErrInProgress) {
+		t.Fatal(err)
+	}
+	var sc *TCPConn
+	wait(t, "TCP accept over IPv6", func() bool { sc, _ = l.Accept(); return sc != nil })
+	if sc.maxMSS() != 1440 || !sc.V6 {
+		t.Fatalf("accepted: mss %d v6 %v", sc.maxMSS(), sc.V6)
+	}
+	// The same dual-stack listener takes IPv4, seen IPv4-mapped.
+	c4 := a.NewTCP()
+	c4.Connect(Addr{IP: V4(10, 0, 2, 2), Port: 80})
+	var sc4 *TCPConn
+	wait(t, "IPv4 on a dual-stack listener", func() bool { sc4, _ = l.Accept(); return sc4 != nil })
+	if !sc4.remote.IP.Is4() || sc4.remote.IP != V4(10, 0, 2, 15) {
+		t.Fatalf("v4 peer %v", sc4.remote.IP)
+	}
+	// Bind conflicts: :: (dual) against 0.0.0.0; V6ONLY lets both bind.
+	u4 := a.NewUDP()
+	u4.Bind(Addr{IP: Any4, Port: 5000})
+	u6 := a.NewUDP6()
+	if err := u6.Bind(Addr{IP: Any6, Port: 5000}); !errors.Is(err, ErrAddrInUse) {
+		t.Fatalf("dual-stack :: over 0.0.0.0: %v", err)
+	}
+	u6o := a.NewUDP6()
+	u6o.V6Only = true
+	if err := u6o.Bind(Addr{IP: Any6, Port: 5000}); err != nil {
+		t.Fatalf("v6only :: next to 0.0.0.0: %v", err)
+	}
+	if err := u6o.Connect(Addr{IP: V4(10, 0, 2, 2), Port: 9}); !errors.Is(err, ErrNetUnreach) {
+		t.Fatalf("v6only to an IPv4 peer: %v", err)
+	}
+	// ::1 loopback.
+	lo := a.NewTCP6()
+	lo.Bind(Addr{IP: Loopback6, Port: 81}, false)
+	lo.Listen(1)
+	lc := a.NewTCP6()
+	lc.Connect(Addr{IP: Loopback6, Port: 81})
+	wait(t, "::1", func() bool { x, _ := lo.Accept(); return x != nil })
+	// No global route without a router.
+	if err := a.NewTCP6().Connect(Addr{IP: From16([]byte{0x20, 1, 0xd, 0xb8, 15: 1}), Port: 80}); !errors.Is(err, ErrNetUnreach) {
+		t.Fatalf("global without a router: %v", err)
+	}
+}
+
+// A Router Advertisement: default router, on-link prefix and a SLAAC
+// address (EUI-64) that becomes usable after DAD.
+func TestSLAAC(t *testing.T) {
+	a, _ := pair(t, 0)
+	router := From16([]byte{0xfe, 0x80, 15: 2})
+	ra := make([]byte, 16+32+8)
+	ra[0], ra[4] = icmp6RA, 64
+	ra[6], ra[7] = 0x07, 0x08 // router lifetime 1800 s
+	o := ra[16:]
+	o[0], o[1], o[2], o[3] = ndOptPrefix, 4, 64, 0xc0 // L, A
+	copy(o[4:], []byte{0, 1, 0x51, 0x80})             // valid 86400
+	copy(o[8:], []byte{0, 0, 0x38, 0x40})             // preferred 14400
+	copy(o[16:], []byte{0xfe, 0xc0})
+	ra[48], ra[49] = ndOptSLLA, 1
+	copy(ra[50:], []byte{0x52, 0x55, 10, 0, 2, 2})
+	binary.BigEndian.PutUint16(ra[2:], checksum(ra, pseudo(router, allNodes, protoICMPv6, len(ra))))
+	p := make([]byte, 40+len(ra))
+	p[0], p[6], p[7] = 0x60, protoICMPv6, 255
+	binary.BigEndian.PutUint16(p[4:], uint16(len(ra)))
+	copy(p[8:], router.b[:])
+	copy(p[24:], allNodes.b[:])
+	copy(p[40:], ra)
+	a.mu.Lock()
+	a.ip6Input(p, []byte{0x52, 0x55, 10, 0, 2, 2})
+	a.mu.Unlock()
+	want := eui64(From16([]byte{0xfe, 0xc0}), a.MAC)
+	wait(t, "SLAAC address", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.local6(want) })
+	var dflt bool
+	for _, r := range a.Routes6() {
+		if r.Plen == 0 && r.Gw == router && r.Proto == 9 {
+			dflt = true
+		}
+	}
+	if !dflt {
+		t.Fatalf("no default route via the router: %+v", a.Routes6())
+	}
+	a.mu.Lock()
+	src, ok := a.srcFor6(From16([]byte{0x20, 1, 0xd, 0xb8, 15: 1}))
+	a.mu.Unlock()
+	if !ok || src != want {
+		t.Fatalf("source for a global destination: %v %v", src, ok)
+	}
+	if want.String() != "fec0::ff:fe00:1" || Scope6(want) != 200 {
+		t.Fatalf("%s scope %d", want, Scope6(want))
+	}
+}

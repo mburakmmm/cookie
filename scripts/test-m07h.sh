@@ -19,7 +19,7 @@ cp "$ROOT/tests/m07h/packages.lock" "$out/"
 summary="$out/summary.txt"; : > "$summary"
 record() { echo "$1" | tee -a "$summary"; }
 for k in cookie linux; do
-  img="$out/$k.img"; ROOTSET=m07h SIZE=1G "$ROOT/scripts/mkalpinedisk.sh" "$img" >/dev/null
+  img="$out/$k.img"; ROOTSET=m07h SIZE=1G FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$img" >/dev/null
   for b in 1 2; do
     t0=$SECONDS
     if [ $k = linux ]; then

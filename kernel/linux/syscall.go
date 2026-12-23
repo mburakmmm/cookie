@@ -17,7 +17,7 @@ const (
 	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY      = 6, 16, 18, 21, 27, 28, 29, 32, 39
 	ELOOP                                                                     = 40
 	ELIBBAD                                                                   = 80
-	EROFS, EUCLEAN                                                            = 30, 117
+	EROFS, EUCLEAN, EBADMSG                                                   = 30, 117, 74
 	ENOTBLK                                                                   = 15
 	ENOTSOCK, EDESTADDRREQ, EMSGSIZE, EPROTOTYPE, ENOPROTOOPT                 = 88, 89, 90, 91, 92
 	EPROTONOSUPPORT, ESOCKTNOSUPPORT, EAFNOSUPPORT, EADDRINUSE, EADDRNOTAVAIL = 93, 94, 97, 98, 99
@@ -29,39 +29,41 @@ const (
 
 // Linux/arm64 syscall numbers (asm-generic/unistd.h).
 const (
-	nrGetcwd, nrDup, nrDup3, nrFcntl, nrIoctl, nrOpenat, nrClose            = 17, 23, 24, 25, 29, 56, 57
-	nrCloseRange, nrSyslog                                                  = 436, 116
-	nrFlock                                                                 = 32
-	nrSetfsuid, nrSetfsgid                                                  = 151, 152
-	nrRead, nrWrite, nrReadv, nrWritev, nrExit, nrExitGroup, nrSetTIDAddr   = 63, 64, 65, 66, 93, 94, 96
-	nrFutex, nrNanosleep, nrClockGettime, nrClockGetres                     = 98, 101, 113, 114
-	nrSchedGetaffinity, nrSchedYield, nrKill, nrTkill, nrTgkill             = 123, 124, 129, 130, 131
-	nrSigaltstack, nrRtSigaction, nrRtSigprocmask, nrRtSigreturn            = 132, 134, 135, 139
-	nrSetgid, nrSetuid, nrUname, nrGetrlimit                                = 144, 146, 160, 163
-	nrGetpid, nrGetppid, nrGetuid, nrGeteuid, nrGetgid, nrGetegid           = 172, 173, 174, 175, 176, 177
-	nrGettid, nrBrk, nrMunmap, nrClone, nrExecve, nrMmap, nrMprotect        = 178, 214, 215, 220, 221, 222, 226
-	nrMadvise, nrWait4, nrPrlimit64, nrGetrandom                            = 233, 260, 261, 278
-	nrSetrlimit                                                             = 164
-	nrGetpgid, nrSetpgid                                                    = 155, 154
-	nrPrctl                                                                 = 167
-	nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait                    = 19, 20, 21, 22
-	nrPread64, nrPwrite64, nrLseek, nrGetdents64, nrNewfstatat, nrFstat     = 67, 68, 62, 61, 79, 80
-	nrStatx, nrFaccessat, nrFaccessat2, nrMkdirat, nrMknodat, nrUnlinkat    = 291, 48, 439, 34, 33, 35
-	nrSymlinkat, nrLinkat, nrRenameat, nrRenameat2, nrReadlinkat            = 36, 37, 38, 276, 78
-	nrFchmod, nrFchmodat, nrFchownat, nrFchown, nrUtimensat                 = 52, 53, 54, 55, 88
-	nrTruncate, nrFtruncate, nrFsync, nrFdatasync, nrSync, nrSyncfs         = 45, 46, 82, 83, 81, 267
-	nrChdir, nrFchdir, nrChroot, nrUmask, nrStatfs, nrFstatfs, nrSendfile   = 49, 50, 51, 166, 43, 44, 71
-	nrPipe2, nrPpoll, nrPselect6, nrSetsid, nrGetsid                        = 59, 73, 72, 157, 156
-	nrSetresuid, nrSetresgid, nrGetresuid, nrGetresgid                      = 147, 149, 148, 150
-	nrSetreuid, nrSetregid, nrGetgroups, nrSetgroups                        = 145, 143, 158, 159
-	nrSysinfo, nrTimes, nrGetrusage, nrReboot, nrMremap                     = 179, 153, 165, 142, 216
-	nrClockNanosleep, nrRtSigsuspend, nrRtSigpending                        = 115, 133, 136
-	nrMount, nrUmount2, nrSethostname                                       = 40, 39, 161
-	nrRtSigtimedwait                                                        = 137
-	nrMsync                                                                 = 227
-	nrSocket, nrSocketpair, nrBind, nrListen, nrAccept, nrConnect           = 198, 199, 200, 201, 202, 203
-	nrGetsockname, nrGetpeername, nrSendto, nrRecvfrom                      = 204, 205, 206, 207
-	nrSetsockopt, nrGetsockopt, nrShutdown, nrSendmsg, nrRecvmsg, nrAccept4 = 208, 209, 210, 211, 212, 242
+	nrGetcwd, nrDup, nrDup3, nrFcntl, nrIoctl, nrOpenat, nrClose               = 17, 23, 24, 25, 29, 56, 57
+	nrCloseRange, nrSyslog                                                     = 436, 116
+	nrFlock                                                                    = 32
+	nrSetfsuid, nrSetfsgid                                                     = 151, 152
+	nrRead, nrWrite, nrReadv, nrWritev, nrExit, nrExitGroup, nrSetTIDAddr      = 63, 64, 65, 66, 93, 94, 96
+	nrFutex, nrNanosleep, nrClockGettime, nrClockGetres                        = 98, 101, 113, 114
+	nrSchedGetaffinity, nrSchedYield, nrKill, nrTkill, nrTgkill                = 123, 124, 129, 130, 131
+	nrSigaltstack, nrRtSigaction, nrRtSigprocmask, nrRtSigreturn               = 132, 134, 135, 139
+	nrSetgid, nrSetuid, nrUname, nrGetrlimit                                   = 144, 146, 160, 163
+	nrGetpid, nrGetppid, nrGetuid, nrGeteuid, nrGetgid, nrGetegid              = 172, 173, 174, 175, 176, 177
+	nrGettid, nrBrk, nrMunmap, nrClone, nrExecve, nrMmap, nrMprotect           = 178, 214, 215, 220, 221, 222, 226
+	nrMadvise, nrWait4, nrPrlimit64, nrGetrandom                               = 233, 260, 261, 278
+	nrSetrlimit                                                                = 164
+	nrGetpgid, nrSetpgid                                                       = 155, 154
+	nrPrctl                                                                    = 167
+	nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait                       = 19, 20, 21, 22
+	nrPread64, nrPwrite64, nrLseek, nrGetdents64, nrNewfstatat, nrFstat        = 67, 68, 62, 61, 79, 80
+	nrStatx, nrFaccessat, nrFaccessat2, nrMkdirat, nrMknodat, nrUnlinkat       = 291, 48, 439, 34, 33, 35
+	nrSymlinkat, nrLinkat, nrRenameat, nrRenameat2, nrReadlinkat               = 36, 37, 38, 276, 78
+	nrFchmod, nrFchmodat, nrFchownat, nrFchown, nrUtimensat                    = 52, 53, 54, 55, 88
+	nrTruncate, nrFtruncate, nrFsync, nrFdatasync, nrSync, nrSyncfs            = 45, 46, 82, 83, 81, 267
+	nrChdir, nrFchdir, nrChroot, nrUmask, nrStatfs, nrFstatfs, nrSendfile      = 49, 50, 51, 166, 43, 44, 71
+	nrPipe2, nrPpoll, nrPselect6, nrSetsid, nrGetsid                           = 59, 73, 72, 157, 156
+	nrSetresuid, nrSetresgid, nrGetresuid, nrGetresgid                         = 147, 149, 148, 150
+	nrSetreuid, nrSetregid, nrGetgroups, nrSetgroups                           = 145, 143, 158, 159
+	nrSysinfo, nrTimes, nrGetrusage, nrReboot, nrMremap                        = 179, 153, 165, 142, 216
+	nrClockNanosleep, nrRtSigsuspend, nrRtSigpending                           = 115, 133, 136
+	nrMount, nrUmount2, nrSethostname                                          = 40, 39, 161
+	nrPersonality, nrMembarrier                                                = 92, 283
+	nrGettimeofday, nrSettimeofday, nrAdjtimex, nrClockSettime, nrClockAdjtime = 169, 170, 171, 112, 266
+	nrRtSigtimedwait                                                           = 137
+	nrMsync                                                                    = 227
+	nrSocket, nrSocketpair, nrBind, nrListen, nrAccept, nrConnect              = 198, 199, 200, 201, 202, 203
+	nrGetsockname, nrGetpeername, nrSendto, nrRecvfrom                         = 204, 205, 206, 207
+	nrSetsockopt, nrGetsockopt, nrShutdown, nrSendmsg, nrRecvmsg, nrAccept4    = 208, 209, 210, 211, 212, 242
 )
 
 // syscall services one SVC from EL0. k.mu is held; blocking handlers
@@ -142,20 +144,20 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrReadlinkat:
 		set(k.sysReadlinkat(t, int(int32(a[0])), a[1], a[2], a[3]))
 	case nrFchmod:
-		if i, e := k.fdInode(t, int(int32(a[0]))); e != 0 {
+		if m, i, e := k.fdLoc(t, int(int32(a[0]))); e != 0 {
 			set(e)
 		} else {
-			set(k.chmodLocked(t, i, uint32(a[1])))
+			set(k.chmodLocked(t, m, i, uint32(a[1])))
 		}
 	case nrFchmodat:
 		set(k.sysFchmodat(t, int(int32(a[0])), a[1], uint32(a[2])))
 	case nrFchownat:
 		set(k.sysFchownat(t, int(int32(a[0])), a[1], uint32(a[2]), uint32(a[3]), int(int32(a[4]))))
 	case nrFchown:
-		if i, e := k.fdInode(t, int(int32(a[0]))); e != 0 {
+		if m, i, e := k.fdLoc(t, int(int32(a[0]))); e != 0 {
 			set(e)
 		} else {
-			set(k.chownLocked(t, i, uint32(a[1]), uint32(a[2])))
+			set(k.chownLocked(t, m, i, uint32(a[1]), uint32(a[2])))
 		}
 	case nrUtimensat:
 		set(k.sysUtimensat(t, int(int32(a[0])), a[1], a[2], int(int32(a[3]))))
@@ -231,7 +233,7 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrReboot:
 		set(k.sysReboot(t, uint32(a[0]), uint32(a[1]), uint32(a[2])))
 	case nrMremap:
-		set(k.sysMremap(t, a[0], a[1], a[2], int(int32(a[3])), a[4]))
+		set(mmLocked(t, func() int64 { return k.sysMremap(t, a[0], a[1], a[2], int(int32(a[3])), a[4]) }))
 		k.reapMapOrphansLocked()
 	case nrClockNanosleep:
 		set(k.sysClockNanosleep(t, int(int32(a[0])), int(int32(a[1])), a[2], a[3]))
@@ -338,17 +340,19 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrGettid:
 		set(int64(t.tid))
 	case nrBrk:
-		set(k.sysBrk(t, a[0]))
+		set(mmLocked(t, func() int64 { return k.sysBrk(t, a[0]) }))
 	case nrMmap:
-		set(k.sysMmap(t, a[0], a[1], int(int32(a[2])), int(int32(a[3])), int64(int32(a[4])), a[5]))
+		set(mmLocked(t, func() int64 {
+			return k.sysMmap(t, a[0], a[1], int(int32(a[2])), int(int32(a[3])), int64(int32(a[4])), a[5])
+		}))
 		k.reapMapOrphansLocked() // MAP_FIXED may replace a mapping
 	case nrMunmap:
-		set(k.sysMunmap(t, a[0], a[1]))
+		set(mmLocked(t, func() int64 { return k.sysMunmap(t, a[0], a[1]) }))
 		k.reapMapOrphansLocked()
 	case nrMprotect:
-		set(k.sysMprotect(t, a[0], a[1], int(int32(a[2]))))
+		set(mmLocked(t, func() int64 { return k.sysMprotect(t, a[0], a[1], int(int32(a[2]))) }))
 	case nrMadvise:
-		set(k.sysMadvise(t, a[0], a[1], int(int32(a[2]))))
+		set(mmLocked(t, func() int64 { return k.sysMadvise(t, a[0], a[1], int(int32(a[2]))) }))
 	case nrClone:
 		set(k.sysClone(t, a[0], a[1], a[2], a[3], a[4]))
 	case nrExecve:
@@ -407,6 +411,20 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysSethostname(t, a[0], int64(a[1])))
 	case nrPrctl:
 		set(k.sysPrctl(t, int(a[0]), a[1]))
+	case nrGettimeofday:
+		set(k.sysGettimeofday(t, a[0], a[1]))
+	case nrSettimeofday:
+		set(k.sysSettimeofday(t, a[0], a[1]))
+	case nrAdjtimex:
+		set(k.sysAdjtimex(t, a[0]))
+	case nrClockAdjtime:
+		set(k.clockAdjtime(t, int(int32(a[0])), a[1]))
+	case nrClockSettime:
+		set(k.sysClockSettime(t, int(int32(a[0])), a[1]))
+	case nrMembarrier:
+		set(k.sysMembarrier(t, int(int32(a[0])), uint32(a[1])))
+	case nrPersonality:
+		set(k.sysPersonality(t, a[0]))
 	case nrGetrandom:
 		set(k.sysGetrandom(t, a[0], a[1], uint32(a[2])))
 	case nrGetrlimit:
@@ -568,7 +586,7 @@ func (k *Kernel) sysClockGettime(t *Thread, clk int, ts uint64) int64 {
 	var ns int64
 	switch clk {
 	case 0, 5: // REALTIME, REALTIME_COARSE
-		ns = time.Now().UnixNano()
+		ns = wallNow().UnixNano()
 	case 1, 4, 6, 7: // MONOTONIC, MONOTONIC_RAW, MONOTONIC_COARSE, BOOTTIME
 		ns = int64(time.Since(bootTime))
 	case 2: // PROCESS_CPUTIME_ID

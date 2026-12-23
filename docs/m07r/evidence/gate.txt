@@ -1,0 +1,9 @@
+tier=gate  (866 s total)
+m00  gate  PASS    3s  TOTAL pass=6 fail=0 boots=6 logs=artifacts/logs/m00-20261223T085313Z
+m01  gate  PASS    6s  TOTAL pass=22 fail=0 skip=1 logs=artifacts/logs/m01-20261223T085316Z
+m02  gate  PASS   70s  TOTAL pass=13 fail=0 skip=1 logs=artifacts/logs/m02-20261223T085322Z
+m03  gate  PASS   15s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/m03-20261223T085432Z
+m04  gate  PASS   21s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/m04-20261223T085447Z
+m05  gate  PASS   17s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/m05-20261223T085508Z
+m06  gate  PASS   82s  TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/m06-20261223T085525Z
+m07  gate  PASS  636s  TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/m07-20261223T085648Z

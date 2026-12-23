@@ -21,6 +21,7 @@ const (
 	frRXFE    = 1 << 4
 
 	pl031DR = 0x00
+	pl031LR = 0x08 // load register: writing it sets the counter
 
 	psciSystemOff   = 0x84000008
 	psciSystemReset = 0x84000009
@@ -75,6 +76,11 @@ func UARTSetRxIRQ(base uintptr, on bool) {
 //
 //go:nosplit
 func RTCSeconds(base uintptr) uint32 { return *mmio32(base + pl031DR) }
+
+// RTCSet loads the PL031 counter (seconds since the epoch).
+//
+//go:nosplit
+func RTCSet(base uintptr, sec uint32) { *mmio32(base + pl031LR) = sec }
 
 // PSCIVersion returns the PSCI version word via the given conduit.
 //

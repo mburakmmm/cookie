@@ -49,16 +49,15 @@ type inode struct {
 	fifo                *pipe             // FIFOs
 	unlinked            bool              // removed from its directory
 	// M05: synthetic file systems and mounts (procfs.go)
-	dyn       *dynDir                            // generated directory (procfs)
-	gen       func(k *Kernel, p *Process) string // generated file content (on open)
-	genLink   func(k *Kernel, p *Process) string // generated symlink target
-	mounted   *mount                             // the mount covering this directory
-	mntOf     *mount                             // set on the root of a mounted fs
-	synth     bool                               // part of procfs/sysfs: no creation or removal
-	x         *extInode                          // ext2 backing (nil: tmpfs/proc/sys), M06
-	mem       *shmObj                            // tmpfs content in frames once mapped MAP_SHARED (shm.go)
-	openCount int                                // open file descriptions referring to it
-	seq       map[string]int                     // stable getdents position of each entry
+	dyn       *dynDir                                    // generated directory (procfs)
+	gen       func(k *Kernel, p *Process) string         // generated file content (on open)
+	genLink   func(k *Kernel, p *Process) string         // generated symlink target
+	set       func(k *Kernel, t *Thread, b []byte) int64 // writable generated file (sysctl): one write = one value
+	synth     bool                                       // part of procfs/sysfs: no creation or removal
+	x         *extInode                                  // ext2 backing (nil: tmpfs/proc/sys), M06
+	mem       *shmObj                                    // tmpfs content in frames once mapped MAP_SHARED (shm.go)
+	openCount int                                        // open file descriptions referring to it
+	seq       map[string]int                             // stable getdents position of each entry
 	nextSeq   int
 	fdRef     *openFile // /proc/<pid>/fd/N: a magic link to this open file (M07)
 }
@@ -71,12 +70,29 @@ func (k *Kernel) linkTarget(p *Process, l *inode) string {
 	return l.target
 }
 
-// crossMounts returns the root of the topmost mount covering i (or i).
-func crossMounts(i *inode) *inode {
-	for i != nil && i.mounted != nil {
-		i = i.mounted.root
+// A place in the name space is a (mount, inode) pair, as Linux's struct
+// path: the same directory can be reached through several mounts (bind
+// mounts), and "..", getcwd, mount flags and mounts stacked on top of it
+// depend on which one. Mounts are attached to a (parent mount, point)
+// pair, so a mount made below one bind of a tree is not seen through the
+// others (private propagation, the Linux default without systemd).
+type mkey struct {
+	m *mount
+	i *inode
+}
+
+// cross returns the root of the topmost mount attached at (m, i), or
+// (m, i) itself; covered reports whether a mount was crossed.
+func (k *Kernel) cross(m *mount, i *inode) (*mount, *inode, bool) {
+	covered := false
+	for i != nil {
+		top := k.mountAt[mkey{m, i}]
+		if top == nil {
+			break
+		}
+		m, i, covered = top, top.root, true
 	}
-	return i
+	return m, i, covered
 }
 
 func (i *inode) isDir() bool  { return i.mode&sIFMT == sIFDIR }
@@ -99,7 +115,7 @@ func newVFS() *vfs {
 
 func (v *vfs) newInode(mode uint32, uid, gid uint32) *inode {
 	v.nextIno++
-	now := time.Now()
+	now := wallNow()
 	i := &inode{ino: v.nextIno, mode: mode, uid: uid, gid: gid, nlink: 1, atime: now, mtime: now, ctime: now}
 	if i.isDir() {
 		i.ents = map[string]*inode{}
@@ -120,7 +136,7 @@ func (v *vfs) link(dir *inode, name string, child *inode) {
 		child.parent = dir
 		dir.nlink++
 	}
-	dir.mtime, dir.ctime = time.Now(), time.Now()
+	dir.mtime, dir.ctime = wallNow(), wallNow()
 }
 
 func (v *vfs) unlink(dir *inode, name string) *inode {
@@ -144,8 +160,8 @@ func (v *vfs) unlink(dir *inode, name string) *inode {
 			child.unlinked = true
 		}
 	}
-	child.ctime = time.Now()
-	dir.mtime, dir.ctime = time.Now(), time.Now()
+	child.ctime = wallNow()
+	dir.mtime, dir.ctime = wallNow(), wallNow()
 	return child
 }
 
@@ -196,8 +212,11 @@ type lookupReq struct {
 type lookupRes struct {
 	ino     *inode
 	parent  *inode
+	mnt     *mount // the mount ino was reached through
+	pmnt    *mount // and parent
 	last    string
 	slashed bool // the path ended with '/'
+	covered bool // with wantParent: the last name is a mount point
 }
 
 func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
@@ -206,10 +225,11 @@ func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
 		return lookupRes{}, -ENAMETOOLONG
 	}
 	var base *inode
+	var bm *mount
 	if strings.HasPrefix(rq.path, "/") {
-		base = p.root
+		bm, base = p.rootM, p.root
 	} else if rq.dirfd == atFDCWD {
-		base = p.cwd
+		bm, base = p.cwdM, p.cwd
 	} else {
 		e := p.fds.fd[rq.dirfd]
 		if e == nil {
@@ -218,32 +238,32 @@ func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
 		if e.f.ino == nil {
 			return lookupRes{}, -ENOTDIR
 		}
-		base = e.f.ino
+		bm, base = e.f.mnt, e.f.ino
 	}
 	if rq.path == "" {
 		if rq.emptyOK {
-			return lookupRes{ino: base}, 0
+			return lookupRes{ino: base, mnt: bm}, 0
 		}
 		return lookupRes{}, -ENOENT
 	}
 	if !strings.HasPrefix(rq.path, "/") && !base.isDir() {
 		return lookupRes{}, -ENOTDIR
 	}
-	return k.walkLocked(t, base, rq.path, rq, 0)
+	return k.walkLocked(t, bm, base, rq.path, rq, 0)
 }
 
-func (k *Kernel) walkLocked(t *Thread, cur *inode, path string, rq lookupReq, depth int) (lookupRes, int64) {
+func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lookupReq, depth int) (lookupRes, int64) {
 	p := t.p
 	if strings.HasPrefix(path, "/") {
-		cur = p.root
+		cm, cur = p.rootM, p.root
 	}
 	slashed := strings.HasSuffix(path, "/")
 	comps := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
 	if len(comps) == 0 { // "/" or "///"
 		if rq.wantParent {
-			return lookupRes{parent: cur, ino: cur, last: ".", slashed: true}, 0
+			return lookupRes{parent: cur, ino: cur, mnt: cm, pmnt: cm, last: ".", slashed: true}, 0
 		}
-		return lookupRes{ino: cur}, 0
+		return lookupRes{ino: cur, mnt: cm}, 0
 	}
 	for i, c := range comps {
 		if len(c) > nameMax {
@@ -257,32 +277,37 @@ func (k *Kernel) walkLocked(t *Thread, cur *inode, path string, rq lookupReq, de
 			return lookupRes{}, -EACCES
 		}
 		if last && rq.wantParent {
-			res := lookupRes{parent: cur, last: c, slashed: slashed}
+			res := lookupRes{parent: cur, pmnt: cm, mnt: cm, last: c, slashed: slashed}
 			switch c {
 			case ".":
 				res.ino = cur
 			case "..":
-				res.ino = k.dotdot(p, cur)
+				res.mnt, res.ino = k.dotdot(p, cm, cur)
 			default:
-				res.ino = crossMounts(k.child(p, cur, c))
+				if ch := k.child(p, cur, c); ch != nil {
+					res.mnt, res.ino, res.covered = k.cross(cm, ch)
+				}
 			}
 			if res.ino != nil && res.ino.isLink() && (rq.follow || slashed) {
-				r, e := k.followLocked(t, cur, res.ino, "", rq, depth)
+				r, e := k.followLocked(t, cm, cur, res.ino, "", rq, depth)
 				if e != 0 {
 					return lookupRes{}, e
 				}
-				res.ino = r.ino
+				res.ino, res.mnt = r.ino, r.mnt
 			}
 			return res, 0
 		}
 		var next *inode
+		nm := cm
 		switch c {
 		case ".":
 			next = cur
 		case "..":
-			next = k.dotdot(p, cur)
+			nm, next = k.dotdot(p, cm, cur)
 		default:
-			next = crossMounts(k.child(p, cur, c))
+			if ch := k.child(p, cur, c); ch != nil {
+				nm, next, _ = k.cross(cm, ch)
+			}
 		}
 		if next == nil {
 			return lookupRes{}, -ENOENT
@@ -292,29 +317,30 @@ func (k *Kernel) walkLocked(t *Thread, cur *inode, path string, rq lookupReq, de
 			if slashed && rest != "" {
 				rest += "/"
 			}
-			return k.followLocked(t, cur, next, rest, rq, depth)
+			return k.followLocked(t, cm, cur, next, rest, rq, depth)
 		}
-		cur = next
+		cm, cur = nm, next
 	}
 	if slashed && !cur.isDir() {
 		return lookupRes{}, -ENOTDIR
 	}
-	return lookupRes{ino: cur, slashed: slashed}, 0
+	return lookupRes{ino: cur, mnt: cm, slashed: slashed}, 0
 }
 
-// followLocked continues the walk through symlink l found in dir.
-func (k *Kernel) followLocked(t *Thread, dir, l *inode, rest string, rq lookupReq, depth int) (lookupRes, int64) {
+// followLocked continues the walk through symlink l found in dir (reached
+// through mount dm).
+func (k *Kernel) followLocked(t *Thread, dm *mount, dir, l *inode, rest string, rq lookupReq, depth int) (lookupRes, int64) {
 	if depth+1 > symlinkMax {
 		return lookupRes{}, -ELOOP
 	}
-	l.atime = time.Now()
+	l.atime = wallNow()
 	if l.fdRef != nil { // magic link: the open file itself, not its name
 		if tg := k.magicTarget(l.fdRef); tg != nil {
 			if rest == "" {
-				return lookupRes{ino: tg}, 0
+				return lookupRes{ino: tg, mnt: l.fdRef.mnt}, 0
 			}
 			if tg.isDir() {
-				return k.walkLocked(t, tg, rest, rq, depth+1)
+				return k.walkLocked(t, l.fdRef.mnt, tg, rest, rq, depth+1)
 			}
 			return lookupRes{}, -ENOTDIR
 		}
@@ -326,31 +352,45 @@ func (k *Kernel) followLocked(t *Thread, dir, l *inode, rest string, rq lookupRe
 	if np == "" {
 		return lookupRes{}, -ENOENT
 	}
-	return k.walkLocked(t, dir, np, rq, depth+1)
+	return k.walkLocked(t, dm, dir, np, rq, depth+1)
 }
 
-func (k *Kernel) dotdot(p *Process, cur *inode) *inode {
+// dotdot is ".." of (m, cur): the (ch)root is its own parent; the root of
+// a mount leaves it for its mount point first.
+func (k *Kernel) dotdot(p *Process, m *mount, cur *inode) (*mount, *inode) {
 	for {
-		if cur == p.root {
-			return cur // ".." of the (ch)root is itself
+		if cur == p.root && m == p.rootM {
+			return m, cur
 		}
-		if cur.mntOf != nil && cur == cur.mntOf.root {
-			cur = cur.mntOf.point // leave the mount, then go up from its point
+		if m != nil && cur == m.root && m.parent != nil {
+			m, cur = m.parent, m.point
 			continue
 		}
-		return crossMounts(cur.parent)
+		if cur.parent == nil || cur.parent == cur {
+			return m, cur // the top of the name space (outside a chroot)
+		}
+		nm, ni, _ := k.cross(m, cur.parent)
+		return nm, ni
 	}
 }
 
-// pathOf rebuilds the absolute path of directory d (getcwd).
-func (k *Kernel) pathOf(p *Process, d *inode) (string, bool) {
+// pathOf rebuilds the absolute name of (m, d) as p sees it (getcwd,
+// /proc/<pid>/cwd, /proc/mounts): false when it lies outside p's root or
+// has been removed.
+func (k *Kernel) pathOf(p *Process, m *mount, d *inode) (string, bool) {
 	if d.unlinked {
 		return "", false
 	}
 	var parts []string
-	for d != p.root {
-		if d.mntOf != nil && d == d.mntOf.root {
-			d = d.mntOf.point
+	for d != p.root || m != p.rootM {
+		if m != nil && d == m.root {
+			if m.parent == nil {
+				return "", false // outside the (ch)root
+			}
+			m, d = m.parent, m.point
+			if m.detached {
+				return "", false
+			}
 			continue
 		}
 		par := d.parent
@@ -359,7 +399,7 @@ func (k *Kernel) pathOf(p *Process, d *inode) (string, bool) {
 		}
 		name := ""
 		for _, n := range par.order {
-			if par.ents[n] == d || crossMounts(par.ents[n]) == d {
+			if par.ents[n] == d {
 				name = n
 				break
 			}
@@ -383,8 +423,8 @@ func (k *Kernel) pathOf(p *Process, d *inode) (string, bool) {
 
 // newChildLocked creates name in dir with the creating process's ids
 // (BSD group semantics when the directory is setgid).
-func (k *Kernel) newChildLocked(p *Process, dir *inode, name string, mode uint32) (*inode, int64) {
-	if roFS(dir) {
+func (k *Kernel) newChildLocked(p *Process, dm *mount, dir *inode, name string, mode uint32) (*inode, int64) {
+	if roAt(dm, dir) {
 		return nil, -EROFS
 	}
 	gid := p.cred.FSGID
@@ -417,7 +457,7 @@ func (k *Kernel) realpathLocked(t *Thread, path string) (string, bool) {
 		if res.ino.isLink() {
 			tg := k.linkTarget(t.p, res.ino)
 			if !strings.HasPrefix(tg, "/") {
-				dir, ok := k.pathOf(t.p, res.parent)
+				dir, ok := k.pathOf(t.p, res.pmnt, res.parent)
 				if !ok {
 					return "", false
 				}
@@ -427,9 +467,9 @@ func (k *Kernel) realpathLocked(t *Thread, path string) (string, bool) {
 			continue
 		}
 		if res.ino.isDir() {
-			return k.pathOf(t.p, res.ino)
+			return k.pathOf(t.p, res.mnt, res.ino)
 		}
-		dir, ok := k.pathOf(t.p, res.parent)
+		dir, ok := k.pathOf(t.p, res.pmnt, res.parent)
 		if !ok {
 			return "", false
 		}

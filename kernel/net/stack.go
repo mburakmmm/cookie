@@ -1,5 +1,7 @@
-// Package net is Cookie's IPv4 network stack (M06, ADR-0007): Ethernet,
-// ARP, IPv4 (no fragmentation), ICMP echo, UDP and TCP, plus loopback. It
+// Package net is Cookie's network stack (M06, ADR-0007; IPv6 M07R):
+// Ethernet, ARP, IPv4 and IPv6 (no fragmentation), ICMP and ICMPv6 echo,
+// IPv6 neighbor discovery and stateless autoconfiguration, UDP and TCP
+// over both, plus loopback. It
 // is ordinary Go with one mutex; the Linux socket layer (kernel/linux)
 // drives it with non-blocking calls and waits on Changed for readiness.
 // The link is any frame sender (virtio-net); frames come in via Input.
@@ -32,25 +34,13 @@ var (
 	ErrAlready      = errors.New("EALREADY")
 )
 
-type IP [4]byte
-
-func (a IP) u32() uint32  { return binary.BigEndian.Uint32(a[:]) }
-func ipFrom(v uint32) IP  { var a IP; binary.BigEndian.PutUint32(a[:], v); return a }
-func (a IP) IsZero() bool { return a == IP{} }
-
-// Addr is an IPv4 socket address.
-type Addr struct {
-	IP   IP
-	Port uint16
-}
-
 // Link sends Ethernet frames.
 type Link interface {
 	Send(frame []byte) error
 }
 
 const (
-	ethARP, ethIPv4          = 0x0806, 0x0800
+	ethARP, ethIPv4, ethIPv6 = 0x0806, 0x0800, 0x86dd
 	protoICMP, protoTCP      = 1, 6
 	protoUDP                 = 17
 	ephemeralLo, ephemeralHi = 32768, 60999
@@ -78,6 +68,7 @@ type Stack struct {
 	loopq   [][]byte
 	packet  []*PacketConn // AF_PACKET sockets (packet.go)
 	changed chan struct{}
+	v6      v6state // IPv6 addresses, neighbors, router (ipv6.go)
 
 	// DropEvery drops every n-th outbound TCP segment (test hook for
 	// retransmission; 0 = never).
@@ -105,6 +96,7 @@ func New(link Link, mac [6]byte) *Stack {
 	s := &Stack{link: link, MAC: mac, arp: map[IP][6]byte{}, arpWait: map[IP]*arpPending{},
 		udp: map[uint16][]*UDPConn{}, tcp: map[tcpKey]*TCPConn{}, listen: map[uint16][]*TCPConn{},
 		changed: make(chan struct{}, 1), nextEph: ephemeralLo}
+	s.v6.init()
 	go s.timers()
 	return s
 }
@@ -132,7 +124,7 @@ func (s *Stack) Configure(ip, mask, gw IP, up bool) {
 	if !gw.IsZero() {
 		s.gw = gw
 	}
-	s.up = up
+	s.setUpLocked(up)
 }
 
 // SetLoopback brings lo up or down.
@@ -159,31 +151,48 @@ func checksum(b []byte, sum uint32) uint16 {
 	return ^uint16(sum)
 }
 
+// pseudo is the checksum of the TCP/UDP/ICMPv6 pseudo-header (RFC 768 /
+// RFC 8200 8.1) for a segment of n bytes.
 func pseudo(src, dst IP, proto byte, n int) uint32 {
 	var sum uint32
-	sum += uint32(binary.BigEndian.Uint16(src[:2])) + uint32(binary.BigEndian.Uint16(src[2:]))
-	sum += uint32(binary.BigEndian.Uint16(dst[:2])) + uint32(binary.BigEndian.Uint16(dst[2:]))
-	return sum + uint32(proto) + uint32(n)
+	add := func(b []byte) {
+		for i := 0; i < len(b); i += 2 {
+			sum += uint32(binary.BigEndian.Uint16(b[i:]))
+		}
+	}
+	if src.Is4() && dst.Is4() {
+		add(src.b[12:])
+		add(dst.b[12:])
+	} else {
+		add(src.b[:])
+		add(dst.b[:])
+		sum += uint32(n) >> 16
+	}
+	return sum + uint32(proto) + uint32(n)&0xffff
 }
-
-func isLoop(a IP) bool { return a[0] == 127 }
 
 // local reports whether dst is one of our addresses.
 func (s *Stack) local(dst IP) bool {
-	return isLoop(dst) && s.loUp || s.up && dst == s.ip && !s.ip.IsZero()
+	if !dst.Is4() {
+		return s.local6(dst)
+	}
+	return dst.IsLoopback() && s.loUp || s.up && dst == s.ip && !s.ip.IsZero()
 }
 
 // srcFor picks the source address for dst; false: no route.
 func (s *Stack) srcFor(dst IP) (IP, bool) {
+	if !dst.Is4() {
+		return s.srcFor6(dst)
+	}
 	switch {
-	case isLoop(dst):
-		return IP{127, 0, 0, 1}, s.loUp
+	case dst.IsLoopback():
+		return V4(127, 0, 0, 1), s.loUp
 	case dst == s.ip && s.up:
 		return s.ip, true
 	case s.up && !s.ip.IsZero():
 		return s.ip, true
 	}
-	return IP{}, false
+	return Any4, false
 }
 
 // Input processes one received Ethernet frame (from the driver).
@@ -196,7 +205,7 @@ func (s *Stack) Input(frame []byte) {
 		return
 	}
 	dst := frame[0:6]
-	if !(isBroadcast(dst) || [6]byte(dst) == s.MAC) {
+	if !(isBroadcast(dst) || [6]byte(dst) == s.MAC || dst[0] == 0x33 && dst[1] == 0x33) { // 33:33: IPv6 multicast
 		return
 	}
 	if len(s.packet) > 0 {
@@ -207,6 +216,8 @@ func (s *Stack) Input(frame []byte) {
 		s.arpInput(frame[14:])
 	case ethIPv4:
 		s.ipInput(append([]byte(nil), frame[14:]...))
+	case ethIPv6:
+		s.ip6Input(append([]byte(nil), frame[14:]...), frame[6:12])
 	}
 }
 
@@ -215,7 +226,11 @@ func (s *Stack) unlock() {
 	for len(s.loopq) > 0 {
 		p := s.loopq[0]
 		s.loopq = s.loopq[1:]
-		s.ipInput(p)
+		if p[0]>>4 == 6 {
+			s.ip6Input(p, s.MAC[:])
+		} else {
+			s.ipInput(p)
+		}
 	}
 	s.mu.Unlock()
 	s.notify()
@@ -232,7 +247,7 @@ func (s *Stack) arpInput(p []byte) {
 	op := binary.BigEndian.Uint16(p[6:])
 	var smac [6]byte
 	copy(smac[:], p[8:14])
-	sip, tip := IP(p[14:18]), IP(p[24:28])
+	sip, tip := From4(p[14:18]), From4(p[24:28])
 	if !s.up || s.ip.IsZero() {
 		return
 	}
@@ -249,10 +264,11 @@ func (s *Stack) arpInput(p []byte) {
 		r := make([]byte, 28)
 		copy(r, p[:6])
 		binary.BigEndian.PutUint16(r[6:], 2)
+		ours, theirs := s.ip.As4(), sip.As4()
 		copy(r[8:], s.MAC[:])
-		copy(r[14:], s.ip[:])
+		copy(r[14:], ours[:])
 		copy(r[18:], smac[:])
-		copy(r[24:], sip[:])
+		copy(r[24:], theirs[:])
 		s.sendEth(smac, ethARP, r)
 	}
 }
@@ -277,16 +293,20 @@ func (s *Stack) arpRequest(ip IP) {
 	binary.BigEndian.PutUint16(r[2:], ethIPv4)
 	r[4], r[5] = 6, 4
 	binary.BigEndian.PutUint16(r[6:], 1)
+	ours, target := s.ip.As4(), ip.As4()
 	copy(r[8:], s.MAC[:])
-	copy(r[14:], s.ip[:])
-	copy(r[24:], ip[:])
+	copy(r[14:], ours[:])
+	copy(r[24:], target[:])
 	s.Stats.ARPRequests++
 	s.sendEth([6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, ethARP, r)
 }
 
-// ipOutput sends an IPv4 packet (header built here); conn is told when the
-// next hop cannot be resolved.
+// ipOutput sends an IPv4 or IPv6 packet (header built here); conn is told
+// when the next hop cannot be resolved.
 func (s *Stack) ipOutput(src, dst IP, proto byte, payload []byte, conn *TCPConn) error {
+	if !dst.Is4() {
+		return s.ip6Output(src, dst, proto, payload, conn, 0)
+	}
 	p := make([]byte, 20+len(payload))
 	p[0], p[1] = 0x45, 0
 	binary.BigEndian.PutUint16(p[2:], uint16(len(p)))
@@ -295,8 +315,9 @@ func (s *Stack) ipOutput(src, dst IP, proto byte, payload []byte, conn *TCPConn)
 	copy(p[4:6], id[:])
 	binary.BigEndian.PutUint16(p[6:], 0x4000) // DF
 	p[8], p[9] = 64, proto
-	copy(p[12:], src[:])
-	copy(p[16:], dst[:])
+	s4, d4 := src.As4(), dst.As4()
+	copy(p[12:], s4[:])
+	copy(p[16:], d4[:])
 	binary.BigEndian.PutUint16(p[10:], checksum(p[:20], 0))
 	copy(p[20:], payload)
 	if s.local(dst) {
@@ -313,7 +334,7 @@ func (s *Stack) ipOutput(src, dst IP, proto byte, payload []byte, conn *TCPConn)
 		}
 		hop = s.gw
 	}
-	if dst == (IP{255, 255, 255, 255}) || dst.u32() == s.ip.u32()|^s.mask.u32() {
+	if dst == bcast4 || dst.u32() == s.ip.u32()|^s.mask.u32() {
 		s.sendEth([6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, ethIPv4, p)
 		return nil
 	}
@@ -356,8 +377,8 @@ func (s *Stack) ipInput(p []byte) {
 		s.Stats.RxDropped++
 		return
 	}
-	src, dst := IP(p[12:16]), IP(p[16:20])
-	if !s.local(dst) && dst != (IP{255, 255, 255, 255}) {
+	src, dst := From4(p[12:16]), From4(p[16:20])
+	if !s.local(dst) && dst != bcast4 {
 		return
 	}
 	body := p[ihl:total]
@@ -419,6 +440,7 @@ func (s *Stack) timers() {
 			w.tries++
 			s.arpRequest(ip)
 		}
+		s.v6.tick(s, now)
 		for _, c := range s.tcp {
 			c.tick(now)
 		}

@@ -5,6 +5,7 @@ import (
 
 	knet "cookie/kernel/net"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,15 +22,17 @@ import (
 type mount struct {
 	fstype, source string
 	flags          uint64
-	root           *inode
-	point          *inode // the directory it covers
+	root           *inode // the directory (or, bound, the file) it shows
+	parent         *mount // the mount point is reached through this mount
+	point          *inode // the inode it covers
 	under          *mount // an earlier mount on the same point
 	ext            *ext2FS
+	detached       bool // umounted (MNT_DETACH): still usable by its users, no longer named
 }
 
 const (
 	msRdonly, msNosuid, msNodev, msNoexec = 1, 2, 4, 8
-	msRemount, msBind, msMove             = 32, 4096, 8192
+	msRemount, msBind, msMove, msRec      = 32, 4096, 8192, 16384
 	mntForce, mntDetach                   = 1, 2
 )
 
@@ -42,6 +45,13 @@ type dynDir struct {
 func (k *Kernel) dynFile(gen func(k *Kernel, p *Process) string, mode uint32) *inode {
 	i := k.fs.newInode(sIFREG|mode, 0, 0)
 	i.gen, i.synth = gen, true
+	return i
+}
+
+// sysctl: a 0644 generated file whose writes go to set.
+func (k *Kernel) sysctl(gen func(k *Kernel, p *Process) string, set func(k *Kernel, t *Thread, b []byte) int64) *inode {
+	i := k.dynFile(gen, 0644)
+	i.set = set
 	return i
 }
 
@@ -103,14 +113,16 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 	if e != 0 {
 		return e
 	}
-	target := res.ino
-	if !target.isDir() {
-		return -ENOTDIR
-	}
+	tm, target := res.mnt, res.ino
 	if flags&msRemount != 0 {
-		m := target.mntOf // the path resolves to the root of the mount
-		if m == nil || target != m.root {
+		m := tm // the path must be the root of a mount
+		if m == nil || target != m.root || m == k.rootMnt {
 			return -EINVAL
+		}
+		perMount := uint64(msRdonly | msNosuid | msNodev | msNoexec)
+		if flags&msBind != 0 { // per-mount flags only (mount -o remount,bind,ro)
+			m.flags = m.flags&^perMount | flags&perMount
+			return 0
 		}
 		if m.ext != nil {
 			ro := flags&msRdonly != 0
@@ -124,14 +136,17 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 			}
 			m.ext.readOnly = ro
 		}
-		m.flags = flags &^ msRemount
+		m.flags = flags &^ (msRemount | msBind)
 		return 0
 	}
 	if flags&msMove != 0 {
-		return k.moveMount(t, srcVA, target)
+		return k.moveMount(t, srcVA, tm, target)
 	}
 	if flags&msBind != 0 {
-		return -EINVAL // bind mounts are not provided
+		return k.bindMount(t, srcVA, tm, target, flags&msRec != 0)
+	}
+	if !target.isDir() {
+		return -ENOTDIR
 	}
 	src := ""
 	if srcVA != 0 {
@@ -150,7 +165,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		root = k.procRoot()
 	case "sysfs":
 		root = k.sysRoot()
-	case "ext2":
+	case "ext2", "ext3", "ext4":
 		dev, e := k.blockSource(t, src)
 		if e != 0 {
 			return e
@@ -160,9 +175,9 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 				return -EBUSY
 			}
 		}
-		fs, r, err := k.mountExt2(dev, k.diskID(dev), flags&msRdonly != 0)
+		fs, r, err := k.mountExt2(dev, k.diskID(dev), flags&msRdonly != 0, fstype)
 		if err != nil {
-			fmt.Fprintf(k.log, "[linux] mount ext2 %s: %v\n", src, err)
+			fmt.Fprintf(k.log, "[linux] mount %s %s: %v\n", fstype, src, err)
 			return -EINVAL
 		}
 		root = r
@@ -182,18 +197,107 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 	default:
 		return -ENODEV
 	}
-	m := &mount{fstype: fstype, source: src, flags: flags, root: root, point: target, ext: mExt}
-	if target.mounted != nil {
-		m.under = target.mounted
-	}
-	target.mounted = m
-	root.mntOf = m
-	k.mounts = append(k.mounts, m)
+	k.attach(&mount{fstype: fstype, source: src, flags: flags &^ msRec, root: root, ext: mExt}, tm, target)
 	return 0
 }
 
-// under: an earlier mount on the same point (stacked mounts).
-func (i *inode) mountedHere() *mount { return i.mounted }
+// attach puts m on top of whatever is mounted at (pm, point).
+func (k *Kernel) attach(m *mount, pm *mount, point *inode) {
+	key := mkey{pm, point}
+	m.parent, m.point, m.under = pm, point, k.mountAt[key]
+	k.mountAt[key] = m
+	k.mounts = append(k.mounts, m)
+}
+
+// detach removes m from the mount tree (it must be on top at its point,
+// which a path lookup guarantees).
+func (k *Kernel) detach(m *mount) {
+	key := mkey{m.parent, m.point}
+	if k.mountAt[key] == m {
+		if m.under != nil {
+			k.mountAt[key] = m.under
+		} else {
+			delete(k.mountAt, key)
+		}
+	} else { // covered: unlink it from the stack above it
+		for x := k.mountAt[key]; x != nil; x = x.under {
+			if x.under == m {
+				x.under = m.under
+				break
+			}
+		}
+	}
+	for i, x := range k.mounts {
+		if x == m {
+			k.mounts = append(k.mounts[:i:i], k.mounts[i+1:]...)
+			break
+		}
+	}
+	m.detached = true
+}
+
+// within reports whether i lies in the tree below (inside one file
+// system) the directory top, or is top.
+func within(i, top *inode) bool {
+	for d := i; d != nil; d = d.parent {
+		if d == top {
+			return true
+		}
+		if d.parent == d {
+			break
+		}
+	}
+	return false
+}
+
+// bindMount implements MS_BIND (and MS_BIND|MS_REC): the tree at the
+// source path appears again at (tm, target). Without MS_REC the mounts
+// below the source are not carried over; with it, each is cloned onto the
+// copy. A directory goes on a directory and a non-directory on a
+// non-directory (graft_tree's ENOTDIR). The new mount keeps the source
+// mount's flags (util-linux applies "bind,ro" with a second remount).
+func (k *Kernel) bindMount(t *Thread, srcVA uint64, tm *mount, target *inode, rec bool) int64 {
+	src, e := k.pathArg(t, srcVA)
+	if e != 0 {
+		return e
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: src, follow: true})
+	if e != 0 {
+		return e
+	}
+	return k.bindLocked(res, tm, target, rec)
+}
+
+func (k *Kernel) bindLocked(res lookupRes, tm *mount, target *inode, rec bool) int64 {
+	if res.ino.isDir() != target.isDir() {
+		return -ENOTDIR
+	}
+	sm := res.mnt
+	// The mounts to copy are chosen before anything is attached, so a
+	// recursive bind of a tree into itself copies the tree as it was.
+	var below []*mount
+	if rec {
+		snap := append([]*mount(nil), k.mounts...)
+		for q := []*mount{sm}; len(q) > 0; q = q[1:] {
+			for _, ch := range snap {
+				if ch.parent == q[0] && (q[0] != sm || within(ch.point, res.ino)) {
+					below = append(below, ch)
+					q = append(q, ch)
+				}
+			}
+		}
+	}
+	copyOf := func(from *mount, root *inode) *mount {
+		return &mount{fstype: from.fstype, source: from.source, flags: from.flags, root: root, ext: from.ext}
+	}
+	clones := map[*mount]*mount{sm: copyOf(sm, res.ino)}
+	k.attach(clones[sm], tm, target)
+	for _, ch := range below {
+		clones[ch] = copyOf(ch, ch.root)
+		k.attach(clones[ch], clones[ch.parent], ch.point)
+	}
+	return 0
+}
 
 func (k *Kernel) sysUmount2(t *Thread, dirVA uint64, flags int) int64 {
 	if t.p.cred.EUID != 0 {
@@ -206,62 +310,100 @@ func (k *Kernel) sysUmount2(t *Thread, dirVA uint64, flags int) int64 {
 	if e != 0 {
 		return e
 	}
-	res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: dir, follow: true})
+	res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: dir, follow: flags&8 == 0})
 	if e != 0 {
 		return e
 	}
-	m := res.ino.mntOf
-	if m == nil || res.ino != m.root {
+	return k.umountLocked(res, flags)
+}
+
+func (k *Kernel) umountLocked(res lookupRes, flags int) int64 {
+	m := res.mnt
+	if m == nil || res.ino != m.root || m == k.rootMnt {
 		return -EINVAL // not a mount point
 	}
-	if (flags&mntDetach == 0 || m.ext != nil) && k.mountBusy(m) {
-		return -EBUSY // ext2: never detached while in use (its cache would go)
-	}
-	if m.ext != nil {
-		if err := m.ext.unmount(); err != nil {
-			fmt.Fprintf(k.log, "[linux] umount ext2: %v\n", err)
-			return -EIO
+	tree := k.subtree(m)
+	if flags&mntDetach == 0 {
+		if len(tree) > 1 || k.mountBusy(m) {
+			return -EBUSY // submounts or users (MNT_DETACH takes the whole tree lazily)
 		}
 	}
-	if m.fstype == "devpts" {
-		k.devptsUnmounted(m.root)
+	// ext2: the volume is written back and released with its last mount,
+	// and never while in use (its cache would go), even when detached.
+	for _, x := range tree {
+		if x.ext != nil && k.lastOfFS(x, tree) && k.mountBusy(x) {
+			return -EBUSY
+		}
 	}
-	m.point.mounted = m.under
-	for i, x := range k.mounts {
-		if x == m {
-			k.mounts = append(k.mounts[:i:i], k.mounts[i+1:]...)
-			break
+	for i := len(tree) - 1; i >= 0; i-- {
+		x := tree[i]
+		last := x.ext != nil && k.lastOfFS(x, tree[:i+1])
+		k.detach(x)
+		if last {
+			if err := x.ext.unmount(); err != nil {
+				fmt.Fprintf(k.log, "[linux] umount ext2: %v\n", err)
+				return -EIO
+			}
+		}
+		if x.fstype == "devpts" && !k.devptsMounted(x.root) {
+			k.devptsUnmounted(x.root)
 		}
 	}
 	return 0
 }
 
-// mountBusy: a process has its cwd/root or an open file inside m.
-func (k *Kernel) mountBusy(m *mount) bool {
-	inside := func(i *inode) bool {
-		for d := i; d != nil; d = d.parent {
-			if d == m.root {
-				return true
-			}
-			if d.parent == d {
-				break
+// subtree is m and every mount below it, parents before children.
+func (k *Kernel) subtree(m *mount) []*mount {
+	out := []*mount{m}
+	for i := 0; i < len(out); i++ {
+		for _, x := range k.mounts {
+			if x.parent == out[i] {
+				out = append(out, x)
 			}
 		}
-		return false
 	}
+	return out
+}
+
+// lastOfFS: no mount outside gone (which will be removed) shows m's ext2
+// volume.
+func (k *Kernel) lastOfFS(m *mount, gone []*mount) bool {
+	for _, x := range k.mounts {
+		if x.ext == m.ext && !slices.Contains(gone, x) {
+			return false
+		}
+	}
+	return true
+}
+
+// devptsMounted: another mount still shows the devpts instance root.
+func (k *Kernel) devptsMounted(root *inode) bool {
+	for _, x := range k.mounts {
+		if x.fstype == "devpts" && x.root == root {
+			return true
+		}
+	}
+	return false
+}
+
+// mountBusy: a process has its cwd/root or an open file inside m (reached
+// through m), or, for the last mount of an ext2 volume, maps one of its
+// files.
+func (k *Kernel) mountBusy(m *mount) bool {
+	last := m.ext != nil && k.lastOfFS(m, []*mount{m})
 	for _, p := range k.procs {
 		if p.zombie {
 			continue
 		}
-		if inside(p.cwd) || inside(p.root) {
+		if p.cwdM == m || p.rootM == m {
 			return true
 		}
 		for _, e := range p.fds.fd {
-			if e.f.ino != nil && inside(e.f.ino) {
+			if e.f.ino != nil && e.f.mnt == m {
 				return true
 			}
 		}
-		if m.ext != nil && p.mm != nil {
+		if last && p.mm != nil {
 			for _, v := range p.mm.vmas {
 				if v.file != nil && v.file.x != nil && v.file.x.fs == m.ext {
 					return true // a mapping still reads its page cache
@@ -274,7 +416,7 @@ func (k *Kernel) mountBusy(m *mount) bool {
 
 func mountOpts(m *mount) string {
 	o := "rw"
-	if m.flags&msRdonly != 0 {
+	if m.flags&msRdonly != 0 || m.ext != nil && m.ext.readOnly {
 		o = "ro"
 	}
 	for _, f := range []struct {
@@ -285,16 +427,20 @@ func mountOpts(m *mount) string {
 			o += "," + f.name
 		}
 	}
-	return o + ",relatime"
+	o += ",relatime"
+	if m.fstype == "tmpfs" {
+		o += ",inode64" // 64-bit inode numbers (shown by default on 64-bit Linux)
+	}
+	return o
 }
 
 func (k *Kernel) mountsText(p *Process) string {
 	var b strings.Builder
-	if _, ok := k.pathOf(p, k.fs.root); ok { // hidden after switch_root/chroot, as on Linux
+	if _, ok := k.pathOf(p, k.rootMnt, k.fs.root); ok { // hidden after switch_root/chroot, as on Linux
 		b.WriteString("rootfs / rootfs rw 0 0\n")
 	}
 	for _, m := range k.mounts {
-		path, ok := k.pathOf(p, m.root)
+		path, ok := k.pathOf(p, m, m.root)
 		if !ok {
 			continue
 		}
@@ -314,7 +460,7 @@ func (k *Kernel) populateDev(d *inode) {
 		major, minor uint32
 		mode         uint32
 	}{{"console", 5, 1, 0600}, {"tty", 5, 0, 0666}, {"ptmx", 5, 2, 0666}, {"null", 1, 3, 0666}, {"zero", 1, 5, 0666},
-		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}} {
+		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}, {"rtc0", rtcMajor, 0, 0600}} {
 		i := k.fs.newInode(sIFCHR|n.mode, 0, 0)
 		i.rdev = n.major<<8 | n.minor
 		k.fs.link(d, n.name, i)
@@ -332,10 +478,11 @@ func (k *Kernel) populateDev(d *inode) {
 
 func (k *Kernel) procRoot() *inode {
 	sys := map[string]*inode{
-		"hostname":  k.dynFile(func(k *Kernel, p *Process) string { return k.hostname + "\n" }, 0644),
-		"ostype":    k.dynFile(func(*Kernel, *Process) string { return "Linux\n" }, 0444),
-		"osrelease": k.dynFile(func(*Kernel, *Process) string { return unameRelease + "\n" }, 0444),
-		"pid_max":   k.dynFile(func(*Kernel, *Process) string { return "4194304\n" }, 0644),
+		"hostname":           k.sysctl(func(k *Kernel, p *Process) string { return k.hostname + "\n" }, setHostname),
+		"randomize_va_space": k.sysctl(procRandomizeVA, (*Kernel).setRandomizeVA),
+		"ostype":             k.dynFile(func(*Kernel, *Process) string { return "Linux\n" }, 0444),
+		"osrelease":          k.dynFile(func(*Kernel, *Process) string { return unameRelease + "\n" }, 0444),
+		"pid_max":            k.dynFile(func(*Kernel, *Process) string { return "4194304\n" }, 0644),
 		"pty": k.staticDir(map[string]*inode{
 			"nr":  k.dynFile(func(k *Kernel, p *Process) string { return fmt.Sprintf("%d\n", k.ptysInUse()) }, 0444),
 			"max": k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", ptyMax) }, 0444),
@@ -355,7 +502,8 @@ func (k *Kernel) procRoot() *inode {
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444)})}),
-		"net": k.staticDir(map[string]*inode{"dev": k.dynFile(procNetDev, 0444), "route": k.dynFile(procNetRoute, 0444)}),
+		"net": k.staticDir(map[string]*inode{"dev": k.dynFile(procNetDev, 0444), "route": k.dynFile(procNetRoute, 0444),
+			"if_inet6": k.dynFile(procIfInet6, 0444)}),
 	}
 	root := k.fs.newInode(sIFDIR|0555, 0, 0)
 	root.synth = true
@@ -420,8 +568,8 @@ func (k *Kernel) pidDir(o *Process) *inode {
 		"maps":    k.dynFile(priv(procMaps), 0444),
 		"mounts":  k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(o) }, 0444),
 		"exe":     k.dynLink(func(k *Kernel, p *Process) string { return o.exePath }),
-		"cwd":     k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.cwd); return s }),
-		"root":    k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.root); return s }),
+		"cwd":     k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.cwdM, o.cwd); return s }),
+		"root":    k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.rootM, o.root); return s }),
 	}
 	ouid, ogid := o.cred.EUID, o.cred.EGID
 	if o.undumpable { // Linux: a non-dumpable task's /proc entries belong to root
@@ -491,7 +639,7 @@ func (k *Kernel) fdTarget(o *Process, f *openFile) string {
 			}
 			return f.path
 		}
-		if s, ok := k.pathOf(o, f.ino); ok {
+		if s, ok := k.pathOf(o, f.mnt, f.ino); ok {
 			return s
 		}
 		return "anon_inode:[file]"
@@ -506,7 +654,7 @@ func (k *Kernel) fdTarget(o *Process, f *openFile) string {
 			return "/dev/ptmx"
 		}
 		if f.ino != nil {
-			if s, ok := k.pathOf(o, f.ino); ok {
+			if s, ok := k.pathOf(o, f.mnt, f.ino); ok {
 				return s
 			}
 		}
@@ -554,7 +702,7 @@ func procPidStat(k *Kernel, o *Process) string {
 	// itrealvalue starttime vsize rss rsslim ... (proc_pid_stat(5))
 	return fmt.Sprintf("%d (%s) %s %d %d %d %d %d 4194304 0 0 0 0 %d 0 %d 0 20 0 %d 0 %d %d %d 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
 		o.pid, comm(o), procState(o), o.ppid, o.pgid, o.sid, ttyNr, tpgid,
-		ticks(u), ticks(cu), max(1, len(o.threads)), start, vsz, o.mm.pagesMapped)
+		ticks(u), ticks(cu), max(1, len(o.threads)), start, vsz, o.mm.pagesMapped.Load())
 }
 
 func procPidStatus(k *Kernel, o *Process) string {
@@ -590,7 +738,7 @@ func procPidStatus(k *Kernel, o *Process) string {
 		"VmSize:\t%8d kB\nVmRSS:\t%8d kB\nThreads:\t%d\nSigPnd:\t%016x\nShdPnd:\t%016x\nSigBlk:\t%016x\nSigIgn:\t%016x\nSigCgt:\t%016x\n",
 		comm(o), o.umask, state, o.pid, o.pid, o.ppid,
 		c.UID, c.EUID, c.SUID, c.FSUID, c.GID, c.EGID, c.SGID, c.FSGID, 64, groups,
-		vsz/1024, o.mm.pagesMapped*4, max(1, len(o.threads)), 0, o.pending, blk, sigIgn, sigCgt)
+		vsz/1024, o.mm.pagesMapped.Load()*4, max(1, len(o.threads)), 0, o.pending, blk, sigIgn, sigCgt)
 }
 
 func procMaps(k *Kernel, o *Process) string {
@@ -616,14 +764,14 @@ func procMaps(k *Kernel, o *Process) string {
 		case v.name != "":
 			name = v.name
 		case v.file != nil:
-			if s, ok := k.pathOf(o, v.file); ok {
+			if s, ok := k.pathOf(o, nil, v.file); ok {
 				name = s
 			}
 		case v.kind == vmaStack:
 			name = "[stack]"
 		case v.kind == vmaHeap:
 			name = "[heap]"
-		case v.start == sigTrampVA:
+		case v.start == o.mm.lay.sigTramp:
 			name = "[vdso]"
 		}
 		ino := uint64(0)
@@ -644,9 +792,17 @@ func procMeminfo(k *Kernel, p *Process) string {
 	total := s.FramesTotal * 4
 	free := (s.FramesTotal - s.FramesUsed) * 4
 	shmem := uint64(k.fs.used) / 1024
+	cached := shmem + uint64(k.pc.pages)*4 // tmpfs data and the ext2 page cache
+	// MemAvailable: what a process could still get, so the kernel's
+	// reserve (which user allocations never take) is not counted, as Linux
+	// leaves out its watermarks.
+	avail := uint64(k.pc.reclaimable()) * 4
+	if res := uint64(shim.UserReserveFrames) * 4; free > res {
+		avail += free - res
+	}
 	return fmt.Sprintf("MemTotal:       %8d kB\nMemFree:        %8d kB\nMemAvailable:   %8d kB\nBuffers:               0 kB\n"+
 		"Cached:         %8d kB\nSwapCached:            0 kB\nShmem:          %8d kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n",
-		total, free, free, shmem, shmem)
+		total, free, avail, cached, shmem)
 }
 
 func procCpuinfo(k *Kernel, p *Process) string {
@@ -697,7 +853,7 @@ func procStat(k *Kernel, p *Process) string {
 	for i := 0; i < runtime.NumCPU(); i++ {
 		fmt.Fprintf(&b, "cpu%d 0 0 0 %d 0 0 0 0 0 0\n", i, up)
 	}
-	fmt.Fprintf(&b, "intr 0\nctxt 0\nbtime %d\nprocesses %d\nprocs_running 1\nprocs_blocked 0\n", bootTime.Unix(), k.nextPID-1)
+	fmt.Fprintf(&b, "intr 0\nctxt 0\nbtime %d\nprocesses %d\nprocs_running 1\nprocs_blocked 0\n", wallNow().Add(-time.Since(bootTime)).Unix(), k.nextPID-1)
 	return b.String()
 }
 
@@ -785,20 +941,22 @@ func procNetRoute(k *Kernel, p *Process) string {
 	if !up || ip.IsZero() {
 		return s
 	}
-	le := func(a knet.IP) uint32 { return uint32(a[0]) | uint32(a[1])<<8 | uint32(a[2])<<16 | uint32(a[3])<<24 }
+	le := func(a knet.IP) uint32 {
+		b := a.As4()
+		return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24
+	}
 	if !gw.IsZero() {
 		s += fmt.Sprintf("eth0\t%08X\t%08X\t0003\t0\t0\t0\t%08X\t0\t0\t0\n", 0, le(gw), 0)
 	}
-	var net knet.IP
-	for i := range net {
-		net[i] = ip[i] & mask[i]
-	}
+	net := knet.FromU32(ip.U32() & mask.U32())
 	s += fmt.Sprintf("eth0\t%08X\t%08X\t0001\t0\t0\t0\t%08X\t0\t0\t0\n", le(net), 0, le(mask))
 	return s
 }
 
-// moveMount implements MS_MOVE (switch_root moves the new root over "/").
-func (k *Kernel) moveMount(t *Thread, srcVA uint64, target *inode) int64 {
+// moveMount implements MS_MOVE (switch_root moves the new root over "/"):
+// the mount at the source path, with the mounts below it, is attached at
+// (tm, target) instead.
+func (k *Kernel) moveMount(t *Thread, srcVA uint64, tm *mount, target *inode) int64 {
 	src, e := k.pathArg(t, srcVA)
 	if e != 0 {
 		return e
@@ -807,25 +965,20 @@ func (k *Kernel) moveMount(t *Thread, srcVA uint64, target *inode) int64 {
 	if e != 0 {
 		return e
 	}
-	m := res.ino.mntOf
-	if m == nil || res.ino != m.root {
+	m := res.mnt
+	if m == nil || res.ino != m.root || m == k.rootMnt {
 		return -EINVAL // the source must be a mount point
 	}
-	for d := target; d != nil; { // no moving a mount below itself
-		if d == m.root {
+	if m.root.isDir() != target.isDir() {
+		return -ENOTDIR
+	}
+	for x := tm; x != nil; x = x.parent { // no moving a mount below itself
+		if x == m {
 			return -ELOOP
 		}
-		if d.mntOf != nil && d == d.mntOf.root {
-			d = d.mntOf.point
-			continue
-		}
-		if d.parent == d {
-			break
-		}
-		d = d.parent
 	}
-	m.point.mounted = m.under
-	m.point, m.under = target, target.mounted
-	target.mounted = m
+	k.detach(m)
+	m.detached = false
+	k.attach(m, tm, target)
 	return 0
 }

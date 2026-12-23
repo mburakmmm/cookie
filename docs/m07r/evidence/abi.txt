@@ -1,0 +1,15 @@
+ * Starting nginx ...[linux] pid 596: unsupported syscall 0 -> ENOSYS
+[abi] nr=0 ENOSYS n=2 first: pid=596 comm="nginx" a0=0x20 a1=0x55555d2ab278 a2=0xfffffff8
+[abi] nr=112 EINVAL n=3 first: pid=1108 comm="c" a0=0x0 a1=0x7ffff79956a8 a2=0x1
+[abi] nr=134 EINVAL n=32 first: pid=1 comm="init" a0=0x13 a1=0x7ffffd9a6f60 a2=0x0
+[abi] nr=167 EINVAL n=88 first: pid=540 comm="start-stop-daemon" a0=0x17 a1=0x30 a2=0x0
+[abi] nr=171 EINVAL n=1 first: pid=1108 comm="c" a0=0x7ffff79956f8 a1=0x7ffff79956f8 a2=0x4000
+[abi] nr=200 EINVAL n=1 first: pid=1253 comm="python3" a0=0x7 a1=0x7fffddcf13c8 a2=0x1c
+[abi] nr=200 ENODEV n=1 first: pid=1253 comm="python3" a0=0x7 a1=0x7fffddcf13c8 a2=0x1c
+[abi] nr=208 EINVAL n=1 first: pid=1253 comm="python3" a0=0x3 a1=0x29 a2=0x1a
+[abi] nr=283 EINVAL n=3 first: pid=1136 comm="m" a0=0x8 a1=0x1 a2=0x0
+[abi] nr=62 EINVAL n=1 first: pid=849 comm="ssh" a0=0x4 a1=0xffffffffffffffff a2=0x2
+[abi] nr=71 EINVAL n=1 first: pid=70 comm="cat" a0=0x1 a1=0x0 a2=0x0
+[abi] nr=71 EINVAL n=5 first: pid=1001 comm="cat" a0=0x1 a1=0x0 a2=0x0
+[abi] nr=78 EINVAL n=1165 first: pid=17 comm="mountinfo" a0=0xffffffffffffff9c a1=0x7fffe9ddc468 a2=0x7fffe9ddd468
+[abi] nr=78 EINVAL n=15 first: pid=28 comm="add-shell" a0=0xffffffffffffff9c a1=0x555573fa5b40 a2=0x555573fa5d30

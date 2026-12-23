@@ -5,6 +5,7 @@ import (
 
 	"cookie/arch/arm64"
 	"cookie/platform/fdt"
+	"cookie/platform/qemuvirt"
 	"cookie/platform/virtio"
 )
 
@@ -242,3 +243,38 @@ func DevIRQs(pa uintptr) uint64 {
 	}
 	return 0
 }
+
+// RTC: the PL031 the shim found in the device tree, for the kernel's
+// /dev/rtc0. RTCRead returns the counter (seconds since the epoch) and
+// false when the machine has no RTC; RTCWrite loads the counter. Neither
+// touches the runtime's own clock (realtimeBase is fixed at boot).
+//
+//go:nosplit
+func RTCRead() (uint32, bool) {
+	if rtcVA == 0 {
+		return 0, false
+	}
+	return qemuvirt.RTCSeconds(rtcVA), true
+}
+
+//go:nosplit
+func RTCWrite(sec uint32) bool {
+	if rtcVA == 0 {
+		return false
+	}
+	qemuvirt.RTCSet(rtcVA, sec)
+	return true
+}
+
+// FreeFrames is the number of free physical frames (page-cache reclaim
+// watermarks), and UserReserveFrames the part kept for the runtime domain.
+//
+//go:nosplit
+func FreeFrames() uint64 {
+	d := apiLock()
+	n := framesTotal - framesUsed
+	apiUnlock(d)
+	return n
+}
+
+const UserReserveFrames = userReserveFrames

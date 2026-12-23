@@ -23,6 +23,7 @@ const (
 	msgPeek, msgTrunc, msgDontwait     = 2, 0x20, 0x40
 	msgWaitall, msgNosignal            = 0x100, 0x4000
 	solSocket, ipprotoTCP, ipprotoIP   = 1, 6, 0
+	ipprotoIPv6, ipv6V6only            = 41, 26
 	soReuseaddr, soType, soError       = 2, 3, 4
 	soSndbuf, soRcvbuf, soKeepalive    = 7, 8, 9
 	soRcvtimeo, soSndtimeo, soLinger   = 20, 21, 13
@@ -124,20 +125,28 @@ func (k *Kernel) sysSocket(t *Thread, family, typ, proto int) int64 {
 	typ &^= sockNonblock | sockCloexec
 	s := &socket{family: family, typ: typ, proto: proto}
 	switch family {
-	case afInet:
+	case afInet, afInet6:
+		v6 := family == afInet6
 		switch {
 		case typ == sockStream && (proto == 0 || proto == ipprotoTCP):
-			s.tcp, s.proto = k.net.NewTCP(), ipprotoTCP
+			s.proto = ipprotoTCP
+			if s.tcp = k.net.NewTCP(); v6 {
+				s.tcp = k.net.NewTCP6()
+			}
 		case typ == sockDgram && (proto == 0 || proto == 17):
-			s.udp, s.proto = k.net.NewUDP(), 17
+			s.proto = 17
+			if s.udp = k.net.NewUDP(); v6 {
+				s.udp = k.net.NewUDP6()
+			}
 		case typ == sockRaw:
 			r, e := k.newRaw(t, proto)
 			if e != 0 {
 				return e
 			}
+			r.v6 = v6
 			s.ops = r
-		case typ == sockDgram && proto == 1:
-			return -EPROTONOSUPPORT // ICMP datagram sockets are not provided
+		case typ == sockDgram && (proto == 1 && !v6 || proto == 58 && v6):
+			return -EPROTONOSUPPORT // ICMP datagram (ping) sockets are not provided
 		case typ == sockStream || typ == sockDgram:
 			return -EPROTONOSUPPORT
 		default:
@@ -164,7 +173,7 @@ func (k *Kernel) sysSocket(t *Thread, family, typ, proto int) int64 {
 		}
 		s.ops = p
 	default:
-		return -EAFNOSUPPORT // AF_INET6 and others (see report)
+		return -EAFNOSUPPORT
 	}
 	return k.installSocket(t, s, flags)
 }
@@ -188,29 +197,76 @@ func (k *Kernel) sockAddrBytes(t *Thread, va, n uint64) ([]byte, int64) {
 // Addresses
 // ---------------------------------------------------------------------------
 
-func (k *Kernel) readSockaddrIn(t *Thread, va uint64, n uint64) (knet.Addr, int64) {
-	if n < 16 {
+// readSockaddrIn reads a sockaddr_in (AF_INET socket) or sockaddr_in6
+// (AF_INET6 socket; IPv4 peers as ::ffff:a.b.c.d). It returns 1 for
+// AF_UNSPEC. An IPv6 link-local address needs its interface (scope id 2,
+// eth0), as Linux.
+func (k *Kernel) readSockaddrIn(t *Thread, s *socket, va uint64, n uint64) (knet.Addr, int64) {
+	need := uint64(16)
+	if s.family == afInet6 {
+		need = 24 // SIN6_LEN_RFC2133
+	}
+	if n < 2 {
 		return knet.Addr{}, -EINVAL
 	}
-	var b [16]byte
-	if k.copyInLocked(t.p, va, b[:]) != nil {
+	var fb [2]byte
+	if k.copyInLocked(t.p, va, fb[:]) != nil {
 		return knet.Addr{}, -EFAULT
 	}
-	fam := binary.LittleEndian.Uint16(b[0:])
-	if fam != afInet {
-		if fam == 0 { // AF_UNSPEC
-			return knet.Addr{}, 1
-		}
+	fam := binary.LittleEndian.Uint16(fb[:])
+	if fam == 0 { // AF_UNSPEC
+		return knet.Addr{}, 1
+	}
+	if n < need {
+		return knet.Addr{}, -EINVAL
+	}
+	b := make([]byte, min(n, uint64(28)))
+	if k.copyInLocked(t.p, va, b) != nil {
+		return knet.Addr{}, -EFAULT
+	}
+	if int(fam) != s.family {
 		return knet.Addr{}, -EAFNOSUPPORT
 	}
-	return knet.Addr{IP: knet.IP(b[4:8]), Port: binary.BigEndian.Uint16(b[2:])}, 0
+	if fam == afInet {
+		return knet.Addr{IP: knet.From4(b[4:8]), Port: binary.BigEndian.Uint16(b[2:])}, 0
+	}
+	a := knet.Addr{IP: knet.From16(b[8:24]), Port: binary.BigEndian.Uint16(b[2:])}
+	if len(b) >= 28 {
+		a.Scope = le32(b[24:])
+	}
+	if a.IP.IsLinkLocal() {
+		switch a.Scope {
+		case 0:
+			return knet.Addr{}, -EINVAL
+		case 2: // eth0
+		default:
+			return knet.Addr{}, -ENODEV
+		}
+	}
+	return a, 0
 }
 
-func sockaddrIn(a knet.Addr) []byte {
+// sockaddrFor is a's sockaddr in the socket's family.
+func sockaddrFor(s *socket, a knet.Addr) []byte {
+	if s.family == afInet6 {
+		b := make([]byte, 28)
+		binary.LittleEndian.PutUint16(b[0:], afInet6)
+		binary.BigEndian.PutUint16(b[2:], a.Port)
+		ip := a.IP.As16()
+		if a.IP == knet.Any4 {
+			ip = knet.Any6.As16() // the unbound wildcard reads as ::
+		}
+		copy(b[8:], ip[:])
+		if a.IP.IsLinkLocal() {
+			put32(b[24:], 2)
+		}
+		return b
+	}
 	b := make([]byte, 16)
 	binary.LittleEndian.PutUint16(b[0:], afInet)
 	binary.BigEndian.PutUint16(b[2:], a.Port)
-	copy(b[4:], a.IP[:])
+	ip := a.IP.As4()
+	copy(b[4:], ip[:])
 	return b
 }
 
@@ -256,7 +312,7 @@ func (k *Kernel) sysBind(t *Thread, fd int, va, n uint64) int64 {
 		}
 		return s.ops.bind(t, a)
 	}
-	a, e := k.readSockaddrIn(t, va, n)
+	a, e := k.readSockaddrIn(t, s, va, n)
 	if e < 0 {
 		return e
 	}
@@ -340,9 +396,9 @@ func (k *Kernel) sysAccept4(t *Thread, fd int, va, lenVA uint64, flags int) int6
 	if !ok {
 		return e
 	}
-	ns := &socket{family: afInet, typ: sockStream, proto: ipprotoTCP, tcp: c}
+	ns := &socket{family: s.family, typ: sockStream, proto: ipprotoTCP, tcp: c}
 	peer, _ := c.PeerAddr()
-	if e := k.writeAddr(t, va, lenVA, sockaddrIn(peer)); e != 0 {
+	if e := k.writeAddr(t, va, lenVA, sockaddrFor(s, peer)); e != 0 {
 		c.Close()
 		return e
 	}
@@ -367,7 +423,7 @@ func (k *Kernel) sysConnect(t *Thread, fd int, va, n uint64) int64 {
 		}
 		return -EOPNOTSUPP
 	}
-	a, e := k.readSockaddrIn(t, va, n)
+	a, e := k.readSockaddrIn(t, s, va, n)
 	if e < 0 {
 		return e
 	}
@@ -491,7 +547,7 @@ func (k *Kernel) sockRecv(t *Thread, f *openFile, s *socket, n int, flags int) (
 		if !ok {
 			return nil, nil, 0, e
 		}
-		return buf[:got], sockaddrIn(from), full, 0
+		return buf[:got], sockaddrFor(s, from), full, 0
 	}
 	if s.shutRD {
 		return nil, nil, 0, 0
@@ -540,7 +596,7 @@ func (k *Kernel) sysSendto(t *Thread, fd int, buf, n uint64, flags int, va, alen
 			}
 			toUnix = p
 		} else {
-			a, e := k.readSockaddrIn(t, va, alen)
+			a, e := k.readSockaddrIn(t, s, va, alen)
 			if e < 0 {
 				return e
 			}
@@ -641,7 +697,7 @@ func (k *Kernel) sysSendmsg(t *Thread, fd int, msg uint64, flags int) int64 {
 			}
 			toUnix = p
 		} else if s.udp != nil {
-			a, e := k.readSockaddrIn(t, name, uint64(le32(m[8:])))
+			a, e := k.readSockaddrIn(t, s, name, uint64(le32(m[8:])))
 			if e < 0 {
 				return e
 			}
@@ -791,7 +847,7 @@ func (k *Kernel) sysGetsockname(t *Thread, fd int, va, lenVA uint64, peer bool) 
 	} else {
 		a = s.udp.LocalAddr()
 	}
-	return k.writeAddr(t, va, lenVA, sockaddrIn(a))
+	return k.writeAddr(t, va, lenVA, sockaddrFor(s, a))
 }
 
 // ---------------------------------------------------------------------------
@@ -821,7 +877,7 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 		return int(int32(le32(b))), 0
 	}
 	switch {
-	case level == solSocket && name == soBindtodevice && s.family == afInet && s.ops == nil:
+	case level == solSocket && name == soBindtodevice && (s.family == afInet || s.family == afInet6) && s.ops == nil:
 		// With one NIC and loopback, eth0 is where every non-loopback
 		// packet goes; the binding is recorded and reported, but traffic
 		// to 127.0.0.0/8 is not excluded from an eth0-bound socket (report).
@@ -873,6 +929,15 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 			return e
 		}
 		s.tcp.NoDelay = v != 0 // segments are never delayed (no Nagle)
+	case level == ipprotoIPv6 && name == ipv6V6only && s.family == afInet6 && s.ops == nil:
+		v, e := ival()
+		if e != 0 {
+			return e
+		}
+		if s.tcp != nil {
+			return sockErrno(s.tcp.SetV6Only(v != 0))
+		}
+		return sockErrno(s.udp.SetV6Only(v != 0))
 	case level == ipprotoIP && s.family == afInet && s.ops == nil:
 		// IP_TOS, IP_TTL...: accepted without effect
 	default:
@@ -934,6 +999,12 @@ func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64)
 		out = i32(b2i(s.tcp.NoDelay))
 	case level == ipprotoTCP && name == tcpCork && s.tcp != nil:
 		out = i32(b2i(s.tcp.Corked()))
+	case level == ipprotoIPv6 && name == ipv6V6only && s.family == afInet6 && s.ops == nil:
+		on := s.udp != nil && s.udp.V6Only
+		if s.tcp != nil {
+			on = s.tcp.V6Only
+		}
+		out = i32(b2i(on))
 	default:
 		return -ENOPROTOOPT
 	}
@@ -1034,7 +1105,7 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 	setAddr := func(a knet.IP) {
 		clear(r[16:32])
 		binary.LittleEndian.PutUint16(r[16:], afInet)
-		copy(r[20:], a[:])
+		copy(r[20:], a.Bytes())
 	}
 	priv := func() int64 {
 		if t.p.cred.EUID != 0 {
@@ -1042,7 +1113,7 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 		}
 		return 0
 	}
-	sinAddr := func() knet.IP { return knet.IP(r[20:24]) }
+	sinAddr := func() knet.IP { return knet.From4(r[20:24]) }
 	switch cmd {
 	case siocGifflags:
 		var f uint16
@@ -1068,12 +1139,12 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 			k.net.SetLoopback(on)
 			k.nl.loAddr = k.nl.loAddr || on // Linux gives lo 127.0.0.1 when it comes up
 		} else {
-			k.net.Configure(ip, mask, knet.IP{}, on)
+			k.net.Configure(ip, mask, knet.Any4, on)
 		}
 		return 0
 	case siocGifaddr:
 		if isLo {
-			setAddr(knet.IP{127, 0, 0, 1})
+			setAddr(knet.V4(127, 0, 0, 1))
 		} else {
 			if ip.IsZero() {
 				return -EADDRNOTAVAIL
@@ -1087,11 +1158,11 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 		if isLo {
 			return 0
 		}
-		k.net.Configure(sinAddr(), mask, knet.IP{}, up)
+		k.net.Configure(sinAddr(), mask, knet.Any4, up)
 		return 0
 	case siocGifnetmask:
 		if isLo {
-			setAddr(knet.IP{255, 0, 0, 0})
+			setAddr(knet.V4(255, 0, 0, 0))
 		} else {
 			setAddr(mask)
 		}
@@ -1100,18 +1171,14 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 			return e
 		}
 		if !isLo {
-			k.net.Configure(ip, sinAddr(), knet.IP{}, up)
+			k.net.Configure(ip, sinAddr(), knet.Any4, up)
 		}
 		return 0
 	case siocGifbrdaddr:
 		if isLo {
-			setAddr(knet.IP{})
+			setAddr(knet.Any4)
 		} else {
-			var b knet.IP
-			for i := range b {
-				b[i] = ip[i] | ^mask[i]
-			}
-			setAddr(b)
+			setAddr(knet.FromU32(ip.U32() | ^mask.U32()))
 		}
 	case siocSifbrdaddr:
 		return priv() // the broadcast address follows from address and mask
@@ -1162,7 +1229,7 @@ func (k *Kernel) ifconf(t *Thread, arg uint64) int64 {
 		name string
 		ip   knet.IP
 	}
-	ents := []ent{{"lo", knet.IP{127, 0, 0, 1}}}
+	ents := []ent{{"lo", knet.V4(127, 0, 0, 1)}}
 	if k.netNIC && !ip.IsZero() {
 		ents = append(ents, ent{"eth0", ip})
 	}
@@ -1171,7 +1238,7 @@ func (k *Kernel) ifconf(t *Thread, arg uint64) int64 {
 		r := make([]byte, 40)
 		copy(r, e.name)
 		binary.LittleEndian.PutUint16(r[16:], afInet)
-		copy(r[20:], e.ip[:])
+		copy(r[20:], e.ip.Bytes())
 		out = append(out, r...)
 	}
 	buf := le64(c[8:])
@@ -1198,7 +1265,7 @@ func (k *Kernel) routeIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 	if k.copyInLocked(t.p, arg, r[:]) != nil {
 		return -EFAULT
 	}
-	dst, gw := knet.IP(r[12:16]), knet.IP(r[28:32])
+	dst, gw := knet.From4(r[12:16]), knet.From4(r[28:32])
 	const rtfGateway = 2
 	flags := binary.LittleEndian.Uint16(r[56:])
 	if !dst.IsZero() || flags&rtfGateway == 0 {
@@ -1206,9 +1273,8 @@ func (k *Kernel) routeIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 	}
 	ip, mask, _, up, _ := k.net.Config()
 	if cmd == siocDelrt {
-		gw = knet.IP{}
-	} else if ip.IsZero() || gw.IsZero() || gw[0]&mask[0] != ip[0]&mask[0] || gw[1]&mask[1] != ip[1]&mask[1] ||
-		gw[2]&mask[2] != ip[2]&mask[2] || gw[3]&mask[3] != ip[3]&mask[3] {
+		gw = knet.Any4
+	} else if ip.IsZero() || gw.IsZero() || !knet.SameNet4(gw, ip, mask) {
 		return -ENETUNREACH
 	}
 	k.net.Configure(ip, mask, gw, up)

@@ -1,0 +1,7 @@
+[perf] upcall syscalls=624066 syscall_ms=3585654 faults=20407 fault_ms=4516 lock_waits=17025 lock_wait_ms=26900 service_ms=3543787
+[perf] fast_faults n=267043 ms=1721
+[perf] dispatch take_avg_us=3 takes=754616 handoff_avg_us=60 handoffs=915484
+[perf] ext2 dev=65024 data_r=45247 data_w=32396 ind_r=9 ind_cached=9 ino_r=177 ino_w=4312 ino_unchanged=169290 inodes=2272 ra_reqs=5692
+[res] procs=2 zombies=1 threads=1 user_tasks=2353 user_pages=386 shared_pages=0 files=1 ptys=0
+[res] futex_keys=0 async=0 netlink=0 tcp=0 udp=0 packet=0 shm_maps=0 devpts=1
+[res] page_cache=14231 evicted=32768 free_frames=194815 mounts=7

@@ -2,7 +2,6 @@ package linux
 
 import (
 	"crypto/rand"
-	"time"
 )
 
 // Open file descriptions and descriptor tables. An openFile is shared by
@@ -37,12 +36,14 @@ type openFile struct {
 	ev         *eventfd
 	ep         *epollSet
 	ino        *inode
+	mnt        *mount // the mount ino was opened through (path, mount flags, umount busy)
 	off        int64
 	dpos       int // getdents cursor
 	dev        chardev
 	asyncOwner *asyncState // F_SETOWN / O_ASYNC (async.go)
 	pipe       *pipe
 	pathOnly   bool
+	counted    bool   // counted in ino.openCount (open): uncounted at the last close
 	path       string // resolved name at open (for /proc/<pid>/fd)
 	sock       *socket
 }
@@ -114,7 +115,8 @@ func (t *fdTable) close(fd int) int64 {
 }
 
 func (f *openFile) closeInode() {
-	if f.ino != nil && f.kind == fileInode && f.ino.openCount > 0 {
+	if f.counted && f.ino.openCount > 0 { // any kind: device and FIFO nodes count too
+		f.counted = false
 		f.ino.openCount--
 		if f.ino.openCount == 0 {
 			f.k.fileClosed(f.ino)
@@ -390,13 +392,23 @@ func (k *Kernel) readInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64
 	if k.copyOutLocked(t.p, buf, b) != nil {
 		return -EFAULT
 	}
-	ino.atime = time.Now()
+	ino.atime = wallNow()
 	return int64(len(b))
 }
 
 func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64) int64 {
 	if !ino.isReg() {
 		return -EINVAL
+	}
+	if ino.set != nil { // sysctl: each write is parsed as a whole value
+		if n > pageSize {
+			return -EINVAL
+		}
+		b := make([]byte, n)
+		if k.copyInLocked(t.p, buf, b) != nil {
+			return -EFAULT
+		}
+		return ino.set(k, t, b)
 	}
 	if n == 0 {
 		return 0
@@ -409,7 +421,7 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 	if end < off || end > tmpfsLimit && ino.x == nil {
 		return -EFBIG
 	}
-	if roFS(ino) {
+	if roAt(nil, ino) { // the volume went read-only (a read-only mount is checked at open)
 		return -EROFS
 	}
 	b := make([]byte, n)
@@ -419,7 +431,7 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 	if e := k.writeAt(ino, off, b); e != 0 {
 		return e
 	}
-	ino.mtime, ino.ctime = time.Now(), time.Now()
+	ino.mtime, ino.ctime = wallNow(), wallNow()
 	if t.p.cred.FSUID != 0 && ino.mode&(sISUID|sISGID) != 0 {
 		ino.mode &^= sISUID // a write by a non-root user drops setuid (and setgid-exec)
 		if ino.mode&0010 != 0 {
@@ -623,6 +635,8 @@ func (k *Kernel) openDevice(t *Thread, ino *inode) (chardev, int64) {
 		return k.openPtmx(t)
 	case major == ptyMajor:
 		return k.openPtySlave(int(minor))
+	case major == rtcMajor && minor == 0:
+		return openRTC()
 	case major == 5 && minor == 0: // /dev/tty: the controlling terminal
 		if t.p.ctty == nil {
 			return nil, -ENXIO

@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"slices"
 	"time"
 )
 
@@ -82,8 +83,12 @@ func (k *Kernel) fileBytes(i *inode) ([]byte, int64) {
 	return b, e
 }
 
-// roFS reports whether i lives on a read-only mount.
-func roFS(i *inode) bool { return i.x != nil && i.x.fs.readOnly }
+// roAt reports whether i, reached through mount m, may not be changed: a
+// read-only mount (MS_RDONLY on that mount, as a read-only bind) or a
+// read-only file system.
+func roAt(m *mount, i *inode) bool {
+	return m != nil && m.flags&msRdonly != 0 || i.x != nil && i.x.fs.readOnly
+}
 
 // fsKey identifies the file system of i (EXDEV checks, st_dev).
 func fsKey(i *inode) uint32 {
@@ -123,6 +128,7 @@ func (k *Kernel) linkGone(i *inode) {
 	}
 	if i.openCount > 0 || k.inodeMapped(i) {
 		i.x.fs.orphans[i.x.no] = i
+		i.x.fs.orphanAdd(i)
 		if i.openCount == 0 {
 			k.deferRelease(i)
 		}
@@ -193,14 +199,23 @@ func (k *Kernel) fileClosed(i *inode) {
 // syncAll writes back every ext2 mount (sync, reboot, periodic writeback).
 func (k *Kernel) syncAll() int64 {
 	var e int64
-	for _, m := range k.mounts {
-		if m.ext != nil {
-			if r := ext2Errno(m.ext.sync()); r != 0 {
-				e = r
-			}
+	for _, fs := range k.extVolumes() {
+		if r := ext2Errno(fs.sync()); r != 0 {
+			e = r
 		}
 	}
 	return e
+}
+
+// extVolumes lists each mounted ext2 volume once (bind mounts share one).
+func (k *Kernel) extVolumes() []*ext2FS {
+	var out []*ext2FS
+	for _, m := range k.mounts {
+		if m.ext != nil && !slices.Contains(out, m.ext) {
+			out = append(out, m.ext)
+		}
+	}
+	return out
 }
 
 // writeback runs the periodic flush of dirty ext2 data (as Linux's

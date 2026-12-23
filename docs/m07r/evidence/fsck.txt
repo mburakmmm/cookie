@@ -1,0 +1,12 @@
+## cookie-b1.fsck
+Pass 5: Checking group summary information
+alpine: 5973/65536 files (0.1% non-contiguous), 106491/262144 blocks
+## cookie-b2.fsck
+Pass 5: Checking group summary information
+alpine: 6102/65536 files (0.3% non-contiguous), 107867/262144 blocks
+## linux-b1.fsck
+Pass 5: Checking group summary information
+alpine: 5973/65536 files (0.2% non-contiguous), 106557/262144 blocks
+## linux-b2.fsck
+
+alpine: 5973/65536 files (0.3% non-contiguous), 106557/262144 blocks

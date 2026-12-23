@@ -3,6 +3,7 @@ package linux
 import (
 	"errors"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -57,14 +58,22 @@ func (v vma) sub(s, e uintptr) vma {
 // addrSpace is the kernel-side view of a process address space: VMAs plus
 // the shim mm that holds its page tables.
 type addrSpace struct {
+	// mu excludes the fast fault path (fastfault.go), which runs without
+	// k.mu, from every change to the VMAs or the page tables other than a
+	// page install: whoever changes vmas, unmaps, reprotects, copies (fork)
+	// or frees the space holds k.mu and then mu. Readers holding k.mu need
+	// no mu (the fast path only adds pages and bumps pagesMapped).
+	mu               sync.Mutex
 	id               int
 	vmas             []vma // sorted, non-overlapping
 	brkStart, brkCur uintptr
 	freed            bool
-	users            int // processes sharing it (vfork: parent and child)
-	pagesMapped      uint64
+	users            int              // processes sharing it (vfork: parent and child)
+	pagesMapped      atomic.Uint64    // resident pages (the fast fault path adds without k.mu)
 	maxPages         uint64           // resident page quota (0: none)
 	shm              map[*shmObj]bool // shared anonymous objects its VMAs map (shm.go)
+	lay              layout           // randomized placement (aslr.go)
+	membarrier       uint32           // registered membarrier(2) commands (membarrier.go)
 }
 
 var errNoMM = errors.New("no free address space")
@@ -74,7 +83,7 @@ func newAddrSpace() (*addrSpace, error) {
 	if id == 0 {
 		return nil, errNoMM
 	}
-	return &addrSpace{id: id, users: 1}, nil
+	return &addrSpace{id: id, users: 1, lay: fixedLayout()}, nil
 }
 
 func (m *addrSpace) free() {
@@ -82,9 +91,11 @@ func (m *addrSpace) free() {
 		if m.users--; m.users > 0 {
 			return // still used by a vfork parent or child
 		}
+		m.mu.Lock()
 		m.freed = true
 		shim.FreeMM(m.id)
 		m.vmas = nil
+		m.mu.Unlock()
 		m.syncShm() // after the page tables are gone
 	}
 }
@@ -179,7 +190,7 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 		!write && !exec && v.prot&(shim.ProtRead|shim.ProtWrite|shim.ProtExec) == 0 {
 		return sigSEGV, segvAccerr
 	}
-	if m.maxPages != 0 && m.pagesMapped >= m.maxPages {
+	if m.maxPages != 0 && m.pagesMapped.Load() >= m.maxPages {
 		return sigKILL, 0 // quota exhausted: the process is OOM-killed
 	}
 	if v.shm != nil { // shared anonymous page: the object's frame itself
@@ -192,7 +203,7 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 			return sigKILL, 0 // no frame left outside the kernel's reserve: OOM
 		}
 		if fresh {
-			m.pagesMapped++ // charged to the address space that first touched it
+			m.pagesMapped.Add(1) // charged to the address space that first touched it
 		}
 		switch shim.MapFrame(m.id, pageDown(va), pa, v.prot) {
 		case 0, 2:
@@ -235,7 +246,7 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 	}
 	switch shim.Map(m.id, pageDown(va), v.prot, src, n) {
 	case 0:
-		m.pagesMapped++
+		m.pagesMapped.Add(1)
 	case 2: // mapped meanwhile (another thread)
 	case 3:
 		return sigKILL, 0
@@ -270,7 +281,7 @@ func (m *addrSpace) faultAround(v vma, va uintptr) {
 		if p == va {
 			continue
 		}
-		if m.maxPages != 0 && m.pagesMapped >= m.maxPages {
+		if m.maxPages != 0 && m.pagesMapped.Load() >= m.maxPages {
 			return
 		}
 		fo := v.off + uint64(p-v.start)
@@ -291,7 +302,7 @@ func (m *addrSpace) faultAround(v vma, va uintptr) {
 		}
 		switch shim.Map(m.id, p, v.prot, unsafe.Pointer(&page[0]), pageSize) {
 		case 0:
-			m.pagesMapped++
+			m.pagesMapped.Add(1)
 			faultAroundMapped.Add(1)
 		case 2: // already mapped: keep it (it may hold private writes)
 		default:
@@ -337,7 +348,7 @@ func (k *Kernel) userCopy(p *Process, va uint64, buf []byte, out bool) error {
 			// page exists but forbids the access (e.g. a write to text).
 			return errFault
 		}
-		if sig, _ := p.mm.faultIn(uintptr(va)+done, out, false); sig != 0 {
+		if sig, _ := k.faultInLocked(p.mm, uintptr(va)+done, out, false); sig != 0 {
 			return errFault
 		}
 		if c != 0 {
@@ -453,7 +464,10 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 			return -ENODEV // generated procfs/sysfs content
 		}
 		e := t.p.fds.fd[int(fd)]
-		mayWrite = e.f.writable() && !roFS(file)
+		mayWrite = e.f.writable() && !roAt(nil, file)
+		if prot&shim.ProtExec != 0 && e.f.mnt != nil && e.f.mnt.flags&msNoexec != 0 {
+			return -EPERM // path_noexec
+		}
 		if prot&shim.ProtWrite != 0 && !mayWrite {
 			return -EACCES
 		}
@@ -496,7 +510,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		hint := pageDown(uintptr(addr))
 		if hint != 0 && m.rangeFree(hint, hint+n) {
 			at = hint
-		} else if g, ok := m.findGap(n, mmapTop); ok {
+		} else if g, ok := m.findGap(n, m.lay.mmapTop); ok {
 			at = g
 		} else {
 			return -ENOMEM
@@ -512,7 +526,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 	m.insert(nv)
 	if flags&mapPopulate != 0 && prot != 0 {
 		for p := at; p < at+n; p += pageSize {
-			if sig, _ := m.faultIn(p, false, false); sig != 0 {
+			if sig, _ := k.faultInLocked(m, p, false, false); sig != 0 {
 				break // MAP_POPULATE is best effort, as on Linux
 			}
 		}

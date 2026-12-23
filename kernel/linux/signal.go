@@ -374,7 +374,7 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 	r.X[29] = frec
 	r.X[30] = a.restorer
 	if a.flags&saRestorer == 0 {
-		r.X[30] = sigTrampVA
+		r.X[30] = uint64(t.p.mm.lay.sigTramp)
 	}
 	r.SP, r.PC = frame, a.handler
 	t.mask |= a.mask
@@ -690,7 +690,7 @@ func (k *Kernel) fault(t *Thread) {
 				k.forceSignalLocked(t, sigSEGV, segvAccerr, far, "access to kernel address")
 				return
 			}
-			sig, code := t.p.mm.faultIn(uintptr(far), write, exec)
+			sig, code := k.faultInLocked(t.p.mm, uintptr(far), write, exec)
 			switch sig {
 			case 0:
 				return // retry the instruction

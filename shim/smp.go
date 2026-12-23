@@ -44,6 +44,7 @@ type cpuState struct {
 	online   bool
 	idle     bool
 	sgis     uint64
+	entries  uint64 // times this CPU took bigLock at trap entry (membarrier)
 }
 
 // cpuStart is the block secondary_entry (boot.S) reads with the MMU off.
@@ -97,6 +98,7 @@ func lockShim() {
 	thisCPU = cpuIndex()
 	lockOwner = int32(thisCPU) + 1
 	c := cpuAt(thisCPU)
+	c.entries++
 	cur, sliceEnd, runStart, curAcct = c.cur, c.sliceEnd, c.runStart, c.curAcct
 }
 

@@ -309,7 +309,7 @@ func (k *Kernel) nlAddrs() []nlAddr {
 	ip, mask, _, _, loUp := k.net.Config()
 	var r []nlAddr
 	if k.nl.loAddr || loUp {
-		r = append(r, nlAddr{1, knet.IP{127, 0, 0, 1}, 8})
+		r = append(r, nlAddr{1, knet.V4(127, 0, 0, 1), 8})
 	}
 	if k.netNIC && !ip.IsZero() {
 		r = append(r, nlAddr{2, ip, maskLen(mask)})
@@ -317,15 +317,13 @@ func (k *Kernel) nlAddrs() []nlAddr {
 	return r
 }
 
-func maskLen(m knet.IP) int { return bits.OnesCount32(binary.BigEndian.Uint32(m[:])) }
+func maskLen(m knet.IP) int { return bits.OnesCount32(m.U32()) }
 
 func lenMask(n int) knet.IP {
-	var m knet.IP
-	binary.BigEndian.PutUint32(m[:], ^uint32(0)<<(32-n))
 	if n == 0 {
-		m = knet.IP{}
+		return knet.Any4
 	}
-	return m
+	return knet.FromU32(^uint32(0) << (32 - n))
 }
 
 func (k *Kernel) nlAddrMsg(typ, flags uint16, seq, pid uint32, a nlAddr) []byte {
@@ -337,15 +335,11 @@ func (k *Kernel) nlAddrMsg(typ, flags uint16, seq, pid uint32, a nlAddr) []byte 
 	}
 	put32(body[4:], uint32(a.idx))
 	m := newNlMsg(typ, flags, seq, pid, body)
-	m.attr(ifaAddress, a.ip[:])
-	m.attr(ifaLocal, a.ip[:])
+	m.attr(ifaAddress, a.ip.Bytes())
+	m.attr(ifaLocal, a.ip.Bytes())
 	if a.idx == 2 {
-		bc := a.ip
-		mk := lenMask(a.prefix)
-		for i := range bc {
-			bc[i] |= ^mk[i]
-		}
-		m.attr(ifaBroadcast, bc[:])
+		bc := knet.FromU32(a.ip.U32() | ^lenMask(a.prefix).U32())
+		m.attr(ifaBroadcast, bc.Bytes())
 		m.attr(ifaLabel, []byte("eth0\x00"))
 	} else {
 		m.attr(ifaLabel, []byte("lo\x00"))
@@ -373,10 +367,7 @@ func (k *Kernel) nlRoutes() []nlRoute {
 	if !gw.IsZero() {
 		r = append(r, nlRoute{gw: gw, proto: rtprotBoot, scope: rtScopeUniverse, metric: k.nl.gwMetric, hasPrio: k.nl.gwMetric != 0})
 	}
-	var net knet.IP
-	for i := range net {
-		net[i] = ip[i] & mask[i]
-	}
+	net := knet.FromU32(ip.U32() & mask.U32())
 	r = append(r, nlRoute{dst: net, dstLen: maskLen(mask), src: ip, proto: rtprotKernel, scope: rtScopeLink})
 	return r
 }
@@ -387,16 +378,16 @@ func (k *Kernel) nlRouteMsg(typ, flags uint16, seq, pid uint32, rt nlRoute) []by
 	m := newNlMsg(typ, flags, seq, pid, body)
 	m.attr32(rtaTable, rtTableMain)
 	if rt.dstLen > 0 {
-		m.attr(rtaDst, rt.dst[:])
+		m.attr(rtaDst, rt.dst.Bytes())
 	}
 	if rt.hasPrio {
 		m.attr32(rtaPriority, rt.metric)
 	}
 	if !rt.src.IsZero() {
-		m.attr(rtaPrefsrc, rt.src[:])
+		m.attr(rtaPrefsrc, rt.src.Bytes())
 	}
 	if !rt.gw.IsZero() {
-		m.attr(rtaGateway, rt.gw[:])
+		m.attr(rtaGateway, rt.gw.Bytes())
 	}
 	m.attr32(rtaOif, 2)
 	return m.bytes()
@@ -480,6 +471,11 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 				msgs = append(msgs, k.nlAddrMsg(rtmNewaddr, nlmFMulti, seq, pid, a))
 			}
 		}
+		if fam == 0 || fam == afInet6 {
+			for _, a := range k.nlAddrs6() {
+				msgs = append(msgs, nlAddr6Msg(rtmNewaddr, nlmFMulti, seq, pid, a))
+			}
+		}
 		reply(msgs...)
 	case rtmGetroute:
 		if !dump {
@@ -494,6 +490,11 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 		if fam == 0 || fam == afInet {
 			for _, r := range k.nlRoutes() {
 				msgs = append(msgs, k.nlRouteMsg(rtmNewroute, nlmFMulti, seq, pid, r))
+			}
+		}
+		if fam == 0 || fam == afInet6 {
+			for _, r := range k.nlRoutes6() {
+				msgs = append(msgs, nlRoute6Msg(rtmNewroute, nlmFMulti, seq, pid, r))
 			}
 		}
 		reply(msgs...)
@@ -606,7 +607,7 @@ func (k *Kernel) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
 	if len(raw) != 4 || prefix > 32 {
 		return -EINVAL
 	}
-	ip := knet.IP(raw)
+	ip := knet.From4(raw)
 	for typ := range at {
 		if typ != ifaLocal && typ != ifaAddress && typ != ifaBroadcast && typ != ifaLabel && typ != 8 /* IFA_FLAGS */ && typ != 6 /* IFA_CACHEINFO */ {
 			return -EOPNOTSUPP
@@ -615,7 +616,7 @@ func (k *Kernel) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
 	cur, mask, _, _, _ := k.net.Config()
 	switch {
 	case idx == 1:
-		if ip != (knet.IP{127, 0, 0, 1}) || prefix != 8 {
+		if ip != knet.V4(127, 0, 0, 1) || prefix != 8 {
 			return -EOPNOTSUPP // lo carries 127.0.0.1/8 only
 		}
 		if add {
@@ -655,8 +656,8 @@ func (k *Kernel) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
 		if cur.IsZero() || cur != ip {
 			return -EADDRNOTAVAIL
 		}
-		k.net.SetAddr(knet.IP{}, knet.IP{})
-		k.net.SetGateway(knet.IP{}) // its routes go with it, as Linux
+		k.net.SetAddr(knet.Any4, knet.Any4)
+		k.net.SetGateway(knet.Any4) // its routes go with it, as Linux
 	}
 	k.nlNotify(rtmgrpIPv4Ifaddr, func(s, p uint32) []byte {
 		return k.nlAddrMsg(map[bool]uint16{true: rtmNewaddr, false: rtmDeladdr}[add], 0, s, p, nlAddr{2, ip, prefix})
@@ -689,10 +690,8 @@ func (k *Kernel) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
 		if len(d) != 4 || ip.IsZero() || dstLen != maskLen(mask) || at[rtaGateway] != nil {
 			return -EOPNOTSUPP // other routes are not provided
 		}
-		for i := range d {
-			if d[i] != ip[i]&mask[i] {
-				return -EOPNOTSUPP
-			}
+		if knet.From4(d).U32() != ip.U32()&mask.U32() {
+			return -EOPNOTSUPP
 		}
 		if add {
 			return -EEXIST
@@ -712,11 +711,9 @@ func (k *Kernel) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
 		if ip.IsZero() {
 			return -ENETUNREACH // the gateway is not on a connected subnet
 		}
-		nw := knet.IP(g)
-		for i := range nw {
-			if nw[i]&mask[i] != ip[i]&mask[i] {
-				return -ENETUNREACH
-			}
+		nw := knet.From4(g)
+		if !knet.SameNet4(nw, ip, mask) {
+			return -ENETUNREACH
 		}
 		k.nl.gwMetric = 0
 		if p := at[rtaPriority]; len(p) >= 4 {
@@ -727,14 +724,14 @@ func (k *Kernel) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
 		if gw.IsZero() {
 			return -ESRCH
 		}
-		if g := at[rtaGateway]; len(g) == 4 && knet.IP(g) != gw {
+		if g := at[rtaGateway]; len(g) == 4 && knet.From4(g) != gw {
 			return -ESRCH
 		}
-		k.net.SetGateway(knet.IP{})
+		k.net.SetGateway(knet.Any4)
 	}
 	r := nlRoute{gw: gw, proto: rtprotBoot, metric: k.nl.gwMetric, hasPrio: k.nl.gwMetric != 0}
 	if add {
-		r.gw = knet.IP(at[rtaGateway]) // checked above: 4 bytes
+		r.gw = knet.From4(at[rtaGateway]) // checked above: 4 bytes
 	}
 	k.nlNotify(rtmgrpIPv4Route, func(s, p uint32) []byte {
 		return k.nlRouteMsg(map[bool]uint16{true: rtmNewroute, false: rtmDelroute}[add], 0, s, p, r)

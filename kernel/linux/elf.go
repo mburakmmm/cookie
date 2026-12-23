@@ -164,15 +164,12 @@ func (k *Kernel) mapSegments(m *addrSpace, im *elfImage, image []byte, bias uint
 			if r := shim.Map(m.id, pg, prot, ptr(&page[0]), pageSize); r != 0 {
 				return 0, fmt.Errorf("map segment page %#x: shim error %d", pg, r)
 			}
-			m.pagesMapped++
+			m.pagesMapped.Add(1)
 		}
 		end = max(end, stop)
 	}
 	return end, nil
 }
-
-// interpBase is where the program interpreter is loaded (no ASLR yet).
-const interpBase = 0x0000_7fff_b7f0_0000
 
 func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64, uint64, error) {
 	im, err := parseELF(image)
@@ -180,9 +177,10 @@ func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64,
 		return 0, 0, err
 	}
 	m := p.mm
+	m.lay = k.chooseLayout(p)
 	var bias uint64
 	if im.dyn {
-		bias = dynBase - (im.segs[0].vaddr &^ (pageSize - 1))
+		bias = uint64(m.lay.dynBase) - (im.segs[0].vaddr &^ (pageSize - 1))
 	}
 	if im.segs[0].vaddr+bias < minAddr {
 		return 0, 0, fmt.Errorf("%w: PT_LOAD below mmap_min_addr", ErrNoExec)
@@ -208,13 +206,22 @@ func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64,
 		if err != nil || !ii.dyn || ii.interp != "" {
 			return 0, 0, fmt.Errorf("%w: interpreter %q is not a static ET_DYN image", ErrNoExec, im.interp)
 		}
-		ibias := interpBase - (ii.segs[0].vaddr &^ (pageSize - 1))
+		// The interpreter goes in the mmap area, top down (Linux maps it with
+		// a plain mmap), so it moves with the randomized mmap base.
+		lo := ii.segs[0].vaddr &^ (pageSize - 1)
+		last := ii.segs[len(ii.segs)-1]
+		span, _ := pageUp(uintptr(last.vaddr + last.memsz - lo))
+		at, ok := m.findGap(span, m.lay.mmapTop)
+		if !ok {
+			return 0, 0, fmt.Errorf("%w: no room for the interpreter", ErrNoExec)
+		}
+		ibias := uint64(at) - lo
 		if _, err := k.mapSegments(m, ii, iimg, ibias, im.interp); err != nil {
 			return 0, 0, err
 		}
 		entry, base = ii.entry+ibias, ibias
 	}
-	m.brkStart, m.brkCur = end, end
+	m.brkStart, m.brkCur = end+m.lay.brkOff, end+m.lay.brkOff
 	// Program headers in memory (for AT_PHDR).
 	phdr := im.phdrVA
 	if phdr == 0 {
@@ -227,14 +234,14 @@ func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64,
 	if phdr != 0 {
 		phdr += bias
 	}
-	m.insert(vma{start: stackTop - stackSize, end: stackTop, prot: shim.ProtRead | shim.ProtWrite, kind: vmaStack})
+	m.insert(vma{start: m.lay.stackTop - stackSize, end: m.lay.stackTop, prot: shim.ProtRead | shim.ProtWrite, kind: vmaStack})
 	// Signal-return trampoline (the role of the vDSO's __kernel_rt_sigreturn
 	// for handlers installed without SA_RESTORER): mov x8, #139; svc #0.
 	var tramp [pageSize]byte
 	put32(tramp[0:], 0xd2801168)
 	put32(tramp[4:], 0xd4000001)
-	m.insert(vma{start: sigTrampVA, end: sigTrampVA + pageSize, prot: shim.ProtRead | shim.ProtExec, kind: vmaImage})
-	if r := shim.Map(m.id, sigTrampVA, shim.ProtRead|shim.ProtExec, ptr(&tramp[0]), 8); r != 0 {
+	m.insert(vma{start: m.lay.sigTramp, end: m.lay.sigTramp + pageSize, prot: shim.ProtRead | shim.ProtExec, kind: vmaImage})
+	if r := shim.Map(m.id, m.lay.sigTramp, shim.ProtRead|shim.ProtExec, ptr(&tramp[0]), 8); r != 0 {
 		return 0, 0, fmt.Errorf("map sigreturn trampoline: shim error %d", r)
 	}
 	sp, err := k.buildStack(p, argv, envp, im, bias, phdr, base)
@@ -244,9 +251,9 @@ func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64,
 	return entry, sp, nil
 }
 
-// buildStack lays out argc/argv/envp/auxv and the strings below stackTop.
+// buildStack lays out argc/argv/envp/auxv and the strings below the stack top.
 func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias, phdr, base uint64) (uint64, error) {
-	sp := uint64(stackTop)
+	sp := uint64(p.mm.lay.stackTop) - p.mm.lay.spOff
 	push := func(b []byte) (uint64, error) {
 		sp -= uint64(len(b))
 		return sp, k.copyOutLocked(p, sp, b)

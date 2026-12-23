@@ -18,7 +18,8 @@
 | M07 | Alpine ARM64 ve ölçülen uygulama uyumu | M06 PASS |
 | M07.5 | Performans: ölçüm, G/Ç ve upcall yolu (proje sahibi kararı, 2026-12-21) | M07 PASS |
 | M07H | Alpine hardening: kendi init'iyle gerçek kullanım, ölçülen eksiklerin giderilmesi (proje sahibi kararı, 2026-12-22) | M07.5 PASS |
-| M08 | Cookie Base/OS + copkg + bağımsız kernel release | M07H PASS |
+| M07R | Release öncesi tamamlama: M07H'da kapatılmayan açıklar (proje sahibi kararı, 2026-12-23) | M07H PASS |
+| M08 | Cookie Base/OS + copkg + bağımsız kernel release | M07R PASS |
 | M09 | glibc ve ilk geniş application MVP | M07 PASS, M08 release altyapısı |
 | M10 | Go-native Cookie Desktop / graphics | M08–M09 |
 | M11 | Arch Linux ARM rootfs | M09 PASS |
@@ -102,6 +103,16 @@ Neden: M07, Alpine'i bir test betiğiyle (`stage2`) sürdü. Kernel release'ten 
 - Eksik envanteri: her açılışta ENOSYS/EINVAL/ENODEV/EOPNOTSUPP dönen syscall ve bayrakların otomatik kaydı; Linux diferansiyellerinin genişletilmesi; uygun LTP alt kümesi.
 - Bilinen eksikler (M07/M07.5 raporlarından): paylaşımlı anonim ve tmpfs MAP_SHARED eşlemeleri; eşlemenin dosyayı canlı tutması (silinen çalışan dosya); sayfa önbelleği geri kazanımı (eviction); ASLR. ext4 ve ince taneli kilitler büyük kalemlerdir; release'e girip girmeyeceklerine proje sahibi karar verir.
 - **Exit:** Alpine kendi init'iyle açılır ve yukarıdaki iş yüklerini Linux ile aynı sonuçlarla bitirir; uzun süreli yük testinde bellek/kaynak sızıntısı yok; envanterdeki her açık ya giderilmiş ya da gerekçesiyle "desteklenmiyor" olarak belgelenmiş; M00–M07.5 kapıları yeşil.
+
+## M07R — Release öncesi tamamlama (proje sahibi kararı, 2026-12-23)
+
+Neden: M07H envanterinde gerekçesiyle açık bırakılan kalemler, Linux AIO hariç, kernel release'inden önce kapatılır (`docs/m07h/ABI_STATUS.md` §2).
+
+- Sıra (küçük ve bağımsızdan büyüğe): ASLR; RTC (QEMU virt PL031) + `settimeofday`/`clock_settime` (vDSO dahil); `membarrier`; bind mount ((mount, inode) yol yürüyüşü); sayfa önbelleği geri kazanımı; IPv6; ext4 (journal dahil); ince taneli kilitler.
+- Linux AIO (`io_setup` ailesi) kapsam dışı: ENOSYS, belgelenmiş.
+- Test politikası (proje sahibi kararı): geliştirme sırasında her kalem kendi doğruluk testleriyle (host testleri, hedefli guest testi, gerektiğinde M07H denemesi) ilerler; `make gate` ve CI tam katmanı faz sonunda koşar.
+- **Exit:** her kalem Linux 6.12 davranışıyla doğrulanmış (diferansiyel ya da semantik test); M07H denemesi 0 fark ve sızıntısız; M00–M07H kapıları yeşil.
+- **Durum (2026-12-23):** tüm kalemler doğrulandı; ince taneli kilitler kısmi (anonim sayfa hataları `k.mu` dışında; dosya sistemi kilidi ve kilit dışı blok G/Ç ayrı karar). `make gate` PASS; rapor: `docs/m07r/REPORT.md`.
 
 ## M08 — Cookie OS/Base + copkg ve release engineering
 

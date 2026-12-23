@@ -147,4 +147,4 @@ func (s *Stack) SetAddr(ip, mask IP) {
 func (s *Stack) SetGateway(gw IP) { s.mu.Lock(); s.gw = gw; s.mu.Unlock(); s.notify() }
 
 // SetUp brings the NIC up or down (the address stays, as Linux).
-func (s *Stack) SetUp(up bool) { s.mu.Lock(); s.up = up; s.mu.Unlock(); s.notify() }
+func (s *Stack) SetUp(up bool) { s.mu.Lock(); s.setUpLocked(up); s.mu.Unlock(); s.notify() }

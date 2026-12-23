@@ -163,7 +163,7 @@ func (k *Kernel) spawnInitLocked(path string, argv, envp []string, depth int) (*
 		k.dropProcessLocked(p)
 		return nil, err
 	}
-	p.mm = mm
+	p.setMM(mm)
 	mm.maxPages = k.MaxProcessPages
 	tmp := &Thread{p: p}
 	res, e := k.lookupLocked(tmp, lookupReq{dirfd: atFDCWD, path: path, follow: true})

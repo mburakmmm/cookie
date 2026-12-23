@@ -149,7 +149,7 @@ func (p *packetSock) close() { p.pc.Close() }
 // rawSock is an AF_INET SOCK_RAW socket. Programs open one for interface
 // ioctls (udhcpc's udhcp_read_interface); sending and receiving raw IP is
 // not provided and fails with EOPNOTSUPP rather than dropping data.
-type rawSock struct{}
+type rawSock struct{ v6 bool }
 
 func (k *Kernel) newRaw(t *Thread, proto int) (*rawSock, int64) {
 	if t.p.cred.EUID != 0 {
@@ -166,7 +166,12 @@ func (*rawSock) send(*Thread, []byte, []byte) int64 { return -EOPNOTSUPP }
 func (*rawSock) recv(*Kernel, *Thread, *openFile, *socket, int, int) ([]byte, []byte, int, int64) {
 	return nil, nil, 0, -EOPNOTSUPP
 }
-func (*rawSock) sockaddr() []byte {
+func (r *rawSock) sockaddr() []byte {
+	if r.v6 {
+		b := make([]byte, 28)
+		binary.LittleEndian.PutUint16(b, afInet6)
+		return b
+	}
 	b := make([]byte, 16)
 	binary.LittleEndian.PutUint16(b, afInet)
 	return b

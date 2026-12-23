@@ -86,6 +86,25 @@ type TCPConn struct {
 	NoDelay   bool
 	corked    bool      // TCP_CORK: hold a partial segment...
 	corkUntil time.Time // ...for at most 200 ms, as Linux
+
+	V6     bool // an AF_INET6 socket (IPv4 peers appear IPv4-mapped)
+	V6Only bool // IPV6_V6ONLY: no IPv4 traffic (set before bind)
+}
+
+// anyAddr is the wildcard of the socket's family.
+func (c *TCPConn) anyAddr() Addr {
+	if c.V6 {
+		return Addr{IP: Any6}
+	}
+	return Addr{IP: Any4}
+}
+
+// maxMSS is the MSS the link allows: 1500 less the IP and TCP headers.
+func (c *TCPConn) maxMSS() int {
+	if c.local.IP.Is4() {
+		return tcpMSS
+	}
+	return tcpMSS - 20 // the IPv6 header is 20 bytes longer
 }
 
 // oooSeg is received data that starts after rcvNxt (held until the gap fills).
@@ -96,6 +115,9 @@ type oooSeg struct {
 
 // NewTCP creates an unbound TCP socket.
 func (s *Stack) NewTCP() *TCPConn { return &TCPConn{s: s, state: stClosed, mss: 536, rto: rtoInit} }
+
+// NewTCP6 creates an unbound AF_INET6 TCP socket.
+func (s *Stack) NewTCP6() *TCPConn { c := s.NewTCP(); c.V6 = true; return c }
 
 func (s *Stack) tcpPortUsed(p uint16) bool {
 	if len(s.listen[p]) > 0 {
@@ -114,6 +136,12 @@ func (c *TCPConn) bindLocked(a Addr, reuse bool) error {
 	if c.bound {
 		return ErrInval
 	}
+	if !c.V6 && a.IP == Any6 {
+		a.IP = Any4 // the zero Addr: the wildcard of the socket's family
+	}
+	if !c.V6 && !a.IP.Is4() || c.V6Only && a.IP.Is4() {
+		return ErrInval // the address does not fit the socket's family
+	}
 	if !a.IP.IsZero() && !s.local(a.IP) {
 		return ErrAddrNotAvail
 	}
@@ -125,7 +153,7 @@ func (c *TCPConn) bindLocked(a Addr, reuse bool) error {
 		a.Port = p
 	} else {
 		for _, l := range s.listen[a.Port] {
-			if l.local.IP == a.IP || l.local.IP.IsZero() || a.IP.IsZero() {
+			if overlap(l.local.IP, l.V6Only, a.IP, c.V6Only) {
 				return ErrAddrInUse
 			}
 		}
@@ -157,7 +185,7 @@ func (c *TCPConn) Listen(backlog int) error {
 		return ErrInval
 	}
 	if !c.bound {
-		if err := c.bindLocked(Addr{}, false); err != nil {
+		if err := c.bindLocked(c.anyAddr(), false); err != nil {
 			return err
 		}
 	}
@@ -214,12 +242,18 @@ func (c *TCPConn) Connect(a Addr) error {
 		c.err = nil
 		return err
 	}
+	if !c.V6 && !a.IP.Is4() {
+		return ErrInval
+	}
+	if c.V6Only && a.IP.Is4() {
+		return ErrNetUnreach // an IPv4-mapped peer on an IPv6-only socket
+	}
 	src, ok := s.srcFor(a.IP)
 	if !ok {
 		return ErrNetUnreach
 	}
 	if !c.bound {
-		if err := c.bindLocked(Addr{}, false); err != nil {
+		if err := c.bindLocked(c.anyAddr(), false); err != nil {
 			return err
 		}
 	}
@@ -442,7 +476,7 @@ func (c *TCPConn) send(seq uint32, flags byte, data []byte, mssOpt bool) {
 	binary.BigEndian.PutUint16(h[14:], uint16(min(win, 65535)))
 	if mssOpt {
 		h[20], h[21] = 2, 4
-		binary.BigEndian.PutUint16(h[22:], tcpMSS)
+		binary.BigEndian.PutUint16(h[22:], uint16(c.maxMSS()))
 	}
 	copy(h[hl:], data)
 	binary.BigEndian.PutUint16(h[16:], checksum(h, pseudo(c.local.IP, c.remote.IP, protoTCP, len(h))))
@@ -625,18 +659,32 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 	c := s.tcp[tcpKey{dst, dp, src, sp}]
 	if c == nil {
 		// A listener?
+		// The best listener (Linux compute_score): a specific address over
+		// a wildcard, and for IPv4 an AF_INET socket over a dual-stack one.
 		var l *TCPConn
+		best := -1
 		for _, x := range s.listen[dp] {
-			if x.local.IP.IsZero() || x.local.IP == dst {
-				l = x
+			if !accepts(x.local.IP, x.V6Only, dst) {
+				continue
+			}
+			score := 0
+			if !x.local.IP.IsZero() {
+				score += 2
+			}
+			if dst.Is4() && !x.V6 {
+				score++
+			}
+			if score >= best {
+				l, best = x, score
 			}
 		}
 		if l != nil && flags&tcpSYN != 0 && flags&(tcpACK|tcpRST) == 0 {
 			if len(l.pending)+len(l.ready) >= l.backlog {
 				return // backlog full: the peer retries
 			}
-			n := &TCPConn{s: s, state: stSynRcvd, local: Addr{dst, dp}, remote: Addr{src, sp}, bound: true,
-				parent: l, mss: min(max(mss, 64), tcpMSS), rto: rtoInit, irs: seq, rcvNxt: seq + 1, sndWnd: wnd}
+			n := &TCPConn{s: s, state: stSynRcvd, local: Addr{IP: dst, Port: dp}, remote: Addr{IP: src, Port: sp}, bound: true,
+				parent: l, rto: rtoInit, irs: seq, rcvNxt: seq + 1, sndWnd: wnd, V6: l.V6, V6Only: l.V6Only}
+			n.mss = min(max(mss, 64), n.maxMSS())
 			n.iss = randU32()
 			n.sndUna, n.sndNxt = n.iss, n.iss+1
 			s.tcp[n.key()] = n
@@ -646,7 +694,7 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 			return
 		}
 		if flags&tcpRST == 0 { // no socket: reset (RFC 9293 §3.10.7.1)
-			r := &TCPConn{s: s, local: Addr{dst, dp}, remote: Addr{src, sp}}
+			r := &TCPConn{s: s, local: Addr{IP: dst, Port: dp}, remote: Addr{IP: src, Port: sp}}
 			if flags&tcpACK != 0 {
 				r.send(ack, tcpRST, nil, false)
 			} else {
@@ -682,7 +730,7 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 		if flags&tcpSYN != 0 && flags&tcpACK != 0 {
 			c.irs, c.rcvNxt = seq, seq+1
 			c.sndUna, c.sndWnd = ack, wnd
-			c.mss = min(max(mss, 64), tcpMSS)
+			c.mss = min(max(mss, 64), c.maxMSS())
 			c.state = stEstablished
 			c.retries, c.rto = 0, rtoInit
 			c.send(c.sndNxt, tcpACK, nil, false)
@@ -899,4 +947,15 @@ func (c *TCPConn) Queued() int {
 	c.s.mu.Lock()
 	defer c.s.mu.Unlock()
 	return len(c.rbuf)
+}
+
+// SetV6Only sets IPV6_V6ONLY; EINVAL once the socket is bound (Linux).
+func (c *TCPConn) SetV6Only(on bool) error {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	if c.bound {
+		return ErrInval
+	}
+	c.V6Only = on
+	return nil
 }

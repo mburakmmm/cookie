@@ -8,7 +8,7 @@ case "$(uname -r)" in
    n=0; while [ ! -b /dev/vda ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done ;;
 esac
 mkdir -p /newroot
-mount -t ext2 /dev/vda /newroot || { echo "== ROOT MOUNT FAILED"; exec sh; }
+mount -t ext4 /dev/vda /newroot # (the ext4 driver also mounts the M07 ext2 disk, as on Linux) || { echo "== ROOT MOUNT FAILED"; exec sh; }
 # Default: the M07 test runner; with /cookie/use-openrc on the disk,
 # Alpine's own /sbin/init (BusyBox init + OpenRC, /etc/inittab).
 init=/cookie/stage2

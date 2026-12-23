@@ -77,8 +77,12 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		return e, false
 	}
 	ino := res.ino
-	if ino.isDir() || !ino.isReg() {
-		return -EACCES, false
+	if ino.isDir() || !ino.isReg() || res.mnt != nil && res.mnt.flags&msNoexec != 0 {
+		return -EACCES, false // also on a noexec mount (path_noexec)
+	}
+	setid := ino.mode & (sISUID | sISGID)
+	if res.mnt != nil && res.mnt.flags&msNosuid != 0 {
+		setid = 0 // nosuid: the set-id bits are ignored (and so is AT_SECURE)
 	}
 	if !permitted(p.cred, ino, mayExec, false) {
 		return -EACCES, false
@@ -122,7 +126,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		if e != 0 {
 			return e, false
 		}
-		if !ir.ino.isReg() || !permitted(p.cred, ir.ino, mayExec, false) {
+		if !ir.ino.isReg() || !permitted(p.cred, ir.ino, mayExec, false) || ir.mnt != nil && ir.mnt.flags&msNoexec != 0 {
 			return -EACCES, false
 		}
 		idata, _ := k.fileBytes(ir.ino)
@@ -148,16 +152,19 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	}
 	old := p.mm
 	mm.maxPages = old.maxPages
-	p.mm = mm
-	if ino.mode&sISUID != 0 {
+	p.setMM(mm)
+	if setid&sISUID != 0 {
 		p.cred.EUID, p.cred.SUID = ino.uid, ino.uid
 	}
-	if ino.mode&sISGID != 0 && ino.mode&0010 != 0 {
+	if setid&sISGID != 0 && ino.mode&0010 != 0 {
 		p.cred.EGID, p.cred.SGID = ino.gid, ino.gid
 	}
 	p.cred.fsSyncUID()
 	p.cred.fsSyncGID()
-	p.secure = ino.mode&(sISUID|sISGID) != 0
+	p.secure = setid != 0
+	if p.secure {
+		p.persona &^= addrNoRandomize // PER_CLEAR_ON_SETID: a set-id image is always randomized
+	}
 	p.undumpable = p.secure || p.cred.UID != p.cred.EUID || p.cred.GID != p.cred.EGID
 	if abs, ok := k.realpathLocked(t, path); ok {
 		p.exePath = abs
@@ -166,7 +173,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	// The task still runs in the old mm until SetRegs+Resume: switch it.
 	if err != nil {
 		mm.free()
-		p.mm = old
+		p.setMM(old)
 		k.terminateLocked(p, sigSEGV, fmt.Sprintf("execve: %v", err))
 		return 0, true
 	}

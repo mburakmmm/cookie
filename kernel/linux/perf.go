@@ -103,6 +103,7 @@ func (k *Kernel) PerfReport(w io.Writer, top int) {
 	fmt.Fprintf(w, "[perf] upcall syscalls=%d syscall_ms=%d faults=%d fault_ms=%d lock_waits=%d lock_wait_ms=%d service_ms=%d\n",
 		total.n, total.ns.Milliseconds(), pf.fault.n, pf.fault.ns.Milliseconds(), pf.lockWaits, pf.lockWait.Milliseconds(), pf.service.Milliseconds())
 	fmt.Fprintf(w, "[perf] fault_around pages=%d\n", faultAroundMapped.Load())
+	fmt.Fprintf(w, "[perf] fast_faults n=%d ms=%d\n", fastFaults.Load(), fastFaultNs.Load()/1e6)
 	if n := pf.takes.Load(); n > 0 {
 		fmt.Fprintf(w, "[perf] dispatch take_avg_us=%d takes=%d", pf.takeNs.Load()/n/1000, n)
 		if h := pf.hands.Load(); h > 0 {
@@ -110,8 +111,8 @@ func (k *Kernel) PerfReport(w io.Writer, top int) {
 		}
 		fmt.Fprintln(w)
 	}
-	for _, m := range k.mounts {
-		if fs := m.ext; fs != nil {
+	for _, fs := range k.extVolumes() {
+		{
 			io := fs.io
 			fmt.Fprintf(w, "[perf] ext2 dev=%d data_r=%d data_w=%d ind_r=%d ind_cached=%d ino_r=%d ino_w=%d ino_unchanged=%d inodes=%d ra_reqs=%d\n",
 				fs.devID, io.dataR, io.dataW, io.indR, len(fs.ind), io.inoR, io.inoW, io.inoSkip, len(fs.inodes), io.raReqs)

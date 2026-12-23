@@ -221,17 +221,25 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		if mm, err = newAddrSpace(); err != nil {
 			return -EAGAIN
 		}
+		// The parent's other threads may be in the fast fault path: its page
+		// tables and resident count are copied with its mm lock (mmLock).
+		p.mm.mu.Lock()
 		if !shim.ForkMM(mm.id, p.mm.id) {
+			p.mm.mu.Unlock()
 			mm.free()
 			return -ENOMEM
 		}
 		mm.vmas = append([]vma(nil), p.mm.vmas...)
+		mm.pagesMapped.Store(p.mm.pagesMapped.Load())
+		p.mm.mu.Unlock()
 		mm.syncShm() // the child's page tables share the parent's shared frames
-		mm.maxPages, mm.pagesMapped = p.mm.maxPages, p.mm.pagesMapped
+		mm.maxPages = p.mm.maxPages
 		mm.brkStart, mm.brkCur = p.mm.brkStart, p.mm.brkCur
+		mm.lay = p.mm.lay
+		mm.membarrier = p.mm.membarrier // registrations survive fork (not exec), as Linux
 	}
 	c := k.newProcessLocked(p.name, p.cred, p)
-	c.mm = mm
+	c.setMM(mm)
 	c.fds = p.fds.clone()
 	sh := *p.sig
 	c.sig = &sh

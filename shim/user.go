@@ -894,3 +894,55 @@ func MapFrame(id int, va, pa uintptr, prot int) int {
 	apiUnlock(d)
 	return r
 }
+
+// Membarrier support (membarrier(2) expedited commands). MembarrierStart
+// interrupts, with the wake SGI, every other CPU that is running an EL0
+// task of address space mm (mm < 0: any EL0 task), records each one's
+// trap-entry count in snap and returns the mask of those CPUs.
+// MembarrierPending returns the CPUs of mask that have not yet entered the
+// shim since snap. A CPU that has entered has left user mode through an
+// exception (context synchronising) and taken and released bigLock: its
+// earlier user accesses are ordered before the release, which the caller
+// acquires, and its later ones after the caller's own release — the full
+// barrier on each running thread that membarrier promises. The caller
+// polls without holding any shim state, so the interrupted CPUs can take
+// the lock.
+//
+//go:nosplit
+func MembarrierStart(mm int, snap *[maxCPUs]uint64) uint32 {
+	touch(unsafe.Pointer(snap), unsafe.Sizeof(*snap), true)
+	d := apiLock()
+	var mask uint32
+	for i := 0; i < onlineCPUs; i++ {
+		if i == thisCPU {
+			continue
+		}
+		c := cpuAt(i)
+		t := th(c.cur)
+		if c.idle || t.state != tsRunning || t.cpu != i || !t.user || mm >= 0 && t.mm != mm {
+			continue
+		}
+		snap[i] = c.entries
+		mask |= 1 << i
+		arm64.SendSGI1R(gicv3.SGIValue(sgiWake, c.mpidr))
+		c.sgis++
+	}
+	apiUnlock(d)
+	return mask
+}
+
+//go:nosplit
+func MembarrierPending(mask uint32, snap *[maxCPUs]uint64) uint32 {
+	touch(unsafe.Pointer(snap), unsafe.Sizeof(*snap), false)
+	d := apiLock()
+	for i := 0; i < maxCPUs; i++ {
+		if mask&(1<<i) != 0 && cpuAt(i).entries != snap[i] {
+			mask &^= 1 << i
+		}
+	}
+	apiUnlock(d)
+	return mask
+}
+
+// MaxCPUs is the size of the membarrier snapshot.
+const MaxCPUs = maxCPUs

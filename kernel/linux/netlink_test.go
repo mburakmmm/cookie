@@ -89,7 +89,7 @@ func TestNetlinkRoute(t *testing.T) {
 	if r := msgs(n.take()); int32(le32(r[0][1].([]byte))) != -EEXIST {
 		t.Fatalf("second add: want EEXIST, got %d", int32(le32(r[0][1].([]byte))))
 	}
-	if got, mask, _, _, _ := k.net.Config(); got != (knet.IP{10, 0, 2, 15}) || mask != (knet.IP{255, 255, 255, 0}) {
+	if got, mask, _, _, _ := k.net.Config(); got != (knet.V4(10, 0, 2, 15)) || mask != (knet.V4(255, 255, 255, 0)) {
 		t.Fatalf("stack address %v/%v", got, mask)
 	}
 	rt := []byte{afInet, 0, 0, 0, rtTableMain, rtprotBoot, rtScopeUniverse, rtnUnicast, 0, 0, 0, 0}
@@ -101,8 +101,11 @@ func TestNetlinkRoute(t *testing.T) {
 	}
 	k.nlRequest(th, n, nlReq(rtmGetroute, nlmFDump, 6, make([]byte, 12)))
 	r = msgs(n.take())
-	if len(r) != 3 {
+	if len(r) != 4 { // default, 10.0.2.0/24, fe80::/64 (AF_UNSPEC dumps both families), DONE
 		t.Fatalf("route dump: %d messages", len(r))
+	}
+	if b := r[2][1].([]byte); b[0] != afInet6 || b[1] != 64 {
+		t.Fatalf("IPv6 link-local route: family %d len %d", b[0], b[1])
 	}
 	if g := parseAttrs(r[0][1].([]byte)[12:])[rtaGateway]; string(g) != string([]byte{10, 0, 2, 2}) {
 		t.Fatalf("default route gateway %v", g)

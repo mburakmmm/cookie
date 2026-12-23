@@ -71,4 +71,6 @@ func (k *Kernel) ResourceReport(w io.Writer) {
 		procs, zombies, threads, us.Tasks, us.Pages, us.SharedPages, len(k.liveFilesLocked()), k.ptysInUse())
 	fmt.Fprintf(w, "[res] futex_keys=%d async=%d netlink=%d tcp=%d udp=%d packet=%d shm_maps=%d devpts=%d\n",
 		len(k.futex), len(k.async), len(k.nl.socks), tcp, udp, pkt, shm, len(k.devpts))
+	fmt.Fprintf(w, "[res] page_cache=%d evicted=%d free_frames=%d mounts=%d\n",
+		k.pc.pages, k.pc.evicted, shim.FreeFrames(), len(k.mounts))
 }

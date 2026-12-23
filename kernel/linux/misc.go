@@ -386,7 +386,7 @@ func (k *Kernel) sysGetrusage(t *Thread, who int, buf uint64) int64 {
 	b := make([]byte, 144)
 	put64(b[0:], uint64(u/time.Second))
 	put64(b[8:], uint64(u%time.Second/time.Microsecond))
-	put64(b[32:], t.p.mm.pagesMapped*pageSize/1024) // ru_maxrss (KiB): resident pages now
+	put64(b[32:], t.p.mm.pagesMapped.Load()*pageSize/1024) // ru_maxrss (KiB): resident pages now
 	if k.copyOutLocked(t.p, buf, b) != nil {
 		return -EFAULT
 	}
@@ -463,7 +463,7 @@ func (k *Kernel) sysMremap(t *Thread, old, oldSize, newSize uint64, flags int, n
 		}
 		m.carve(dst, dst+nn)
 	} else {
-		g, ok := m.findGap(nn, mmapTop)
+		g, ok := m.findGap(nn, m.lay.mmapTop)
 		if !ok {
 			return -ENOMEM
 		}
@@ -492,7 +492,7 @@ func (k *Kernel) sysMremap(t *Thread, old, oldSize, newSize uint64, flags int, n
 		if v.prot&shim.ProtRead == 0 {
 			shim.Protect(m.id, dst+off, pageSize, v.prot)
 		}
-		m.pagesMapped++
+		m.pagesMapped.Add(1)
 	}
 	m.carve(a, a+on)
 	return int64(dst)
@@ -513,14 +513,23 @@ func (k *Kernel) sysClockNanosleep(t *Thread, clk, flags int, req, rem uint64) i
 	if e != 0 {
 		return e
 	}
-	if flags&1 != 0 { // TIMER_ABSTIME
-		var now time.Duration
-		if clk == 0 {
-			now = time.Duration(time.Now().UnixNano())
-		} else {
-			now = time.Since(bootTime)
+	if flags&1 != 0 && clk == 0 { // TIMER_ABSTIME on CLOCK_REALTIME: follows clock steps
+		target := d
+		for {
+			left := target - time.Duration(wallNow().UnixNano())
+			if left <= 0 {
+				return 0
+			}
+			woken, timedOut := k.blockLocked(t, k.realtimeSet, left)
+			if !woken && !timedOut {
+				return -EINTR // a signal, as the relative sleep below
+			}
+			// Timed out or the clock was set: re-check against the wall clock
+			// (a slew may also have moved it meanwhile).
 		}
-		d -= now
+	}
+	if flags&1 != 0 { // TIMER_ABSTIME on a monotonic clock
+		d -= time.Since(bootTime)
 		if d <= 0 {
 			return 0
 		}
