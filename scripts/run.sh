@@ -10,7 +10,10 @@
 #      image as -kernel the firmware loads it itself and passes the boot
 #      arguments as LoadOptions; EFI_VARS=<file> gives a persistent
 #      variable store (pflash), EFI_NOKERNEL=1 boots from the disk's ESP
-#      by the firmware's boot entries instead.
+#      by the firmware's boot entries instead; ESP=<dir> adds a read-only
+#      FAT disk with that tree (QEMU vvfat) after DISK. REBOOT=1: a guest
+#      reset restarts the machine (the firmware boots again) instead of
+#      ending QEMU.
 . "$(dirname "$0")/common.sh"
 img="${IMG:-$BUILD/cookie-m00.img}"
 timeout_s="${TIMEOUT:-120}"
@@ -18,7 +21,8 @@ log="${LOG:-$BUILD/last-run.log}"
 machine="${MACHINE:-$QEMU_MACHINE}"
 [ "${EFI:-0}" = 1 ] && machine="$machine,acpi=off"
 args=( -M "$machine" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-$QEMU_ACCEL}" -m "${MEM:-$QEMU_MEM}" -smp "${SMP:-$QEMU_SMP}"
-       -nographic -monitor none -serial stdio -no-reboot )
+       -nographic -monitor none -serial stdio )
+[ "${REBOOT:-0}" = 1 ] || args+=( -no-reboot )
 [ "${EFI_NOKERNEL:-0}" = 1 ] || args+=( -kernel "$img" )
 if [ "${EFI:-0}" = 1 ]; then
   edk2="${EDK2_CODE:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-code.fd}"
@@ -31,6 +35,7 @@ if [ "${EFI:-0}" = 1 ]; then
 fi
 [ "${RNG:-0}" = 1 ] && args+=( -device virtio-rng-device )
 [ -n "${DISK:-}" ] && args+=( -drive "file=$DISK,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-device,drive=d0 )
+[ -n "${ESP:-}" ] && args+=( -drive "file=fat:$ESP,if=none,format=raw,id=esp,readonly=on" -device virtio-blk-device,drive=esp )
 [ "${NET:-0}" = 1 ] && args+=( -netdev "user,id=n0,net=10.0.2.0/24,restrict=on${NETFWD:-}" -device virtio-net-device,netdev=n0,mac=52:54:00:12:34:56 )
 args+=( -global virtio-mmio.force-legacy=false ) # modern (v2) transport for every virtio device
 # shellcheck disable=SC2206

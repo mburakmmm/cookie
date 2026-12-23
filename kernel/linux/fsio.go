@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"fmt"
 	"slices"
 	"time"
 )
@@ -107,6 +108,7 @@ func (k *Kernel) dirLoad(d *inode) {
 	if d.x != nil && d.isDir() && !d.x.dirLoaded {
 		if err := d.x.fs.loadDir(d); err != nil {
 			d.x.fs.errs++
+			fmt.Fprintf(k.log, "[linux] EXT4-fs error: directory inode %d: %v (reads as empty)\n", d.x.no, err)
 			d.x.dirLoaded = true // reported once; the directory reads as empty
 		}
 	}

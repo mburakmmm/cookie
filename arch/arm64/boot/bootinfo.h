@@ -44,3 +44,13 @@
 #define BI_SIZE           512
 
 #define PHYS_OFF          0xffff000000000000
+
+/* EFI handoff block (efi.S -> boot.S -> shim/efirt.go), at BI_EFI_PA:
+ *   [0] magic "COOKEFI1"  [8] SystemTable PA  [16] RAM lo  [24] RAM hi
+ *   [32] memory descriptor size  [40] RuntimeServices PA
+ *   [48] runtime descriptor count  [56] runtime descriptors PA
+ *   [64] memory attributes table copy PA (0: none)  [72] its size
+ *   [EFI_HO_DESC ...] runtime descriptors, then the table copy. */
+#define EFI_HANDOFF_SIZE 16384
+#define EFI_HO_DESC      128
+

@@ -564,6 +564,9 @@ func zero(a, n uint64) {
 //
 //go:nosplit
 func faultSignal(ctx uintptr, esr uint64) {
+	if efiInCall(uintptr(ctxField(ctx, ctxSP))) {
+		fatalCtx("exception in a UEFI runtime service", ctx) // firmware state unknown: no recovery
+	}
 	ec := (esr >> 26) & 0x3f
 	far := ctxField(ctx, ctxFAR)
 	switch ec {

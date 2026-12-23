@@ -1,0 +1,10 @@
+cookie-boot: RAM 0x0000000048000000 + 0x0000000038000000
+[shim] EFI: runtime regions=6
+[shim] EFI: memory attributes entries=36
+[shim] EFI: runtime services identity-mapped, pages=18289
+[shim] bootargs (EFI): boot root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw init=/cookie/ab slot=i
+M00 TEST root-mount             PASS root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw=true err=<nil> [t=0.0s]
+== AB stage=1 slot=i BootCurrent=none BootNext=none BootOrder=0700000000000100
+== AB slots A=0002 B=0003 C=0004 order=0700000002000000010003000400 next=070000000300
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 1.114s [t=1.1s]
+[shim] POWEROFF

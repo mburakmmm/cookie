@@ -22,6 +22,7 @@ func UDiv(a, b uint64) uint64
 func ZeroPage(va uintptr)
 func CopyPage(dst, src uintptr)
 func PSCICall(fn, a1, a2, a3 uint64, smc bool) uint64
+func EFICall(ttbr0, stack, fnp, a0, a1, a2, a3, a4 uint64) uint64
 func Halt()
 
 // Stage-1 descriptor bits (4 KiB granule).

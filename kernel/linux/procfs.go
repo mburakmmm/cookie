@@ -165,6 +165,10 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		root = k.procRoot()
 	case "sysfs":
 		root = k.sysRoot()
+	case "efivarfs":
+		if root, e = k.mountEfivarfs(); e != 0 {
+			return e
+		}
 	case "ext2", "ext3", "ext4":
 		dev, e := k.blockSource(t, src)
 		if e != 0 {
@@ -491,13 +495,14 @@ func (k *Kernel) procRoot() *inode {
 		"meminfo":    k.dynFile(procMeminfo, 0444),
 		"cpuinfo":    k.dynFile(procCpuinfo, 0444),
 		"uptime":     k.dynFile(procUptime, 0444),
+		"cmdline":    k.dynFile(func(k *Kernel, _ *Process) string { return k.Cmdline + "\n" }, 0444),
 		"loadavg":    k.dynFile(procLoadavg, 0444),
 		"version":    k.dynFile(func(*Kernel, *Process) string { return procVersion() }, 0444),
 		"stat":       k.dynFile(procStat, 0444),
 		"mounts":     k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
 		"partitions": k.dynFile(procPartitions, 0444),
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
-			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\n\text3\n\text2\n\text4\n"
+			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n"
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444)})}),
@@ -883,8 +888,9 @@ func (k *Kernel) sysRoot() *inode {
 	cpu := k.staticDir(map[string]*inode{"online": k.dynFile(online, 0444), "possible": k.dynFile(online, 0444)})
 	thp := k.staticDir(map[string]*inode{"enabled": k.dynFile(func(*Kernel, *Process) string { return "always madvise [never]\n" }, 0444)})
 	root := k.staticDir(map[string]*inode{
-		"devices": k.staticDir(map[string]*inode{"system": k.staticDir(map[string]*inode{"cpu": cpu})}),
-		"kernel":  k.staticDir(map[string]*inode{"mm": k.staticDir(map[string]*inode{"transparent_hugepage": thp})}),
+		"devices":  k.staticDir(map[string]*inode{"system": k.staticDir(map[string]*inode{"cpu": cpu})}),
+		"kernel":   k.staticDir(map[string]*inode{"mm": k.staticDir(map[string]*inode{"transparent_hugepage": thp})}),
+		"firmware": k.sysFirmware(),
 	})
 	root.parent = root
 	return root

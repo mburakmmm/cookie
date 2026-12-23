@@ -222,6 +222,7 @@ func bootInitPlatform() uintptr {
 	}
 	elfEntry = uintptr(bi(biELFEntry))
 
+	efiInit() // before any frame is freed (contiguous buffers)
 	return 0
 }
 
@@ -342,6 +343,15 @@ func parseBootargs(b fdt.Blob) {
 		putc(c)
 	}
 	putc('\n')
+}
+
+// Bootargs returns the boot command line (/proc/cmdline).
+func Bootargs() string {
+	n := uintptr(0)
+	for n < bootargsLen && *(*byte)(unsafe.Pointer(bootargsPtr + n)) != 0 {
+		n++
+	}
+	return string(unsafe.Slice((*byte)(unsafe.Pointer(bootargsPtr)), n))
 }
 
 var stackCursor uintptr

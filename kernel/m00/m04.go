@@ -36,6 +36,14 @@ func runRootfs(tag string, cpio []byte, initPath string) { runRootfsWith(tag, cp
 
 func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.Kernel)) {
 	k := linux.New(os.Stdout, os.Stdout)
+	k.Cmdline = shim.Bootargs()
+	if shim.EFIBooted() {
+		var v linux.EFIVars // nil interface: no runtime services
+		if shim.EFIAvailable() {
+			v = efiVars{}
+		}
+		k.SetEFI(v)
+	}
 	if setup != nil {
 		setup(k)
 	}
@@ -76,15 +84,22 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 	p, err := k.SpawnInit(initPath, []string{initPath}, []string{"HOME=/", "TERM=linux"})
 	if err != nil {
 		check("init-spawn", false, err.Error())
+		kernelPanic("No working init found. Try passing init= option to kernel.")
 		return
 	}
 	done := make(chan linux.Status, 1)
 	go func() { done <- k.Wait(p) }()
 	select {
 	case cmd := <-reboot:
+		if cmd == 0x01234567 { // LINUX_REBOOT_CMD_RESTART: a system reset after the shutdown
+			check("init-reboot", true, fmt.Sprintf("reboot cmd=%#x after %v", cmd, time.Since(t0).Round(time.Millisecond)))
+			shim.RequestReset()
+			break
+		}
 		check("init-poweroff", cmd == 0x4321fedc, fmt.Sprintf("reboot cmd=%#x after %v", cmd, time.Since(t0).Round(time.Millisecond)))
 	case st := <-done:
 		check("init-poweroff", false, fmt.Sprintf("init exited without poweroff: %v", st))
+		kernelPanic(fmt.Sprintf("Attempted to kill init! %v", st))
 	case <-time.After(55 * time.Minute): // the outer QEMU timeout normally ends a hang first
 		check("init-poweroff", false, "timeout")
 	}
@@ -105,4 +120,37 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 	k.PerfReport(os.Stdout, 25)
 	k.ABIReport(os.Stdout)
 	k.ResourceReport(os.Stdout)
+}
+
+// efiVars is the kernel's firmware variable store: UEFI runtime services
+// through the shim (shim/efirt.go).
+type efiVars struct{}
+
+func (efiVars) Get(name []uint16, guid *[16]byte, buf []byte) (uint32, int, uint64) {
+	return shim.EFIGetVariable(name, guid, buf)
+}
+
+func (efiVars) Set(name []uint16, guid *[16]byte, attr uint32, data []byte) uint64 {
+	return shim.EFISetVariable(name, guid, attr, data)
+}
+
+func (efiVars) Next(prev []uint16, guid *[16]byte) ([]uint16, [16]byte, uint64) {
+	return shim.EFINextVariable(prev, guid)
+}
+
+// kernelPanic reports a fatal boot failure as Linux does; with the panic=N
+// boot argument the machine resets after N seconds (N < 0: at once), so
+// the firmware boots again (A/B rollback after a failed trial boot), and
+// without it (or panic=0) it powers off as before.
+func kernelPanic(msg string) {
+	fmt.Printf("Kernel panic - not syncing: %s\n", msg)
+	var n int
+	if _, err := fmt.Sscanf(os.Getenv("panic"), "%d", &n); err != nil || n == 0 {
+		return
+	}
+	if n > 0 {
+		fmt.Printf("Rebooting in %d seconds..\n", n)
+		time.Sleep(time.Duration(n) * time.Second)
+	}
+	shim.RequestReset()
 }

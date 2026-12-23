@@ -300,6 +300,23 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 			return 0
 		}
 	case fileInode:
+		if v := e.f.ino.efv; v != nil && !v.dir && (cmd == fsIocGetflags || cmd == fsIocSetflags) {
+			var b [4]byte
+			if cmd == fsIocSetflags && k.copyInLocked(t.p, arg, b[:]) != nil {
+				return -EFAULT
+			}
+			fl, r := k.efiIoctl(t.p.cred, e.f.ino, cmd, le32(b[:]))
+			if r != 0 {
+				return r
+			}
+			if cmd == fsIocGetflags {
+				put32(b[:], fl)
+				if k.copyOutLocked(t.p, arg, b[:]) != nil {
+					return -EFAULT
+				}
+			}
+			return 0
+		}
 		if cmd == fionread && e.f.ino.isReg() {
 			var b [4]byte
 			put32(b[:], uint32(max(0, k.isize(e.f.ino)-e.f.off)))

@@ -402,8 +402,20 @@ func report() {
 	}
 }
 
+// resetRequested: the final path resets instead of powering off
+// (reboot(2) RESTART, or a kernel panic with panic=N; RequestReset).
+var resetRequested bool
+
+// RequestReset makes the coming shutdown a system reset.
+func RequestReset() { resetRequested = true }
+
 //go:nosplit
 func powerOff() {
+	if resetRequested {
+		puts("[shim] RESET\n")
+		qemuvirt.PSCISystemReset(psciSMC)
+		arm64.Halt()
+	}
 	puts("[shim] POWEROFF\n")
 	qemuvirt.PSCISystemOff(psciSMC)
 	arm64.Halt()

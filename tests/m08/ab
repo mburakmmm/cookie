@@ -1,0 +1,69 @@
+#!/bin/sh
+# M08 A/B boot test, PID 1 on the Alpine root (scripts/test-m08.sh,
+# "release-ab"). Boot entries are UEFI variables written through efivarfs
+# (the Linux interface); the firmware's BootNext is a one-shot trial and
+# BootOrder the committed choice:
+#   stage 1 (installer, booted by -kernel): three free Boot#### numbers
+#           (as efibootmgr: never an existing entry) for slot A, slot B
+#           and slot C (an image whose init= is missing, so its boot
+#           panics); BootOrder = A, the previous order, B, C (every entry
+#           is in BootOrder, as efibootmgr -c does: EDK2 takes numbers
+#           missing from BootOrder as free for its own entries); BootNext =
+#           B (trial of B);
+#   stage 2 (slot B, by BootNext): health check, then commit B: BootOrder =
+#           B, then the rest;
+#   stage 3 (slot B, by BootOrder): trial of C: BootNext = C, reboot;
+#           C panics (panic=-1: reset), the firmware falls back to BootOrder;
+#   stage 4 (slot B again): the rollback is checked.
+# Each stage prints one "== AB" line with the variables as hex
+# (attributes then data, as efivarfs shows them). The firmware may append
+# its own entries to BootOrder at every boot.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+V=/sys/firmware/efi/efivars G=8be4df61-93ca-11d2-aa0d-00e098032b8c
+fail() { echo "AB FAIL $*"; }
+mount -t efivarfs efivarfs $V || fail "efivarfs mount"
+hex() { if [ -e "$1" ]; then od -An -tx1 -v "$1" | tr -d ' \n'; else echo none; fi; }
+# BootOrder entries (data after the 4 attribute bytes) as 4-digit hex.
+order() { tail -c +5 "$V/BootOrder-$G" | od -An -tx2 -v | tr -s ' \n' '\n' | grep . | tr a-f A-F; }
+le16() { v=$((0x$1)); printf "\\$(printf %03o $((v & 255)))\\$(printf %03o $((v >> 8)))"; }
+# put NAME WORD...: one write() of NV|BS|RT attributes and the u16 list.
+put16() {
+	n=$1; shift
+	{ printf '\007\000\000\000'; for w in "$@"; do le16 "$w"; done; } > /cookie/ab.tmp
+	cat /cookie/ab.tmp > "$V/$n-$G" || fail "write $n"
+}
+slot=$(sed -n 's/.* slot=\([a-z]\).*/\1/p' /proc/cmdline)
+stage=$(( $(cat /cookie/ab.stage 2>/dev/null || echo 0) + 1 )); echo $stage > /cookie/ab.stage
+echo "== AB stage=$stage slot=$slot BootCurrent=$(hex $V/BootCurrent-$G) BootNext=$(hex $V/BootNext-$G) BootOrder=$(hex $V/BootOrder-$G)"
+case $stage in
+1)	set --
+	i=1
+	while [ $# -lt 3 ] && [ $i -lt 4096 ]; do
+		n=$(printf %04X $i); [ -e "$V/Boot$n-$G" ] || set -- "$@" $n
+		i=$((i + 1))
+	done
+	A=$1 B=$2 C=$3; echo "$A $B $C" > /cookie/ab.slots
+	cat /cookie/abvars/Boot.A > "$V/Boot$A-$G" || fail "write Boot$A"
+	cat /cookie/abvars/Boot.B > "$V/Boot$B-$G" || fail "write Boot$B"
+	cat /cookie/abvars/Boot.C > "$V/Boot$C-$G" || fail "write Boot$C"
+	mkdir "$V/dir-$G" 2>/dev/null && fail "mkdir allowed"
+	printf '\007\000\000\000\001' > "$V/BootNext-$G" 2>/dev/null && fail "malformed BootNext accepted"
+	put16 BootOrder $A $(order) $B $C
+	put16 BootNext $B
+	echo "== AB slots A=$A B=$B C=$C order=$(hex $V/BootOrder-$G) next=$(hex $V/BootNext-$G)" ;;
+2)	read A B C < /cookie/ab.slots
+	[ "$slot" = b ] || fail "trial did not boot slot B"
+	put16 BootOrder $B $(order | grep -v "^$B$")
+	echo "== AB committed order=$(hex $V/BootOrder-$G)" ;;
+3)	read A B C < /cookie/ab.slots
+	put16 BootNext $C
+	echo "== AB trial C next=$(hex $V/BootNext-$G)"
+	sync; mount -o remount,ro /; exec reboot -f ;;
+4)	[ "$slot" = b ] || fail "rollback did not boot slot B"
+	echo "== AB rollback slot=$slot" ;;
+esac
+sync
+mount -o remount,ro / || echo "== REMOUNT RO FAILED"
+exec poweroff -f

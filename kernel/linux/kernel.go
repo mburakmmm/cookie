@@ -41,6 +41,7 @@ type Kernel struct {
 	console    *tty          // the console TTY
 	fs         *vfs
 	OnReboot   func(cmd uint32)
+	Cmdline    string // the boot command line (/proc/cmdline)
 	rebootCmd  uint32
 	stdin      io.Reader
 	log        io.Writer // k.klog: the console log, recorded for syslog(2)
@@ -63,6 +64,8 @@ type Kernel struct {
 	mountAt     map[mkey]*mount // top mount attached at (parent mount, point)
 	disks       []BlockDevice
 	blocks      []*blockDev // disks and their partitions, by registration (gpt.go)
+	efiBoot     bool        // started by UEFI firmware (/sys/firmware/efi)
+	efi         EFIVars     // its variable store (nil: no runtime services; efivarfs.go)
 	net         *knet.Stack
 	netNIC      bool
 	abstract    map[string]*unixSock

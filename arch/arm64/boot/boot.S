@@ -236,7 +236,7 @@ at_el1:
 	 * the handoff block is last (efi.S). Allocate after it. */
 	ldr	x4, [x21, #BI_EFI_PA]
 	cbz	x4, 5f
-	add	x4, x4, #4096
+	add	x4, x4, #EFI_HANDOFF_SIZE
 	cmp	x4, x3
 	csel	x3, x4, x3, hi
 5:	mov	x22, x3                 /* x22 = bump pointer */

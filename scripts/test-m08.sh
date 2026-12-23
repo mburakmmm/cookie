@@ -6,6 +6,8 @@
 # Three boots of one disk (install, persistence, and the same through UEFI
 # firmware: EDK2 starts the image as an EFI application), e2fsck of the
 # partition after each; a wrong PARTUUID fails cleanly; the release
+# A/B boot entries through efivarfs with a trial, a commit and a rollback
+# after a failed trial (UEFI, persistent variables); the release
 # tool packs, signs (ephemeral OpenSSH key, deleted after the run) and
 # verifies the image. Raw logs: artifacts/logs/m08-<stamp>/.
 . "$(dirname "$0")/common.sh"
@@ -65,6 +67,67 @@ for b in 1 2 3; do
   how="root=PARTUUID, no initramfs"; [ $efi = 1 ] && how="UEFI (EDK2) -> EFI stub, $how"
   if [ -z "$why" ]; then ok "release-boot-$b ($how, $n/$nscen scenarios, e2fsck clean)"; else bad "release-boot-$b: $why"; fi
 done
+
+# A/B boot through UEFI variables (tests/m08/ab): an installer boot writes
+# three boot entries through efivarfs and a BootNext trial of slot B; the
+# firmware boots B once, B commits itself to BootOrder; a trial of the
+# broken slot C (missing init, panic=-1) resets and the firmware falls
+# back to B. Persistent variables: a pflash copy of EDK2's store; the ESP:
+# a read-only FAT disk with the three slot images.
+ab="$out/ab"; mkdir -p "$ab/esp/EFI/cookie" "$ab/vars"
+for sl in a b c; do cp "$BUILD/cookie-m00.img" "$ab/esp/EFI/cookie/$sl.efi"; done
+vars_tmpl="${EDK2_VARS:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-vars.fd}"
+cp "$vars_tmpl" "$ab/efivars.fd"
+base="boot root=PARTUUID=$root_guid rootfstype=ext4 rw"
+python3 -I - "$ab/vars" "$base init=/cookie/ab" "$base init=/cookie/missing panic=-1" <<'PY'
+import struct, sys, os
+d, good, bad = sys.argv[1], sys.argv[2], sys.argv[3]
+u = lambda s: s.encode('utf-16-le')
+def opt(desc, path, args):
+    fp = u(path + '\0')
+    dp = struct.pack('<BBH', 4, 4, 4 + len(fp)) + fp + bytes([0x7f, 0xff, 4, 0])
+    return struct.pack('<IH', 1, len(dp)) + u(desc + '\0') + dp + u(args)
+def put(name, data):
+    open(os.path.join(d, name), 'wb').write(struct.pack('<I', 7) + data)  # NV|BS|RT
+put('Boot.A', opt('Cookie A', r'\EFI\cookie\a.efi', good + ' slot=a'))
+put('Boot.B', opt('Cookie B', r'\EFI\cookie\b.efi', good + ' slot=b'))
+put('Boot.C', opt('Cookie C', r'\EFI\cookie\c.efi', bad + ' slot=c'))
+PY
+FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$ab/root.ext4" >/dev/null
+{ echo "mkdir /cookie/abvars"; echo "write $ROOT/tests/m08/ab /cookie/ab"; echo "sif /cookie/ab mode 0100755"
+  for f in "$ab/vars"/*; do echo "write $f /cookie/abvars/${f##*/}"; done; } > "$ab/debugfs.cmd"
+E2FSPROGS_FAKE_TIME=1797000000 "$E2/debugfs" -w -f "$ab/debugfs.cmd" "$ab/root.ext4" > "$ab/debugfs.log" 2>&1
+"$BUILD/mkgpt" -out "$ab/disk.img" -size $(( rootsize / 1048576 + 4 ))M -disk-guid $disk_guid \
+  -part "name=root,type=linux,guid=$root_guid,file=$ab/root.ext4" > /dev/null
+rm -f "$ab/root.ext4"
+abrun() { # stage-name, extra env... -> $t
+  local name=$1; shift
+  env EFI=1 EFI_VARS="$ab/efivars.fd" ESP="$ab/esp" DISK="$ab/disk.img" TIMEOUT="${AB_TIMEOUT:-480}" SMP="${SMP:-2}" \
+    LOG="$ab/$name.log" "$@" >/dev/null 2>&1
+  t=$(tr -d '\r' < "$ab/$name.log")
+}
+abcheck() { # name, why-so-far, expected lines (fixed strings)
+  local name=$1 why=$2; shift 2
+  for l in "$@"; do grep -qF -- "$l" <<<"$t" || why="${why:+$why; }missing: $l"; done
+  grep -q '^AB FAIL' <<<"$t" && why="${why:+$why; }$(grep '^AB FAIL' <<<"$t" | head -1)"
+  if [ -z "$why" ]; then ok "release-ab-$name"; else bad "release-ab-$name: $why"; fi
+}
+lehex() { printf '%02x%02x' $((0x$1 & 255)) $((0x$1 >> 8)); } # u16 as efivarfs bytes
+abrun install "$ROOT/scripts/run.sh" $base init=/cookie/ab slot=i
+read -r A B C < <(sed -nE 's/^== AB slots A=([0-9A-F]{4}) B=([0-9A-F]{4}) C=([0-9A-F]{4}) .*/\1 \2 \3/p' <<<"$t")
+if [ -z "$C" ]; then bad "release-ab-install: no slots chosen"; A=FFFF B=FFFF C=FFFF; fi
+cur="BootCurrent=06000000$(lehex $B)" # BS|RT, set by the firmware
+abcheck install "" "== AB stage=1 slot=i" "order=07000000$(lehex $A)" "next=07000000$(lehex $B)" "init-poweroff          PASS"
+abrun trial EFI_NOKERNEL=1 "$ROOT/scripts/run.sh"
+abcheck trial "" "[shim] bootargs (EFI): $base init=/cookie/ab slot=b" \
+  "== AB stage=2 slot=b $cur BootNext=none BootOrder=07000000$(lehex $A)" "== AB committed order=07000000$(lehex $B)$(lehex $A)" "init-poweroff          PASS"
+abrun rollback EFI_NOKERNEL=1 REBOOT=1 "$ROOT/scripts/run.sh"
+abcheck rollback "" "== AB stage=3 slot=b $cur BootNext=none BootOrder=07000000$(lehex $B)$(lehex $A)" "== AB trial C next=07000000$(lehex $C)" \
+  "init-reboot            PASS" "[shim] bootargs (EFI): $base init=/cookie/missing panic=-1 slot=c" \
+  "Kernel panic - not syncing: No working init found" \
+  "== AB stage=4 slot=b $cur BootNext=none BootOrder=07000000$(lehex $B)$(lehex $A)" "== AB rollback slot=b" "init-poweroff          PASS"
+[ "$(grep -c '^\[shim\] RESET$' <<<"$t")" = 2 ] || bad "release-ab-resets: $(grep -c '^\[shim\] RESET$' <<<"$t") resets, want 2 (reboot, panic)"
+rm -f "$ab/disk.img" "$ab/efivars.fd" "$ab/esp/EFI/cookie/"*.efi
 
 # A root that does not exist: a clear failure, no init.
 log="$out/cookie-noroot.log"

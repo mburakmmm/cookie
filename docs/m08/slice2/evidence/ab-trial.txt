@@ -1,0 +1,12 @@
+BdsDxe: starting Boot0003 "Cookie B" from \EFI\cookie\b.efi
+Cookie EFI stub
+cookie-boot: RAM 0x0000000048000000 + 0x0000000038000000
+[shim] EFI: runtime regions=6
+[shim] EFI: memory attributes entries=36
+[shim] EFI: runtime services identity-mapped, pages=18289
+[shim] bootargs (EFI): boot root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw init=/cookie/ab slot=b
+M00 TEST root-mount             PASS root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw=true err=<nil> [t=0.0s]
+== AB stage=2 slot=b BootCurrent=060000000300 BootNext=none BootOrder=0700000002000000010003000400050006000700
+== AB committed order=0700000003000200000001000400050006000700
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 949ms [t=1.0s]
+[shim] POWEROFF

@@ -109,9 +109,68 @@ Kalan:
 
 | Konu | Durum |
 |---|---|
-| UEFI/FAT ESP boot, A/B kernel girdileri, boot health marker, rollback | sonraki dilim. arm64 `Image`'a EFI stub veya ayrı bir yükleyici gerekiyor |
+| UEFI boot, A/B kernel girdileri, sağlık onayı, rollback | **dilim 2'de yapıldı** (§6). Eksik: kernel içinde vfat (ESP'ye yeni imajı Cookie'nin kendisinin yazması) |
 | Cookie OS ayrı repo, Cookie Base (Go init/servis yönetimi) | sonraki dilim. Yeni GitHub reposu proje sahibinin onayını gerektiriyor |
 | copkg istemci/sunucu, registry, transactional install/rollback | sonraki dilimler |
 | Üretim imzalama anahtarı | Secure Enclave anahtarı kuruldu ve gerçek imza doğrulandı (`keys/cookie-release.pub`); yedek anahtar ve rotasyon yok, anahtar tek Mac'e bağlı |
 | MBR bölüm tabloları | okunmuyor (belgelenmiş); release diski GPT |
 | CI tam katman: m02 tcg-single-smp4 (a4cb155) | yerelde 4/4 tekrar edilemedi; CI ham log artifact'ı indirilmedi |
+
+## 6. Dilim 2: UEFI boot, firmware değişkenleri, A/B ve rollback
+
+```text
+Tarih / temel:  2026-12-23, 9f707ce (EFI stub) üstüne
+Karar:          proje sahibi: "Kendi EFI stub'ımız (Önerilen)" (PE/COFF başlığı + Assembly
+                EFI girişi; A/B seçimi UEFI boot değişkenleriyle: BootNext deneme,
+                sağlıklı boot'ta BootOrder onayı; çekirdekte dar runtime-services köprüsü)
+Firmware:       QEMU'nun EDK2 derlemesi (edk2-stable202608), virt acpi=off, pflash değişken deposu
+Kanıt:          docs/m08/slice2/evidence/ (ham loglar: artifacts/logs/m08-20261223T130302Z)
+```
+
+### 6.1 Sonuç
+
+| Kalem | Durum | Kanıt |
+|---|---|---|
+| `Image` aynı zamanda bir PE32+ EFI uygulaması; EDK2 onu doğrudan başlatıyor | **PASS**: M00 smoke, m01 (37 test), m02 (22 test) UEFI üzerinden; `-kernel` yolu değişmedi | release-boot-3, `evidence/boot3-uefi-serial.txt` |
+| Alpine GPT diski UEFI ile, argümanlar UEFI load options'tan | **PASS**: 10/10 senaryo, e2fsck temiz | `summary.txt` (release-boot-3), `b3.fsck` |
+| UEFI runtime services (GetVariable/SetVariable/GetNextVariableName), fiziksel kip | **PASS**: 6 runtime bölgesi, 36 memory-attributes girdisi, 18 289 sayfa kimlik eşlemeli; gerçek değişkenler okunup yazılıyor | `ab-*.txt` |
+| Linux uyumlu efivarfs (`/sys/firmware/efi/efivars`) | **PASS**: host testleri (5) + guest: mount, okuma, yazma, oluşturma, doğrulama (bozuk BootNext → EINVAL), mkdir → EPERM | `TestEfivarfs*`, `ab-install.txt` |
+| A/B: kurulum → BootNext ile deneme → sağlıklı boot'ta BootOrder onayı | **PASS** | `ab-install.txt`, `ab-trial.txt` |
+| Rollback: bozuk slot (init yok) → `panic=-1` → reset → firmware onaylı slota dönüyor | **PASS**: tek QEMU oturumunda 2 reset (reboot, panic) | `ab-rollback.txt` |
+| Kapı | **PASS**: `make gate` m00–m08, 0 fail (m07 551 s; m08 8/8, A/B dahil) | `slice2/evidence/gate.txt` |
+
+### 6.2 Tasarım
+
+- **EFI stub** (`arch/arm64/boot/efi.S`, Assembly, PE/COFF ve UEFI 2.10 belgelerinden; Linux kodu alınmadı). LoadedImage protokolünden UCS-2 load options alınıp ASCII komut satırına çevriliyor. FDT konfigürasyon tablosundan, memory attributes tablosu da (`EFI_MEMORY_ATTRIBUTES_TABLE`) okunuyor. İmajın kopyası **en büyük boş aralığın** 2 MiB hizalı başına konuyor. Ardından GetMemoryMap + ExitBootServices (bir kez yeniden deneme), cache temizliği, MMU kapalı, ve normal boot yolu çalışıyor (`x1` = komut satırı, `x2` = handoff bloğu). Handoff bloğu 16 KiB: SystemTable, kernel'e verilen RAM, runtime tanımlayıcıları, attributes tablosunun kopyası (`bootinfo.h`). Firmware yüklenen imajı W^X eşliyor, bu yüzden stub'ın tüm değişkenleri yığında tutuluyor.
+- **Runtime services köprüsü** (`shim/efirt.go`, `arch/arm64` `EFICall`). Kernel `SetVirtualAddressMap` çağırmıyor; firmware fiziksel kipte (VA = PA) kalıyor, UEFI buna izin veriyor. Ayrı bir TTBR0 kökü kuruluyor. Alt yarısında yalnız runtime bölgeleri, argüman tamponu ve 64 KiB'lık bir yığın kimlik eşlemeli. Kod sayfaları attributes tablosuna göre ya RO+X ya RW+XN eşleniyor, hiçbir zaman RWX değil, çünkü SCTLR.WXN açık. MMIO, Device bellek olarak eşleniyor. Üst yarı her çağrıdan önce runtime kökünden kopyalanıyor. Çağrı sırasında tüm istisnalar maskeli; çağrıdan sonra TTBR0, SP ve DAIF geri yükleniyor ve ASID 0 TLB girdileri siliniyor. Çağrılar `sync.Mutex` ile sıralanıyor. Attributes tablosu yoksa runtime services "kullanılamaz" raporlanıyor; RWX'e geri düşülmüyor. Firmware içindeki bir istisna, register dökümüyle birlikte FATAL oluyor.
+- **efivarfs** (`kernel/linux/efivarfs.go`) Linux 6.12 davranışını izliyor:
+  - Dosyalar `<Ad>-<GUID>` biçiminde; içerik 4 bayt öznitelik + veri; her write() tek bir SetVariable.
+  - Bilinen global değişkenler doğrulanıyor: BootNext/Timeout 2 bayt, BootOrder çift uzunluk, Boot#### load option + device path, Con*, Lang.
+  - Silinebilir listesi dışındaki değişkenler `FS_IMMUTABLE_FL` taşıyor: yazma ve unlink EPERM döner; bayrağı yalnız root `FS_IOC_SETFLAGS` ile kaldırabilir.
+  - EFI durum kodları Linux'taki errno eşlemesiyle çevriliyor; mkdir, mknod, symlink, link ve rename EPERM.
+  - `/sys/firmware/efi` dizini yalnız UEFI boot'unda görünüyor. Bu boot'ta firmware runtime services sunmuyorsa mount ENODEV döner.
+- **A/B ve rollback**: politika kullanıcı alanında, Linux'taki gibi, çekirdekte değil.
+  - Test kurulumu (`tests/m08/ab`) efibootmgr gibi boş Boot#### numaraları seçiyor ve tüm slotları BootOrder'a ekliyor.
+  - Deneme BootNext ile yapılıyor; firmware BootNext'i tek kullanımlık siliyor. Sağlıklı açılan slot kendini BootOrder'ın başına yazıyor (onay).
+  - Kernel tarafına `panic=N` eklendi (Linux semantiği; N<0 hemen reset). Gerçek `reboot(2) RESTART` desteği de eklendi: PSCI SYSTEM_RESET. Ayrıca `/proc/cmdline` eklendi.
+  - Bozuk bir deneme reset ile biter; firmware BootNext olmadan BootOrder'daki onaylı slotu açar.
+
+### 6.3 Bu dilimde bulunup düzeltilen hatalar
+
+| Hata | Etki | Düzeltme |
+|---|---|---|
+| `sendfile` çıktısı sysctl gibi `set` kancalı dosyalara verilince kanca atlanıyor, veri açık dosyanın kopyasına yazılıp başarı dönüyordu (önceden var olan hata) | busybox `cat > /proc/sys/...` ve efivarfs yazmaları sessizce kayboluyordu | sysctl: parça tek yazma olarak `set`'e gidiyor; efivarfs: EINVAL (Linux'ta efivarfs'ın `write_iter`'ı yok, busybox write'a geri düşüyor) |
+| ext4 dizin yükleme hatası sessizce yutulup dizin boş görünüyordu | Kök "boş" görünüyor, `init` bulunamıyordu, log yoktu | `[linux] EXT4-fs error: directory inode N: …` logu |
+| Stub en alçak boş aralığı seçiyordu | Boot manager diskten imaj yükledikten sonra kernel 98 MiB RAM aldı → ENOSPC | En büyük boş aralık seçiliyor: 896 MiB |
+| `EFICall` yığını TTBR0 geçişinden önce değiştiriyordu | İlk firmware çağrısında veri hatası | Önce TTBR0, sonra SP |
+| Shim FDT boyutunu 1 MiB ile sınırlıyordu | EDK2'nin dolgulu FDT'si "FDT invalid" | Sınır FDT'nin kendi `totalsize` değeri, en fazla 16 MiB |
+
+### 6.4 Kısıtlar ve etiketler
+
+- **vfat yok:** ESP'deki slot imajlarını test host'u hazırlıyor (QEMU vvfat, salt okunur). Cookie'nin yeni bir kernel'i ESP'ye kendisinin yazması, kernel içinde bir FAT sürücüsü gerektiriyor. Bu sonraki iş.
+- `panic=N` yalnız kernel'in boot hatası yollarında (init bulunamadı, init çıktı) uygulanıyor. Go runtime panic'i veya shim FATAL hâlâ poweroff ediyor.
+- efivarfs `statfs` yalnızca magic ve isim uzunluğunu doğru döndürüyor; depolama alanı sıfır, çünkü QueryVariableInfo kullanılmıyor. Açıldıktan sonra arkasından silinen bir değişken ENOENT yerine boş okunuyor. Eski `/sys/firmware/efi/vars` arayüzü ve `uid=`/`gid=` mount seçenekleri yok.
+- efivarfs için Linux diferansiyeli koşulmadı: Linux referansı `-kernel` ile, UEFI'siz boot ediyor. Davranış Linux belgelerine ve kaynak semantiğine göre yazıldı; host testleri ve guest akışıyla doğrulandı.
+- EDK2'ye özgü gözlemler (test bunlara göre yazıldı): firmware her boot'ta kendi otomatik girdilerini BootOrder'ın sonuna ekliyor. Boş numarayı BootOrder'a bakarak seçtiği için BootOrder'da olmayan Boot#### girdilerinin üzerine yazabiliyor; efibootmgr de bu yüzden her girdiyi BootOrder'a ekliyor.
+- Fiziksel donanım ve Secure Boot test edilmedi; imaj imzasız bir EFI uygulaması.
+

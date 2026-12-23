@@ -461,3 +461,57 @@ TEXT ·ReadCNTPCT(SB),NOSPLIT|NOFRAME,$0-8
 	MRS	CNTPCT_EL0, R0
 	MOVD	R0, ret+0(FP)
 	RET
+
+// func EFICall(ttbr0, stack, fnp, a0, a1, a2, a3, a4 uint64) uint64
+//
+// Calls the UEFI runtime service whose pointer is at PA fnp (an entry of
+// EFI_RUNTIME_SERVICES, read under the new root; 0 there: returns
+// EFI_UNSUPPORTED without calling) (physical mode, UEFI 2.10 §2.3.6 AArch64
+// convention) with every exception masked (DAIF), TTBR0 = ttbr0 (the EFI
+// identity root, ASID 0: its lower half maps only firmware runtime memory,
+// the argument buffer and the stack; its upper half is the runtime
+// domain's, so this code stays mapped) and SP = stack (the 16-byte
+// aligned top of an identity-mapped stack). The firmware preserves
+// x19-x29 (g is x28) and SP. On return TTBR0, SP and DAIF are restored and
+// this CPU's ASID-0 TLB entries dropped (the runtime root maps nothing
+// non-global, so only the EFI root's entries go). Returns the EFI_STATUS.
+TEXT ·EFICall(SB),NOSPLIT|NOFRAME,$0-72
+	MOVD	ttbr0+0(FP), R8
+	MOVD	stack+8(FP), R9
+	MOVD	fnp+16(FP), R10
+	MOVD	a0+24(FP), R14 // FP is SP-relative here: read every argument first
+	MOVD	a1+32(FP), R1
+	MOVD	a2+40(FP), R2
+	MOVD	a3+48(FP), R3
+	MOVD	a4+56(FP), R4
+	MRS	DAIF, R11
+	MSR	$15, DAIFSet
+	MRS	TTBR0_EL1, R12
+	MSR	R8, TTBR0_EL1 // first: the stack is mapped only by the EFI root
+	ISB	$15
+	MOVD	RSP, R13
+	SUB	$64, R9, R9
+	MOVD	R9, RSP
+	STP	(R11, R12), 0(RSP)
+	STP	(R13, R30), 16(RSP)
+	STP	(g, R29), 32(RSP)
+	MOVD	(R10), R10
+	MOVD	$0x8000000000000003, R0
+	CBZ	R10, efi_ret
+	MOVD	R14, R0
+	CALL	(R10)
+efi_ret:
+	LDP	0(RSP), (R11, R12)
+	LDP	16(RSP), (R13, R30)
+	LDP	32(RSP), (g, R29)
+	MSR	R12, TTBR0_EL1
+	ISB	$15
+	MOVD	ZR, R9
+	DSB	$0x6
+	TLBI	ASIDE1, R9
+	DSB	$0x7
+	ISB	$15
+	MOVD	R13, RSP
+	MSR	R11, DAIF
+	MOVD	R0, ret+64(FP)
+	RET

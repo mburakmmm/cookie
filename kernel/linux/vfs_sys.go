@@ -64,9 +64,19 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			if !permitted(p.cred, res.parent, mayWrite|mayExec, false) {
 				return -EACCES
 			}
+			var vname []uint16
+			var vguid [16]byte
+			if res.parent.efv != nil {
+				if vname, vguid, e = efiCreate(res.last); e != 0 {
+					return e
+				}
+			}
 			var e int64
 			if ino, e = k.newChildLocked(p, res.pmnt, res.parent, res.last, sIFREG|(mode&07777&^uint32(p.umask))); e != 0 {
 				return e
+			}
+			if res.parent.efv != nil {
+				k.efiAttach(ino, vname, vguid, efiRemovable(vname, &vguid))
 			}
 			im = res.pmnt
 			flags &^= oTrunc
@@ -89,6 +99,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if ino.gen != nil { // procfs/sysfs file: contents generated now (seq_file style)
 		if acc != oRDONLY && ino.set == nil {
 			return -EACCES
+		}
+		if acc != oRDONLY && ino.efv != nil && ino.efv.immutable {
+			return -EPERM // FS_IMMUTABLE_FL (efivarfs)
 		}
 		snap := *ino
 		snap.data, snap.gen = []byte(ino.gen(k, p)), nil
@@ -414,8 +427,18 @@ func (k *Kernel) parentFor(t *Thread, dirfd int, pathVA uint64) (lookupRes, int6
 	return res, 0
 }
 
-func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, dev uint64, dir bool) int64 {
+// parentForNew is parentFor for mknod, mkdir, symlink, link and rename:
+// efivarfs has none of them (Linux: EPERM, the operation is missing).
+func (k *Kernel) parentForNew(t *Thread, dirfd int, pathVA uint64) (lookupRes, int64) {
 	res, e := k.parentFor(t, dirfd, pathVA)
+	if e == 0 && res.parent.efv != nil {
+		return lookupRes{}, -EPERM
+	}
+	return res, e
+}
+
+func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, dev uint64, dir bool) int64 {
+	res, e := k.parentForNew(t, dirfd, pathVA)
 	if e != 0 {
 		return e
 	}
@@ -498,6 +521,11 @@ func (k *Kernel) sysUnlinkat(t *Thread, dirfd int, pathVA uint64, flags int) int
 	if res.covered {
 		return -EBUSY // a mount point (here, through this mount)
 	}
+	if v.efv != nil && !rmdir {
+		if e := k.efiUnlink(v); e != 0 {
+			return e
+		}
+	}
 	if rmdir {
 		if !v.isDir() {
 			return -ENOTDIR
@@ -532,7 +560,7 @@ func (k *Kernel) sysSymlinkat(t *Thread, targetVA uint64, dirfd int, pathVA uint
 	if target == "" {
 		return -ENOENT
 	}
-	res, e := k.parentFor(t, dirfd, pathVA)
+	res, e := k.parentForNew(t, dirfd, pathVA)
 	if e != 0 {
 		return e
 	}
@@ -570,7 +598,7 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 	if src.ino.isDir() {
 		return -EPERM
 	}
-	res, e := k.parentFor(t, newdir, newVA)
+	res, e := k.parentForNew(t, newdir, newVA)
 	if e == 0 && (fsKey(res.parent) != fsKey(src.ino) || res.pmnt != src.mnt) {
 		return -EXDEV // another file system, or another mount of it
 	}
@@ -603,11 +631,11 @@ func (k *Kernel) sysRenameat2(t *Thread, olddir int, oldVA uint64, newdir int, n
 	if flags&^(renameNoreplace|renameExchange) != 0 || flags == renameNoreplace|renameExchange {
 		return -EINVAL
 	}
-	o, e := k.parentFor(t, olddir, oldVA)
+	o, e := k.parentForNew(t, olddir, oldVA)
 	if e != 0 {
 		return e
 	}
-	n, e := k.parentFor(t, newdir, newVA)
+	n, e := k.parentForNew(t, newdir, newVA)
 	if e != 0 {
 		return e
 	}
@@ -1046,6 +1074,13 @@ func (k *Kernel) statfsOut(t *Thread, m *mount, i *inode, buf uint64) int64 {
 	if i.x != nil {
 		b = i.x.fs.statfs()
 	}
+	if m != nil && m.fstype == "efivarfs" {
+		b = make([]byte, 120) // magic and name length; no store sizes (QueryVariableInfo not used)
+		put64(b[0:], efivarfsMagic)
+		put64(b[8:], 1)
+		put64(b[64:], nameMax)
+		put64(b[72:], 1)
+	}
 	fl := uint64(0x20 | 0x1000) // ST_VALID | ST_RELATIME
 	if roAt(m, i) {
 		fl |= 1
@@ -1115,6 +1150,15 @@ func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
 	case fileInode:
 		if !f.ino.isReg() {
 			return -EINVAL
+		}
+		if f.ino.efv != nil {
+			return -EINVAL // efivarfs has no write_iter: no splice (busybox falls back to write)
+		}
+		if f.ino.set != nil { // sysctl: the chunk is one write, parsed as a whole value
+			if len(b) > pageSize {
+				return -EINVAL
+			}
+			return f.ino.set(k, t, b)
 		}
 		end := f.off + int64(len(b))
 		if e := k.writeAt(f.ino, f.off, b); e != 0 {

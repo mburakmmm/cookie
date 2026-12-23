@@ -403,8 +403,10 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 	if !ino.isReg() {
 		return -EINVAL
 	}
-	if ino.set != nil { // sysctl: each write is parsed as a whole value
-		if n > pageSize {
+	if ino.set != nil { // sysctl, efivarfs: each write is parsed as a whole value
+		if ino.efv != nil && n > 4+efiVarMaxData {
+			return -ENOSPC
+		} else if ino.efv == nil && n > pageSize {
 			return -EINVAL
 		}
 		b := make([]byte, n)

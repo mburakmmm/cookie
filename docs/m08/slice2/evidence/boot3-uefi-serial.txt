@@ -1,0 +1,26 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000048000000 + 0x0000000038000000
+cookie-boot: Go ELF loaded, entry 0x00008000000969d0
+cookie-boot: MMU on, entering shim
+[shim] EFI: runtime regions=6
+[shim] EFI: memory attributes entries=36
+[shim] EFI: runtime services identity-mapped, pages=18289
+[shim] bootargs (EFI): boot root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw init=/cookie/stage2
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+M00 TEST virtio-net-open        PASS err=<nil> [t=0.0s]
+[linux] vda: GPT, 1 partitions
+[linux] VFS: mounted root (ext4 filesystem) read-write on device vda1
+[linux] devtmpfs: mounted
+M00 TEST root-mount             PASS root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw=true err=<nil> [t=0.0s]
+== BOOT 3
+== STATUS 10-alpine.sh status=0
+== STATUS 15-locks.sh status=0
+== STATUS 20-apk.sh status=0
+== STATUS 30-bash.sh status=0
+== STATUS 40-python.sh status=0
+== STATUS 50-curl-tls.sh status=0
+== STATUS 60-go.sh status=0
+== STATUS 70-persist.sh status=0
+== STATUS 80-perms.sh status=0
+== STATUS 90-interactive.sh status=0
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 30.153s [t=30.2s]

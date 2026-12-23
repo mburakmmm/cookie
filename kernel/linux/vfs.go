@@ -60,6 +60,7 @@ type inode struct {
 	seq       map[string]int                             // stable getdents position of each entry
 	nextSeq   int
 	fdRef     *openFile // /proc/<pid>/fd/N: a magic link to this open file (M07)
+	efv       *efiVar   // efivarfs file or root (efivarfs.go, M08)
 }
 
 // linkTarget is the target of symlink l as seen by p.

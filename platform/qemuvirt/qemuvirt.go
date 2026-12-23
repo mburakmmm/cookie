@@ -96,6 +96,12 @@ func PSCICPUOn(smc bool, mpidr, entry, ctx uint64) uint64 {
 	return arm64.PSCICall(psciCPUOn64, mpidr, entry, ctx, smc)
 }
 
+// PSCISystemReset resets the machine (cold reset: the firmware boots
+// again); returns only on failure.
+//
+//go:nosplit
+func PSCISystemReset(smc bool) uint64 { return arm64.PSCICall(psciSystemReset, 0, 0, 0, smc) }
+
 // PSCISystemOff powers the machine off; returns only on failure.
 //
 //go:nosplit

@@ -4,6 +4,20 @@ Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
+## Unreleased
+
+- UEFI: the arm64 Image is also a PE32+ EFI application (own EFI stub,
+  Assembly): UEFI firmware starts it directly, boot arguments come from the
+  load options; the `-kernel` (Linux boot protocol) path is unchanged.
+- UEFI runtime services in physical mode (variables), with an identity
+  root that maps firmware code W^X from the memory attributes table.
+- efivarfs (`/sys/firmware/efi/efivars`), the Linux interface: validation
+  of the well-known boot variables, immutable non-boot variables.
+- A/B boot entries with BootNext trials, BootOrder commits and rollback;
+  `panic=N`, `reboot(2)` RESTART (PSCI reset), `/proc/cmdline`.
+- Fixes: sendfile into sysctl files bypassed the write handler; ext4
+  directory load errors are logged instead of silently reading as empty.
+
 ## 0.1.0
 
 First release (pre-alpha research software; see SECURITY.md).

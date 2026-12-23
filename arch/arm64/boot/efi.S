@@ -7,8 +7,8 @@
  * calling convention, MMU on, identity mapped):
  *   1. LoadedImage protocol: load options (UCS-2) -> ASCII command line.
  *   2. The FDT from the configuration table (EFI_DTB_TABLE_GUID).
- *   3. AllocatePages (AllocateAddress) at the lowest 2 MiB-aligned free
- *      range for a copy of the whole image, the FDT, the command line
+ *   3. AllocatePages (AllocateAddress) at the start of the largest free
+ *      range (2 MiB aligned) for a copy of the whole image, the FDT, the command line
  *      and the EFI handoff block; copy them.
  *   4. GetMemoryMap + ExitBootServices (retried once if the map changed).
  *   5. The largest run of memory that is free after ExitBootServices
@@ -20,7 +20,7 @@
  *      arm64 boot protocol does: x0 = FDT, plus x1 = command line,
  *      x2 = EFI handoff (bootinfo.h).
  * Firmware maps the loaded image W^X (EDK2 does, whatever the section
- * flags say), so every variable lives on the stack (sp + 96 .. 144) and
+ * flags say), so every variable lives on the stack (sp + 96 .. 160) and
  * everything written goes to the pages allocated in step 3.
  * Failure before ExitBootServices returns EFI_LOAD_ERROR to the firmware
  * with a message on ConOut; after it, there is no way back (spins).
@@ -52,13 +52,13 @@
 
 #define MMAP_BUF        (64 * 1024)
 #define CMDLINE_MAX     4096
-#define HANDOFF_SIZE    4096
+#define HANDOFF_SIZE    EFI_HANDOFF_SIZE
 
 	.section .efi, "awx"
 	.balign 16
 	.globl efi_entry
 efi_entry:
-	stp	x29, x30, [sp, #-144]!
+	stp	x29, x30, [sp, #-160]!
 	mov	x29, sp
 	stp	x19, x20, [sp, #16]
 	stp	x21, x22, [sp, #32]
@@ -87,14 +87,21 @@ efi_entry:
 	ldr	x10, [x20, #ST_TABLES]
 	adr	x11, guid_dtb
 	ldp	x12, x13, [x11]
+	adr	x11, guid_mat
+	ldp	x16, x17, [x11]
 	mov	x23, #0
+	str	xzr, [sp, #144]         /* memory attributes table (0: none) */
 1:	cbz	x9, 2f
 	ldp	x14, x15, [x10]
-	cmp	x14, x12
+	cmp	x14, x16
+	ccmp	x15, x17, #0, eq
+	b.ne	4f
+	ldr	x11, [x10, #16]
+	str	x11, [sp, #144]
+4:	cmp	x14, x12
 	ccmp	x15, x13, #0, eq
 	b.ne	3f
 	ldr	x23, [x10, #16]
-	b	2f
 3:	add	x10, x10, #24
 	sub	x9, x9, #1
 	b	1b
@@ -119,10 +126,11 @@ efi_entry:
 	adr	x1, u_err_alloc
 	cbnz	x0, efi_fail
 
-	/* The copy goes to the lowest 2 MiB-aligned free (conventional)
-	 * range that holds it: the boot allocator grows upward from the
-	 * image, so the RAM above it must be large (firmware allocates top
-	 * down, AllocateAnyPages would land near the end of RAM). */
+	/* The copy goes to the 2 MiB-aligned start of the largest free
+	 * (conventional) range that holds it: the boot allocator grows
+	 * upward from the image, so the RAM above it must be large. (The
+	 * lowest fitting range is not enough: after the boot manager has
+	 * loaded an image from a disk, it can be a fragment of a few MiB.) */
 	add	x0, sp, #112
 	mov	x9, #MMAP_BUF
 	str	x9, [x0]
@@ -143,6 +151,7 @@ efi_entry:
 	add	x11, sp, #128
 	ldr	x11, [x11]              /* descriptor size */
 	mov	x27, #-1                /* best start */
+	mov	x16, #0                 /* its usable size */
 	mov	x15, #0x1fffff
 1:	cmp	x9, x10
 	b.hs	2f
@@ -157,8 +166,11 @@ efi_entry:
 	add	x14, x12, x26
 	cmp	x14, x13
 	b.hi	3f
-	cmp	x12, x27
-	csel	x27, x12, x27, lo
+	sub	x14, x13, x12           /* usable size from the aligned start */
+	cmp	x14, x16
+	b.ls	3f
+	mov	x16, x14
+	mov	x27, x12
 3:	add	x9, x9, x11
 	b	1b
 2:	adr	x1, u_err_alloc
@@ -305,7 +317,7 @@ efi_entry:
 	b.hi	efi_dead
 
 	/* Runtime descriptors (EFI_MEMORY_RUNTIME) for later runtime calls. */
-	add	x10, x24, #64           /* descriptors start */
+	add	x10, x24, #EFI_HO_DESC  /* descriptors start */
 	add	x11, x24, #HANDOFF_SIZE
 	mov	x17, #0
 	mov	x9, x13
@@ -328,8 +340,38 @@ efi_entry:
 16:	add	x9, x9, x12
 	b	15b
 17:	str	x17, [x24, #48]         /* runtime descriptor count */
-	add	x9, x24, #64
+	add	x9, x24, #EFI_HO_DESC
 	str	x9, [x24, #56]
+
+	/* Memory attributes table (UEFI 2.10 §4.6.4): copied, since it may
+	 * live in boot-services memory the kernel reuses. Header 16 bytes
+	 * (version, entries, descriptor size, flags), then the entries. No
+	 * table, or one that does not fit: recorded as absent. */
+	str	xzr, [x24, #64]
+	str	xzr, [x24, #72]
+	ldr	x0, [sp, #144]
+	cbz	x0, 21f
+	ldr	w1, [x0, #4]            /* entries */
+	ldr	w2, [x0, #8]            /* descriptor size */
+	cmp	w2, #40
+	b.lo	21f
+	umull	x3, w1, w2
+	add	x3, x3, #16             /* bytes */
+	add	x10, x10, #15
+	and	x10, x10, #~15
+	add	x4, x10, x3
+	cmp	x4, x11
+	b.hi	21f
+	str	x10, [x24, #64]
+	str	x3, [x24, #72]
+	mov	x2, #0
+20:	cmp	x2, x3
+	b.hs	21f
+	ldrb	w4, [x0, x2]
+	strb	w4, [x10, x2]
+	add	x2, x2, #1
+	b	20b
+21:
 
 	/* 6. Clean [dest, handoff end) to PoC, then MMU and caches off. */
 	mrs	x9, ctr_el0
@@ -386,7 +428,7 @@ efi_fail:
 	ldp	x23, x24, [sp, #48]
 	ldp	x25, x26, [sp, #64]
 	ldp	x27, x28, [sp, #80]
-	ldp	x29, x30, [sp], #144
+	ldp	x29, x30, [sp], #160
 	ret
 
 /* x0 = UCS-2 string: ConOut->OutputString (x20 = SystemTable). */
@@ -415,6 +457,8 @@ guid_loaded_image: /* 5B1B31A1-9562-11d2-8E3F-00A0C969723B */
 	.byte 0xa1,0x31,0x1b,0x5b, 0x62,0x95, 0xd2,0x11, 0x8e,0x3f,0x00,0xa0,0xc9,0x69,0x72,0x3b
 guid_dtb:          /* B1B621D5-F19C-41A5-830B-D9152C69AAE0 */
 	.byte 0xd5,0x21,0xb6,0xb1, 0x9c,0xf1, 0xa5,0x41, 0x83,0x0b,0xd9,0x15,0x2c,0x69,0xaa,0xe0
+guid_mat:          /* DCFA911D-26EB-469F-A220-38B7DC461220 (EFI_MEMORY_ATTRIBUTES_TABLE) */
+	.byte 0x1d,0x91,0xfa,0xdc, 0xeb,0x26, 0x9f,0x46, 0xa2,0x20,0x38,0xb7,0xdc,0x46,0x12,0x20
 	.balign 2
 u_hello:	.short 'C','o','o','k','i','e',' ','E','F','I',' ','s','t','u','b','\r','\n',0
 u_err_li:	.short 'n','o',' ','L','o','a','d','e','d','I','m','a','g','e','\r','\n',0
