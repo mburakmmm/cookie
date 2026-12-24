@@ -5,6 +5,7 @@
 # (scripts/fsdiff.sh). vda is a FAT volume.
 #   phase=write  operations on a fresh volume, then on efivarfs
 #   phase=read   the volume the other kernel wrote is read back
+#   phase=ext    vda is an ext4 volume: hardprobe (M08H) on it and on tmpfs
 # Everything between == BEGIN and == END must be the same on both.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin TZ=UTC LC_ALL=C
 [ -x /bin/mount ] || /bin/busybox --install -s /bin
@@ -24,6 +25,8 @@ s() { echo "-- $1"; sh -c "$1" 2>&1; echo "rc=$?"; }
 st() { stat -c '%n %F %a %u:%g size=%s links=%h blocks=%b io=%o' "$@" 2>&1; }
 mnt() { grep " $M " /proc/mounts | sed "s#^$D#DEV#"; }
 tree() { find . | sort | while read -r f; do [ -f "$f" ] && sha256sum "$f" || echo "dir $f"; done; }
+H=/cookie/hardprobe; [ -x $H ] || H=/hardprobe
+hp() { echo "-- hardprobe $*"; $H "$@" 2>&1; echo "rc=$?"; }
 cd /
 echo; echo "== BEGIN $phase"
 case $phase in
@@ -77,6 +80,7 @@ write)
 	cd /; t umount $M
 	t mount -t vfat -o ro,uid=7,gid=8,umask=077,errors=continue $D $M; mnt; st $M $M/big
 	s "echo x > $M/new"; t unlink $M/big; t umount $M
+	t mount -t vfat $D $M; hp $M vfat; t umount $M
 	t mount -t vfat -o fmask=133,dmask=022 $D $M; mnt; st $M $M/big; t umount $M
 
 	V=/sys/firmware/efi/efivars G=6b6f6f63-6965-4d30-3800-0000000000ef E=8be4df61-93ca-11d2-aa0d-00e098032b8c
@@ -87,6 +91,10 @@ write)
 	st . | sed 's/size=[0-9]*//'
 	ls | grep -vE '^(Boot[0-9A-F]{4}|Mem|Tcg)' | sort
 	x() { od -An -tx1 -v "$1" 2>&1; }
+	# read-only: nothing may reach the firmware
+	s "exec 3>> Timeout-$E; mount -o remount,ro $V"
+	t mount -o remount,ro $V; t unlink "Timeout-$E"; t unlink none; t chattr +i "Timeout-$E"; s "printf '\\007\\000\\000\\000\\001\\000' > Timeout-$E"
+	t mount -o remount,rw $V
 	x "Timeout-$E"; st "Timeout-$E" "PlatformLang-$E" | sed 's/blocks=.*//'
 	F=CookieTest-$G
 	s "printf '\\007\\000\\000\\000abc' > $F"; x $F; st $F | sed 's/blocks=.*//'
@@ -105,6 +113,10 @@ write)
 	s "printf '\\007\\000\\000\\000\\001' > BootNext-$E"; s "printf '\\007\\000\\000\\000\\001\\000' > BootNext-$E"; x BootNext-$E; t unlink BootNext-$E
 	s "printf '\\007\\000\\000\\000\\001' > BootOrder-$E"; s "printf '\\007\\000\\000\\000junk' > Boot0F0F-$E"
 	cd /; t umount $V
+	;;
+ext)
+	t mount -t ext4 $D $M; hp $M ext4; t umount $M
+	mount -t tmpfs tmpfs $M; hp $M tmpfs; umount $M
 	;;
 read)
 	t mount -t vfat $D $M

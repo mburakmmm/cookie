@@ -43,6 +43,7 @@ type vma struct {
 	shared     bool    // MAP_SHARED file mapping (page-cache frames)
 	shm        *shmObj // MAP_SHARED|MAP_ANONYMOUS: the shared frames (off: offset in it)
 	mayWrite   bool    // the file was open for writing (mprotect PROT_WRITE)
+	mnt        *mount  // the mount a shared mapping's file was opened through
 }
 
 // sub returns the part [s, e) of v, keeping the file offset consistent.
@@ -517,6 +518,9 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		}
 	}
 	nv := vma{start: at, end: at + n, prot: prot, kind: vmaAnon, file: file, off: off, shared: shared, mayWrite: mayWrite}
+	if e := t.p.fds.fd[int(fd)]; shared && file != nil && e != nil {
+		nv.mnt = e.f.mnt
+	}
 	switch {
 	case shared && file == nil:
 		nv.shm, nv.off, nv.shared, nv.mayWrite = newShm(uint64(n)), 0, false, true
@@ -683,16 +687,16 @@ func (k *Kernel) sysMsync(t *Thread, addr, length uint64, flags int) int64 {
 		return -ENOMEM
 	}
 	m := t.p.mm
-	seen := map[*volume]bool{}
+	seen := map[*inode]bool{}
 	for p := a; p < a+n; {
 		i := m.find(p)
 		if i < 0 {
 			return -ENOMEM
 		}
 		v := m.vmas[i]
-		if v.shared && v.file != nil && v.file.x != nil && !seen[v.file.x.fs] {
-			seen[v.file.x.fs] = true
-			if e := ext2Errno(v.file.x.fs.sync()); e != 0 {
+		if v.shared && v.file != nil && v.file.x != nil && !seen[v.file] {
+			seen[v.file] = true
+			if e := ext2Errno(v.file.x.fs.fsync(v.file)); e != 0 {
 				return e
 			}
 		}

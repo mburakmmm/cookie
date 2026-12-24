@@ -101,6 +101,7 @@ type extInode struct {
 	shared    bool // MAP_SHARED at least once: written back whole at sync
 	dirtyPg   bool // some page may be dirty (sync scans pages only then)
 	freed     bool
+	werr      error  // the last writeback of its data failed (dataError)
 	dgen      uint64 // bumped by every data change (write, truncate, release): pageio.go
 
 	// ext4 (ext4.go)
@@ -693,6 +694,7 @@ func (fs *ext2FS) freeInode(no uint32, dir bool) {
 var (
 	errReadOnly = errors.New("EROFS")
 	errNoSpace  = errors.New("ENOSPC")
+	errAborted  = errors.New("EIO: the volume stopped after an error")
 	errBadCRC   = errors.New("ext4: metadata checksum mismatch") // EFSBADCRC (EBADMSG)
 )
 
@@ -1128,6 +1130,8 @@ func (fs *ext2FS) syncInode(i *inode) error {
 		}
 		sort.Slice(pgs, func(a, b int) bool { return pgs[a] < pgs[b] })
 		per := pageSize / fs.bs
+		failed := false
+	pages:
 		for _, pg := range pgs {
 			c := x.pages[pg]
 			buf := pageBytes(c)
@@ -1137,6 +1141,11 @@ func (fs *ext2FS) syncInode(i *inode) error {
 					break
 				}
 				blk, err := fs.bmap(x, fb, true)
+				if err != nil && !i.isDir() {
+					fs.dataError(x, err)
+					failed = true
+					continue pages
+				}
 				if err != nil {
 					return err
 				}
@@ -1148,12 +1157,17 @@ func (fs *ext2FS) syncInode(i *inode) error {
 				}
 				fs.io.dataW++
 				if err := fs.writeBlock(blk, buf[b*fs.bs:(b+1)*fs.bs]); err != nil {
-					return err
+					fs.dataError(x, err)
+					failed = true
+					continue pages
 				}
 			}
 			c.dirty = false
 		}
-		x.dirtyPg = false
+		x.dirtyPg = failed
+		if !failed {
+			x.werr = nil
+		}
 	}
 	return fs.writeInode(i)
 }
@@ -1165,22 +1179,53 @@ func (fs *ext2FS) syncInode(i *inode) error {
 // commits the running transaction, so all ordered data goes first, as
 // ext3's data=ordered fsync.
 func (fs *ext2FS) fsync(i *inode) error {
+	if fs.failed != nil {
+		return errAborted
+	}
 	if fs.readOnly {
 		return nil
 	}
 	if fs.j != nil {
-		return fs.sync()
+		if err := fs.commit(); err != nil {
+			return err
+		}
+		return i.x.werr
 	}
 	if err := fs.syncInode(i); err != nil {
+		return fs.syncFailed(err)
+	}
+	if err := fs.dev.Flush(); err != nil {
+		return fs.abort(err)
+	}
+	return i.x.werr
+}
+
+// syncFailed handles an error of the metadata part of a sync. Running out
+// of space leaves everything dirty for the next try; after anything else
+// the volume stops.
+func (fs *ext2FS) syncFailed(err error) error {
+	if errors.Is(err, errNoSpace) {
 		return err
 	}
-	return fs.dev.Flush()
+	return fs.abort(err)
 }
 
 // sync writes back dirty pages, directories, inodes, bitmaps, group
 // descriptors and the superblock, then flushes the device (journal: then
 // commits them as one transaction).
 func (fs *ext2FS) sync() error {
+	if err := fs.commit(); err != nil {
+		return err
+	}
+	return fs.unwritten()
+}
+
+// commit is sync without the data errors of single files (extInode.werr):
+// like Linux, one unwritable block does not keep the rest from the disk.
+func (fs *ext2FS) commit() error {
+	if fs.failed != nil {
+		return errAborted
+	}
 	if fs.readOnly || fs.syncing {
 		return nil // (a reclaim during a sync does not start another)
 	}
@@ -1193,7 +1238,7 @@ func (fs *ext2FS) sync() error {
 	sort.Slice(nos, func(a, b int) bool { return nos[a] < nos[b] })
 	for _, no := range nos {
 		if err := fs.syncInode(fs.inodes[no]); err != nil {
-			return err
+			return fs.syncFailed(err)
 		}
 	}
 	fs.applyFreed() // frees of this transaction go into the bitmaps it commits
@@ -1204,12 +1249,12 @@ func (fs *ext2FS) sync() error {
 		}
 		if gr.flags&bgBlockUninit == 0 {
 			if err := fs.metaWrite(gr.blockBitmap, gr.bb); err != nil {
-				return err
+				return fs.abort(err)
 			}
 		}
 		if gr.flags&bgInodeUninit == 0 {
 			if err := fs.metaWrite(gr.inodeBitmap, gr.ib); err != nil {
-				return err
+				return fs.abort(err)
 			}
 		}
 		fs.storeGroup(g, gr)
@@ -1218,18 +1263,23 @@ func (fs *ext2FS) sync() error {
 	}
 	for b := range dirtyGDT {
 		if err := fs.metaWrite(fs.firstData+1+uint32(b), fs.gdt[b*fs.bs:(b+1)*fs.bs]); err != nil {
-			return err
+			return fs.abort(err)
 		}
 	}
 	if err := fs.writeSuper(); err != nil {
-		return err
+		return fs.abort(err)
 	}
 	if fs.j != nil {
-		err := fs.j.commit(fs.meta)
+		if err := fs.j.commit(fs.meta); err != nil {
+			return fs.abort(err) // fs.meta stays: reads must still see it
+		}
 		clear(fs.meta)
-		return err
+		return nil
 	}
-	return fs.dev.Flush()
+	if err := fs.dev.Flush(); err != nil {
+		return fs.abort(err)
+	}
+	return nil
 }
 
 // unmount writes everything back and marks the volume clean.
@@ -1237,8 +1287,9 @@ func (fs *ext2FS) unmount() error {
 	for _, i := range fs.orphans {
 		fs.release(i)
 	}
-	if err := fs.sync(); err != nil {
-		return err
+	lost := fs.sync()
+	if lost != nil && fs.failed == nil && fs.unwritten() == nil {
+		return lost // not written, and nothing was given up yet
 	}
 	if !fs.readOnly {
 		if fs.errs == 0 {
@@ -1256,6 +1307,9 @@ func (fs *ext2FS) unmount() error {
 	}
 	fs.dropPages()
 	fs.unmounted = true // an unlocked prefetch still running drops its pages (pageio.go)
+	if lost != nil {
+		return lost
+	}
 	return fs.dev.Flush()
 }
 
@@ -1284,6 +1338,9 @@ func (fs *ext2FS) statfs() []byte {
 
 // setClean writes everything back and marks the volume clean (ro) or in use.
 func (fs *ext2FS) setClean(ro bool) error {
+	if fs.failed != nil {
+		return errReadOnly // until it is unmounted and checked
+	}
 	if ro {
 		if err := fs.sync(); err != nil {
 			return err

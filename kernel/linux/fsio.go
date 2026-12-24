@@ -2,6 +2,7 @@ package linux
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"time"
 )
@@ -50,9 +51,6 @@ func (k *Kernel) readAt(i *inode, off, n int64) ([]byte, int64) {
 // writeAt stores b at off, growing the file.
 func (k *Kernel) writeAt(i *inode, off int64, b []byte) int64 {
 	if i.x != nil {
-		if m := i.x.fs.maxSize; m != 0 && off+int64(len(b)) > m {
-			return -EFBIG
-		}
 		return ext2Errno(i.x.fs.writeFile(i.x, off, b))
 	}
 	end := off + int64(len(b))
@@ -73,7 +71,7 @@ func (k *Kernel) setSize(i *inode, size int64) int64 {
 			if i.x.fs.readOnly {
 				return -EROFS
 			}
-			if m := i.x.fs.maxSize; m != 0 && size > m {
+			if size > maxFileSize(i) {
 				return -EFBIG
 			}
 			return ext2Errno(i.x.fs.extend(i.x, size))
@@ -90,6 +88,15 @@ func (k *Kernel) fileBytes(i *inode) ([]byte, int64) {
 		b = append([]byte(nil), b...)
 	}
 	return b, e
+}
+
+// maxFileSize is the largest size of regular file i (s_maxbytes, on ext4
+// per inode format).
+func maxFileSize(i *inode) int64 {
+	if i.x == nil {
+		return math.MaxInt64
+	}
+	return i.x.fs.maxFile(i.x)
 }
 
 // roAt reports whether i, reached through mount m, may not be changed: a

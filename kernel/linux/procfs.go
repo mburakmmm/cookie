@@ -125,8 +125,14 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		}
 		perMount := uint64(msRdonly | msNosuid | msNodev | msNoexec)
 		if flags&msBind != 0 { // per-mount flags only (mount -o remount,bind,ro)
+			if flags&^m.flags&msRdonly != 0 && k.writersOn(func(x *mount) bool { return x == m }) {
+				return -EBUSY
+			}
 			m.flags = m.flags&^perMount | flags&perMount
 			return 0
+		}
+		if flags&^m.flags&msRdonly != 0 && k.writersOn(func(x *mount) bool { return x == m || m.ext != nil && x.ext == m.ext }) {
+			return -EBUSY // open for writing somewhere: read-only would be a lie
 		}
 		if m.ext != nil {
 			ro := flags&msRdonly != 0
@@ -135,7 +141,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 				// cannot be unmounted, so this is its clean shutdown, as on
 				// Linux); read-write again: not clean until the next one.
 				if err := m.ext.setClean(ro); err != nil {
-					return -EIO
+					return ext2Errno(err)
 				}
 			}
 			m.ext.readOnly = ro
@@ -415,6 +421,32 @@ func (k *Kernel) devptsMounted(root *inode) bool {
 	for _, x := range k.mounts {
 		if x.fstype == "devpts" && x.root == root {
 			return true
+		}
+	}
+	return false
+}
+
+// writersOn reports whether a regular file reached through a mount that on
+// selects is open for writing (a shared writable mapping holds one too).
+func (k *Kernel) writersOn(on func(*mount) bool) bool {
+	w := func(f *openFile) bool {
+		return f != nil && f.ino != nil && f.kind == fileInode && f.ino.isReg() && f.writable() && f.mnt != nil && on(f.mnt)
+	}
+	for _, p := range k.procs {
+		if p.zombie {
+			continue
+		}
+		for _, e := range p.fds.fd {
+			if w(e.f) {
+				return true
+			}
+		}
+		if p.mm != nil {
+			for _, v := range p.mm.vmas {
+				if v.shared && v.mayWrite && v.mnt != nil && on(v.mnt) {
+					return true
+				}
+			}
 		}
 	}
 	return false

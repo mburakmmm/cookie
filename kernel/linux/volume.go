@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"fmt"
 	"unsafe"
 )
 
@@ -24,7 +25,12 @@ type volume struct {
 	io        ext2IO
 	fat       *fatFS // set on vfat: names, modes and times have its rules (vfat.go)
 	noHoles   bool   // every block below the size is allocated (vfat)
-	maxSize   int64  // largest file (0: no limit below bmap's)
+	maxSize   int64  // largest file (0: by the block map, maxFile)
+
+	// failed is the error after which nothing more is written: what the
+	// disk holds and what memory holds no longer agree, so the volume is
+	// read-only and every later sync reports an error (abort).
+	failed error
 }
 
 // volumeOps is the on-disk format behind a volume (k.mu held throughout).
@@ -53,6 +59,56 @@ type volumeOps interface {
 func newVolume(k *Kernel, dev BlockDevice, devID uint32, ro bool) volume {
 	return volume{k: k, dev: dev, devID: devID, readOnly: ro, inodes: map[uint32]*inode{},
 		orphans: map[uint32]*inode{}, meta: map[uint32][]byte{}}
+}
+
+// abort stops all writing to the volume after an error that leaves the
+// order or the durability of what was written unknown (a failed metadata
+// write, journal commit or device flush), as a jbd2 abort does.
+func (fs *volume) abort(err error) error {
+	if fs.failed == nil {
+		fs.failed = err
+		fs.readOnly = true
+		fs.errs++
+		fmt.Fprintf(fs.k.log, "[linux] I/O error: %v: file system has been set read-only\n", err)
+	}
+	return err
+}
+
+// dataError notes that data of x could not be written: fsync of the file
+// reports it until a later writeback succeeds (its pages stay dirty).
+func (fs *volume) dataError(x *extInode, err error) {
+	if x.werr == nil {
+		fmt.Fprintf(fs.k.log, "[linux] inode %d: data not written: %v\n", x.no, err)
+	}
+	x.werr = err
+}
+
+// unwritten returns the data error of any file (sync, syncfs).
+func (fs *volume) unwritten() error {
+	for _, i := range fs.inodes {
+		if i.x.werr != nil {
+			return i.x.werr
+		}
+	}
+	return nil
+}
+
+// maxFile is the largest size of x: what its block map can address and
+// i_blocks can count.
+func (fs *volume) maxFile(x *extInode) int64 {
+	if fs.maxSize != 0 {
+		return fs.maxSize
+	}
+	if x.isExt {
+		return (1<<32 - 1) * fs.bs
+	}
+	p := fs.bs / 4
+	tree := 12 + p + p*p + p*p*p
+	count := (1<<32 - 1) / (fs.bs / 512)
+	if rest := count - 12 - p - p*p; rest > 0 { // less the indirect blocks it takes
+		count -= 1 + 1 + p + 1 + (rest+p*p-1)/(p*p) + (rest+p-1)/p
+	}
+	return min(tree, count) * fs.bs
 }
 
 // ext2IO counts device requests by kind (M07.5 evidence; [perf] lines).

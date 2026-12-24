@@ -251,11 +251,13 @@ func (fs *fatFS) fail(format string, a ...any) error {
 	fs.errs++
 	msg := fmt.Sprintf(format, a...)
 	fmt.Fprintf(fs.k.log, "[linux] FAT-fs error: %s\n", msg)
+	err := fmt.Errorf("%w: %s", errFat, msg)
 	if !fs.opts.errContinue && !fs.readOnly {
 		fs.readOnly = true
+		fs.failed = err // changes in memory will not reach the disk: sync reports it
 		fmt.Fprintf(fs.k.log, "[linux] FAT-fs: filesystem has been set read-only\n")
 	}
-	return fmt.Errorf("%w: %s", errFat, msg)
+	return err
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +315,7 @@ func (fs *fatFS) link(c, v uint32) {
 // (0: a new chain).
 func (fs *fatFS) alloc(prev uint32) (uint32, error) {
 	if fs.free == fs.lateFree && fs.lateFree > 0 && !fs.syncing {
-		if err := fs.sync(); err != nil { // the freed clusters become usable
+		if err := fs.commit(); err != nil { // the freed clusters become usable
 			return 0, err
 		}
 	}
@@ -682,7 +684,7 @@ func (fs *fatFS) reserve(d *inode, name string) error {
 			if !gone || fs.syncing {
 				return errNoSpace
 			}
-			if err := fs.sync(); err != nil {
+			if err := fs.commit(); err != nil {
 				return err
 			}
 			if !find() {
@@ -886,8 +888,19 @@ func (fs *fatFS) barrier() error {
 	if !fs.wrote {
 		return nil
 	}
+	return fs.flush()
+}
+
+// flush makes everything written durable. When the device cannot, nobody
+// knows what of it is on the medium: the volume stops (errors=continue:
+// goes on, and the next barrier flushes again).
+func (fs *fatFS) flush() error {
+	if err := fs.dev.Flush(); err != nil {
+		fs.fail("device flush: %v", err)
+		return err
+	}
 	fs.wrote = false
-	return fs.dev.Flush()
+	return nil
 }
 
 // flushData writes the dirty pages of a file, neighbouring sectors in one
@@ -909,7 +922,7 @@ func (fs *fatFS) flushData(x *extInode) error {
 		if len(buf) == 0 {
 			return nil
 		}
-		err := fs.write(first, buf)
+		err := fs.write(first, buf) // (after an error every page stays dirty)
 		buf = buf[:0]
 		return err
 	}
@@ -937,7 +950,7 @@ func (fs *fatFS) flushData(x *extInode) error {
 	for _, pg := range pgs {
 		x.pages[pg].dirty = false
 	}
-	x.dirtyPg = false
+	x.dirtyPg, x.werr = false, nil
 	return nil
 }
 
@@ -967,6 +980,17 @@ func (fs *fatFS) flushFAT() error {
 
 // sync writes everything back in the order given at the top of this file.
 func (fs *fatFS) sync() error {
+	if err := fs.commit(); err != nil {
+		return err
+	}
+	return fs.unwritten()
+}
+
+// commit is sync without the data errors of single files (extInode.werr).
+func (fs *fatFS) commit() error {
+	if fs.failed != nil {
+		return errAborted
+	}
 	if fs.readOnly || fs.syncing || fs.unmounted {
 		return nil
 	}
@@ -982,7 +1006,7 @@ func (fs *fatFS) sync() error {
 		switch i := fs.inodes[no]; {
 		case !i.isDir():
 			if err := fs.flushData(i.x); err != nil {
-				return err
+				fs.dataError(i.x, err)
 			}
 		case i.x.dirLoaded && i.x.dirErr == 0 && !i.unlinked:
 			dirs = append(dirs, i)
@@ -1044,8 +1068,7 @@ func (fs *fatFS) sync() error {
 	if err := fs.writeInfo(); err != nil {
 		return err
 	}
-	fs.wrote = false
-	return fs.dev.Flush()
+	return fs.flush()
 }
 
 func (fs *fatFS) writeInfo() error {
@@ -1064,7 +1087,12 @@ func (fs *fatFS) writeInfo() error {
 	return fs.write(fs.infoSec, b)
 }
 
-func (fs *fatFS) fsync(*inode) error { return fs.sync() }
+func (fs *fatFS) fsync(i *inode) error {
+	if err := fs.commit(); err != nil {
+		return err
+	}
+	return i.x.werr
+}
 
 // stateOff is the boot sector byte whose bit 0 marks a mounted volume.
 func (fs *fatFS) stateOff() int {
@@ -1132,16 +1160,20 @@ func (fs *fatFS) unmount() error {
 	for _, i := range fs.orphans {
 		fs.release(i)
 	}
+	lost := fs.sync()
+	if lost != nil && fs.failed == nil && fs.unwritten() == nil {
+		return lost
+	}
 	if !fs.readOnly {
-		if err := fs.sync(); err != nil {
-			return err
-		}
 		if err := fs.setDirty(false); err != nil {
 			return err
 		}
 	}
 	fs.dropPages()
 	fs.unmounted = true
+	if lost != nil {
+		return lost
+	}
 	return fs.dev.Flush()
 }
 

@@ -535,6 +535,9 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 		}
 		return -EISDIR
 	}
+	if roAt(res.pmnt, res.parent) {
+		return -EROFS // before anything is looked at or, on efivarfs, deleted
+	}
 	v := res.parent.ents[res.last]
 	if v == nil {
 		return -ENOENT
@@ -550,11 +553,6 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 	}
 	if res.covered {
 		return -EBUSY // a mount point (here, through this mount)
-	}
-	if v.efv != nil && !rmdir {
-		if e := k.efiUnlink(v); e != 0 {
-			return e
-		}
 	}
 	if rmdir {
 		if !v.isDir() {
@@ -572,8 +570,10 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 	} else if v.isDir() {
 		return -EISDIR
 	}
-	if roAt(res.pmnt, res.parent) {
-		return -EROFS
+	if v.efv != nil && !rmdir { // last: the firmware variable goes now
+		if e := k.efiUnlink(v); e != 0 {
+			return e
+		}
 	}
 	k.fs.unlink(res.parent, res.last)
 	if v.unlinked && v.isReg() && v.x == nil {
@@ -693,18 +693,18 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 	if o.last == "." || o.last == ".." || n.last == "." || n.last == ".." {
 		return -EBUSY
 	}
+	if fsKey(o.parent) != fsKey(n.parent) || o.pmnt != n.pmnt {
+		return -EXDEV // another file system, or another mount of it
+	}
+	if roAt(o.pmnt, o.parent) {
+		return -EROFS
+	}
 	src := o.parent.ents[o.last]
 	if src == nil {
 		return -ENOENT
 	}
-	if fsKey(o.parent) != fsKey(n.parent) || o.pmnt != n.pmnt {
-		return -EXDEV // another file system, or another mount of it
-	}
 	if o.covered || n.covered {
 		return -EBUSY // renaming a mount point, or over one
-	}
-	if roAt(o.pmnt, o.parent) {
-		return -EROFS
 	}
 	dst := n.parent.ents[n.last]
 	for _, d := range []*inode{o.parent, n.parent, src, dst} { // about to be judged or rewritten
@@ -714,6 +714,24 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 			}
 		}
 	}
+	exchange := flags&renameExchange != 0
+	if exchange && dst == nil {
+		return -ENOENT
+	}
+	if flags&renameNoreplace != 0 && dst != nil {
+		return -EEXIST
+	}
+	if src != dst { // neither may be moved below itself: that cuts a cycle off the tree
+		if src.isDir() && isAncestor(src, n.parent) {
+			return -EINVAL
+		}
+		if dst != nil && dst.isDir() && isAncestor(dst, o.parent) {
+			if exchange {
+				return -EINVAL
+			}
+			return -ENOTEMPTY
+		}
+	}
 	c := t.p.cred
 	if !mayDelete(c, o.parent, src) || !permitted(c, n.parent, mayWrite|mayExec, false) {
 		return -EACCES
@@ -721,26 +739,14 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 	if dst != nil && !mayDelete(c, n.parent, dst) {
 		return -EACCES
 	}
-	if flags&renameNoreplace != 0 && dst != nil {
-		return -EEXIST
-	}
-	if flags&renameExchange != 0 && dst == nil {
-		return -ENOENT
-	}
 	if src == dst {
 		return 0
 	}
-	if src.isDir() { // no moving a directory below itself
-		for d := n.parent; ; d = d.parent {
-			if d == src {
-				return -EINVAL
-			}
-			if d == d.parent {
-				break
-			}
-		}
+	if o.parent != n.parent && // a directory that changes parent has its ".." rewritten
+		(src.isDir() && !permitted(c, src, mayWrite, false) || exchange && dst.isDir() && !permitted(c, dst, mayWrite, false)) {
+		return -EACCES
 	}
-	if flags&renameExchange != 0 {
+	if exchange {
 		for _, d := range []*inode{o.parent, n.parent, src, dst} {
 			dirChanged(d) // the lists, and ".." of a moved directory
 		}
@@ -788,6 +794,16 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 	}
 	k.fs.link(n.parent, n.last, src)
 	return 0
+}
+
+// isAncestor reports whether d is dir or a directory above it.
+func isAncestor(d, dir *inode) bool {
+	for ; dir != d; dir = dir.parent {
+		if dir == dir.parent {
+			return false
+		}
+	}
+	return true
 }
 
 func countDirs(d *inode) uint32 {
@@ -1206,6 +1222,9 @@ func (k *Kernel) sysSendfile(t *Thread, outfd, infd int, offp, count uint64) int
 			return -EINVAL
 		}
 	}
+	if int64(count) < 0 || off+int64(count) < off {
+		return -EINVAL
+	}
 	chunk, e := k.readAt(in.f.ino, off, int64(min(count, ioMax)))
 	if e != 0 {
 		return e
@@ -1248,13 +1267,11 @@ func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
 			}
 			return f.ino.set(k, t, b)
 		}
-		end := f.off + int64(len(b))
-		if e := k.writeAt(f.ino, f.off, b); e != 0 {
-			return e
+		n := k.writeDataLocked(t, f.ino, f.off, uint64(len(b)), func(d []byte) bool { copy(d, b); return true })
+		if n > 0 {
+			f.off += n
 		}
-		f.off = end
-		f.ino.mtime = wallNow()
-		return int64(len(b))
+		return n
 	case fileSocket:
 		return k.sockSend(t, f, f.sock, b, 0, nil, "")
 	case fileDevice:

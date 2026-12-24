@@ -415,22 +415,37 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 		}
 		return ino.set(k, t, b)
 	}
+	return k.writeDataLocked(t, ino, off, n, func(b []byte) bool { return k.copyInLocked(t.p, buf, b) == nil })
+}
+
+// writeDataLocked is the one way file data enters a regular file: write,
+// pwrite, writev and sendfile all pass its checks (offset overflow,
+// read-only volume, RLIMIT_FSIZE, the largest file of the file system).
+// fill supplies the bytes; it may be asked for fewer than n.
+func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fill func(b []byte) bool) int64 {
+	if off < 0 || n > ioMax || off+int64(n) < off {
+		return -EINVAL
+	}
 	if n == 0 {
 		return 0
+	}
+	if roAt(nil, ino) { // the volume went read-only (a read-only mount is checked at open and remount)
+		return -EROFS
 	}
 	n, e := k.fsizeCheck(t, off, n)
 	if e != 0 {
 		return e
 	}
-	end := off + int64(n)
-	if end < off || end > tmpfsLimit && ino.x == nil {
+	if m := maxFileSize(ino); off >= m {
+		return -EFBIG
+	} else if int64(n) > m-off {
+		n = uint64(m - off)
+	}
+	if ino.x == nil && off+int64(n) > tmpfsLimit {
 		return -EFBIG
 	}
-	if roAt(nil, ino) { // the volume went read-only (a read-only mount is checked at open)
-		return -EROFS
-	}
 	b := make([]byte, n)
-	if k.copyInLocked(t.p, buf, b) != nil {
+	if !fill(b) {
 		return -EFAULT
 	}
 	if e := k.writeAt(ino, off, b); e != 0 {
@@ -578,7 +593,7 @@ func (k *Kernel) sysLseek(t *Thread, fd int, off int64, whence int) int64 {
 		return -EINVAL
 	}
 	n := base + off
-	if n < 0 || off > 0 && n < base {
+	if n < 0 || off > 0 && n < base || f.ino.isReg() && n > maxFileSize(f.ino) {
 		return -EINVAL
 	}
 	f.off = n

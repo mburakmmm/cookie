@@ -305,6 +305,9 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 			if cmd == fsIocSetflags && k.copyInLocked(t.p, arg, b[:]) != nil {
 				return -EFAULT
 			}
+			if cmd == fsIocSetflags && roAt(e.f.mnt, e.f.ino) {
+				return -EROFS
+			}
 			fl, r := k.efiIoctl(t.p.cred, e.f.ino, cmd, le32(b[:]))
 			if r != 0 {
 				return r

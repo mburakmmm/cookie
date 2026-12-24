@@ -20,6 +20,8 @@ if [ ! -f "$mods/efivarfs.ko" ]; then
 fi
 rootd="$BUILD/m07/root.d"
 margs=( "/init=$ROOT/tests/m08/fsdiff" "/bin/busybox=$rootd/bin/busybox" "/bin/sh=$rootd/bin/busybox" "/lib/ld-musl-aarch64.so.1=$rootd/lib/ld-musl-aarch64.so.1" )
+( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/hardprobe" ./tests/m08/hardprobe )
+margs+=( "/hardprobe=$out/hardprobe" )
 for m in "$mods"/*.ko; do margs+=( "/mods/$(basename "$m")=$m" ); done
 python3 -I "$ROOT/scripts/mkcpio.py" "$out/linux.cpio" "${margs[@]}"
 python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(256 << 20)' "$out/fat-cookie.img"
@@ -27,19 +29,22 @@ python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(256 << 20)' "$out/fa
 cp "$out/fat-cookie.img" "$out/fat-linux.img"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.img" >/dev/null
-printf 'write %s /cookie/fsdiff\nsif /cookie/fsdiff mode 0100755\n' "$ROOT/tests/m08/fsdiff" > "$out/debugfs.cmd"
+printf 'write %s /cookie/fsdiff\nsif /cookie/fsdiff mode 0100755\nwrite %s /cookie/hardprobe\nsif /cookie/hardprobe mode 0100755\n' "$ROOT/tests/m08/fsdiff" "$out/hardprobe" > "$out/debugfs.cmd"
 "$E2/debugfs" -w -f "$out/debugfs.cmd" "$out/root.img" > "$out/debugfs.log" 2>&1
 code="${EDK2_CODE:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-code.fd}"
 vars="${EDK2_VARS:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-vars.fd}"
 linux() { # phase fat-image
-  LOG="$out/linux-$1.log" IMG="$ref/Image" EFI=1 EDK2_CODE="$code" EFI_VARS="$out/vars-linux.fd" SMP=2 TIMEOUT=300 \
+  LOG="$out/linux-$1.log" IMG="$ref/Image" EFI=1 EDK2_CODE="$code" EFI_VARS="${cv:-$out/vars-linux.fd}" SMP=2 TIMEOUT=300 \
     QEMU_ARGS="-initrd $out/linux.cpio -drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \
     "$ROOT/scripts/run.sh" console=ttyAMA0 rdinit=/init quiet phase="$1" >/dev/null 2>&1 || true
 }
 cookie() {
-  LOG="$out/cookie-$1.log" DISK="$out/root.img" EFI=1 EDK2_CODE="$code" EFI_VARS="$out/vars-cookie.fd" SMP=2 TIMEOUT=300 \
+  LOG="$out/cookie-$1.log" DISK="${rd:-$out/root.img}" EFI=1 EDK2_CODE="$code" EFI_VARS="${cv:-$out/vars-cookie.fd}" SMP=2 TIMEOUT=300 \
     QEMU_ARGS="-drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \
     "$ROOT/scripts/run.sh" boot root=vdb rootfstype=ext4 rw init=/cookie/fsdiff phase="$1" >/dev/null 2>&1 || true
+}
+ext4pair() { # DISK and variables of its own
+  cv="$out/vars-linux2.fd" linux ext "$out/ext4-linux.img" & cv="$out/vars-cookie2.fd" rd="$out/root2.img" cookie ext "$out/ext4-cookie.img"; wait
 }
 cp "$vars" "$out/vars-linux.fd"; cp "$vars" "$out/vars-cookie.fd"
 rc=0
@@ -55,10 +60,19 @@ check() {
     /sbin/fsck_msdos -n "$out/fat-$w.img" > "$out/fsck-$w-$1.txt" 2>&1 || { echo "fsdiff: fsck_msdos of the $w volume after $1"; rc=1; }
   done
 }
-linux write "$out/fat-linux.img" & cookie write "$out/fat-cookie.img"; wait
+for w in linux cookie; do
+  python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(64 << 20)' "$out/ext4-$w.img"
+  E2FSPROGS_FAKE_TIME=1797000000 "$E2/mke2fs" -q -t ext4 -b 4096 -U 6b6f6f63-6965-4d30-3800-000000000004 "$out/ext4-$w.img"
+done
+# (the ext4 phase has its own root disk copy and variables: the pairs run side by side)
+cp "$out/root.img" "$out/root2.img"; cp "$vars" "$out/vars-linux2.fd"; cp "$vars" "$out/vars-cookie2.fd"
+( ext4pair ) & extpid=$!
+linux write "$out/fat-linux.img" & lp=$!; cookie write "$out/fat-cookie.img"; wait $lp
 compare write; check write
-linux read "$out/fat-cookie.img" & cookie read "$out/fat-linux.img"; wait # swapped
+linux read "$out/fat-cookie.img" & lp=$!; cookie read "$out/fat-linux.img"; wait $lp # swapped
 compare read; check read
-[ $rc = 0 ] && echo "fsdiff: $(wc -l < "$out/linux-write.txt" | tr -d ' ') + $(wc -l < "$out/linux-read.txt" | tr -d ' ') lines identical"
-for f in fat-linux.img fat-cookie.img root.img linux.cpio vars-linux.fd vars-cookie.fd; do rm -f "${out:?}/$f"; done
+wait $extpid; compare ext
+for w in linux cookie; do "$E2/e2fsck" -fn "$out/ext4-$w.img" > "$out/fsck-$w-ext.txt" 2>&1 || { echo "fsdiff: e2fsck of the $w ext4 volume"; rc=1; }; done
+[ $rc = 0 ] && echo "fsdiff: $(wc -l < "$out/linux-write.txt" | tr -d ' ') + $(wc -l < "$out/linux-read.txt" | tr -d ' ') + $(wc -l < "$out/linux-ext.txt" | tr -d ' ') lines identical"
+for f in fat-linux.img fat-cookie.img ext4-linux.img ext4-cookie.img root.img root2.img linux.cpio vars-linux.fd vars-cookie.fd vars-linux2.fd vars-cookie2.fd hardprobe; do rm -f "${out:?}/$f"; done
 exit $rc

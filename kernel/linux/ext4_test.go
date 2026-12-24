@@ -79,7 +79,15 @@ func mountTestLog(t *testing.T, img string, log io.Writer) *ext4Harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &ext4Harness{t: t, f: f}
+	h := mountDevLog(t, fileDev{f}, log)
+	h.f = f
+	return h
+}
+
+func mountDev(t *testing.T, dev BlockDevice) *ext4Harness { return mountDevLog(t, dev, io.Discard) }
+
+func mountDevLog(t *testing.T, dev BlockDevice, log io.Writer) *ext4Harness {
+	h := &ext4Harness{t: t}
 	h.k = &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{}), mountAt: map[mkey]*mount{}, log: log}
 	h.k.pc.allocFn = func() (uintptr, uintptr) {
 		b := make([]byte, pageSize)
@@ -88,7 +96,7 @@ func mountTestLog(t *testing.T, img string, log io.Writer) *ext4Harness {
 		return p, p
 	}
 	h.k.pc.freeFn = func(uintptr) {}
-	fs, root, err := h.k.mountExt2(fileDev{f}, 1, false, "ext4")
+	fs, root, err := h.k.mountExt2(dev, 1, false, "ext4")
 	if err != nil {
 		t.Fatalf("mount: %v", err)
 	}
