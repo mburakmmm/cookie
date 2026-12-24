@@ -6,7 +6,8 @@
 # Three boots of one disk (install, persistence, and the same through UEFI
 # firmware: EDK2 starts the image as an EFI application), e2fsck of the
 # partition after each; a wrong PARTUUID fails cleanly; the A/B update
-# from the previous release (scripts/ab-test.sh); vfat and efivarfs compared with Linux
+# from the previous release (scripts/ab-test.sh); injected disk faults
+# (scripts/fault-test.sh); vfat and efivarfs compared with Linux
 # 6.12 (scripts/fsdiff.sh); the release
 # tool packs, signs (ephemeral OpenSSH key, deleted after the run) and
 # verifies the image. Raw logs: artifacts/logs/m08-<stamp>/.
@@ -41,12 +42,21 @@ partfsck() { # boot -> rc
   LC_ALL=C "$E2/e2fsck" -fn "$out/part.img" > "$out/b$1.fsck" 2>&1; local rc=$?
   rm -f "$out/part.img"; return $rc
 }
+# These run beside the release boots, each with its own disks; on a machine
+# with few CPUs (CI) one after the other.
+beside() { # name, command... -> $out/name.rc
+  local name=$1; shift
+  ( rc=0; "$@" > "$out/$name.txt" 2> "$out/$name.err" || rc=$?; echo $rc > "$out/$name.rc" ) &
+  [ "$(getconf _NPROCESSORS_ONLN)" -ge 6 ] || wait $!
+}
 # vfat and efivarfs against Linux 6.12, under the same firmware.
-"$ROOT/scripts/fsdiff.sh" "$out/fsdiff" > "$out/fsdiff.txt" 2>&1 & diffpid=$!
+beside fsdiff "$ROOT/scripts/fsdiff.sh" "$out/fsdiff"
+# Disk faults through the virtio path (scripts/fault-test.sh).
+beside fault "$ROOT/scripts/fault-test.sh" "$out/fault"
 
 # A/B update from the previous release to this one (scripts/ab-test.sh).
 # Runs beside the release boots (its own disk; results merged at the end).
-"$ROOT/scripts/ab-test.sh" "$out/ab" > "$out/ab-summary.txt" 2>"$out/ab.err" & abpid=$!
+beside ab-summary "$ROOT/scripts/ab-test.sh" "$out/ab"
 
 args="boot root=PARTUUID=$root_guid rootfstype=ext4 rw init=/cookie/stage2"
 for b in 1 2 3; do
@@ -104,9 +114,10 @@ if "$BUILD/cookie-release" pack -build "$BUILD" -root "$ROOT" -version "$(cat "$
   else ok "release-pack-verify (SSH signature; verified by cookie-release and OpenSSH; a one-byte change rejected)"; fi
 else bad "release-pack-verify (see pack.txt, verify.txt, verify-openssh.txt)"; fi
 
-wait $abpid || bad "ab-test.sh exit status $? (ab.err)"
-while read -r l; do case $l in PASS\ *) ok "${l#PASS }" ;; FAIL\ *) bad "${l#FAIL }" ;; esac; done < "$out/ab-summary.txt"
-if wait $diffpid; then ok "fsdiff (vfat, efivarfs = Linux 6.12: $(sed -n 's/^fsdiff: //p' "$out/fsdiff.txt"); volumes exchanged, fsck_msdos clean)"
+wait
+for x in ab-summary fault; do [ "$(cat "$out/$x.rc")" = 0 ] || bad "$x: exit status $(cat "$out/$x.rc") ($x.err)"; done
+while read -r l; do case $l in PASS\ *) ok "${l#PASS }" ;; FAIL\ *) bad "${l#FAIL }" ;; esac; done < <(cat "$out/ab-summary.txt" "$out/fault.txt")
+if [ "$(cat "$out/fsdiff.rc")" = 0 ]; then ok "fsdiff (vfat, efivarfs = Linux 6.12: $(sed -n 's/^fsdiff: //p' "$out/fsdiff.txt"); volumes exchanged, fsck_msdos clean)"
 else bad "fsdiff: $(grep '^fsdiff:' "$out/fsdiff.txt" | tr '\n' ' ')"; fi
 
 record "TOTAL pass=$pass fail=$fail logs=$out"

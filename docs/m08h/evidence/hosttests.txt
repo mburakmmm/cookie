@@ -1,0 +1,70 @@
+=== RUN   TestExt4UnloadedDirectory
+--- PASS: TestExt4UnloadedDirectory (0.04s)
+=== RUN   TestEfivarfsReadOnlyUnlink
+--- PASS: TestEfivarfsReadOnlyUnlink (0.00s)
+=== RUN   TestRenameAncestor
+=== RUN   TestRenameAncestor/tmpfs
+=== RUN   TestRenameAncestor/ext4
+=== RUN   TestRenameAncestor/vfat
+--- PASS: TestRenameAncestor (0.07s)
+    --- PASS: TestRenameAncestor/tmpfs (0.02s)
+    --- PASS: TestRenameAncestor/ext4 (0.04s)
+    --- PASS: TestRenameAncestor/vfat (0.01s)
+=== RUN   TestRenameDirPermission
+--- PASS: TestRenameDirPermission (0.02s)
+=== RUN   TestWriteLimits
+=== RUN   TestWriteLimits/tmpfs
+=== RUN   TestWriteLimits/ext4
+=== RUN   TestWriteLimits/vfat
+--- PASS: TestWriteLimits (0.08s)
+    --- PASS: TestWriteLimits/tmpfs (0.02s)
+    --- PASS: TestWriteLimits/ext4 (0.04s)
+    --- PASS: TestWriteLimits/vfat (0.02s)
+=== RUN   TestExt2MaxFile
+--- PASS: TestExt2MaxFile (0.00s)
+=== RUN   TestFaultOnce
+=== RUN   TestFaultOnce/ext4
+    harden_test.go:408: 63 requests (6 flushes), 28 stopped the volume
+=== RUN   TestFaultOnce/vfat16
+    harden_test.go:408: 20 requests (9 flushes), 9 stopped the volume
+=== RUN   TestFaultOnce/vfat32
+    harden_test.go:408: 22 requests (9 flushes), 9 stopped the volume
+--- PASS: TestFaultOnce (3.27s)
+    --- PASS: TestFaultOnce/ext4 (1.03s)
+    --- PASS: TestFaultOnce/vfat16 (0.51s)
+    --- PASS: TestFaultOnce/vfat32 (1.66s)
+=== RUN   TestFaultDead
+=== RUN   TestFaultDead/ext4
+=== RUN   TestFaultDead/vfat16
+=== RUN   TestFaultDead/vfat32
+--- PASS: TestFaultDead (1.38s)
+    --- PASS: TestFaultDead/ext4 (0.21s)
+    --- PASS: TestFaultDead/vfat16 (0.21s)
+    --- PASS: TestFaultDead/vfat32 (0.83s)
+=== RUN   TestFaultBadBlock
+=== RUN   TestFaultBadBlock/ext4
+=== RUN   TestFaultBadBlock/vfat16
+=== RUN   TestFaultBadBlock/vfat32
+--- PASS: TestFaultBadBlock (0.20s)
+    --- PASS: TestFaultBadBlock/ext4 (0.01s)
+    --- PASS: TestFaultBadBlock/vfat16 (0.02s)
+    --- PASS: TestFaultBadBlock/vfat32 (0.05s)
+=== RUN   TestCrashMatrix
+=== RUN   TestCrashMatrix/ext4
+    harden_test.go:562: 564 disk states
+=== RUN   TestCrashMatrix/vfat16
+    harden_test.go:562: 102 disk states
+=== RUN   TestCrashMatrix/vfat32
+    harden_test.go:562: 121 disk states
+--- PASS: TestCrashMatrix (3.94s)
+    --- PASS: TestCrashMatrix/ext4 (2.68s)
+    --- PASS: TestCrashMatrix/vfat16 (0.20s)
+    --- PASS: TestCrashMatrix/vfat32 (0.96s)
+=== RUN   TestRenameExchangeOnDisk
+=== RUN   TestRenameExchangeOnDisk/ext4
+=== RUN   TestRenameExchangeOnDisk/vfat
+--- PASS: TestRenameExchangeOnDisk (0.09s)
+    --- PASS: TestRenameExchangeOnDisk/ext4 (0.06s)
+    --- PASS: TestRenameExchangeOnDisk/vfat (0.03s)
+PASS
+ok  	cookie/kernel/linux	9.312s

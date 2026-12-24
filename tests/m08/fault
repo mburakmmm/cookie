@@ -1,0 +1,48 @@
+#!/bin/sh
+# Disk faults as a program sees them (scripts/fault-test.sh), PID 1 on the
+# Alpine root (vdb); vda is a volume whose device fails.
+#   phase=fault  files are written with fsync until one fails with EIO.
+#                kind=flush: the volume must have stopped: writes EROFS,
+#                fsync EIO. kind=write (one block, once): it goes on, and
+#                the same fsync succeeds when repeated
+#   phase=check  a normal boot: every file whose fsync succeeded is there
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+arg() { sed -n "s/.* $1=\([^ ]*\).*/\1/p" /proc/cmdline; }
+fs=$(arg fs); M=/mnt; mkdir -p $M
+fail() { echo "FAULT FAIL $*"; }
+data() { i=0; while [ $i -lt 400 ]; do echo "file $1 line $i"; i=$((i + 1)); done; }
+mount -t $fs /dev/vda $M || fail "mount"
+case $(arg phase) in
+fault)
+	echo keep > $M/keep; n=0
+	exec 3< $M/keep
+	while [ $n -lt 60 ]; do
+		data $n > /tmp/f
+		m=$(dd if=/tmp/f of=$M/f$n conv=fsync 2>&1) || break
+		n=$((n + 1)); echo "== FSYNCED $n"
+	done
+	echo "== FAULT after $n files: $(echo "$m" | tail -1)"
+	[ $n -lt 60 ] || fail "no fsync failed"
+	case $m in *"I/O error"*) ;; *) fail "not an I/O error" ;; esac
+	if [ "$(arg kind)" = write ]; then
+		m=$(sync $M/f$n 2>&1) || fail "the repeated fsync: $m"
+		echo "== RETRIED f$n"; n=$((n + 1))
+		data $n > /tmp/f; dd if=/tmp/f of=$M/f$n conv=fsync 2>/dev/null || fail "a write after the retry"
+		n=$((n + 1)); echo "== SYNCED $n"
+		exec 3<&-; umount $M || fail umount
+		sync; mount -o remount,ro /; exec poweroff -f
+	fi
+	m=$( (echo x > $M/new) 2>&1) && fail "a write to the stopped volume succeeds"
+	echo "== WRITE $m"; case $m in *"Read-only file system"*) ;; *) fail "not EROFS" ;; esac
+	m=$(sync $M/keep 2>&1) && fail "fsync on the stopped volume succeeds"; echo "== FSYNC $m"
+	echo "== SYNCED $n"
+	[ "$(cat $M/keep)" = keep ] || fail "reading the stopped volume"
+	grep " $M " /proc/mounts | grep -q ' ro,' || fail "not shown read-only"
+	exec 3<&-; umount $M; echo "== UMOUNT rc=$?" ;;
+check)
+	n=$(arg synced); i=0
+	while [ $i -lt $n ]; do data $i | cmp - $M/f$i || fail "f$i was fsynced, but is lost or damaged"; i=$((i + 1)); done
+	echo "== CHECKED $n files"; umount $M || fail "umount" ;;
+esac
+sync; mount -o remount,ro /; exec poweroff -f

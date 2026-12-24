@@ -1,0 +1,2 @@
+OK cookie-kernel 0.1.1 (testing) commit 8fc046eadc5f, 9 files, SHA256:1EZrXvNqmz6szMK/t+Y8by6e4LWTBhZ9QSJMKmhPTaI hardware key, flags=0x21 counter=1
+0.1.1, the signed release package

@@ -20,6 +20,7 @@
 | M07H | Alpine hardening: kendi init'iyle gerçek kullanım, ölçülen eksiklerin giderilmesi (proje sahibi kararı, 2026-12-22) | M07.5 PASS |
 | M07R | Release öncesi tamamlama: M07H'da kapatılmayan açıklar (proje sahibi kararı, 2026-12-23) | M07H PASS |
 | M08 | Cookie Base/OS + copkg + bağımsız kernel release | M07R PASS |
+| M08H | Release hardening: 0.1.2 (proje sahibi kararı, 2026-12-24) | M08 dilim 3 |
 | M09 | glibc ve ilk geniş application MVP | M07 PASS, M08 release altyapısı |
 | M10 | Go-native Cookie Desktop / graphics | M08–M09 |
 | M11 | Arch Linux ARM rootfs | M09 PASS |
@@ -124,6 +125,14 @@ Kernel hâlâ bağımsız kullanılabilir, Cookie OS ayrı repo. Resmi boot arti
 - Kernel upgrade: new version install, retain previous boot entry, signature/checksum, boot health marker, reboot, fallback. Live patching yok. Stable/testing/nightly channels; independent component SemVer (compat break documented).
 - **Exit:** Clean Cookie OS image + package install/update/remove, tam sahte olmayan registry roundtrip, interrupted transaction/rollback, iki kernel boot revision ve rollback, package tamper reject. Kernel independently bootable with non-Cookie rootfs.
 - **Durum (dilim 1, 2026-12-23):** kernel 0.1.0 imzalı release artifact'ı (`cmd/cookie-release`) ve GPT `root=PARTUUID` ile initramfs'siz Alpine kök boot'u PASS; ince taneli kilitler faz 2 release'te. UEFI/ESP + A/B rollback, Cookie OS reposu ve copkg sonraki dilimler (`docs/m08/REPORT.md`).
+
+## M08H — Release hardening (proje sahibi kararı, 2026-12-24)
+
+Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronlama yapacak; dosya sistemi ve hata yolu açıkları ondan önce kapatılır. 0.1.1 yayımlanmaz, ilk herkese açık sürüm 0.1.2'dir.
+
+- İncelemede bulunan VFS, efivarfs, yazma yolu ve hata yönetimi açıkları; disk hata enjeksiyonu ve güç kesintisi matrisi; 0.1.1 → 0.1.2 gerçek A/B güncellemesi ve geri dönüşü; donan denemeye karşı watchdog (tasarım kararı bekliyor).
+- **Exit:** her bulgu için regresyon testi; yeni davranışlar Linux 6.12 ile aynı; iki gerçek sürüm arasında güncelleme, geri dönüş ve kesinti PASS; `make gate` ve CI tam katmanı yeşil.
+- **Durum (2026-12-24):** watchdog ve CI dışında tamam; rapor: `docs/m08h/REPORT.md`.
 
 ## M09 — glibc ve ilk geniş uygulama MVP'si (GATE 3)
 

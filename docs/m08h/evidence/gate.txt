@@ -1,0 +1,12 @@
+./scripts/tier.sh gate
+tier=gate  (915 s total)
+m00  gate  PASS    5s  TOTAL pass=8 fail=0 boots=8 logs=artifacts/logs/m00-20261224T111315Z
+m01  gate  PASS    8s  TOTAL pass=22 fail=0 skip=1 logs=artifacts/logs/m01-20261224T111320Z
+m02  gate  PASS   73s  TOTAL pass=13 fail=0 skip=1 logs=artifacts/logs/m02-20261224T111328Z
+m03  gate  PASS   36s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/m03-20261224T111441Z
+m04  gate  PASS   58s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/m04-20261224T111517Z
+m05  gate  PASS   36s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/m05-20261224T111615Z
+m06  gate  PASS  122s  TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/m06-20261224T111651Z
+m08  gate  PASS  241s  TOTAL pass=17 fail=0 logs=artifacts/logs/m08-20261224T111853Z
+m07  gate  PASS  908s  TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/m07-20261224T111315Z
+gate rc=0

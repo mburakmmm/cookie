@@ -1,0 +1,119 @@
+== BEGIN ext
+-- mount -t ext4 /dev/vda /tmp/mnt
+rc=0
+-- hardprobe /tmp/mnt ext4
+rename a/b/c a flags=2: errno 22 (invalid argument)
+rename a a/b/c flags=2: errno 22 (invalid argument)
+rename a/b/file a flags=2: errno 22 (invalid argument)
+rename a a/b/file flags=2: errno 22 (invalid argument)
+rename a/b a flags=2: errno 22 (invalid argument)
+rename a a/b/new flags=0: errno 22 (invalid argument)
+rename a/b/c a flags=0: errno 39 (directory not empty)
+rename a/b/file a flags=0: errno 39 (directory not empty)
+rename a/b/c a flags=1: errno 17 (file exists)
+rename a/b/c a/b/c flags=2: 0
+rename a/b/c none flags=2: errno 2 (no such file or directory)
+rename a/b/none a flags=2: errno 2 (no such file or directory)
+rename a/b/c side flags=2: 0
+rename a/b/file side flags=2: 0
+rename t1/d t2/d flags=0: errno 13 (permission denied)
+rename t1/d t2/f flags=2: errno 13 (permission denied)
+rename t2/f t1/d flags=2: errno 13 (permission denied)
+rename t1/d t1/e flags=0: 0
+pwrite at 0x7fffffffffffffff: errno 22 (invalid argument) size=0x0
+lseek 0x7fffffffffffffff: -1 invalid argument
+pwrite at 0x7ffffffffffffffb: errno 22 (invalid argument) size=0x0
+lseek 0x7ffffffffffffffb: -1 invalid argument
+pwrite at 0x7fffffffffffefff: errno 27 (file too large) size=0x0
+lseek 0x7fffffffffffefff: -1 invalid argument
+ftruncate 0x7fffffffffffefff: file too large
+pwrite at 0x200000000000: errno 27 (file too large) size=0x0
+lseek 0x200000000000: -1 invalid argument
+ftruncate 0x200000000000: file too large
+pwrite at 0xffffffff000: errno 27 (file too large) size=0x0
+lseek 0xffffffff000: 17592186040320 <nil>
+sendfile to 0xffffffff000: errno 27 (file too large) size=0x0 pos=0xffffffff000 in=0
+ftruncate 0xffffffff000: <nil>
+pwrite at 0xffffffff001: errno 27 (file too large) size=0x0
+lseek 0xffffffff001: -1 invalid argument
+ftruncate 0xffffffff001: file too large
+pwrite at 0xfffffffeffc: 4 size=0xffffffff000
+lseek 0xfffffffeffc: 17592186040316 <nil>
+sendfile to 0xfffffffeffc: 4 size=0xffffffff000 pos=0xffffffff000 in=4
+ftruncate 0xfffffffeffc: <nil>
+sendfile from 0 count 0x8000000000000000: errno 22 (invalid argument) off=0 size=0
+sendfile from 0 count 0xffffffffffffffff: errno 22 (invalid argument) off=0 size=0
+sendfile from 5 count 0x7fffffffffffffff: errno 22 (invalid argument) off=5 size=0
+sendfile from 9223372036854775807 count 0x1: errno 22 (invalid argument) off=9223372036854775807 size=0
+sendfile from -1 count 0x1: errno 22 (invalid argument) off=-1 size=0
+sendfile from 20 count 0x5: 0 off=20 size=0
+sendfile from 8 count 0x5: 2 off=10 size=2
+RLIMIT_FSIZE 5: sendfile 5 size 5
+RLIMIT_FSIZE 5: again errno 27 (file too large) size 5
+remount ro, open for writing: errno 16 (device or resource busy)
+remount bind,ro, open for writing: errno 16 (device or resource busy)
+remount ro, mapped for writing: errno 16 (device or resource busy)
+remount bind,ro: 0
+create: read-only file system
+unlink: read-only file system missing: read-only file system rmdir: read-only file system
+rename in x flags=0: errno 30 (read-only file system)
+rename none x flags=0: errno 30 (read-only file system)
+truncate: read-only file system chmod: read-only file system
+remount bind,rw: 0
+remount ro: 0
+unlink: read-only file system
+remount rw: 0
+fsync: <nil>
+rc=0
+-- umount /tmp/mnt
+rc=0
+-- hardprobe /tmp/mnt tmpfs
+rename a/b/c a flags=2: errno 22 (invalid argument)
+rename a a/b/c flags=2: errno 22 (invalid argument)
+rename a/b/file a flags=2: errno 22 (invalid argument)
+rename a a/b/file flags=2: errno 22 (invalid argument)
+rename a/b a flags=2: errno 22 (invalid argument)
+rename a a/b/new flags=0: errno 22 (invalid argument)
+rename a/b/c a flags=0: errno 39 (directory not empty)
+rename a/b/file a flags=0: errno 39 (directory not empty)
+rename a/b/c a flags=1: errno 17 (file exists)
+rename a/b/c a/b/c flags=2: 0
+rename a/b/c none flags=2: errno 2 (no such file or directory)
+rename a/b/none a flags=2: errno 2 (no such file or directory)
+rename a/b/c side flags=2: 0
+rename a/b/file side flags=2: 0
+rename t1/d t2/d flags=0: errno 13 (permission denied)
+rename t1/d t2/f flags=2: errno 13 (permission denied)
+rename t2/f t1/d flags=2: errno 13 (permission denied)
+rename t1/d t1/e flags=0: 0
+pwrite at 0x7fffffffffffffff: errno 22 (invalid argument) size=0x0
+lseek 0x7fffffffffffffff: 9223372036854775807 <nil>
+sendfile to 0x7fffffffffffffff: errno 22 (invalid argument) size=0x0 pos=0x7fffffffffffffff in=0
+pwrite at 0x7ffffffffffffffb: errno 22 (invalid argument) size=0x0
+lseek 0x7ffffffffffffffb: 9223372036854775803 <nil>
+sendfile to 0x7ffffffffffffffb: errno 22 (invalid argument) size=0x0 pos=0x7ffffffffffffffb in=0
+sendfile from 0 count 0x8000000000000000: errno 22 (invalid argument) off=0 size=0
+sendfile from 0 count 0xffffffffffffffff: errno 22 (invalid argument) off=0 size=0
+sendfile from 5 count 0x7fffffffffffffff: errno 22 (invalid argument) off=5 size=0
+sendfile from 9223372036854775807 count 0x1: errno 22 (invalid argument) off=9223372036854775807 size=0
+sendfile from -1 count 0x1: errno 22 (invalid argument) off=-1 size=0
+sendfile from 20 count 0x5: 0 off=20 size=0
+sendfile from 8 count 0x5: 2 off=10 size=2
+RLIMIT_FSIZE 5: sendfile 5 size 5
+RLIMIT_FSIZE 5: again errno 27 (file too large) size 5
+remount ro, open for writing: errno 16 (device or resource busy)
+remount bind,ro, open for writing: errno 16 (device or resource busy)
+remount ro, mapped for writing: errno 16 (device or resource busy)
+remount bind,ro: 0
+create: read-only file system
+unlink: read-only file system missing: read-only file system rmdir: read-only file system
+rename in x flags=0: errno 30 (read-only file system)
+rename none x flags=0: errno 30 (read-only file system)
+truncate: read-only file system chmod: read-only file system
+remount bind,rw: 0
+remount ro: 0
+unlink: read-only file system
+remount rw: 0
+fsync: <nil>
+rc=0
+== END ext

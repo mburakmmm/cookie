@@ -1,0 +1,4 @@
+PASS fault-ext4-flush (after 1 files: dd: /mnt/f1: I/O error)
+PASS fault-ext4-write (after 2 files: dd: /mnt/f2: I/O error)
+PASS fault-vfat-flush (after 4 files: dd: /mnt/f4: I/O error)
+PASS fault-vfat-write (after 5 files: dd: /mnt/f5: I/O error)
