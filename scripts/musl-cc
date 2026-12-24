@@ -11,7 +11,7 @@ link=1 static=0 shared=0
 for a in "$@"; do
   case "$a" in -c|-S|-E|-M|-MM) link=0 ;; -static) static=1 ;; -shared) shared=1 ;; esac
 done
-base="--target=aarch64-linux-musl --sysroot=$S -Wno-unused-command-line-argument"
+base="--target=aarch64-linux-musl --sysroot=$S -ffile-prefix-map=$S=/sysroot -Wno-unused-command-line-argument"
 if [ $link = 0 ]; then exec "$CLANG" $base "$@"; fi
 if [ $shared = 1 ]; then
   start="$S/usr/lib/crti.o $RTD/clang_rt.crtbegin-aarch64.o"; dyn=""

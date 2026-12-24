@@ -49,7 +49,8 @@ MCC="$ROOT/scripts/musl-cc"
 "$MCC" -O2 -fPIE "$ROOT/userland/dyn/needmissing.c" -L"$D/stub" -lmissing -o "$D/userbin/needmissing"
 "$MCC" -O2 -fPIE "$ROOT/userland/dyn/fmap.c" -o "$D/userbin/fmap"
 "$MCC" -O2 -fPIE "$ROOT/userland/dyn/needmissing.c" -L"$D/stub" -lmissing -Wl,-dynamic-linker,/lib/ld-missing.so.1 -o "$D/userbin/badinterp"
-( cd "$ROOT" && CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC="$MCC" \
+# (-g off: clang's DWARF would name the build directory, and the kernel image embeds this file)
+( cd "$ROOT" && CGO_ENABLED=1 CGO_CFLAGS=-O2 GOOS=linux GOARCH=arm64 CC="$MCC" \
   go build -buildvcs=false -trimpath -ldflags=-buildid= -o "$D/userbin/gocgo" ./user/gocgo )
 cp "$BUILD/m04/userbin/runas" "$D/userbin/runas"
 # M06 programs and rootfs (dynamic, like M05; the disk image is made per run
