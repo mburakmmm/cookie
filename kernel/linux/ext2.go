@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"time"
-	"unsafe"
 )
 
 // ext2 (revision 1) on a block device (M06, ADR-0007). Inodes become VFS
@@ -54,13 +53,9 @@ type ext2Group struct {
 }
 
 type ext2FS struct {
-	unmounted  bool
-	k          *Kernel
-	dev        BlockDevice
-	bs         int64  // block size
+	volume
 	sb         []byte // the 1024-byte superblock
 	groups     []*ext2Group
-	inodes     map[uint32]*inode
 	inodeSize  int64
 	ipg, bpg   uint32
 	firstData  uint32
@@ -68,10 +63,6 @@ type ext2FS struct {
 	ninodes    uint32
 	freeBlocks uint32
 	freeInodes uint32
-	readOnly   bool
-	devID      uint32
-	orphans    map[uint32]*inode // unlinked, still open: freed when closed
-	errs       int
 	// Metadata caches (M07.5). Both mirror the disk exactly: every write
 	// of a cached block goes to the device too, and a freed block leaves
 	// the cache. ind holds indirect blocks read through readBlock; itab
@@ -79,7 +70,6 @@ type ext2FS struct {
 	// skipped when its bytes are unchanged.
 	ind  map[uint32][]byte
 	itab map[int64][]byte
-	io   ext2IO
 
 	// ext4 (ext4.go, jbd2.go)
 	fstype    string
@@ -88,28 +78,16 @@ type ext2FS struct {
 	csumSeed  uint32
 	gdt       []byte // the group descriptor table, as on disk after the last sync
 	gdtBlocks int64
-	blk0      []byte            // the block holding the superblock (bs > 1024)
-	j         *journal          // nil: no journal (ext2), metadata written in place
-	meta      map[uint32][]byte // journal: metadata changed since the last commit
-	freed     map[uint32]bool   // journal: blocks freed since the last commit
+	blk0      []byte          // the block holding the superblock (bs > 1024)
+	j         *journal        // nil: no journal (ext2), metadata written in place
+	freed     map[uint32]bool // journal: blocks freed since the last commit
 	syncing   bool
 	genNext   uint32
 }
 
-// ext2IO counts device requests by kind (M07.5 evidence; [perf] lines).
-type ext2IO struct {
-	dataR, dataW, indR, indW, inoR, inoW, inoSkip, metaW, raReqs, jW uint64
-}
-
-type cpage struct {
-	pa, va uintptr
-	dirty  bool
-	ref    bool // used since the reclaim clock last passed (pagecache.go)
-}
-
 // extInode is the ext2 side of a VFS inode.
 type extInode struct {
-	fs        *ext2FS
+	fs        *volume
 	no        uint32
 	block     [15]uint32
 	flags     uint32
@@ -117,6 +95,8 @@ type extInode struct {
 	blocks512 uint32
 	dirLoaded bool
 	dirDirty  bool
+	dirErr    int64    // the directory could not be read (dirLoad)
+	fat       *fatNode // vfat (vfat.go)
 	pages     map[int64]*cpage
 	shared    bool // MAP_SHARED at least once: written back whole at sync
 	dirtyPg   bool // some page may be dirty (sync scans pages only then)
@@ -223,9 +203,10 @@ func (k *Kernel) mountExt(dev BlockDevice, devID uint32, ro bool, fstype string,
 	if le16(sb[56:]) != ext2Magic {
 		return nil, nil, fmt.Errorf("%w: bad magic", errExt2)
 	}
-	fs := &ext2FS{k: k, dev: dev, sb: sb, inodes: map[uint32]*inode{}, orphans: map[uint32]*inode{}, devID: devID, readOnly: ro,
-		ind: map[uint32][]byte{}, itab: map[int64][]byte{}, fstype: fstype, meta: map[uint32][]byte{}, freed: map[uint32]bool{},
+	fs := &ext2FS{volume: newVolume(k, dev, devID, ro), sb: sb,
+		ind: map[uint32][]byte{}, itab: map[int64][]byte{}, fstype: fstype, freed: map[uint32]bool{},
 		genNext: uint32(wallNow().UnixNano())}
+	fs.volumeOps, fs.name = fs, "EXT4"
 	logbs := le32(sb[24:])
 	if logbs > 2 {
 		return nil, nil, fmt.Errorf("%w: block size %d", errExt2, 1024<<logbs)
@@ -426,7 +407,7 @@ func (fs *ext2FS) iget(no uint32) (*inode, error) {
 		i.mtime = ext4Time(le32(r[16:]), le32(r[0x88:]))
 		i.atime = ext4Time(le32(r[8:]), le32(r[0x8C:]))
 	}
-	x := &extInode{fs: fs, no: no, flags: le32(r[32:]), size: int64(le32(r[4:])), blocks512: le32(r[28:]), pages: map[int64]*cpage{},
+	x := &extInode{fs: &fs.volume, no: no, flags: le32(r[32:]), size: int64(le32(r[4:])), blocks512: le32(r[28:]), pages: map[int64]*cpage{},
 		gen: le32(r[100:]), xattr: le32(r[104:]), dtime: le32(r[20:])}
 	if err := fs.checkInode(x, r); err != nil {
 		return nil, err
@@ -727,201 +708,12 @@ func ext2Errno(err error) int64 {
 		return -EBADMSG
 	case errors.Is(err, errExt2):
 		return -EUCLEAN
+	case errors.As(err, new(errnoError)):
+		var e errnoError
+		errors.As(err, &e)
+		return int64(e)
 	}
 	return -EIO
-}
-
-// page returns the cached page pg of x, reading it from disk once.
-func (fs *ext2FS) page(x *extInode, pg int64) (*cpage, error) {
-	if c := x.pages[pg]; c != nil {
-		c.ref = true
-		return c, nil
-	}
-	if fs.bs == pageSize && (pg == 0 || x.pages[pg-1] != nil) {
-		if c := fs.readAhead(x, pg); c != nil {
-			return c, nil
-		}
-		// I/O error or no frame: the single-page path below reports it
-	}
-	return fs.page1(x, pg)
-}
-
-// raPages bounds read-ahead (pages, one device request). The page cache
-// has no eviction yet, so it stays small and only follows sequential
-// access (the previous page is cached, or the first page of the file).
-const raPages = 8
-
-// readAhead fills page pg and the uncached pages after it, up to raPages
-// and EOF, whose blocks follow pg's on the disk, with one device read
-// (bs == pageSize: one block per page). It returns pg's page, or nil
-// after any error, having cached nothing (the caller then reads pg alone).
-func (fs *ext2FS) readAhead(x *extInode, pg int64) *cpage {
-	last := (x.size - 1) / pageSize
-	first, err := fs.bmap(x, pg, false)
-	if err != nil || first == 0 || pg > last {
-		return nil // hole, error or EOF: the plain path handles it
-	}
-	n := int64(1)
-	for n < raPages && pg+n <= last && x.pages[pg+n] == nil {
-		blk, err := fs.bmap(x, pg+n, false)
-		if err != nil || blk != first+uint32(n) {
-			break
-		}
-		n++
-	}
-	if n == 1 {
-		return nil
-	}
-	for b := range uint32(n) {
-		if fs.meta[first+b] != nil {
-			return nil // newer than the disk: page1 reads it from the transaction
-		}
-	}
-	buf := make([]byte, n*pageSize)
-	if err := fs.dev.ReadAt(buf, int64(first)*fs.bs); err != nil {
-		return nil
-	}
-	pages := make([]*cpage, 0, n)
-	for i := int64(0); i < n; i++ {
-		pa, va := fs.k.cacheAlloc()
-		if pa == 0 {
-			for _, c := range pages {
-				fs.k.cacheFree(c)
-			}
-			return nil
-		}
-		c := &cpage{pa: pa, va: va}
-		dst := pageBytes(c)
-		copy(dst, buf[i*pageSize:(i+1)*pageSize])
-		if end := x.size - (pg+i)*pageSize; end < pageSize {
-			clear(dst[end:]) // bytes past EOF read as zero
-		}
-		pages = append(pages, c)
-	}
-	for i, c := range pages {
-		x.pages[pg+int64(i)] = c
-		fs.k.cacheAdd(x, pg+int64(i), c)
-	}
-	fs.io.dataR += uint64(n)
-	fs.io.raReqs++
-	return pages[0]
-}
-
-// page1 reads page pg alone, block by block.
-func (fs *ext2FS) page1(x *extInode, pg int64) (*cpage, error) {
-	pa, va := fs.k.cacheAlloc()
-	if pa == 0 {
-		return nil, errNoSpace
-	}
-	c := &cpage{pa: pa, va: va}
-	buf := unsafe.Slice((*byte)(unsafe.Pointer(va)), pageSize)
-	per := pageSize / fs.bs
-	for b := int64(0); b < per; b++ {
-		fb := pg*per + b
-		if fb*fs.bs >= x.size {
-			break
-		}
-		blk, err := fs.bmap(x, fb, false)
-		if err != nil {
-			fs.k.cacheFree(c)
-			return nil, err
-		}
-		if blk == 0 {
-			continue // hole: zero
-		}
-		if m := fs.meta[blk]; m != nil { // a directory block changed in the running transaction
-			copy(buf[b*fs.bs:(b+1)*fs.bs], m)
-			continue
-		}
-		fs.io.dataR++
-		if err := fs.dev.ReadAt(buf[b*fs.bs:(b+1)*fs.bs], int64(blk)*fs.bs); err != nil {
-			fs.k.cacheFree(c)
-			return nil, err
-		}
-	}
-	x.pages[pg] = c
-	fs.k.cacheAdd(x, pg, c)
-	return c, nil
-}
-
-func pageBytes(c *cpage) []byte { return unsafe.Slice((*byte)(unsafe.Pointer(c.va)), pageSize) }
-
-// readFile returns [off, off+n) of x (clipped at EOF).
-func (fs *ext2FS) readFile(x *extInode, off, n int64) ([]byte, error) {
-	if off >= x.size {
-		return nil, nil
-	}
-	n = min(n, x.size-off)
-	out := make([]byte, 0, n)
-	for n > 0 {
-		c, err := fs.page(x, off/pageSize)
-		if err != nil {
-			return nil, err
-		}
-		po := off % pageSize
-		m := min(n, pageSize-po)
-		out = append(out, pageBytes(c)[po:po+m]...)
-		off, n = off+m, n-m
-	}
-	return out, nil
-}
-
-// writeFile writes b at off into the page cache (extending the file).
-func (fs *ext2FS) writeFile(x *extInode, off int64, b []byte) error {
-	if fs.readOnly {
-		return errReadOnly
-	}
-	x.dgen++
-	for len(b) > 0 {
-		c, err := fs.page(x, off/pageSize)
-		if err != nil {
-			return err
-		}
-		po := off % pageSize
-		m := min(int64(len(b)), pageSize-po)
-		// Allocate the blocks now (as ext2 on Linux): ENOSPC is reported
-		// by write(), and the page cache never holds data with no room.
-		for fb := off / fs.bs; fb <= (off+m-1)/fs.bs; fb++ {
-			if _, err := fs.bmap(x, fb, true); err != nil {
-				if off > x.size {
-					x.size = off
-				}
-				return err
-			}
-		}
-		copy(pageBytes(c)[po:po+m], b[:m])
-		c.dirty, x.dirtyPg = true, true
-		off, b = off+m, b[m:]
-		if off > x.size {
-			x.size = off
-		}
-	}
-	return nil
-}
-
-// truncate sets the size of x, freeing blocks past the new end.
-func (fs *ext2FS) truncate(x *extInode, size int64) error {
-	if fs.readOnly {
-		return errReadOnly
-	}
-	x.dgen++
-	if size < x.size { // zero the tail of the last kept page; drop later pages
-		for pg, c := range x.pages {
-			if pg*pageSize >= size {
-				if !x.shared {
-					fs.k.cacheFree(c)
-				}
-				delete(x.pages, pg)
-			} else if pg*pageSize+pageSize > size {
-				clear(pageBytes(c)[size-pg*pageSize:])
-				c.dirty, x.dirtyPg = true, true
-			}
-		}
-		keep := (size + fs.bs - 1) / fs.bs
-		fs.freeFrom(x, keep)
-	}
-	x.size = size
-	return nil
 }
 
 // freeFrom frees the data blocks of x from file block keep on, and the
@@ -993,6 +785,13 @@ func (fs *ext2FS) freeFrom(x *extInode, keep int64) {
 	}
 }
 
+// extend: the new range is a hole.
+func (fs *ext2FS) extend(x *extInode, size int64) error {
+	x.size = size
+	x.dgen++
+	return nil
+}
+
 // loadDir reads the entries of directory i.
 func (fs *ext2FS) loadDir(i *inode) error {
 	x := i.x
@@ -1061,7 +860,7 @@ func dtype(mode uint32) byte {
 func (fs *ext2FS) writeDir(i *inode) error {
 	x := i.x
 	parent := i.parent
-	if parent == nil || parent.x == nil || parent.x.fs != fs || i.mntRootOf(fs) {
+	if parent == nil || parent.x == nil || parent.x.fs != &fs.volume || i.mntRootOf(fs) {
 		parent = i // the root of the file system
 	}
 	type ent struct {
@@ -1135,7 +934,7 @@ func (fs *ext2FS) writeDir(i *inode) error {
 
 // mntRootOf reports whether i is the root of fs.
 func (i *inode) mntRootOf(fs *ext2FS) bool {
-	return i.x != nil && i.x.no == ext2RootIno && i.x.fs == fs
+	return i.x != nil && i.x.no == ext2RootIno && i.x.fs == &fs.volume
 }
 
 // writeInode writes the on-disk inode of i.
@@ -1257,7 +1056,7 @@ func (fs *ext2FS) adopt(dir, i *inode) error {
 	}
 	i.ino = uint64(no)
 	fs.genNext++
-	i.x = &extInode{fs: fs, no: no, pages: map[int64]*cpage{}, dirLoaded: true, dirDirty: i.isDir(), fresh: true, gen: fs.genNext}
+	i.x = &extInode{fs: &fs.volume, no: no, pages: map[int64]*cpage{}, dirLoaded: true, dirDirty: i.isDir(), fresh: true, gen: fs.genNext}
 	if i.isReg() || i.isDir() {
 		fs.useExtents(i.x) // new files are extent-mapped, as ext4 makes them
 	}
@@ -1315,7 +1114,7 @@ func (fs *ext2FS) release(i *inode) {
 // and the on-disk inode (skipped when unchanged).
 func (fs *ext2FS) syncInode(i *inode) error {
 	x := i.x
-	if i.isDir() && x.dirDirty {
+	if i.isDir() && x.dirDirty && x.dirLoaded && x.dirErr == 0 {
 		if err := fs.writeDir(i); err != nil {
 			return err
 		}
@@ -1455,12 +1254,7 @@ func (fs *ext2FS) unmount() error {
 			return err
 		}
 	}
-	for _, i := range fs.inodes {
-		for pg, c := range i.x.pages {
-			fs.k.cacheFree(c)
-			delete(i.x.pages, pg)
-		}
-	}
+	fs.dropPages()
 	fs.unmounted = true // an unlocked prefetch still running drops its pages (pageio.go)
 	return fs.dev.Flush()
 }

@@ -94,7 +94,7 @@ func mountTestLog(t *testing.T, img string, log io.Writer) *ext4Harness {
 	}
 	root.parent = root
 	h.fs, h.root = fs, root
-	h.m = &mount{fstype: "ext4", root: root, ext: fs}
+	h.m = &mount{fstype: "ext4", root: root, ext: &fs.volume}
 	h.p = &Process{fds: newFDTable()}
 	h.k.dirLoad(root) // as a lookup would, before the directory changes
 	return h
@@ -484,4 +484,50 @@ func TestExt4StaleSuperblock(t *testing.T) {
 	if err != nil || bytes.Contains(out, []byte("count wrong")) || bytes.Contains(out, []byte("orphan_present")) {
 		t.Fatalf("e2fsck after mount: %v\n%s", err, out)
 	}
+}
+
+// thread is a root thread whose / is the mounted volume, for the path
+// based operations.
+func (h *ext4Harness) thread() *Thread {
+	h.p.root, h.p.cwd, h.p.rootM, h.p.cwdM = h.root, h.root, h.m, h.m
+	return &Thread{p: h.p}
+}
+
+// A directory whose entries were never read must not be taken for an empty
+// one: rmdir has to refuse it, and a rename must keep its contents.
+func TestExt4UnloadedDirectory(t *testing.T) {
+	img := mkfsExt4(t, 4096, "32M")
+	h := mountTest(t, img)
+	for _, n := range []string{"full", "moved", "into"} {
+		d := h.create(h.root, n, sIFDIR|0755, nil)
+		h.create(d, "sub", sIFDIR|0755, nil)
+		h.create(d, "file", sIFREG|0644, []byte("data "+n))
+	}
+	h.unmount()
+
+	h = mountTest(t, img)
+	th := h.thread()
+	if e := h.k.unlinkLocked(th, atFDCWD, "/full", atRemovedir); e != -ENOTEMPTY {
+		t.Errorf("rmdir of an unread full directory: %d, want -ENOTEMPTY", e)
+	}
+	h.create(h.root, "src", sIFDIR|0755, nil)
+	if e := h.k.renameLocked(th, atFDCWD, "/src", atFDCWD, "/into", 0); e != -ENOTEMPTY {
+		t.Errorf("rename over an unread full directory: %d, want -ENOTEMPTY", e)
+	}
+	if e := h.k.renameLocked(th, atFDCWD, "/moved", atFDCWD, "/src/moved", 0); e != 0 {
+		t.Errorf("rename: %d", e)
+	}
+	h.unmount()
+	fsck(t, img)
+
+	h = mountTest(t, img)
+	for _, p := range [][]string{{"full"}, {"into"}, {"src", "moved"}} {
+		d := h.dir(p...)
+		if f := d.ents["file"]; f == nil || d.ents["sub"] == nil || d.nlink != 3 {
+			t.Errorf("%v: contents lost (%d entries, nlink %d)", p, len(d.ents), d.nlink)
+		} else if got := string(h.read(f)); got != "data "+p[len(p)-1] {
+			t.Errorf("%v/file = %q", p, got)
+		}
+	}
+	h.unmount()
 }

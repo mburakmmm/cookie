@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"errors"
 	"fmt"
 
 	knet "cookie/kernel/net"
@@ -26,7 +27,7 @@ type mount struct {
 	parent         *mount // the mount point is reached through this mount
 	point          *inode // the inode it covers
 	under          *mount // an earlier mount on the same point
-	ext            *ext2FS
+	ext            *volume
 	detached       bool // umounted (MNT_DETACH): still usable by its users, no longer named
 }
 
@@ -85,6 +86,9 @@ func (k *Kernel) child(p *Process, d *inode, name string) *inode {
 		return nil
 	}
 	k.dirLoad(d)
+	if d.x != nil && d.x.fs.fat != nil {
+		name = d.x.fs.fat.entryName(d, name)
+	}
 	return d.ents[name]
 }
 
@@ -159,7 +163,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		return e
 	}
 	var root *inode
-	var mExt *ext2FS
+	var mExt *volume
 	switch fstype {
 	case "proc":
 		root = k.procRoot()
@@ -184,7 +188,35 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		}
 		root = r
 		root.parent = root
-		mExt = fs
+		mExt = &fs.volume
+	case "vfat":
+		dev, e := k.blockSource(t, src)
+		if e != 0 {
+			return e
+		}
+		if k.blockBusy(dev) {
+			return -EBUSY
+		}
+		opts := ""
+		if data != 0 {
+			if opts, e = k.pathArg(t, data); e != 0 {
+				return e
+			}
+		}
+		o, err := parseFatOptions(opts, t.p)
+		var fs *fatFS
+		if err == nil {
+			fs, root, err = k.mountFat(dev, k.diskID(dev), flags&msRdonly != 0, o)
+		}
+		if err != nil {
+			fmt.Fprintf(k.log, "[linux] mount %s %s: %v\n", fstype, src, err)
+			if errors.Is(err, errFat) || errors.Is(err, errFatOption) {
+				return -EINVAL
+			}
+			return ext2Errno(err)
+		}
+		root.parent = root
+		mExt = &fs.volume
 	case "devpts":
 		if root, e = k.mountDevpts(t, data); e != 0 {
 			return e
@@ -343,7 +375,7 @@ func (k *Kernel) umountLocked(res lookupRes, flags int) int64 {
 		k.detach(x)
 		if last {
 			if err := x.ext.unmount(); err != nil {
-				fmt.Fprintf(k.log, "[linux] umount ext2: %v\n", err)
+				fmt.Fprintf(k.log, "[linux] umount %s: %v\n", x.fstype, err)
 				return -EIO
 			}
 		}
@@ -433,6 +465,9 @@ func mountOpts(m *mount) string {
 	if m.fstype == "tmpfs" {
 		o += ",inode64" // 64-bit inode numbers (shown by default on 64-bit Linux)
 	}
+	if m.ext != nil && m.ext.fat != nil {
+		o += m.ext.fat.opts.text()
+	}
 	return o
 }
 
@@ -502,7 +537,7 @@ func (k *Kernel) procRoot() *inode {
 		"mounts":     k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
 		"partitions": k.dynFile(procPartitions, 0444),
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
-			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n"
+			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n"
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444)})}),

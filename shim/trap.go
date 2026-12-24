@@ -206,6 +206,27 @@ func putWhy() {
 
 var psciSMC bool
 
+// panicTimeout is the panic= boot argument, with Linux's meaning: a kernel
+// that ends abnormally (a Go panic or throw, a fatal signal, a shim fatal
+// error: every end with a nonzero code) resets the machine after that many
+// seconds, at once if negative; 0 (the default) powers off.
+var panicTimeout int64
+
+//go:nosplit
+func panicReset() {
+	if panicTimeout == 0 || finalCode == 0 || resetRequested {
+		return
+	}
+	if panicTimeout > 0 {
+		puts("[shim] rebooting in ")
+		putDec(uint64(panicTimeout))
+		puts(" seconds (panic=)\n")
+		for t0 := monoNs(); monoNs()-t0 < uint64(panicTimeout)*1e9; {
+		}
+	}
+	resetRequested = true
+}
+
 // finalMain runs on finalStack (reached only through finalSwitch).
 //
 //go:nosplit
@@ -240,6 +261,7 @@ func finalMain() {
 		putc('\n')
 	}
 	report()
+	panicReset()
 	powerOff()
 }
 

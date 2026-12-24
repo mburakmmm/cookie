@@ -384,6 +384,33 @@ func hasPrefix(p, n uintptr, pre string) bool {
 	return true
 }
 
+// parseInt reads a decimal number with an optional '-' (0 if malformed;
+// clamped, so that seconds times 1e9 cannot overflow).
+//
+//go:nosplit
+func parseInt(p, n uintptr) int64 {
+	neg, i, v := false, uintptr(0), int64(0)
+	if n > 0 && *(*byte)(unsafe.Pointer(p)) == '-' {
+		neg, i = true, 1
+	}
+	if i == n {
+		return 0
+	}
+	for ; i < n; i++ {
+		c := *(*byte)(unsafe.Pointer(p + i))
+		if c < '0' || c > '9' {
+			return 0
+		}
+		if v < 1<<31 {
+			v = v*10 + int64(c-'0')
+		}
+	}
+	if neg {
+		return -v
+	}
+	return v
+}
+
 //go:nosplit
 func buildInitialStack() (uintptr, bool) {
 	// Pre-fault the top 64 KiB used for strings/vectors and the start of
@@ -437,6 +464,9 @@ func buildInitialStack() (uintptr, bool) {
 				logs("syscall trace enabled")
 			}
 			continue
+		}
+		if hasPrefix(tok, n, "panic=") {
+			panicTimeout = parseInt(tok+6, n-6)
 		}
 		if hasEq {
 			if bootEnvc < maxBootArgs-1 {

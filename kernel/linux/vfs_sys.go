@@ -40,6 +40,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		flags &= oPath | oCloexec | oDirectory | oNofollow
 		acc = oRDONLY
 	}
+	created := false
 	var ino *inode
 	var im *mount
 	if flags&oCreat != 0 && flags&oPath == 0 {
@@ -75,6 +76,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			if ino, e = k.newChildLocked(p, res.pmnt, res.parent, res.last, sIFREG|(mode&07777&^uint32(p.umask))); e != 0 {
 				return e
 			}
+			created = true
 			if res.parent.efv != nil {
 				k.efiAttach(ino, vname, vguid, efiRemovable(vname, &vguid))
 			}
@@ -100,7 +102,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		if acc != oRDONLY && ino.set == nil {
 			return -EACCES
 		}
-		if acc != oRDONLY && ino.efv != nil && ino.efv.immutable {
+		if acc != oRDONLY && ino.efv != nil && ino.efv.immutable && !created {
 			return -EPERM // FS_IMMUTABLE_FL (efivarfs)
 		}
 		snap := *ino
@@ -254,9 +256,15 @@ func statBytes(i *inode) []byte {
 		put64(b[0:], uint64(fsKey(i)))
 		put64(b[64:], uint64(i.x.blocks512))
 	}
-	ts(b[72:], i.atime)
-	ts(b[88:], i.mtime)
-	ts(b[104:], i.ctime)
+	at, mt, ct := i.atime, i.mtime, i.ctime
+	if i.x != nil && i.x.fs.fat != nil {
+		put32(b[56:], uint32(i.x.fs.fat.clusterSize()))
+		at, mt = fatAtime(at), fatMtime(mt)
+		ct = mt // one on-disk field
+	}
+	ts(b[72:], at)
+	ts(b[88:], mt)
+	ts(b[104:], ct)
 	return b
 }
 
@@ -299,7 +307,7 @@ func (k *Kernel) sysStatx(t *Thread, dirfd int, pathVA uint64, flags int, mask u
 	st := statBytes(ino)
 	b := make([]byte, 256)
 	put32(b[0:], 0x7ff)          // STATX_BASIC_STATS (no btime)
-	put32(b[4:], pageSize)       // blksize
+	put32(b[4:], le32(st[56:]))  // blksize
 	put32(b[16:], le32(st[20:])) // nlink
 	put32(b[20:], ino.uid)
 	put32(b[24:], ino.gid)
@@ -314,8 +322,9 @@ func (k *Kernel) sysStatx(t *Thread, dirfd int, pathVA uint64, flags int, mask u
 	}
 	put32(b[128:], ino.rdev>>8)
 	put32(b[132:], ino.rdev&0xff)
-	put32(b[136:], 0)
-	put32(b[140:], tmpfsDevice)
+	dev := le64(st[0:]) // new_encode_dev, as in struct stat
+	put32(b[136:], uint32(dev>>8)&0xfff)
+	put32(b[140:], uint32(dev&0xff|dev>>12&0xfff00))
 	if k.copyOutLocked(t.p, buf, b) != nil {
 		return -EFAULT
 	}
@@ -414,6 +423,11 @@ func (k *Kernel) parentFor(t *Thread, dirfd int, pathVA uint64) (lookupRes, int6
 	if e != 0 {
 		return lookupRes{}, e
 	}
+	return k.parentPath(t, dirfd, path)
+}
+
+// parentPath is parentFor for a path already in the kernel.
+func (k *Kernel) parentPath(t *Thread, dirfd int, path string) (lookupRes, int64) {
 	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, wantParent: true})
 	if e != 0 {
 		return lookupRes{}, e
@@ -430,7 +444,15 @@ func (k *Kernel) parentFor(t *Thread, dirfd int, pathVA uint64) (lookupRes, int6
 // parentForNew is parentFor for mknod, mkdir, symlink, link and rename:
 // efivarfs has none of them (Linux: EPERM, the operation is missing).
 func (k *Kernel) parentForNew(t *Thread, dirfd int, pathVA uint64) (lookupRes, int64) {
-	res, e := k.parentFor(t, dirfd, pathVA)
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return lookupRes{}, e
+	}
+	return k.parentPathNew(t, dirfd, path)
+}
+
+func (k *Kernel) parentPathNew(t *Thread, dirfd int, path string) (lookupRes, int64) {
+	res, e := k.parentPath(t, dirfd, path)
 	if e == 0 && res.parent.efv != nil {
 		return lookupRes{}, -EPERM
 	}
@@ -488,7 +510,15 @@ func (k *Kernel) sysUnlinkat(t *Thread, dirfd int, pathVA uint64, flags int) int
 	if flags&^atRemovedir != 0 {
 		return -EINVAL
 	}
-	res, e := k.parentFor(t, dirfd, pathVA)
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return e
+	}
+	return k.unlinkLocked(t, dirfd, path, flags)
+}
+
+func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int64 {
+	res, e := k.parentPath(t, dirfd, path)
 	if e != 0 {
 		return e
 	}
@@ -529,6 +559,9 @@ func (k *Kernel) sysUnlinkat(t *Thread, dirfd int, pathVA uint64, flags int) int
 	if rmdir {
 		if !v.isDir() {
 			return -ENOTDIR
+		}
+		if e := k.dirLoad(v); e != 0 {
+			return e
 		}
 		if len(v.ents) > 0 {
 			return -ENOTEMPTY
@@ -619,6 +652,12 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 		(!src.ino.isReg() || src.ino.mode&sISUID != 0 || !permitted(c, src.ino, mayRead|mayWrite, false)) {
 		return -EPERM
 	}
+	if e := k.dirLoad(res.parent); e != 0 {
+		return e
+	}
+	if src.ino.x != nil && src.ino.x.fs.fat != nil {
+		return -EPERM // vfat has no hard links
+	}
 	src.ino.nlink++
 	src.ino.ctime = wallNow()
 	k.fs.link(res.parent, res.last, src.ino)
@@ -631,11 +670,23 @@ func (k *Kernel) sysRenameat2(t *Thread, olddir int, oldVA uint64, newdir int, n
 	if flags&^(renameNoreplace|renameExchange) != 0 || flags == renameNoreplace|renameExchange {
 		return -EINVAL
 	}
-	o, e := k.parentForNew(t, olddir, oldVA)
+	op, e := k.pathArg(t, oldVA)
 	if e != 0 {
 		return e
 	}
-	n, e := k.parentForNew(t, newdir, newVA)
+	np, e := k.pathArg(t, newVA)
+	if e != 0 {
+		return e
+	}
+	return k.renameLocked(t, olddir, op, newdir, np, flags)
+}
+
+func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np string, flags int) int64 {
+	o, e := k.parentPathNew(t, olddir, op)
+	if e != 0 {
+		return e
+	}
+	n, e := k.parentPathNew(t, newdir, np)
 	if e != 0 {
 		return e
 	}
@@ -656,6 +707,13 @@ func (k *Kernel) sysRenameat2(t *Thread, olddir int, oldVA uint64, newdir int, n
 		return -EROFS
 	}
 	dst := n.parent.ents[n.last]
+	for _, d := range []*inode{o.parent, n.parent, src, dst} { // about to be judged or rewritten
+		if d != nil {
+			if e := k.dirLoad(d); e != 0 {
+				return e
+			}
+		}
+	}
 	c := t.p.cred
 	if !mayDelete(c, o.parent, src) || !permitted(c, n.parent, mayWrite|mayExec, false) {
 		return -EACCES
@@ -683,6 +741,17 @@ func (k *Kernel) sysRenameat2(t *Thread, olddir int, oldVA uint64, newdir int, n
 		}
 	}
 	if flags&renameExchange != 0 {
+		for _, d := range []*inode{o.parent, n.parent, src, dst} {
+			dirChanged(d) // the lists, and ".." of a moved directory
+		}
+		if src.isDir() != dst.isDir() && o.parent != n.parent {
+			from, to := o.parent, n.parent
+			if dst.isDir() {
+				from, to = to, from
+			}
+			from.nlink--
+			to.nlink++
+		}
 		o.parent.ents[o.last], n.parent.ents[n.last] = dst, src
 		if src.isDir() {
 			src.parent = n.parent
@@ -691,6 +760,11 @@ func (k *Kernel) sysRenameat2(t *Thread, olddir int, oldVA uint64, newdir int, n
 			dst.parent = o.parent
 		}
 		return 0
+	}
+	if n.parent.x != nil && n.parent.x.fs.fat != nil && (dst == nil || dst.isDir() == src.isDir()) {
+		if err := n.parent.x.fs.fat.reserve(n.parent, n.last); err != nil {
+			return ext2Errno(err)
+		}
 	}
 	if dst != nil {
 		switch {
@@ -775,6 +849,12 @@ func (k *Kernel) chmodLocked(t *Thread, m *mount, i *inode, mode uint32) int64 {
 		return -EPERM
 	}
 	mode &= 07777
+	if i.x != nil && i.x.fs.fat != nil {
+		var e int64
+		if mode, e = i.x.fs.fat.chmod(i, mode); e != 0 {
+			return e
+		}
+	}
 	if c.FSUID != 0 && !i.isDir() && c.FSGID != i.gid && !c.inGroup(i.gid) {
 		mode &^= sISGID
 	}
@@ -795,6 +875,9 @@ func (k *Kernel) chownLocked(t *Thread, m *mount, i *inode, uid, gid uint32) int
 		if gid != ^uint32(0) && (c.FSUID != i.uid || gid != c.FSGID && !c.inGroup(gid)) {
 			return -EPERM
 		}
+	}
+	if i.x != nil && i.x.fs.fat != nil && (uid != ^uint32(0) && uid != i.uid || gid != ^uint32(0) && gid != i.gid) {
+		return -EPERM // vfat stores no owner
 	}
 	if uid != ^uint32(0) {
 		i.uid = uid
@@ -1075,7 +1158,12 @@ func (k *Kernel) statfsOut(t *Thread, m *mount, i *inode, buf uint64) int64 {
 		b = i.x.fs.statfs()
 	}
 	if m != nil && m.fstype == "efivarfs" {
-		b = make([]byte, 120) // magic and name length; no store sizes (QueryVariableInfo not used)
+		b = make([]byte, 120)
+		if max, rem, st := k.efi.Info(7); st == 0 { // the non-volatile store, in bytes
+			put64(b[16:], max)
+			put64(b[24:], rem)
+			put64(b[32:], rem)
+		}
 		put64(b[0:], efivarfsMagic)
 		put64(b[8:], 1)
 		put64(b[64:], nameMax)

@@ -683,7 +683,7 @@ func (k *Kernel) sysMsync(t *Thread, addr, length uint64, flags int) int64 {
 		return -ENOMEM
 	}
 	m := t.p.mm
-	seen := map[*ext2FS]bool{}
+	seen := map[*volume]bool{}
 	for p := a; p < a+n; {
 		i := m.find(p)
 		if i < 0 {

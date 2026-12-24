@@ -132,6 +132,9 @@ func (v *vfs) link(dir *inode, name string, child *inode) {
 		dirChanged(child) // ".." may now point elsewhere
 	}
 	dir.ents[name] = child
+	if dir.x != nil && dir.x.fs.fat != nil {
+		dir.x.fs.fat.unreserve(dir, name) // linked: the entry itself keeps the slot
+	}
 	dirAppend(dir, name)
 	if child.isDir() {
 		child.parent = dir
@@ -288,6 +291,9 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 				if ch := k.child(p, cur, c); ch != nil {
 					res.mnt, res.ino, res.covered = k.cross(cm, ch)
 				}
+				if cur.x != nil && cur.x.fs.fat != nil {
+					res.last = cur.x.fs.fat.entryName(cur, c) // the name as stored
+				}
 			}
 			if res.ino != nil && res.ino.isLink() && (rq.follow || slashed) {
 				r, e := k.followLocked(t, cm, cur, res.ino, "", rq, depth)
@@ -428,6 +434,17 @@ func (k *Kernel) newChildLocked(p *Process, dm *mount, dir *inode, name string, 
 	if roAt(dm, dir) {
 		return nil, -EROFS
 	}
+	if e := k.dirLoad(dir); e != 0 {
+		return nil, e
+	}
+	if dir.x != nil && dir.x.fs.fat != nil {
+		if t := mode & sIFMT; t != sIFREG && t != sIFDIR {
+			return nil, -EPERM // no such operation on vfat
+		}
+		if err := dir.x.fs.fat.reserve(dir, name); err != nil {
+			return nil, ext2Errno(err)
+		}
+	}
 	gid := p.cred.FSGID
 	if dir.mode&sISGID != 0 {
 		gid = dir.gid
@@ -438,6 +455,9 @@ func (k *Kernel) newChildLocked(p *Process, dm *mount, dir *inode, name string, 
 	i := k.fs.newInode(mode, p.cred.FSUID, gid)
 	if dir.x != nil {
 		if err := dir.x.fs.adopt(dir, i); err != nil {
+			if dir.x.fs.fat != nil {
+				dir.x.fs.fat.unreserve(dir, name)
+			}
 			return nil, ext2Errno(err)
 		}
 	}

@@ -11,6 +11,7 @@
 #   kernel/linux|virtio|net, kernel/m00/m03-7*, user*, tests/ -> M03-M07 at gate
 #                                     depth, M00-M02 at quick depth
 #   anything else (docs...)           -> quick
+# LANES=2 runs M07 beside the other suites.
 . "$(dirname "$0")/common.sh"
 tier="${1:-quick}"
 quick_env=(CPU_PROFILES=2 RUNS=1 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=30 STRESS_CPUS=2 PAR=${TIER_PAR:-4} BOOTS=2)
@@ -48,7 +49,17 @@ mkdir -p "$BUILD"
 t0=$SECONDS
 "$ROOT/scripts/build.sh" > "$BUILD/tier-build.out" 2>&1 || { tail -20 "$BUILD/tier-build.out"; exit 1; }
 ( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (build/tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
-for m in m00 m01 m02 m03 m04 m05 m06 m07 m08; do run $m; done
+if [ "${LANES:-1}" = 2 ]; then
+  # Two lanes: M07 (by far the longest) beside the others, one after another
+  # as usual. The same suites and depths; for a machine with 8 or more cores.
+  lane="$BUILD/tier-lane"
+  ( run m07; printf '%s\n' "${summary[@]}" > "$lane"; exit $status ) & lanepid=$!
+  for m in m00 m01 m02 m03 m04 m05 m06 m08; do run $m; done
+  wait $lanepid || status=1
+  summary+=("$(cat "$lane")")
+else
+  for m in m00 m01 m02 m03 m04 m05 m06 m07 m08; do run $m; done
+fi
 echo "tier=$tier  ($((SECONDS - t0)) s total)"
 printf '%s\n' "${summary[@]}"
 exit $status

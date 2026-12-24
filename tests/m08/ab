@@ -15,6 +15,10 @@
 #   stage 3 (slot B, by BootOrder): trial of C: BootNext = C, reboot;
 #           C panics (panic=-1: reset), the firmware falls back to BootOrder;
 #   stage 4 (slot B again): the rollback is checked.
+# The slot images are put on the EFI system partition (vda2, empty at
+# first) by Cookie itself, through its vfat: each is written under another
+# name, synced and renamed into place, then read back after a new mount.
+# Stage 2 replaces slot A that way from the running system (an update).
 # Each stage prints one "== AB" line with the variables as hex
 # (attributes then data, as efivarfs shows them). The firmware may append
 # its own entries to BootOrder at every boot.
@@ -34,11 +38,24 @@ put16() {
 	{ printf '\007\000\000\000'; for w in "$@"; do le16 "$w"; done; } > /cookie/ab.tmp
 	cat /cookie/ab.tmp > "$V/$n-$G" || fail "write $n"
 }
+mkdir -p /esp
+# install SLOT...: /cookie/kernel.efi becomes the image of each slot.
+install() {
+	mount -t vfat /dev/vda2 /esp && mkdir -p /esp/EFI/cookie || fail "esp mount"
+	for sl in "$@"; do
+		cp /cookie/kernel.efi /esp/EFI/cookie/$sl.new && sync && mv /esp/EFI/cookie/$sl.new /esp/EFI/cookie/$sl.efi || fail "install $sl"
+	done
+	umount /esp || fail "esp umount"
+	mount -t vfat -o ro /dev/vda2 /esp || fail "esp mount ro"
+	for sl in "$@"; do cmp /cookie/kernel.efi /esp/EFI/cookie/$sl.efi && echo "== AB installed $sl.efi" || fail "verify $sl"; done
+	umount /esp || fail "esp umount ro"
+}
 slot=$(sed -n 's/.* slot=\([a-z]\).*/\1/p' /proc/cmdline)
 stage=$(( $(cat /cookie/ab.stage 2>/dev/null || echo 0) + 1 )); echo $stage > /cookie/ab.stage
 echo "== AB stage=$stage slot=$slot BootCurrent=$(hex $V/BootCurrent-$G) BootNext=$(hex $V/BootNext-$G) BootOrder=$(hex $V/BootOrder-$G)"
 case $stage in
-1)	set --
+1)	install a b c
+	set --
 	i=1
 	while [ $# -lt 3 ] && [ $i -lt 4096 ]; do
 		n=$(printf %04X $i); [ -e "$V/Boot$n-$G" ] || set -- "$@" $n
@@ -56,6 +73,7 @@ case $stage in
 2)	read A B C < /cookie/ab.slots
 	[ "$slot" = b ] || fail "trial did not boot slot B"
 	put16 BootOrder $B $(order | grep -v "^$B$")
+	install a
 	echo "== AB committed order=$(hex $V/BootOrder-$G)" ;;
 3)	read A B C < /cookie/ab.slots
 	put16 BootNext $C

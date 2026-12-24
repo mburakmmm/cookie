@@ -134,6 +134,11 @@ func (efiVars) Set(name []uint16, guid *[16]byte, attr uint32, data []byte) uint
 	return shim.EFISetVariable(name, guid, attr, data)
 }
 
+func (efiVars) Info(attr uint32) (uint64, uint64, uint64) {
+	max, remaining, _, st := shim.EFIQueryVariableInfo(attr)
+	return max, remaining, st
+}
+
 func (efiVars) Next(prev []uint16, guid *[16]byte) ([]uint16, [16]byte, uint64) {
 	return shim.EFINextVariable(prev, guid)
 }

@@ -109,7 +109,7 @@ Kalan:
 
 | Konu | Durum |
 |---|---|
-| UEFI boot, A/B kernel girdileri, sağlık onayı, rollback | **dilim 2'de yapıldı** (§6). Eksik: kernel içinde vfat (ESP'ye yeni imajı Cookie'nin kendisinin yazması) |
+| UEFI boot, A/B kernel girdileri, sağlık onayı, rollback | **dilim 2'de yapıldı** (§6); ESP'yi Cookie'nin kendisi yazıyor (vfat, **dilim 3**, §7) |
 | Cookie OS ayrı repo, Cookie Base (Go init/servis yönetimi) | sonraki dilim. Yeni GitHub reposu proje sahibinin onayını gerektiriyor |
 | copkg istemci/sunucu, registry, transactional install/rollback | sonraki dilimler |
 | Üretim imzalama anahtarı | Secure Enclave anahtarı kuruldu ve gerçek imza doğrulandı (`keys/cookie-release.pub`); yedek anahtar ve rotasyon yok, anahtar tek Mac'e bağlı |
@@ -167,10 +167,68 @@ Kanıt:          docs/m08/slice2/evidence/ (ham loglar: artifacts/logs/m08-20261
 
 ### 6.4 Kısıtlar ve etiketler
 
-- **vfat yok:** ESP'deki slot imajlarını test host'u hazırlıyor (QEMU vvfat, salt okunur). Cookie'nin yeni bir kernel'i ESP'ye kendisinin yazması, kernel içinde bir FAT sürücüsü gerektiriyor. Bu sonraki iş.
-- `panic=N` yalnız kernel'in boot hatası yollarında (init bulunamadı, init çıktı) uygulanıyor. Go runtime panic'i veya shim FATAL hâlâ poweroff ediyor.
-- efivarfs `statfs` yalnızca magic ve isim uzunluğunu doğru döndürüyor; depolama alanı sıfır, çünkü QueryVariableInfo kullanılmıyor. Açıldıktan sonra arkasından silinen bir değişken ENOENT yerine boş okunuyor. Eski `/sys/firmware/efi/vars` arayüzü ve `uid=`/`gid=` mount seçenekleri yok.
-- efivarfs için Linux diferansiyeli koşulmadı: Linux referansı `-kernel` ile, UEFI'siz boot ediyor. Davranış Linux belgelerine ve kaynak semantiğine göre yazıldı; host testleri ve guest akışıyla doğrulandı.
+- Eski `/sys/firmware/efi/vars` arayüzü ve efivarfs `uid=`/`gid=` mount seçenekleri yok. (Bu dilimde yazılan "statfs boyutları sıfır" ve "Linux diferansiyeli yok" kısıtları §7'de kapandı. "Silinen değişken ENOENT yerine boş okunuyor" maddesi yanlıştı: Linux da dosya sonu döndürüyor.)
 - EDK2'ye özgü gözlemler (test bunlara göre yazıldı): firmware her boot'ta kendi otomatik girdilerini BootOrder'ın sonuna ekliyor. Boş numarayı BootOrder'a bakarak seçtiği için BootOrder'da olmayan Boot#### girdilerinin üzerine yazabiliyor; efibootmgr de bu yüzden her girdiyi BootOrder'a ekliyor.
 - Fiziksel donanım ve Secure Boot test edilmedi; imaj imzasız bir EFI uygulaması.
 
+## 7. Dilim 3: vfat, efivarfs'ın Linux karşılaştırması, `panic=`
+
+```text
+Tarih / temel:  2026-12-24, b361fe5 üstüne
+İstek:          proje sahibi: "kalan işleri tamamlayalım" (§6.4'teki açıklar)
+Referans:       Linux 6.12.107 (Debian cloud arm64), aynı QEMU + EDK2, aynı BusyBox
+Kanıt:          docs/m08/slice3/evidence/
+```
+
+### 7.1 Sonuç
+
+| Kalem | Durum | Kanıt |
+|---|---|---|
+| vfat (FAT12/16/32, uzun adlar) okuma ve yazma | **PASS**: host testleri; hacimleri `newfs_msdos` yapıyor, `fsck_msdos` denetliyor | `TestVfat*` |
+| vfat ve efivarfs = Linux 6.12 | **PASS**: aynı betik iki çekirdekte, 397 + 167 satır birebir aynı. Çekirdekler birbirinin yazdığı hacmi okuyor | `fsdiff.txt`, `linux-*.txt`, `cookie-*.txt` |
+| Çökme güvenliği (vfat) | **PASS**: 19 yazma noktasının her birinde, flush'tan beri olan yazmaların hepsi veya yalnız sonuncusu diskteyken: dokunulmayan dosya sağlam, rename ile değiştirilen slot ya eski ya yeni | `TestVfatCrash` |
+| Bozuk imajlar | **PASS**: döngülü zincir → EIO ve salt okunur; 400 rastgele bozulmada kernel çökmüyor | `TestVfatBadImages` |
+| A/B: slot imajlarını Cookie yazıyor | **PASS**: boş ESP bölümüne üç slot; EDK2 bunları boot ediyor; çalışan sistem A slotunu güncelliyor; `fsck_msdos` temiz | `ab-*.txt`, `esp.fsck` |
+| `panic=N`: Go panic ve shim FATAL | **PASS** | test-m00 `panic-reset`, `fatal-reset` |
+| Kapı | **PASS**: `make gate` m00–m08, 0 fail (m08 10/10) | `gate.txt` |
+
+### 7.2 Önemli: ext4'te veri kaybı hatası bulundu ve düzeltildi
+
+İçeriği henüz okunmamış bir dizin boş sanılıyordu. **0.1.0 bu hatayı taşıyor.**
+
+- Dolu bir dizinde `rmdir`, dizin o oturumda hiç listelenmemişse başarılı oluyordu (beklenen: ENOTEMPTY).
+- Böyle bir dizini `mv` ile taşımak, diske boş bir liste yazıyordu: içindeki dosyalar kayboluyordu.
+- Böyle bir dizinin üzerine `rename` da başarılı oluyordu.
+
+`TestExt4UnloadedDirectory` düzeltmeden önce kırmızıydı (e2fsck sahipsiz inode'lar raporladı), şimdi yeşil. Okunamayan (bozuk) bir dizin de artık değiştirilemiyor; hata döndürüyor.
+
+### 7.3 Tasarım
+
+- **Ortak katman** (`kernel/linux/volume.go`): ext2/3/4'ün sayfa önbelleği, read-ahead ve yazma yolu biçimden ayrıldı. ext4 ve vfat bu katmanı `volumeOps` arayüzüyle kullanıyor. 1-2 KiB bloklu ext4 de artık bitişik blokları tek istekte okuyor.
+- **vfat** (`vfat.go`, `vfatname.go`; Microsoft FAT belirtiminden yazıldı, Linux kodu alınmadı). FAT'te günlük yok; tek koruma yazma sırası, adımlar arasında aygıt flush'ı var:
+  1. veri ve yeni dizin kümeleri
+  2. FAT'te yeni ayırmalar
+  3. eklenen ve değişen dizin girdileri
+  4. silinen girdiler
+  5. FAT'te serbest bırakmalar ve FSINFO
+
+  Serbest bırakılan küme, eski sahibi diskten silinmeden yeniden kullanılmıyor.
+- Linux gibi: ad arama ASCII büyük/küçük harf duyarsız, 8.3 takma adlar çalışıyor, sondaki noktalar atılıyor. chmod yalnız yazma iznini saklıyor, chown EPERM, link türleri EPERM. Zamanlar 2 saniye, erişim zamanı gün çözünürlüklü. Hata görülünce hacim salt okunur oluyor.
+
+### 7.4 Bu dilimde düzeltilen diğer hatalar
+
+| Hata | Nasıl bulundu |
+|---|---|
+| efivarfs: silinebilir listesi dışında yeni bir değişken oluşturulamıyordu (EPERM). Linux, dosyayı oluşturan açılışın yazmasına izin veriyor | Linux karşılaştırması |
+| efivarfs: açık bir dosyadan okuma, açılış anındaki kopyayı veriyordu | Linux karşılaştırması |
+| `statx` aygıt numarası her dosya sistemi için tmpfs'inkiydi | kod okuması |
+| `RENAME_EXCHANGE` dizinleri diske yazılmak üzere işaretlemiyordu | kod okuması |
+
+### 7.5 Kısıtlar ve etiketler
+
+- vfat: FAT en fazla 16 MiB (4 Mi küme; bellekte tutuluyor), daha büyüğü mount edilmiyor. Seçenekler: uid, gid, umask, fmask, dmask, errors; `utf8`, `codepage=437`, `shortname=mixed` sabit. `msdos` türü ve FAT ioctl'leri yok.
+- vfat: yer yetmeyen bir uzatma ENOSPC ile hiç büyütmeden dönüyor; Linux dosyayı disk dolana kadar büyümüş bırakıyor.
+- efivarfs karşılaştırması EDK2'nin değişken deposuyla yapıldı; fiziksel firmware ve Secure Boot test edilmedi.
+- `statx` aygıt numarası düzeltmesinin ayrı testi yok (`RENAME_EXCHANGE`: `TestRenameExchangeOnDisk`).
+- `panic=N` testleri QEMU'nun reset ile çıktığını doğruluyor; firmware'e dönüş A/B rollback testinde kanıtlı.
+- CI: b361fe5'in önceki üç koşusu hiç başlamadı (GitHub macOS runner atayamadı: "The job was not acquired by Runner"). Bunlar test hatası değil.

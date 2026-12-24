@@ -114,9 +114,12 @@ func (k *Kernel) PerfReport(w io.Writer, top int) {
 	}
 	for _, fs := range k.extVolumes() {
 		{
-			io := fs.io
+			io, ind := fs.io, 0
+			if e, ok := fs.volumeOps.(*ext2FS); ok {
+				ind = len(e.ind)
+			}
 			fmt.Fprintf(w, "[perf] ext2 dev=%d data_r=%d data_w=%d ind_r=%d ind_cached=%d ino_r=%d ino_w=%d ino_unchanged=%d inodes=%d ra_reqs=%d\n",
-				fs.devID, io.dataR, io.dataW, io.indR, len(fs.ind), io.inoR, io.inoW, io.inoSkip, len(fs.inodes), io.raReqs)
+				fs.devID, io.dataR, io.dataW, io.indR, ind, io.inoR, io.inoW, io.inoSkip, len(fs.inodes), io.raReqs)
 		}
 	}
 	for i, r := range rows {

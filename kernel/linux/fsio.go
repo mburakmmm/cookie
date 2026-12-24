@@ -24,6 +24,9 @@ func inodeSize(i *inode) int64 {
 
 // readAt returns up to n bytes of i at off (nil at EOF).
 func (k *Kernel) readAt(i *inode, off, n int64) ([]byte, int64) {
+	if i.efv != nil {
+		k.efiRefresh(i) // each read asks the firmware: end of file once the variable is gone
+	}
 	if i.x != nil {
 		b, err := i.x.fs.readFile(i.x, off, n)
 		return b, ext2Errno(err)
@@ -47,6 +50,9 @@ func (k *Kernel) readAt(i *inode, off, n int64) ([]byte, int64) {
 // writeAt stores b at off, growing the file.
 func (k *Kernel) writeAt(i *inode, off int64, b []byte) int64 {
 	if i.x != nil {
+		if m := i.x.fs.maxSize; m != 0 && off+int64(len(b)) > m {
+			return -EFBIG
+		}
 		return ext2Errno(i.x.fs.writeFile(i.x, off, b))
 	}
 	end := off + int64(len(b))
@@ -67,9 +73,10 @@ func (k *Kernel) setSize(i *inode, size int64) int64 {
 			if i.x.fs.readOnly {
 				return -EROFS
 			}
-			i.x.size = size
-			i.x.dgen++
-			return 0
+			if m := i.x.fs.maxSize; m != 0 && size > m {
+				return -EFBIG
+			}
+			return ext2Errno(i.x.fs.extend(i.x, size))
 		}
 		return ext2Errno(i.x.fs.truncate(i.x, size))
 	}
@@ -103,15 +110,23 @@ func fsKey(i *inode) uint32 {
 	return tmpfsDevice
 }
 
-// dirLoad makes sure an ext2 directory's entries are in memory.
-func (k *Kernel) dirLoad(d *inode) {
-	if d.x != nil && d.isDir() && !d.x.dirLoaded {
+// dirLoad makes sure a disk directory's entries are in memory. Whoever
+// decides on or changes the contents of a directory (is it empty? rewrite
+// it) must call it first and refuse on an error: a directory that could
+// not be read lists as empty but must never be written back as such.
+func (k *Kernel) dirLoad(d *inode) int64 {
+	if d.x == nil || !d.isDir() {
+		return 0
+	}
+	if !d.x.dirLoaded {
 		if err := d.x.fs.loadDir(d); err != nil {
 			d.x.fs.errs++
-			fmt.Fprintf(k.log, "[linux] EXT4-fs error: directory inode %d: %v (reads as empty)\n", d.x.no, err)
+			fmt.Fprintf(k.log, "[linux] %s-fs error: directory inode %d: %v (reads as empty)\n", d.x.fs.name, d.x.no, err)
 			d.x.dirLoaded = true // reported once; the directory reads as empty
+			d.x.dirErr = ext2Errno(err)
 		}
 	}
+	return d.x.dirErr
 }
 
 // dirChanged records a modification of directory d (written at sync).
@@ -211,8 +226,8 @@ func (k *Kernel) syncAll() int64 {
 }
 
 // extVolumes lists each mounted ext2 volume once (bind mounts share one).
-func (k *Kernel) extVolumes() []*ext2FS {
-	var out []*ext2FS
+func (k *Kernel) extVolumes() []*volume {
+	var out []*volume
 	for _, m := range k.mounts {
 		if m.ext != nil && !slices.Contains(out, m.ext) {
 			out = append(out, m.ext)

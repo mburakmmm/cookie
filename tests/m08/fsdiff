@@ -1,0 +1,122 @@
+#!/bin/sh
+# M08 differential: vfat and efivarfs as programs see them, the same script
+# as PID 1 on Cookie (Alpine root disk) and on Linux 6.12 (initramfs with
+# the same BusyBox), both started by the same UEFI firmware
+# (scripts/fsdiff.sh). vda is a FAT volume.
+#   phase=write  operations on a fresh volume, then on efivarfs
+#   phase=read   the volume the other kernel wrote is read back
+# Everything between == BEGIN and == END must be the same on both.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin TZ=UTC LC_ALL=C
+[ -x /bin/mount ] || /bin/busybox --install -s /bin
+mkdir -p /proc /sys /dev /tmp
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+[ -b /dev/vda ] || mount -t devtmpfs dev /dev
+for m in /mods/*.ko; do [ -e "$m" ] && list="$list $m"; done
+for pass in 1 2 3 4; do for m in $list; do insmod "$m" 2>/dev/null; done; done # dependencies settle
+umask 022
+i=0; while [ ! -b /dev/vda ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+D=/dev/vda # (Cookie's root disk is vdb)
+M=/tmp/mnt; mkdir -p $M
+phase=$(sed -n 's/.*phase=\([a-z]*\).*/\1/p' /proc/cmdline)
+t() { echo "-- $*"; "$@" 2>&1; echo "rc=$?"; }
+s() { echo "-- $1"; sh -c "$1" 2>&1; echo "rc=$?"; }
+st() { stat -c '%n %F %a %u:%g size=%s links=%h blocks=%b io=%o' "$@" 2>&1; }
+mnt() { grep " $M " /proc/mounts | sed "s#^$D#DEV#"; }
+tree() { find . | sort | while read -r f; do [ -f "$f" ] && sha256sum "$f" || echo "dir $f"; done; }
+cd /
+echo; echo "== BEGIN $phase"
+case $phase in
+write)
+	grep vfat /proc/filesystems
+	t mount -t vfat -o nosuch=1 $D $M | sed "s#$D#DEV#"
+	mount -t vfat $D $M || echo "MOUNT FAILED"
+	mnt; stat -f -c 'type=%t namelen=%l bsize=%s blocks=%b' $M
+	cd $M
+	st .
+	t mkdir -p EFI/BOOT "EFI/a long directory name"
+	echo hello > EFI/BOOT/hello.txt; echo short > EFI/SHORT.TXT
+	st EFI EFI/BOOT EFI/BOOT/hello.txt EFI/SHORT.TXT
+	# names
+	t cat efi/boot/HELLO.TXT
+	t cat "EFI/ALONGD~1/../SHORT.txt"
+	s 'echo x > "dots..."; ls'
+	s 'cat dots.'
+	s ': > "a:b"'; s ': > "q?"'; s ': > "end "'; s ': > " lead"; ls -d " lead"'
+	s ': > "back\\slash"'; s ': > ...'; t mkdir "tab	x"
+	s 'printf "caf\303\251" > "caf\303\251 \360\237\230\200.txt"; ls'
+	s ': > "$(printf "bad\377")"'
+	n=$(printf '%0250d' 0); s ": > n$n"; s ": > nnnnnn$n"; unlink "n$n"
+	t mkdir efi; t mkdir EFI
+	# what vfat cannot store
+	t ln -s hello.txt sym; t ln EFI/SHORT.TXT hard; t mknod nod c 1 3; t mkfifo fifo
+	t chown 5 EFI/SHORT.TXT; t chown 0:0 EFI/SHORT.TXT
+	for m in 444 555 755 644 700 4755 1777; do t chmod $m EFI/SHORT.TXT; st EFI/SHORT.TXT; done
+	t chmod 555 EFI; t chmod 700 EFI; st EFI
+	t chmod a-w EFI/SHORT.TXT; s 'echo more >> EFI/SHORT.TXT'; st EFI/SHORT.TXT; t unlink EFI/SHORT.TXT
+	# times: 2 s, a day for access
+	: > times; touch -d '2024-05-06 07:08:09' times; stat -c '%X %Y %Z' times
+	touch -d '1970-01-02 00:00:00' times; stat -c '%X %Y %Z' times; touch -d '2024-05-06 07:08:09' times
+	# data
+	seq 1 200000 > big; st big; sha256sum big; cp big EFI/copy; cmp big EFI/copy && echo same
+	t truncate -s 700001 big; st big; sha256sum big
+	t truncate -s 900000 big; st big; sha256sum big
+	s 'printf tail | dd of=big bs=1 seek=950000 conv=notrunc 2>/dev/null'; st big; sha256sum big
+	s 'echo appended >> big'; st big; sha256sum big
+	: > empty; st empty; t truncate -s 5000000000 empty; st empty
+	# rename and removal
+	echo one > r1; echo two > r2; t mv r1 r2; cat r2; t mv r2 R3; ls r* R*
+	mkdir d1 d1/sub d2; echo in > d1/f; t mv d1 d2/moved; st d2 d2/moved; t cat d2/moved/f
+	t rmdir d2; t rmdir d2/moved/sub; st d2/moved; t mv d2 d2/moved/x
+	mkdir e1 full; echo f > full/f; t mv e1 full
+	s 'exec 3< full/f; unlink full/f; cat <&3; ls full'
+	i=0; while [ $i -lt 120 ]; do echo $i > "full/entry number $i.dat"; i=$((i + 1)); done; st full; ls full | wc -l
+	i=0; while [ $i -lt 120 ]; do unlink "full/entry number $i.dat"; i=$((i + 2)); done; ls full | wc -l
+	sync; stat -f -c 'free=%f avail=%a' .
+	tree
+	cd /; t umount $M
+	t mount -t vfat -o ro,uid=7,gid=8,umask=077,errors=continue $D $M; mnt; st $M $M/big
+	s "echo x > $M/new"; t unlink $M/big; t umount $M
+	t mount -t vfat -o fmask=133,dmask=022 $D $M; mnt; st $M $M/big; t umount $M
+
+	V=/sys/firmware/efi/efivars G=6b6f6f63-6965-4d30-3800-0000000000ef E=8be4df61-93ca-11d2-aa0d-00e098032b8c
+	cat /sys/firmware/efi/fw_platform_size
+	t mount -t efivarfs efivarfs $V
+	stat -f -c 'type=%t namelen=%l bsize=%s blocks=%b' $V
+	cd $V
+	st . | sed 's/size=[0-9]*//'
+	ls | grep -vE '^(Boot[0-9A-F]{4}|Mem|Tcg)' | sort
+	x() { od -An -tx1 -v "$1" 2>&1; }
+	x "Timeout-$E"; st "Timeout-$E" "PlatformLang-$E" | sed 's/blocks=.*//'
+	F=CookieTest-$G
+	s "printf '\\007\\000\\000\\000abc' > $F"; x $F; st $F | sed 's/blocks=.*//'
+	s "printf '\\007\\000\\000\\000no' > $F"; t chattr -i $F # a new file is immutable after its first open
+	s "printf '\\007\\000\\000\\000defgh' > $F"; x $F
+	s "printf '\\107\\000\\000\\000ij' > $F"; x $F
+	s "printf '\\003\\000\\000\\000zz' > $F"; x $F
+	s "printf '\\007\\000' > $F"; s "printf '\\007\\001\\000\\000q' > $F"
+	s "exec 3< $F; printf '\\007\\000\\000\\000' > $F; cat <&3 | wc -c; ls $F"
+	s ": > $F"; st $F | sed 's/blocks=.*//'; s "cat $F | wc -c"; t unlink $F
+	s ': > noguid'; s ": > Bad-${G}0"; s ": > Bad-zzzzzzzz-6965-4d30-3800-0000000000ef"; s ": > -$G"
+	s "printf '\\007\\000\\000\\000xyz' > $F"; t mv $F Other-$G; t ln $F Hard-$G; t ln -s $F Sym-$G; t mkdir Dir-$G
+	t lsattr $F "PlatformLang-$E" "SignatureSupport-$E" 2>&1
+	t unlink "SignatureSupport-$E"; s "printf '\\007\\000\\000\\000x' > SignatureSupport-$E"
+	t chattr +i $F; t unlink $F; t chattr -i $F; t unlink $F; ls | grep Cookie
+	s "printf '\\007\\000\\000\\000\\001' > BootNext-$E"; s "printf '\\007\\000\\000\\000\\001\\000' > BootNext-$E"; x BootNext-$E; t unlink BootNext-$E
+	s "printf '\\007\\000\\000\\000\\001' > BootOrder-$E"; s "printf '\\007\\000\\000\\000junk' > Boot0F0F-$E"
+	cd /; t umount $V
+	;;
+read)
+	t mount -t vfat $D $M
+	cd $M; stat -f -c 'blocks=%b free=%f avail=%a' .
+	tree
+	find . | sort | while read -r f; do st "$f"; done
+	stat -c '%n %Y' times
+	t rm -r full d2; echo new > "written by the other"; ls
+	cd /; t umount $M
+	;;
+esac
+echo "== END $phase"
+sync
+[ -d /cookie ] && mount -o remount,ro /
+exec poweroff -f

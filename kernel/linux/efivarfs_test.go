@@ -26,6 +26,8 @@ type memVar struct {
 
 func memKey(name []uint16, g *[16]byte) string { return string(utf16.Decode(name)) + string(g[:]) }
 
+func (m *memVars) Info(uint32) (uint64, uint64, uint64) { return 65536, 60000, 0 }
+
 func newMemVars() *memVars { return &memVars{vars: map[string]memVar{}, ro: map[string]bool{}} }
 
 func (m *memVars) put(name string, g [16]byte, attr uint32, data []byte) {
@@ -240,11 +242,9 @@ func TestEfivarfsWrite(t *testing.T) {
 	if r := k.efiWrite(bo, withAttr(nvBsRt|efiVarAppendWrite, le16s(2))); r != 6 || !bytes.Equal(bo.data, withAttr(nvBsRt, le16s(1, 0, 2))) {
 		t.Fatalf("append: %d % x", r, bo.data)
 	}
-	// Immutable vendor variable: EPERM until the flag is cleared.
+	// A vendor variable is immutable until the flag is cleared (the EPERM is
+	// given at open: tests/m08/fsdiff).
 	vs := root.ents["VendorSetting-04b37fe8-f6ae-480b-bdd5-37d98c5e89aa"]
-	if r := k.efiWrite(vs, withAttr(nvBsRt, []byte{1})); r != -EPERM {
-		t.Fatalf("immutable write: %d", r)
-	}
 	if fl, r := k.efiIoctl(Cred{}, vs, fsIocGetflags, 0); r != 0 || fl != fsImmutableFL {
 		t.Fatalf("GETFLAGS %#x %d", fl, r)
 	}

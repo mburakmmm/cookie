@@ -1,0 +1,2 @@
+e2fsck 1.47.4 (6-Mar-2025)
+fsdiff: 397 + 167 lines identical

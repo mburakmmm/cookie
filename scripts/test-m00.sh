@@ -65,8 +65,16 @@ expect "fault-diagnostics" "$out/fault.log" "$LAST_RC" \
 # (since M02 the fault is delivered as SIGSEGV and the stock runtime panics,
 # as on Linux; the shim's fatal dump for an unhandled fault: test-m02 fault-dfl)
 
+# panic=N: an abnormal end resets the machine (QEMU -no-reboot exits on it).
+boot panic-reset panic panic=-1
+expect "panic-reset" "$out/panic-reset.log" "$LAST_RC" \
+  "panic: cookie m00 deliberate panic" "[shim] EXIT code=2 reason=exit_group" "[shim] RESET" '![shim] POWEROFF'
+boot fatal-reset fault-dfl panic=1
+expect "fatal-reset" "$out/fatal-reset.log" "$LAST_RC" \
+  "[shim] KILLED signal=11" "[shim] rebooting in 1 seconds (panic=)" "[shim] RESET" '![shim] POWEROFF'
+
 boot trace shim.trace=1
 expect "syscall-trace" "$out/trace.log" "$LAST_RC" "[trace] tid=1 nr=" "COOKIE-M00 RESULT: PASS" "[shim] EXIT code=0"
 
-record "TOTAL pass=$pass fail=$fail boots=$((boots+3)) logs=$out"
+record "TOTAL pass=$pass fail=$fail boots=$((boots+5)) logs=$out"
 [ $fail = 0 ]

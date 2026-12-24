@@ -43,7 +43,7 @@ func (k *Kernel) MountRoot(src, fstype string, rw bool) error {
 		point.parent = k.fs.root
 		k.fs.link(k.fs.root, "root", point)
 	}
-	m := &mount{fstype: fstype, source: "/dev/" + name, flags: flags, root: root, ext: fs}
+	m := &mount{fstype: fstype, source: "/dev/" + name, flags: flags, root: root, ext: &fs.volume}
 	k.attach(m, k.rootMnt, point)
 	k.initRoot = m
 	fmt.Fprintf(k.log, "[linux] VFS: mounted root (%s filesystem) %s on device %s\n", fstype, map[bool]string{true: "read-write", false: "readonly"}[rw], name)

@@ -1,0 +1,397 @@
+== BEGIN write
+	vfat
+-- mount -t vfat -o nosuch=1 DEV /tmp/mnt
+mount: mounting DEV on /tmp/mnt failed: Invalid argument
+rc=255
+DEV /tmp/mnt vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 0
+type=4d44 namelen=1530 bsize=2048 blocks=130554
+. directory 755 0:0 size=2048 links=2 blocks=4 io=2048
+-- mkdir -p EFI/BOOT EFI/a long directory name
+rc=0
+EFI directory 755 0:0 size=2048 links=4 blocks=4 io=2048
+EFI/BOOT directory 755 0:0 size=2048 links=2 blocks=4 io=2048
+EFI/BOOT/hello.txt regular file 755 0:0 size=6 links=1 blocks=4 io=2048
+EFI/SHORT.TXT regular file 755 0:0 size=6 links=1 blocks=4 io=2048
+-- cat efi/boot/HELLO.TXT
+hello
+rc=0
+-- cat EFI/ALONGD~1/../SHORT.txt
+short
+rc=0
+-- echo x > "dots..."; ls
+[1;34mEFI[m   [1;32mdots[m
+rc=0
+-- cat dots.
+x
+rc=0
+-- : > "a:b"
+sh: can't create a:b: Invalid argument
+rc=1
+-- : > "q?"
+sh: can't create q?: Invalid argument
+rc=1
+-- : > "end "
+sh: can't create end : Invalid argument
+rc=1
+-- : > " lead"; ls -d " lead"
+[1;32m lead[m
+rc=0
+-- : > "back\\slash"
+sh: can't create back\slash: Invalid argument
+rc=1
+-- : > ...
+sh: can't create ...: nonexistent directory
+rc=1
+-- mkdir tab	x
+mkdir: can't create directory 'tab	x': Invalid argument
+rc=1
+-- printf "caf\303\251" > "caf\303\251 \360\237\230\200.txt"; ls
+sh: can't create caf\303\251 \360\237\230\200.txt: Invalid argument
+[1;32m lead[m  [1;34mEFI[m    [1;32mdots[m
+rc=0
+-- : > "$(printf "bad\377")"
+sh: can't create badÿ: Invalid argument
+rc=1
+-- : > n0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+rc=0
+-- : > nnnnnn0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+sh: can't create nnnnnn0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000: Filename too long
+rc=1
+-- mkdir efi
+mkdir: can't create directory 'efi': File exists
+rc=1
+-- mkdir EFI
+mkdir: can't create directory 'EFI': File exists
+rc=1
+-- ln -s hello.txt sym
+ln: sym: Operation not permitted
+rc=1
+-- ln EFI/SHORT.TXT hard
+ln: hard: Operation not permitted
+rc=1
+-- mknod nod c 1 3
+mknod: nod: Operation not permitted
+rc=1
+-- mkfifo fifo
+mkfifo: fifo: Operation not permitted
+rc=1
+-- chown 5 EFI/SHORT.TXT
+chown: EFI/SHORT.TXT: Operation not permitted
+rc=1
+-- chown 0:0 EFI/SHORT.TXT
+rc=0
+-- chmod 444 EFI/SHORT.TXT
+rc=0
+EFI/SHORT.TXT regular file 755 0:0 size=6 links=1 blocks=4 io=2048
+-- chmod 555 EFI/SHORT.TXT
+rc=0
+EFI/SHORT.TXT regular file 555 0:0 size=6 links=1 blocks=4 io=2048
+-- chmod 755 EFI/SHORT.TXT
+rc=0
+EFI/SHORT.TXT regular file 755 0:0 size=6 links=1 blocks=4 io=2048
+-- chmod 644 EFI/SHORT.TXT
+rc=0
+EFI/SHORT.TXT regular file 755 0:0 size=6 links=1 blocks=4 io=2048
+-- chmod 700 EFI/SHORT.TXT
+rc=0
+EFI/SHORT.TXT regular file 755 0:0 size=6 links=1 blocks=4 io=2048
+-- chmod 4755 EFI/SHORT.TXT
+chmod: EFI/SHORT.TXT: Operation not permitted
+rc=1
+EFI/SHORT.TXT regular file 755 0:0 size=6 links=1 blocks=4 io=2048
+-- chmod 1777 EFI/SHORT.TXT
+chmod: EFI/SHORT.TXT: Operation not permitted
+rc=1
+EFI/SHORT.TXT regular file 755 0:0 size=6 links=1 blocks=4 io=2048
+-- chmod 555 EFI
+rc=0
+-- chmod 700 EFI
+rc=0
+EFI directory 755 0:0 size=2048 links=4 blocks=4 io=2048
+-- chmod a-w EFI/SHORT.TXT
+rc=0
+-- echo more >> EFI/SHORT.TXT
+rc=0
+EFI/SHORT.TXT regular file 555 0:0 size=11 links=1 blocks=4 io=2048
+-- unlink EFI/SHORT.TXT
+rc=0
+1714953600 1714979288 1714979288
+315532800 315532800 315532800
+big regular file 755 0:0 size=1288895 links=1 blocks=2520 io=2048
+5af7b95208fdcff454bab3f5eddf567a688a3796c703d4fef91072e38645c062  big
+same
+-- truncate -s 700001 big
+rc=0
+big regular file 755 0:0 size=700001 links=1 blocks=1368 io=2048
+6a95fb170d1e2eb0c42259b5e76b8660e642a8740bd38bc6cc0737fcc36abd6e  big
+-- truncate -s 900000 big
+rc=0
+big regular file 755 0:0 size=900000 links=1 blocks=1760 io=2048
+5bfaa35acb92af27c60d47d80d2ee8a615406244330214eb9c6f762f4249fe52  big
+-- printf tail | dd of=big bs=1 seek=950000 conv=notrunc 2>/dev/null
+rc=0
+big regular file 755 0:0 size=950004 links=1 blocks=1856 io=2048
+73a58cf76492ea1f5676c0447e98707c78b7c0aed42fa95c6da1a82d57d5c7b5  big
+-- echo appended >> big
+rc=0
+big regular file 755 0:0 size=950013 links=1 blocks=1856 io=2048
+be88f2a63f3628cc18f26f0c065797e3a64f7ace9df2fd5c211caf2dc32fb890  big
+empty regular empty file 755 0:0 size=0 links=1 blocks=0 io=2048
+-- truncate -s 5000000000 empty
+truncate: empty: truncate: File too large
+rc=1
+empty regular empty file 755 0:0 size=0 links=1 blocks=0 io=2048
+-- mv r1 r2
+rc=0
+one
+-- mv r2 R3
+rc=0
+ls: r*: No such file or directory
+[1;32mR3[m
+-- mv d1 d2/moved
+rc=0
+d2 directory 755 0:0 size=2048 links=3 blocks=4 io=2048
+d2/moved directory 755 0:0 size=2048 links=3 blocks=4 io=2048
+-- cat d2/moved/f
+in
+rc=0
+-- rmdir d2
+rmdir: 'd2': Directory not empty
+rc=1
+-- rmdir d2/moved/sub
+rc=0
+d2/moved directory 755 0:0 size=2048 links=2 blocks=4 io=2048
+-- mv d2 d2/moved/x
+mv: can't rename 'd2': Invalid argument
+rc=1
+-- mv e1 full
+rc=0
+-- exec 3< full/f; unlink full/f; cat <&3; ls full
+f
+[1;34me1[m
+rc=0
+full directory 755 0:0 size=12288 links=3 blocks=24 io=2048
+121
+61
+free=129383 avail=129383
+dir .
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./ lead
+dir ./EFI
+dir ./EFI/BOOT
+5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  ./EFI/BOOT/hello.txt
+dir ./EFI/a long directory name
+5af7b95208fdcff454bab3f5eddf567a688a3796c703d4fef91072e38645c062  ./EFI/copy
+2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806  ./R3
+be88f2a63f3628cc18f26f0c065797e3a64f7ace9df2fd5c211caf2dc32fb890  ./big
+dir ./d2
+dir ./d2/moved
+ab5080369a968a3638a5a5e0df9932a3656766bec904667f72438fd49cd515b0  ./d2/moved/f
+73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac  ./dots
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./empty
+dir ./full
+dir ./full/e1
+4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865  ./full/entry number 1.dat
+39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c  ./full/entry number 101.dat
+45080860abd6d79b808dbd71836bf29e41918f1bf1f05f7ce732ada7674cc816  ./full/entry number 103.dat
+2fcae9c346ff9530cd3b7303a6456e3a296ff1876b18b50c324343638ec2bdf3  ./full/entry number 105.dat
+bcea5d7d8b256f1bda5f90a3ede41899e94b89fccb4e4d2786073b5bfaa0002a  ./full/entry number 107.dat
+98ef8a73c127ede2e6548dabea6eeec13a2cdff5a905f8e68f194c5c2fb036a7  ./full/entry number 109.dat
+25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e  ./full/entry number 11.dat
+1fc917c7ad66487470e466c0ad40ddd45b9f7730a4b43e1b2542627f0596bbdc  ./full/entry number 111.dat
+6df9d0a6ea8e120e383e708daf48c33d8f6d0f79b42bfc2a0fefbb2d092cadee  ./full/entry number 113.dat
+e623772cc677b6536e0545bc9870ad53a37b5cf0187fcc9851641b52344c7ee8  ./full/entry number 115.dat
+a737da4882749cf1706e40662641df964aeb7fb3311242782663c76ad8fb3593  ./full/entry number 117.dat
+6af2f5b785a8930f0bd3edc833e18fa191167ab0535ef359b19a1982a6984e96  ./full/entry number 119.dat
+1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17  ./full/entry number 13.dat
+238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f  ./full/entry number 15.dat
+54183f4323f377b737433a1e98229ead0fdc686f93bab057ecb612daa94002b5  ./full/entry number 17.dat
+a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5  ./full/entry number 19.dat
+6e2ae11dad0616f66bbb2b6e6556f580bb987fd911d7132aa6bee2bfc7cc7b52  ./full/entry number 21.dat
+076320a2a08267b4c026d06573bba408ea68841e73cdc20e62cce59de165ece3  ./full/entry number 23.dat
+64aeb9975f234becd55bb4635e6e2f2da7a6b7bf0a896f0c07763bdfbfb31420  ./full/entry number 25.dat
+932ab0a0e4191d32c0af7b3f565b7b180dbe9869378abc5816f9add54b806e7f  ./full/entry number 27.dat
+3840bc236ee03aacbb1ef7d5108ddfa347c59f10b68d4174affbb53140f31273  ./full/entry number 29.dat
+1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2  ./full/entry number 3.dat
+32c2643e0dc65524c9f1f6f9f00937322fd68d59986bc381d9ff2285d23e353d  ./full/entry number 31.dat
+19b8d5c59e421f037fe563007c7254eb8d98bc221b278c3db3e5fdbbfd52e273  ./full/entry number 33.dat
+90d7ec0f0acef104d8b6252794295f661a0149634868d02a1ae0c358099638f5  ./full/entry number 35.dat
+b58a3da5fde2680191877ec88a1aa7d06927cc3b30cdf0d0db8c39b488891576  ./full/entry number 37.dat
+eedb85ab90d324a555a45560d75c88cecf23721990c3b6353697d707e6465c74  ./full/entry number 39.dat
+040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1  ./full/entry number 41.dat
+0e55092af0746630c98d1b2e0d960617c33f8ea7b55739fd18cb7cd5342a28ca  ./full/entry number 43.dat
+420002158111bff8adb3347d84029e480f45e60e1869b454b6adac3345f9f7d4  ./full/entry number 45.dat
+e3667f7d8c030260bf49046f955ec9bebdb9a4cb8a66b812fd498ded5431a821  ./full/entry number 47.dat
+6169555d9248be7e184f52250129b0d66c9932af74f4ac7bc716c20013fca362  ./full/entry number 49.dat
+f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06  ./full/entry number 5.dat
+9e62e6489fcc4bc58be7cb23e74d25cbfcc3732c1f70e8c37f12a756d1db9381  ./full/entry number 51.dat
+877a8799041017f1719854e4e295c6dca56cd1cf1b1914d1bfed9281f7fc2686  ./full/entry number 53.dat
+4c82a221b575ce7fe118b2e8cdf0764bf4ef570a3017e80b6d3438af9095f376  ./full/entry number 55.dat
+1326faec3eb42dc72ddffe46daf3940b932f48b9799f6cbf28e80504e7b34958  ./full/entry number 57.dat
+be4ba010e48e7d5c7c60457e7f40538407a26f4ead94b392beff67a3a5546b8a  ./full/entry number 59.dat
+2a62cf402cd3396aa00f55f892f4545f308f74d01c8caa0f2837b1982f821595  ./full/entry number 61.dat
+eecd262c3ecab667b61ebb70835f3b181a1d1530d3ebc0ef99a3a8dc3d5b193f  ./full/entry number 63.dat
+979b894f2d91bf199766571d58024f020d1a44a417da5f48e1fa1cdf554a14f5  ./full/entry number 65.dat
+7f3d905fd916ac40ded4007bbe76e90633bb99a856b7bf512eaf5ae1e91f6ca7  ./full/entry number 67.dat
+b35e87b5838011a3637be660e4238af9a55e4edc74404c990f7a558e7f416658  ./full/entry number 69.dat
+10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58  ./full/entry number 7.dat
+826b6832e45ba17d625debc95ae8554e148550b00c05b47fa8f7be1c555bc83c  ./full/entry number 71.dat
+c6ebc76be5dc1f8b433f8d6fd9bd85cd9325086038442db8614bb799fec6fd85  ./full/entry number 73.dat
+84b9bb077be0d8a29d0d01ef350d718b77c2ec5f40c3ab90502b1b4b5016c550  ./full/entry number 75.dat
+94d5a38598be77593d4781b8fbd74cb4e2cd05bb006b1b531988ab2db90de9c9  ./full/entry number 77.dat
+5ced0deaf966775a8b592f6bd95a33a67053b242a7c13654896cd9f2d36a0e37  ./full/entry number 79.dat
+ce516e29a2ccfe4bab40e4e6adab7661cd695680482c00b1faa738fc0df62698  ./full/entry number 81.dat
+f1769867b0abc7068f5cb7dd41574a420b3cfa4553856f459857ff8e5a525b13  ./full/entry number 83.dat
+ff393127b5a059b172af9b9eed820368071cf24d46df1b8326623c8e79178379  ./full/entry number 85.dat
+fe028cccfcfd1aadf0cae5cdadc9fdb1e93988c41b242b575cb45a3dd4b0c24c  ./full/entry number 87.dat
+69a9cd8a9e12b122cdf59392131bf6c83e7360c2f745921e76f48a16f1cc541a  ./full/entry number 89.dat
+2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a  ./full/entry number 9.dat
+0433e993a3dbc505d6e5cad972a1df0ab189cfe7ceece5e94fd47ca9a074370f  ./full/entry number 91.dat
+d6ba4fb19951b0a0175af857ec4891947aaf65d7de043c48a38b2daf2df0a329  ./full/entry number 93.dat
+d867d3f88fa20d7cb936ecd93651adeedf473a6177218cd0987f462ff5511cb6  ./full/entry number 95.dat
+969eeff1eaac226a228cc61503effa46ea87d872ef3174365befc7c36ffa3c48  ./full/entry number 97.dat
+7e332bcee418f7d700927c946d36341f0651d6d90997b58d3d5441dec96b2e74  ./full/entry number 99.dat
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./times
+-- umount /tmp/mnt
+rc=0
+-- mount -t vfat -o ro,uid=7,gid=8,umask=077,errors=continue /dev/vda /tmp/mnt
+rc=0
+DEV /tmp/mnt vfat ro,relatime,uid=7,gid=8,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=continue 0 0
+/tmp/mnt directory 700 7:8 size=2048 links=5 blocks=4 io=2048
+/tmp/mnt/big regular file 700 7:8 size=950013 links=1 blocks=1856 io=2048
+-- echo x > /tmp/mnt/new
+sh: can't create /tmp/mnt/new: Read-only file system
+rc=1
+-- unlink /tmp/mnt/big
+unlink: can't remove file '/tmp/mnt/big': Read-only file system
+rc=1
+-- umount /tmp/mnt
+rc=0
+-- mount -t vfat -o fmask=133,dmask=022 /dev/vda /tmp/mnt
+rc=0
+DEV /tmp/mnt vfat rw,relatime,fmask=0133,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 0
+/tmp/mnt directory 755 0:0 size=2048 links=5 blocks=4 io=2048
+/tmp/mnt/big regular file 644 0:0 size=950013 links=1 blocks=1856 io=2048
+-- umount /tmp/mnt
+rc=0
+64
+-- mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+rc=0
+type=de5e81e4 namelen=255 bsize=1 blocks=262044
+. directory 755 0:0  links=2 blocks=0 io=4096
+BootOptionSupport-8be4df61-93ca-11d2-aa0d-00e098032b8c
+BootOrder-8be4df61-93ca-11d2-aa0d-00e098032b8c
+ConIn-8be4df61-93ca-11d2-aa0d-00e098032b8c
+ConInDev-8be4df61-93ca-11d2-aa0d-00e098032b8c
+ConOut-8be4df61-93ca-11d2-aa0d-00e098032b8c
+ConOutDev-8be4df61-93ca-11d2-aa0d-00e098032b8c
+ErrOut-8be4df61-93ca-11d2-aa0d-00e098032b8c
+ErrOutDev-8be4df61-93ca-11d2-aa0d-00e098032b8c
+Key0000-8be4df61-93ca-11d2-aa0d-00e098032b8c
+Key0001-8be4df61-93ca-11d2-aa0d-00e098032b8c
+Lang-8be4df61-93ca-11d2-aa0d-00e098032b8c
+LangCodes-8be4df61-93ca-11d2-aa0d-00e098032b8c
+MTC-eb704011-1402-11d3-8e77-00a0c969723b
+OsIndicationsSupported-8be4df61-93ca-11d2-aa0d-00e098032b8c
+PlatformLang-8be4df61-93ca-11d2-aa0d-00e098032b8c
+PlatformLangCodes-8be4df61-93ca-11d2-aa0d-00e098032b8c
+PlatformRecovery0000-8be4df61-93ca-11d2-aa0d-00e098032b8c
+Timeout-8be4df61-93ca-11d2-aa0d-00e098032b8c
+VarErrorFlag-04b37fe8-f6ae-480b-bdd5-37d98c5e89aa
+ 07 00 00 00 05 00
+Timeout-8be4df61-93ca-11d2-aa0d-00e098032b8c regular file 644 0:0 size=6 links=1 
+PlatformLang-8be4df61-93ca-11d2-aa0d-00e098032b8c regular file 644 0:0 size=7 links=1 
+-- printf '\007\000\000\000abc' > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=0
+ 07 00 00 00 61 62 63
+CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef regular file 644 0:0 size=7 links=1 
+-- printf '\007\000\000\000no' > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+sh: can't create CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef: Operation not permitted
+rc=1
+-- chattr -i CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=0
+-- printf '\007\000\000\000defgh' > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=0
+ 07 00 00 00 64 65 66 67 68
+-- printf '\107\000\000\000ij' > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=0
+ 07 00 00 00 64 65 66 67 68 69 6a
+-- printf '\003\000\000\000zz' > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=1
+ 07 00 00 00 64 65 66 67 68 69 6a
+-- printf '\007\000' > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=1
+-- printf '\007\001\000\000q' > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=1
+-- exec 3< CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef; printf '\007\000\000\000' > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef; cat <&3 | wc -c; ls CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+0
+ls: CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef: No such file or directory
+rc=1
+-- : > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=0
+CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef regular empty file 644 0:0 size=0 links=1 
+-- cat CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef | wc -c
+0
+rc=0
+-- unlink CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+unlink: can't remove file 'CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef': Operation not permitted
+rc=1
+-- : > noguid
+sh: can't create noguid: Invalid argument
+rc=1
+-- : > Bad-6b6f6f63-6965-4d30-3800-0000000000ef0
+sh: can't create Bad-6b6f6f63-6965-4d30-3800-0000000000ef0: Invalid argument
+rc=1
+-- : > Bad-zzzzzzzz-6965-4d30-3800-0000000000ef
+sh: can't create Bad-zzzzzzzz-6965-4d30-3800-0000000000ef: Invalid argument
+rc=1
+-- : > -6b6f6f63-6965-4d30-3800-0000000000ef
+sh: can't create -6b6f6f63-6965-4d30-3800-0000000000ef: Invalid argument
+rc=1
+-- printf '\007\000\000\000xyz' > CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+sh: can't create CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef: Operation not permitted
+rc=1
+-- mv CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef Other-6b6f6f63-6965-4d30-3800-0000000000ef
+mv: can't rename 'CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef': Operation not permitted
+rc=1
+-- ln CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef Hard-6b6f6f63-6965-4d30-3800-0000000000ef
+ln: Hard-6b6f6f63-6965-4d30-3800-0000000000ef: Operation not permitted
+rc=1
+-- ln -s CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef Sym-6b6f6f63-6965-4d30-3800-0000000000ef
+ln: Sym-6b6f6f63-6965-4d30-3800-0000000000ef: Operation not permitted
+rc=1
+-- mkdir Dir-6b6f6f63-6965-4d30-3800-0000000000ef
+mkdir: can't create directory 'Dir-6b6f6f63-6965-4d30-3800-0000000000ef': Operation not permitted
+rc=1
+-- lsattr CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef PlatformLang-8be4df61-93ca-11d2-aa0d-00e098032b8c SignatureSupport-8be4df61-93ca-11d2-aa0d-00e098032b8c
+----i--------------- CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+-------------------- PlatformLang-8be4df61-93ca-11d2-aa0d-00e098032b8c
+lsattr: can't stat 'SignatureSupport-8be4df61-93ca-11d2-aa0d-00e098032b8c': No such file or directory
+rc=0
+-- unlink SignatureSupport-8be4df61-93ca-11d2-aa0d-00e098032b8c
+unlink: can't remove file 'SignatureSupport-8be4df61-93ca-11d2-aa0d-00e098032b8c': No such file or directory
+rc=1
+-- printf '\007\000\000\000x' > SignatureSupport-8be4df61-93ca-11d2-aa0d-00e098032b8c
+rc=1
+-- chattr +i CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=0
+-- unlink CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+unlink: can't remove file 'CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef': Operation not permitted
+rc=1
+-- chattr -i CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=0
+-- unlink CookieTest-6b6f6f63-6965-4d30-3800-0000000000ef
+rc=0
+-- printf '\007\000\000\000\001' > BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c
+rc=1
+-- printf '\007\000\000\000\001\000' > BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c
+rc=0
+ 07 00 00 00 01 00
+-- unlink BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c
+rc=0
+-- printf '\007\000\000\000\001' > BootOrder-8be4df61-93ca-11d2-aa0d-00e098032b8c
+rc=1
+-- printf '\007\000\000\000junk' > Boot0F0F-8be4df61-93ca-11d2-aa0d-00e098032b8c
+rc=1
+-- umount /sys/firmware/efi/efivars
+rc=0
+== END write

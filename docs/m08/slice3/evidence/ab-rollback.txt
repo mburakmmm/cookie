@@ -1,0 +1,350 @@
+UEFI firmware (version edk2-stable202608-prebuilt.qemu.org built at 17:21:12 on Aug 21 2026)
+PeiDelayedDispatchOnEndOfPei Count of dispatch cycles is 0
+ArmTrngLib could not be correctly initialized.
+Error: Image at 000465E0000 start failed: Not Found
+Error: Image at 00046257000 start failed: Unsupported
+Error: Image at 000461EB000 start failed: Not Found
+Error: Image at 00046079000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001HBdsDxe: loading Boot0003 "Cookie B" from \EFI\cookie\b.efi
+BdsDxe: starting Boot0003 "Cookie B" from \EFI\cookie\b.efi
+Cookie EFI stub
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000048000000 + 0x0000000038000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=208424
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] RTC epoch seconds=1798107416
+[shim] EFI: runtime regions=6
+[shim] EFI: memory attributes entries=36
+[shim] EFI: runtime services identity-mapped, pages=18289
+[shim] CPUs online=2
+[shim] bootargs (EFI): boot root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw init=/cookie/ab slot=b
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.0 (commit b361fe539789)
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=boot
+COOKIE-M00 shim: syscalls=436 clones=3 frames_used=283/208424 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+[linux] vda: GPT, 2 partitions
+[linux] VFS: mounted root (ext4 filesystem) read-write on device vda1
+[linux] devtmpfs: mounted
+M00 TEST root-mount             PASS root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw=true err=<nil> [t=0.1s]
+== AB stage=3 slot=b BootCurrent=060000000300 BootNext=none BootOrder=070000000300020000000100040005000600
+== AB trial C next=070000000400
+M00 TEST init-reboot            PASS reboot cmd=0x1234567 after 1.401s [t=1.5s]
+COOKIE-BOOT syscalls served: 17:1 24:26 25:17 29:5 34:2 40:4 56:13 57:85 59:11 63:48 64:9 65:6 66:9 71:3 73:15 79:46 81:2 94:23 96:39 101:1 113:1 134:22 135:133 139:22 142:1 160:2 166:2 172:1 173:1 174:21 175:4 198:1 203:1 214:34 215:12 220:22 221:18 222:51 226:34 260:55
+COOKIE-BOOT upcalls=902 syscalls=803 faults=94 tasks=23
+[perf] upcall syscalls=803 syscall_ms=2064 faults=0 fault_ms=0 lock_waits=32 lock_wait_ms=143 service_ms=2068
+[perf] fault_around pages=0
+[perf] fast_faults n=94 ms=1
+[perf] prefetch pages=1 dropped=0 unlocked_ms=0
+[perf] dispatch take_avg_us=10 takes=806 handoff_avg_us=79 handoffs=902
+[perf] ext2 dev=65025 data_r=392 data_w=2 ind_r=3 ind_cached=3 ino_r=30 ino_w=13 ino_unchanged=701 inodes=358 ra_reqs=51
+[perf] nr=260 n=55 ms=692 avg_us=12592
+[perf] nr=63 n=48 ms=580 avg_us=12089
+[perf] nr=221 n=18 ms=431 avg_us=23976
+[perf] nr=220 n=22 ms=195 avg_us=8905
+[perf] nr=79 n=46 ms=32 avg_us=708
+[perf] nr=71 n=3 ms=24 avg_us=8132
+[perf] nr=81 n=2 ms=23 avg_us=11731
+[perf] nr=40 n=4 ms=19 avg_us=4897
+[perf] nr=56 n=13 ms=13 avg_us=1015
+[perf] nr=135 n=133 ms=7 avg_us=58
+[perf] nr=64 n=9 ms=7 avg_us=830
+[perf] nr=226 n=34 ms=4 avg_us=133
+[perf] nr=139 n=22 ms=3 avg_us=156
+[perf] nr=222 n=51 ms=3 avg_us=66
+[perf] nr=57 n=85 ms=2 avg_us=33
+[perf] nr=96 n=39 ms=2 avg_us=66
+[perf] nr=66 n=9 ms=2 avg_us=244
+[perf] nr=73 n=15 ms=1 avg_us=117
+[perf] nr=134 n=22 ms=1 avg_us=69
+[perf] nr=59 n=11 ms=1 avg_us=125
+[perf] nr=203 n=1 ms=1 avg_us=1316
+[perf] nr=65 n=6 ms=1 avg_us=216
+[perf] nr=24 n=26 ms=1 avg_us=44
+[perf] nr=215 n=12 ms=1 avg_us=95
+[perf] nr=214 n=34 ms=1 avg_us=32
+[abi] nr=71 EINVAL n=1 first: pid=18 comm="cat" a0=0x1 a1=0x3 a2=0x0
+[res] procs=0 zombies=0 threads=0 user_tasks=23 user_pages=0 shared_pages=0 files=0 ptys=0
+[res] futex_keys=0 async=0 netlink=0 tcp=0 udp=0 packet=0 shm_maps=0 devpts=0
+[res] page_cache=416 evicted=0 free_frames=206132 mounts=5
+COOKIE-BOOT virtio 0xa003e00 id=2 intid=79 irqs=140
+COOKIE-BOOT disk0 reads=106 writes=26 flushes=8 dma_pages=436
+COOKIE-M00 shim after tests: syscalls=9883 ctxsw=4957 clones=7 faults=3797 frames_peak=4500 signals_requested=464 irqs=6013 preemptions=96
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=1554100 traps=17151 syscalls=9887 ctx_switches=4957 clones=7 threads_peak=8 futex_waits=2363 futex_wakes=1345 sleeps=3370
+[shim] STATS demand_faults=3797 frames_total=208424 frames_used=2292 frames_peak=4500 pt_frames=71 vmas=20 mmaps=96 munmaps=66 madvises=181 idle_us=1051854
+[shim] STATS signals_sent=464 signals_delivered=464 signals_dropped=0 sigreturns=464 sig_restarts=0 sig_eintr=0 fault_signals=0 sig_kicks=442
+[shim] STATS lock_acquires=19889 lock_contended=4758 lock_spins=2609324 lock_wait_us=231872 tlbi_all=0 tlbi_va=2077 locked_faults=0 rng_bytes=952
+[shim] STATS irqs=6015 timer_irqs=3307 uart_irqs=0 spurious_irqs=0 tables_freed=3 rng_source=1 sgi_irqs=2568 cpus=2 preemptions=96 idle_wfi=2737
+[shim] STATS upcall_pick_us=152011 picks=902 upcall_to_resume_us=2374846 resumes=879 resume_to_run_us=29779 dispatcher_wake_us=17065 wakes=803
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=85
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=1
+[shim] SYSCALL nr=64 count=95
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=3754
+[shim] SYSCALL nr=101 count=3370
+[shim] SYSCALL nr=123 count=2
+[shim] SYSCALL nr=124 count=554
+[shim] SYSCALL nr=131 count=464
+[shim] SYSCALL nr=132 count=16
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=23
+[shim] SYSCALL nr=139 count=464
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=464
+[shim] SYSCALL nr=178 count=15
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=7
+[shim] SYSCALL nr=222 count=96
+[shim] SYSCALL nr=233 count=181
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=102
+[shim] RESET
+UEFI firmware (version edk2-stable202608-prebuilt.qemu.org built at 17:21:12 on Aug 21 2026)
+PeiDelayedDispatchOnEndOfPei Count of dispatch cycles is 0
+ArmTrngLib could not be correctly initialized.
+Error: Image at 000465E0000 start failed: Not Found
+Error: Image at 00046257000 start failed: Unsupported
+Error: Image at 000461EB000 start failed: Not Found
+Error: Image at 00046079000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001HBdsDxe: loading Boot0004 "Cookie C" from \EFI\cookie\c.efi
+BdsDxe: starting Boot0004 "Cookie C" from \EFI\cookie\c.efi
+Cookie EFI stub
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000048000000 + 0x0000000038000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=208424
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] RTC epoch seconds=1798107424
+[shim] EFI: runtime regions=6
+[shim] EFI: memory attributes entries=36
+[shim] EFI: runtime services identity-mapped, pages=18289
+[shim] CPUs online=2
+[shim] bootargs (EFI): boot root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw init=/cookie/missing panic=-1 slot=c
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.0 (commit b361fe539789)
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=boot
+COOKIE-M00 shim: syscalls=420 clones=3 frames_used=288/208424 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+[linux] vda: GPT, 2 partitions
+[linux] VFS: mounted root (ext4 filesystem) read-write on device vda1
+[linux] devtmpfs: mounted
+M00 TEST root-mount             PASS root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw=true err=<nil> [t=0.1s]
+M00 TEST init-spawn             FAIL init "/cookie/missing": not found (-2) [t=0.1s]
+Kernel panic - not syncing: No working init found. Try passing init= option to kernel.
+COOKIE-BOOT virtio 0xa003e00 id=2 intid=79 irqs=29
+COOKIE-BOOT disk0 reads=27 writes=2 flushes=0 dma_pages=22
+COOKIE-M00 shim after tests: syscalls=789 ctxsw=208 clones=6 faults=312 frames_peak=465 signals_requested=8 irqs=393 preemptions=9
+COOKIE-M00 RESULT: FAIL (1)
+[shim] EXIT code=1 reason=exit_group
+[shim] STATS uptime_us=146538 traps=1262 syscalls=797 ctx_switches=208 clones=6 threads_peak=7 futex_waits=97 futex_wakes=65 sleeps=233
+[shim] STATS demand_faults=312 frames_total=208424 frames_used=465 frames_peak=465 pt_frames=66 vmas=20 mmaps=88 munmaps=66 madvises=2 idle_us=123529
+[shim] STATS signals_sent=8 signals_delivered=8 signals_dropped=0 sigreturns=8 sig_restarts=0 sig_eintr=0 fault_signals=0 sig_kicks=6
+[shim] STATS lock_acquires=1425 lock_contended=145 lock_spins=31460 lock_wait_us=3367 tlbi_all=0 tlbi_va=0 locked_faults=0 rng_bytes=0
+[shim] STATS irqs=398 timer_irqs=243 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=126 cpus=2 preemptions=9 idle_wfi=162
+[shim] STATS upcall_pick_us=0 picks=0 upcall_to_resume_us=0 resumes=0 resume_to_run_us=0 dispatcher_wake_us=0 wakes=0
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=5
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=1
+[shim] SYSCALL nr=64 count=14
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=170
+[shim] SYSCALL nr=101 count=233
+[shim] SYSCALL nr=123 count=1
+[shim] SYSCALL nr=124 count=12
+[shim] SYSCALL nr=131 count=8
+[shim] SYSCALL nr=132 count=14
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=20
+[shim] SYSCALL nr=139 count=8
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=8
+[shim] SYSCALL nr=178 count=13
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=6
+[shim] SYSCALL nr=222 count=88
+[shim] SYSCALL nr=233 count=2
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] RESET
+UEFI firmware (version edk2-stable202608-prebuilt.qemu.org built at 17:21:12 on Aug 21 2026)
+PeiDelayedDispatchOnEndOfPei Count of dispatch cycles is 0
+ArmTrngLib could not be correctly initialized.
+Error: Image at 000465E0000 start failed: Not Found
+Error: Image at 00046257000 start failed: Unsupported
+Error: Image at 000461EB000 start failed: Not Found
+Error: Image at 00046079000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001HBdsDxe: loading Boot0003 "Cookie B" from \EFI\cookie\b.efi
+BdsDxe: starting Boot0003 "Cookie B" from \EFI\cookie\b.efi
+Cookie EFI stub
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000048000000 + 0x0000000038000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=208424
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] RTC epoch seconds=1798107431
+[shim] EFI: runtime regions=6
+[shim] EFI: memory attributes entries=36
+[shim] EFI: runtime services identity-mapped, pages=18289
+[shim] CPUs online=2
+[shim] bootargs (EFI): boot root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw init=/cookie/ab slot=b
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.0 (commit b361fe539789)
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=boot
+COOKIE-M00 shim: syscalls=418 clones=3 frames_used=282/208424 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+[linux] vda: GPT, 2 partitions
+[linux] VFS: mounted root (ext4 filesystem) read-write on device vda1
+[linux] devtmpfs: mounted
+M00 TEST root-mount             PASS root=PARTUUID=6b6f6f63-6965-4d30-3800-000000000003 rootfstype=ext4 rw=true err=<nil> [t=0.0s]
+== AB stage=4 slot=b BootCurrent=060000000300 BootNext=none BootOrder=070000000300020000000100040005000600
+== AB rollback slot=b
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 1.137s [t=1.2s]
+COOKIE-BOOT syscalls served: 17:1 24:13 25:7 29:3 34:2 40:4 56:8 57:53 59:7 63:23 64:7 65:4 66:4 71:2 79:37 81:2 94:17 96:30 101:1 113:1 134:18 135:97 139:16 142:1 160:2 166:2 172:1 173:1 174:18 175:4 198:1 203:1 214:28 215:14 220:16 221:15 222:44 226:28 260:39
+COOKIE-BOOT upcalls=661 syscalls=572 faults=85 tasks=17
+[perf] upcall syscalls=572 syscall_ms=1628 faults=0 fault_ms=0 lock_waits=17 lock_wait_ms=119 service_ms=1631
+[perf] fault_around pages=0
+[perf] fast_faults n=85 ms=1
+[perf] prefetch pages=0 dropped=0 unlocked_ms=0
+[perf] dispatch take_avg_us=9 takes=595 handoff_avg_us=71 handoffs=661
+[perf] ext2 dev=65025 data_r=391 data_w=1 ind_r=3 ind_cached=3 ino_r=30 ino_w=11 ino_unchanged=703 inodes=358 ra_reqs=51
+[perf] nr=260 n=39 ms=568 avg_us=14571
+[perf] nr=63 n=23 ms=421 avg_us=18306
+[perf] nr=221 n=15 ms=368 avg_us=24572
+[perf] nr=220 n=16 ms=143 avg_us=8978
+[perf] nr=79 n=37 ms=24 avg_us=669
+[perf] nr=40 n=4 ms=24 avg_us=6065
+[perf] nr=81 n=2 ms=18 avg_us=9052
+[perf] nr=71 n=2 ms=17 avg_us=8937
+[perf] nr=56 n=8 ms=8 avg_us=1007
+[perf] nr=135 n=97 ms=4 avg_us=50
+[perf] nr=222 n=44 ms=3 avg_us=75
+[perf] nr=226 n=28 ms=3 avg_us=111
+[perf] nr=139 n=16 ms=2 avg_us=157
+[perf] nr=64 n=7 ms=2 avg_us=337
+[perf] nr=96 n=30 ms=2 avg_us=68
+[perf] nr=57 n=53 ms=1 avg_us=33
+[perf] nr=215 n=14 ms=1 avg_us=115
+[perf] nr=134 n=18 ms=1 avg_us=79
+[perf] nr=203 n=1 ms=1 avg_us=1237
+[perf] nr=66 n=4 ms=1 avg_us=308
+[perf] nr=214 n=28 ms=1 avg_us=36
+[perf] nr=59 n=7 ms=1 avg_us=144
+[perf] nr=65 n=4 ms=0 avg_us=212
+[perf] nr=94 n=17 ms=0 avg_us=49
+[perf] nr=34 n=2 ms=0 avg_us=388
+[res] procs=0 zombies=0 threads=0 user_tasks=17 user_pages=0 shared_pages=0 files=0 ptys=0
+[res] futex_keys=0 async=0 netlink=0 tcp=0 udp=0 packet=0 shm_maps=0 devpts=0
+[res] page_cache=414 evicted=0 free_frames=206076 mounts=5
+COOKIE-BOOT virtio 0xa003e00 id=2 intid=79 irqs=138
+COOKIE-BOOT disk0 reads=105 writes=25 flushes=8 dma_pages=434
+COOKIE-M00 shim after tests: syscalls=8172 ctxsw=3970 clones=7 faults=3948 frames_peak=4616 signals_requested=387 irqs=5157 preemptions=87
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=1277008 traps=15036 syscalls=8182 ctx_switches=3972 clones=7 threads_peak=8 futex_waits=1864 futex_wakes=1069 sleeps=2844
+[shim] STATS demand_faults=3948 frames_total=208424 frames_used=2348 frames_peak=4616 pt_frames=71 vmas=20 mmaps=96 munmaps=66 madvises=173 idle_us=856418
+[shim] STATS signals_sent=388 signals_delivered=388 signals_dropped=0 sigreturns=388 sig_restarts=0 sig_eintr=0 fault_signals=0 sig_kicks=375
+[shim] STATS lock_acquires=17320 lock_contended=4375 lock_spins=2223153 lock_wait_us=187555 tlbi_all=0 tlbi_va=2170 locked_faults=0 rng_bytes=784
+[shim] STATS irqs=5163 timer_irqs=2871 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=2154 cpus=2 preemptions=87 idle_wfi=2283
+[shim] STATS upcall_pick_us=101190 picks=661 upcall_to_resume_us=1859271 resumes=644 resume_to_run_us=19275 dispatcher_wake_us=9495 wakes=592
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=73
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=1
+[shim] SYSCALL nr=64 count=93
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=2979
+[shim] SYSCALL nr=101 count=2844
+[shim] SYSCALL nr=123 count=2
+[shim] SYSCALL nr=124 count=418
+[shim] SYSCALL nr=131 count=388
+[shim] SYSCALL nr=132 count=16
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=23
+[shim] SYSCALL nr=139 count=388
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=388
+[shim] SYSCALL nr=178 count=15
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=7
+[shim] SYSCALL nr=222 count=96
+[shim] SYSCALL nr=233 count=173
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=84
+[shim] POWEROFF

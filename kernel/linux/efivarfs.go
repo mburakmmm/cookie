@@ -46,6 +46,7 @@ type EFIVars interface {
 	Get(name []uint16, guid *[16]byte, buf []byte) (attr uint32, size int, st uint64)
 	Set(name []uint16, guid *[16]byte, attr uint32, data []byte) uint64
 	Next(prev []uint16, guid *[16]byte) (name []uint16, next [16]byte, st uint64)
+	Info(attr uint32) (max, remaining uint64, st uint64) // QueryVariableInfo
 }
 
 const (
@@ -373,10 +374,7 @@ func (k *Kernel) efiRefresh(i *inode) {
 
 // efiWrite is one write() to a variable file: attributes then data.
 func (k *Kernel) efiWrite(i *inode, b []byte) int64 {
-	v := i.efv
-	if v.immutable {
-		return -EPERM
-	}
+	v := i.efv // (an immutable file was refused at open; the open that created it may write)
 	if len(b) < 4 {
 		return -EINVAL
 	}

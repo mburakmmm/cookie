@@ -1,0 +1,5 @@
+** artifacts/logs/m08-20261224T101459Z/fsdiff/fat-cookie.img
+** Phase 1 - Preparing FAT
+** Phase 2 - Checking Directories
+** Phase 3 - Checking for Orphan Clusters
+Warning: 12 files, 258904 KiB free (129452 clusters)

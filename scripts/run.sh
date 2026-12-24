@@ -10,8 +10,7 @@
 #      image as -kernel the firmware loads it itself and passes the boot
 #      arguments as LoadOptions; EFI_VARS=<file> gives a persistent
 #      variable store (pflash), EFI_NOKERNEL=1 boots from the disk's ESP
-#      by the firmware's boot entries instead; ESP=<dir> adds a read-only
-#      FAT disk with that tree (QEMU vvfat) after DISK. REBOOT=1: a guest
+#      by the firmware's boot entries instead. REBOOT=1: a guest
 #      reset restarts the machine (the firmware boots again) instead of
 #      ending QEMU.
 . "$(dirname "$0")/common.sh"
@@ -35,7 +34,6 @@ if [ "${EFI:-0}" = 1 ]; then
 fi
 [ "${RNG:-0}" = 1 ] && args+=( -device virtio-rng-device )
 [ -n "${DISK:-}" ] && args+=( -drive "file=$DISK,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-device,drive=d0 )
-[ -n "${ESP:-}" ] && args+=( -drive "file=fat:$ESP,if=none,format=raw,id=esp,readonly=on" -device virtio-blk-device,drive=esp )
 [ "${NET:-0}" = 1 ] && args+=( -netdev "user,id=n0,net=10.0.2.0/24,restrict=on${NETFWD:-}" -device virtio-net-device,netdev=n0,mac=52:54:00:12:34:56 )
 args+=( -global virtio-mmio.force-legacy=false ) # modern (v2) transport for every virtio device
 # shellcheck disable=SC2206

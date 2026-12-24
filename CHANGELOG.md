@@ -15,6 +15,14 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
   of the well-known boot variables, immutable non-boot variables.
 - A/B boot entries with BootNext trials, BootOrder commits and rollback;
   `panic=N`, `reboot(2)` RESTART (PSCI reset), `/proc/cmdline`.
+- **Fix, data loss (0.1.0 affected):** a directory not yet read in this boot
+  was taken for empty on ext2/3/4: rmdir removed it with its contents, and
+  a rename wrote it back empty.
+- vfat (FAT12/16/32, long names), read and write, with a crash-safe write
+  order; `mount -t vfat`. Cookie installs kernel images on the ESP itself.
+- efivarfs and vfat match Linux 6.12 in a differential run under the same
+  firmware (scripts/fsdiff.sh); efivarfs statfs reports the store sizes.
+- `panic=N` also covers Go runtime panics and shim fatal errors.
 - Fixes: sendfile into sysctl files bypassed the write handler; ext4
   directory load errors are logged instead of silently reading as empty.
 
