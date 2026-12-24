@@ -33,7 +33,7 @@ FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.img" >/dev/null
 printf 'write %s /cookie/fsdiff\nsif /cookie/fsdiff mode 0100755\nwrite %s /cookie/hardprobe\nsif /cookie/hardprobe mode 0100755\nwrite %s /cookie/wdprobe\nsif /cookie/wdprobe mode 0100755\n' "$ROOT/tests/m08/fsdiff" "$out/hardprobe" "$out/wdprobe" > "$out/debugfs.cmd"
 "$E2/debugfs" -w -f "$out/debugfs.cmd" "$out/root.img" > "$out/debugfs.log" 2>&1
 code="${EDK2_CODE:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-code.fd}"
-vars="${EDK2_VARS:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-vars.fd}"
+vars="$(edk2_vars)"
 linux() { # phase fat-image
   LOG="$out/linux-$1.log" IMG="$ref/Image" EFI=1 EDK2_CODE="$code" EFI_VARS="${cv:-$out/vars-linux.fd}" SMP=2 TIMEOUT=300 \
     QEMU_ARGS="-initrd $out/linux.cpio -drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \

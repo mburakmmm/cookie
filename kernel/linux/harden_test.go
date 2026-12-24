@@ -365,6 +365,13 @@ func TestFaultOnce(t *testing.T) {
 				h, d := faultSetup(t, fs)
 				d.bad = func(n int, _ bool) bool { return n == at }
 				_, renamed, e := faultWork(h, d)
+				if at >= len(d.kinds) {
+					// The number of requests differs slightly from run to run.
+					if e != 0 {
+						t.Fatalf("no request failed, but: %d", e)
+					}
+					continue
+				}
 				what := fmt.Sprintf("request %d (flush %v) failed", at, d.kinds[at])
 				if d.kinds[at] {
 					flushes++

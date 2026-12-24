@@ -14,3 +14,11 @@ LLVM_BIN="${LLVM_BIN:-/opt/homebrew/opt/llvm/bin}"
 if [ -z "${CLANG:-}" ] && [ -x "$LLVM_BIN/clang" ]; then CLANG="$LLVM_BIN/clang"; fi
 CLANG="${CLANG:-clang}"
 LLD="${LLD:-ld.lld}"
+# The empty UEFI variable store: QEMU 11.1 and earlier call it edk2-arm-vars.fd.
+edk2_vars() {
+  local d f; d="$(dirname "$(command -v "$QEMU")")/../share/qemu"
+  for f in "${EDK2_VARS:-}" "$d/edk2-aarch64-vars.fd" "$d/edk2-arm-vars.fd"; do
+    [ -n "$f" ] && [ -f "$f" ] && { echo "$f"; return; }
+  done
+  echo "no UEFI variable store (set EDK2_VARS)" >&2; return 1
+}

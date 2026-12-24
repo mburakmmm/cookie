@@ -28,7 +28,7 @@ ssh-keygen -q -t ed25519 -N "" -C cookie-ab-test -f "$key/id"
 "$key/cookie-release" pack -build "$BUILD" -root "$ROOT" -version "$new_v" -channel nightly \
   -commit "$(git -C "$ROOT" rev-parse HEAD)" -source-date "$(git -C "$ROOT" log -1 --format=%ct)" \
   $( [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] && echo -dirty ) -key "$key/id" -out "$key/rel/r" > "$ab/pack.txt" 2>&1
-cp "${EDK2_VARS:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-vars.fd}" "$ab/efivars.fd"
+cp "$(edk2_vars)" "$ab/efivars.fd"
 base="boot root=PARTUUID=$root_guid rootfstype=ext4 rw"
 python3 -I - "$ab/vars" "$base init=/cookie/ab" "$base init=/cookie/missing panic=-1" "$base init=/cookie/ab cookie.watchdog=" <<'PY'
 import struct, sys, os
