@@ -51,7 +51,8 @@ type Kernel struct {
 	async      map[*openFile]*asyncState // O_ASYNC files (async.go)
 	mapOrphans map[*inode]bool           // unlinked, closed ext2 inodes still mapped (fsio.go)
 	inAsync    bool
-	devpts     []*devpts // mounted devpts instances
+	devpts     []*devpts    // mounted devpts instances
+	watchdog   *watchdogDev // /dev/watchdog; nil until it is first opened
 	enosys     map[uint64]bool
 
 	rtQueued int // queued real-time signal instances (all processes)

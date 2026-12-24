@@ -7,7 +7,8 @@
 # firmware: EDK2 starts the image as an EFI application), e2fsck of the
 # partition after each; a wrong PARTUUID fails cleanly; the A/B update
 # from the previous release (scripts/ab-test.sh); injected disk faults
-# (scripts/fault-test.sh); vfat and efivarfs compared with Linux
+# (scripts/fault-test.sh); the hardware watchdog
+# (scripts/watchdog-test.sh); vfat, efivarfs and /dev/watchdog compared with Linux
 # 6.12 (scripts/fsdiff.sh); the release
 # tool packs, signs (ephemeral OpenSSH key, deleted after the run) and
 # verifies the image. Raw logs: artifacts/logs/m08-<stamp>/.
@@ -53,6 +54,8 @@ beside() { # name, command... -> $out/name.rc
 beside fsdiff "$ROOT/scripts/fsdiff.sh" "$out/fsdiff"
 # Disk faults through the virtio path (scripts/fault-test.sh).
 beside fault "$ROOT/scripts/fault-test.sh" "$out/fault"
+# The hardware watchdog and a kernel that hangs (scripts/watchdog-test.sh).
+beside watchdog "$ROOT/scripts/watchdog-test.sh" "$out/watchdog"
 
 # A/B update from the previous release to this one (scripts/ab-test.sh).
 # Runs beside the release boots (its own disk; results merged at the end).
@@ -115,9 +118,9 @@ if "$BUILD/cookie-release" pack -build "$BUILD" -root "$ROOT" -version "$(cat "$
 else bad "release-pack-verify (see pack.txt, verify.txt, verify-openssh.txt)"; fi
 
 wait
-for x in ab-summary fault; do [ "$(cat "$out/$x.rc")" = 0 ] || bad "$x: exit status $(cat "$out/$x.rc") ($x.err)"; done
-while read -r l; do case $l in PASS\ *) ok "${l#PASS }" ;; FAIL\ *) bad "${l#FAIL }" ;; esac; done < <(cat "$out/ab-summary.txt" "$out/fault.txt")
-if [ "$(cat "$out/fsdiff.rc")" = 0 ]; then ok "fsdiff (vfat, efivarfs = Linux 6.12: $(sed -n 's/^fsdiff: //p' "$out/fsdiff.txt"); volumes exchanged, fsck_msdos clean)"
+for x in ab-summary fault watchdog; do [ "$(cat "$out/$x.rc")" = 0 ] || bad "$x: exit status $(cat "$out/$x.rc") ($x.err)"; done
+while read -r l; do case $l in PASS\ *) ok "${l#PASS }" ;; FAIL\ *) bad "${l#FAIL }" ;; esac; done < <(cat "$out/ab-summary.txt" "$out/fault.txt" "$out/watchdog.txt")
+if [ "$(cat "$out/fsdiff.rc")" = 0 ]; then ok "fsdiff (vfat, efivarfs, /dev/watchdog = Linux 6.12: $(sed -n 's/^fsdiff: //p' "$out/fsdiff.txt"); volumes exchanged, fsck_msdos clean)"
 else bad "fsdiff: $(grep '^fsdiff:' "$out/fsdiff.txt" | tr '\n' ' ')"; fi
 
 record "TOTAL pass=$pass fail=$fail logs=$out"

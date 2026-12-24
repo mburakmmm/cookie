@@ -534,6 +534,13 @@ func (k *Kernel) populateDev(d *inode) {
 		i.rdev = n.major<<8 | n.minor
 		k.fs.link(d, n.name, i)
 	}
+	if _, ok := shim.WatchdogInfo(); ok { // misc 10:130, and the watchdog class
+		for n, rdev := range []uint32{10<<8 | 130, watchdogMajor << 8} {
+			i := k.fs.newInode(sIFCHR|0600, 0, 0)
+			i.rdev = rdev
+			k.fs.link(d, []string{"watchdog", "watchdog0"}[n], i)
+		}
+	}
 	for _, b := range k.blocks { // virtio-blk: vda, vda1..., vdb... (major 254, 16 minors each)
 		i := k.fs.newInode(sIFBLK|0600, 0, 0) // as devtmpfs on Linux: brw------- root root
 		i.rdev = b.rdev

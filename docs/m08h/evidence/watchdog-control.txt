@@ -1,0 +1,33 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=214738
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] i6300esb watchdog
+[shim] RTC epoch seconds=1798113381
+[shim] CPUs online=2
+[shim] bootargs: boot root=vda rootfstype=ext4 rw init=/cookie/wd
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.2 (commit a54e29f22eca)
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=boot
+COOKIE-M00 shim: syscalls=392 clones=3 frames_used=205/214738 hwcap=0x212209fb cntfrq=1000000000
+qemu-system-aarch64: terminating on signal 15 from pid 29215 (<unknown process>)
+[run.sh] TIMEOUT after 25s

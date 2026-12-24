@@ -1,0 +1,20 @@
+#!/bin/sh
+# The hardware watchdog as user space sees it (scripts/watchdog-test.sh),
+# PID 1 on the Alpine root. One stage per boot; the machine is reset by
+# the watchdog between them.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+P=/cookie/wdprobe
+stage=$(( $(cat /cookie/wd.stage 2>/dev/null || echo 0) + 1 )); echo $stage > /cookie/wd.stage; sync
+echo "== WD stage=$stage"
+$P info
+finish() { sync; mount -o remount,ro / || echo "WD FAIL remount"; }
+case $stage in
+1)	$P disarm 2; finish; $P hold 3 ;;
+2)	finish; $P drop 2 ;;
+3)	busybox watchdog -t 1 -T 3 /dev/watchdog; sleep 7; echo "WD alive with busybox watchdog"
+	kill $(pidof watchdog); sleep 5; echo "WD alive after busybox watchdog ended"
+	finish; exec reboot -f ;;
+4)	finish; exec poweroff -f ;;
+esac
+sleep 100

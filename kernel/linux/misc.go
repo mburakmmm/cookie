@@ -433,6 +433,7 @@ func (k *Kernel) sysReboot(t *Thread, m1, m2, cmd uint32) int64 {
 	case rebootCadOn, rebootCadOff:
 		return 0
 	case rebootRestart, rebootHalt, rebootPowerOff:
+		stopWatchdog()
 		if k.OnReboot != nil {
 			k.rebootCmd = cmd
 			go k.OnReboot(cmd)

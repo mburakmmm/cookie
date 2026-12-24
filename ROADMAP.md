@@ -130,9 +130,9 @@ Kernel hâlâ bağımsız kullanılabilir, Cookie OS ayrı repo. Resmi boot arti
 
 Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronlama yapacak; dosya sistemi ve hata yolu açıkları ondan önce kapatılır. 0.1.1 yayımlanmaz, ilk herkese açık sürüm 0.1.2'dir.
 
-- İncelemede bulunan VFS, efivarfs, yazma yolu ve hata yönetimi açıkları; disk hata enjeksiyonu ve güç kesintisi matrisi; 0.1.1 → 0.1.2 gerçek A/B güncellemesi ve geri dönüşü; donan denemeye karşı watchdog (tasarım kararı bekliyor).
+- İncelemede bulunan VFS, efivarfs, yazma yolu ve hata yönetimi açıkları; disk hata enjeksiyonu ve güç kesintisi matrisi; 0.1.1 → 0.1.2 gerçek A/B güncellemesi ve geri dönüşü; donan denemeye karşı donanım watchdog'u (`i6300esb`, `/dev/watchdog`; proje sahibi kararı).
 - **Exit:** her bulgu için regresyon testi; yeni davranışlar Linux 6.12 ile aynı; iki gerçek sürüm arasında güncelleme, geri dönüş ve kesinti PASS; `make gate` ve CI tam katmanı yeşil.
-- **Durum (2026-12-24):** watchdog ve CI dışında tamam; rapor: `docs/m08h/REPORT.md`.
+- **Durum (2026-12-24):** CI tam katmanı dışında tamam; rapor: `docs/m08h/REPORT.md`.
 
 ## M09 — glibc ve ilk geniş uygulama MVP'si (GATE 3)
 

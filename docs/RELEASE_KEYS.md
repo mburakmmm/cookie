@@ -42,7 +42,7 @@ CHANNEL=testing KEY=~/.ssh/cookie-release SSH_KEYGEN=/usr/bin/ssh-keygen SSH_SK_
 ```
 
 ```bash
-build/cookie-release verify -pub keys/cookie-release.pub dist/cookie-kernel-0.1.1-arm64.tar
+build/cookie-release verify -pub keys/cookie-release.pub dist/cookie-kernel-<sürüm>-arm64.tar
 ```
 
 ## Kurulum nasıl yapıldı (yeniden kurmak için)

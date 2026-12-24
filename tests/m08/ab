@@ -6,17 +6,22 @@
 #   stage 1 (OLD kernel, booted by -kernel): verifies the NEW release
 #           package (cookie-release verify, the public key given by the
 #           image builder), refuses a package with one changed byte, and
-#           installs slot A = OLD, slots B and C = NEW. Three free Boot####
+#           installs slot A = OLD, slots B and C = NEW. Four free Boot####
 #           numbers (as efibootmgr: never an existing entry); C's init= is
 #           missing, so its boot panics. BootOrder = A, the previous order,
-#           B, C (every entry is in BootOrder, as efibootmgr -c does: EDK2
+#           B, C, D (every entry is in BootOrder, as efibootmgr -c does: EDK2
 #           takes numbers missing from BootOrder as free for its own);
 #           BootNext = C;
 #   -       NEW from slot C panics (panic=-1: reset), the firmware falls
 #           back to BootOrder;
-#   stage 2 (slot A): the OLD release runs again. BootNext = B, reboot;
-#   stage 3 (slot B): NEW runs, health check, commit: BootOrder = B, ...;
-#   stage 4 (slot B, by BootOrder): the running NEW system updates slot A.
+#   stage 2 (slot A): the OLD release runs again. BootNext = D, reboot;
+#   -       NEW from entry D (the image of slot C, cookie.watchdog=15) is
+#           made to hang before init (scripts/freeze.py): the hardware
+#           watchdog resets the machine, the firmware falls back again;
+#   stage 3 (slot A): the OLD release runs again. BootNext = B, reboot;
+#   stage 4 (slot B, cookie.watchdog=120): NEW runs, health check: it takes
+#           over the watchdog and stops it, commit: BootOrder = B, ...;
+#   stage 5 (slot B, by BootOrder): the running NEW system updates slot A.
 # cut=1: a loop that keeps replacing slot A, until the host cuts the power;
 # the next boot (by BootOrder) finds /cookie/cut and checks the slots.
 # The slot images are put on the EFI system partition (vda2, empty at
@@ -61,6 +66,10 @@ mkdir -p /esp
 arg() { sed -n "s/.* $1=\([^ ]*\).*/\1/p" /proc/cmdline; }
 slot=$(arg slot)
 ver=$(sed -n 's/.*Cookie[^0-9]*\([0-9][0-9.]*\).*/\1/p' /proc/version)
+# The system is up: stop the watchdog that the kernel started at boot.
+if [ -n "$(arg cookie.watchdog)" ]; then
+	if [ -c /dev/watchdog ]; then exec 3> /dev/watchdog; echo V >&3; exec 3>&-; echo "== AB watchdog stopped"; else fail "no /dev/watchdog"; fi
+fi
 if [ "$(arg cut)" = 1 ]; then
 	: > /cookie/cut; sync
 	i=0
@@ -95,28 +104,33 @@ case $stage in
 	install /cookie/old.efi a; install /cookie/new.efi b c
 	set --
 	i=1
-	while [ $# -lt 3 ] && [ $i -lt 4096 ]; do
+	while [ $# -lt 4 ] && [ $i -lt 4096 ]; do
 		n=$(printf %04X $i); [ -e "$V/Boot$n-$G" ] || set -- "$@" $n
 		i=$((i + 1))
 	done
-	A=$1 B=$2 C=$3; echo "$A $B $C" > /cookie/ab.slots
+	A=$1 B=$2 C=$3 D=$4; echo "$A $B $C $D" > /cookie/ab.slots
 	cat /cookie/abvars/Boot.A > "$V/Boot$A-$G" || fail "write Boot$A"
 	cat /cookie/abvars/Boot.B > "$V/Boot$B-$G" || fail "write Boot$B"
 	cat /cookie/abvars/Boot.C > "$V/Boot$C-$G" || fail "write Boot$C"
+	cat /cookie/abvars/Boot.D > "$V/Boot$D-$G" || fail "write Boot$D"
 	mkdir "$V/dir-$G" 2>/dev/null && fail "mkdir allowed"
 	printf '\007\000\000\000\001' > "$V/BootNext-$G" 2>/dev/null && fail "malformed BootNext accepted"
-	put16 BootOrder $A $(order) $B $C
+	put16 BootOrder $A $(order) $B $C $D
 	put16 BootNext $C
-	echo "== AB slots A=$A B=$B C=$C order=$(hex $V/BootOrder-$G) next=$(hex $V/BootNext-$G)" ;;
-2)	read A B C < /cookie/ab.slots
+	echo "== AB slots A=$A B=$B C=$C D=$D order=$(hex $V/BootOrder-$G) next=$(hex $V/BootNext-$G)" ;;
+2)	read A B C D < /cookie/ab.slots
+	put16 BootNext $D
+	echo "== AB rolled back to $ver, trial D next=$(hex $V/BootNext-$G)"
+	finish; exec reboot -f ;;
+3)	read A B C D < /cookie/ab.slots
 	put16 BootNext $B
 	echo "== AB rolled back to $ver, trial B next=$(hex $V/BootNext-$G)"
 	finish; exec reboot -f ;;
-3)	read A B C < /cookie/ab.slots
+4)	read A B C D < /cookie/ab.slots
 	[ "$slot" = b ] || fail "trial did not boot slot B"
 	put16 BootOrder $B $(order | grep -v "^$B$")
 	echo "== AB committed $ver order=$(hex $V/BootOrder-$G)" ;;
-4)	install /cookie/new.efi a
+5)	install /cookie/new.efi a
 	echo "== AB updated slot A from $ver in slot $slot" ;;
 esac
 finish

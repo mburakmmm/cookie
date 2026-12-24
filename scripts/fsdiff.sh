@@ -10,10 +10,10 @@ out="${1:?usage: fsdiff.sh OUTDIR}"; mkdir -p "$out"
 ref="$BUILD/linux-ref"; rel=6.12.107+deb13-cloud-arm64
 [ -f "$ref/Image" ] || "$ROOT/scripts/linux-ref.sh" m03 >/dev/null
 mods="$ref/mods-m08"
-if [ ! -f "$mods/efivarfs.ko" ]; then
+if [ ! -f "$mods/softdog.ko" ]; then
   mkdir -p "$mods"
   ar p "$ref/k.deb" data.tar.xz > "$ref/m08-data.tar.xz"
-  for m in drivers/virtio/virtio_mmio drivers/block/virtio_blk fs/fat/fat fs/fat/vfat fs/nls/nls_cp437 fs/nls/nls_ascii fs/efivarfs/efivarfs; do
+  for m in drivers/virtio/virtio_mmio drivers/block/virtio_blk fs/fat/fat fs/fat/vfat fs/nls/nls_cp437 fs/nls/nls_ascii fs/efivarfs/efivarfs drivers/watchdog/softdog; do
     tar -xOf "$ref/m08-data.tar.xz" "./usr/lib/modules/$rel/kernel/$m.ko.xz" | xz -dc > "$mods/$(basename $m).ko"
   done
   rm -f "${ref:?}/m08-data.tar.xz"
@@ -21,7 +21,8 @@ fi
 rootd="$BUILD/m07/root.d"
 margs=( "/init=$ROOT/tests/m08/fsdiff" "/bin/busybox=$rootd/bin/busybox" "/bin/sh=$rootd/bin/busybox" "/lib/ld-musl-aarch64.so.1=$rootd/lib/ld-musl-aarch64.so.1" )
 ( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/hardprobe" ./tests/m08/hardprobe )
-margs+=( "/hardprobe=$out/hardprobe" )
+( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/wdprobe" ./tests/m08/wdprobe )
+margs+=( "/hardprobe=$out/hardprobe" "/wdprobe=$out/wdprobe" )
 for m in "$mods"/*.ko; do margs+=( "/mods/$(basename "$m")=$m" ); done
 python3 -I "$ROOT/scripts/mkcpio.py" "$out/linux.cpio" "${margs[@]}"
 python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(256 << 20)' "$out/fat-cookie.img"
@@ -29,7 +30,7 @@ python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(256 << 20)' "$out/fa
 cp "$out/fat-cookie.img" "$out/fat-linux.img"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.img" >/dev/null
-printf 'write %s /cookie/fsdiff\nsif /cookie/fsdiff mode 0100755\nwrite %s /cookie/hardprobe\nsif /cookie/hardprobe mode 0100755\n' "$ROOT/tests/m08/fsdiff" "$out/hardprobe" > "$out/debugfs.cmd"
+printf 'write %s /cookie/fsdiff\nsif /cookie/fsdiff mode 0100755\nwrite %s /cookie/hardprobe\nsif /cookie/hardprobe mode 0100755\nwrite %s /cookie/wdprobe\nsif /cookie/wdprobe mode 0100755\n' "$ROOT/tests/m08/fsdiff" "$out/hardprobe" "$out/wdprobe" > "$out/debugfs.cmd"
 "$E2/debugfs" -w -f "$out/debugfs.cmd" "$out/root.img" > "$out/debugfs.log" 2>&1
 code="${EDK2_CODE:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-code.fd}"
 vars="${EDK2_VARS:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-vars.fd}"
@@ -40,7 +41,7 @@ linux() { # phase fat-image
 }
 cookie() {
   LOG="$out/cookie-$1.log" DISK="${rd:-$out/root.img}" EFI=1 EDK2_CODE="$code" EFI_VARS="${cv:-$out/vars-cookie.fd}" SMP=2 TIMEOUT=300 \
-    QEMU_ARGS="-drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \
+    QEMU_ARGS="-device i6300esb -drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \
     "$ROOT/scripts/run.sh" boot root=vdb rootfstype=ext4 rw init=/cookie/fsdiff phase="$1" >/dev/null 2>&1 || true
 }
 ext4pair() { # DISK and variables of its own
@@ -74,5 +75,5 @@ compare read; check read
 wait $extpid; compare ext
 for w in linux cookie; do "$E2/e2fsck" -fn "$out/ext4-$w.img" > "$out/fsck-$w-ext.txt" 2>&1 || { echo "fsdiff: e2fsck of the $w ext4 volume"; rc=1; }; done
 [ $rc = 0 ] && echo "fsdiff: $(wc -l < "$out/linux-write.txt" | tr -d ' ') + $(wc -l < "$out/linux-read.txt" | tr -d ' ') + $(wc -l < "$out/linux-ext.txt" | tr -d ' ') lines identical"
-for f in fat-linux.img fat-cookie.img ext4-linux.img ext4-cookie.img root.img root2.img linux.cpio vars-linux.fd vars-cookie.fd vars-linux2.fd vars-cookie2.fd hardprobe; do rm -f "${out:?}/$f"; done
+for f in fat-linux.img fat-cookie.img ext4-linux.img ext4-cookie.img root.img root2.img linux.cpio vars-linux.fd vars-cookie.fd vars-linux2.fd vars-cookie2.fd hardprobe wdprobe; do rm -f "${out:?}/$f"; done
 exit $rc

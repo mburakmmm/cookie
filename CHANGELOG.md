@@ -25,6 +25,16 @@ kernel or lose directories (the first three items).
 - **Fix (0.1.1):** vfat forgot a write barrier after a failed flush.
 - A block that cannot be written fails the fsync of its own file, and no
   longer keeps the other files from the disk.
+- **New:** hardware watchdog (Intel 6300ESB, QEMU `-device i6300esb`):
+  `/dev/watchdog` with Linux's interface, and the boot argument
+  `cookie.watchdog=N`: the hardware resets the machine unless user space
+  takes the watchdog over within N seconds, even if the kernel hangs with
+  interrupts masked. In a one-shot boot entry (UEFI BootNext) a trial
+  kernel that hangs now falls back to the previous one. An init that is
+  booted with it must open /dev/watchdog (busybox `watchdog`), or stop it
+  by writing `V` before closing.
+- open(2) at the descriptor limit fails with EMFILE before it does anything;
+  it used to leave a created file or an open pty behind.
 - Remounting read-only is refused (EBUSY) while files on the mount are open
   or mapped for writing; moving a directory to another parent needs write
   permission on the directory, both as on Linux.

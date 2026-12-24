@@ -1,0 +1,105 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=214738
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] i6300esb watchdog
+[shim] RTC epoch seconds=1798113381
+[shim] CPUs online=2
+[shim] bootargs: boot root=vda rootfstype=ext4 rw init=/cookie/wdhang cookie.watchdog=6 panic=0
+[shim] watchdog started, seconds=6
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.2 (commicookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=214738
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] i6300esb watchdog; it caused the last reset
+[shim] RTC epoch seconds=1798113389
+[shim] CPUs online=2
+[shim] bootargs: boot root=vda rootfstype=ext4 rw init=/cookie/wdhang cookie.watchdog=6 panic=0
+[shim] watchdog started, seconds=6
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.2 (commit a54e29f22eca)
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=boot
+COOKIE-M00 shim: syscalls=408 clones=3 frames_used=205/214738 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+[linux] VFS: mounted root (ext4 filesystem) read-write on device vda
+[linux] devtmpfs: mounted
+M00 TEST root-mount             PASS root=vda rootfstype=ext4 rw=true err=<nil> [t=0.2s]
+M00 TEST init-spawn             FAIL init "/cookie/wdhang": not found (-2) [t=0.2s]
+Kernel panic - not syncing: No working init found. Try passing init= option to kernel.
+COOKIE-BOOT virtio 0xa003e00 id=2 intid=79 irqs=28
+COOKIE-BOOT disk0 reads=26 writes=2 flushes=0 dma_pages=22
+COOKIE-M00 shim after tests: syscalls=904 ctxsw=238 clones=6 faults=294 frames_peak=375 signals_requested=14 irqs=462 preemptions=21
+COOKIE-M00 RESULT: FAIL (1)
+[shim] EXIT code=1 reason=exit_group
+[shim] STATS uptime_us=575334 traps=1337 syscalls=907 ctx_switches=238 clones=6 threads_peak=7 futex_waits=108 futex_wakes=73 sleeps=300
+[shim] STATS demand_faults=294 frames_total=214738 frames_used=375 frames_peak=375 pt_frames=26 vmas=20 mmaps=88 munmaps=66 madvises=2 idle_us=475014
+[shim] STATS signals_sent=14 signals_delivered=14 signals_dropped=0 sigreturns=14 sig_restarts=3 sig_eintr=0 fault_signals=0 sig_kicks=7
+[shim] STATS lock_acquires=1561 lock_contended=102 lock_spins=459634 lock_wait_us=63271 tlbi_all=0 tlbi_va=0 locked_faults=0 rng_bytes=0
+[shim] STATS irqs=462 timer_irqs=323 uart_irqs=0 spurious_irqs=0 tables_freed=0 rng_source=1 sgi_irqs=111 cpus=2 preemptions=21 idle_wfi=223
+[shim] STATS upcall_pick_us=0 picks=0 upcall_to_resume_us=0 resumes=0 resume_to_run_us=0 dispatcher_wake_us=0 wakes=0
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=8
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=1
+[shim] SYSCALL nr=64 count=13
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=190
+[shim] SYSCALL nr=101 count=300
+[shim] SYSCALL nr=123 count=1
+[shim] SYSCALL nr=124 count=15
+[shim] SYSCALL nr=131 count=14
+[shim] SYSCALL nr=132 count=14
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=20
+[shim] SYSCALL nr=139 count=14
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=14
+[shim] SYSCALL nr=178 count=13
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=6
+[shim] SYSCALL nr=222 count=88
+[shim] SYSCALL nr=233 count=2
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] POWEROFF

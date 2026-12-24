@@ -1,17 +1,17 @@
 {
   "image": "cookie-m00.img",
-  "image_sha256": "9272b214e68bbc80b014fe94d121fa109c78687f6d3b3745aa80af5a3826bcd0",
-  "image_size": 25845760,
+  "image_sha256": "39f7f6ae6bb84819fd9478bb3c2132d0e3a7ce0fe71d3a43a08816d8dc17aef8",
+  "image_size": 25849856,
   "stub": "boot.elf",
   "stub_elf_sha256": "a84944b2c489d3e3ef0c3a3cd0cdcdbcfdfe01e6bd243bf1bb5000ee1a904892",
   "stub_flat_size": 34430,
   "kernel": "kernel-m00.elf",
-  "kernel_elf_sha256": "8e889003ea595c8c48eb1999895fcf91aba2b9723e1dfc24b72ab76fa1897e12",
-  "kernel_elf_size": 25806459,
+  "kernel_elf_sha256": "223be3155d788dcf033709278829fe985a15e4575e65a53768b1d3f694143712",
+  "kernel_elf_size": 25812903,
   "elf_offset": 36864,
   "entry": "0x800000096ca0",
-  "vectors_va": "0x8000000e5800",
-  "boot_entry_va": "0x8000000e6470",
+  "vectors_va": "0x8000000e6000",
+  "boot_entry_va": "0x8000000e6c70",
   "go_version": "go1.27.5",
   "build_settings": {
     "-buildmode": "exe",
@@ -36,16 +36,16 @@
       "flags": "PF_X+PF_R",
       "offset": 0,
       "vaddr": 140737488420864,
-      "filesz": 1622436,
-      "memsz": 1622436
+      "filesz": 1627460,
+      "memsz": 1627460
     },
     {
       "type": "PT_LOAD",
       "flags": "PF_R",
       "offset": 1638400,
       "vaddr": 140737490059264,
-      "filesz": 4267016,
-      "memsz": 4267016
+      "filesz": 4274440,
+      "memsz": 4274440
     },
     {
       "type": "PT_LOAD",
@@ -53,7 +53,7 @@
       "offset": 5963776,
       "vaddr": 140737494384640,
       "filesz": 18035776,
-      "memsz": 52840888
+      "memsz": 52840920
     },
     {
       "type": "PT_GNU_STACK",

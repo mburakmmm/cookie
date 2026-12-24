@@ -91,6 +91,10 @@ func (t *fdTable) lowest(from int) int {
 	return -1
 }
 
+// full reports that no descriptor is free. (With fewer open files than the
+// limit one below it is free.)
+func (t *fdTable) full() bool { return len(t.fd) >= t.limit && t.lowest(0) < 0 }
+
 func (t *fdTable) install(f *openFile, cloexec bool) int64 {
 	n := t.lowest(0)
 	if n < 0 {
@@ -145,6 +149,8 @@ func (f *openFile) release() {
 			if d.pty != nil {
 				d.pty.slaveClosed(f.k)
 			}
+		case *watchdogDev:
+			d.close(f.k)
 		}
 	}
 	if f.kind == fileSocket {
@@ -661,6 +667,8 @@ func (k *Kernel) openDevice(t *Thread, ino *inode) (chardev, int64) {
 		return k.openPtySlave(int(minor))
 	case major == rtcMajor && minor == 0:
 		return openRTC()
+	case major == 10 && minor == 130, major == watchdogMajor && minor == 0:
+		return k.openWatchdog()
 	case major == 5 && minor == 0: // /dev/tty: the controlling terminal
 		if t.p.ctty == nil {
 			return nil, -ENXIO

@@ -19,8 +19,8 @@ Kaynak:           dış inceleme (statik); her iddia önce testle üretildi
 | Disk ve flush hata enjeksiyonu | **PASS**: host'ta her istekte; guest'te QEMU blkdebug ile 4 senaryo | §3, `hosttests.txt`, `fault.txt` |
 | Güç kesintisi matrisi (ext4, FAT16, FAT32) | **PASS** | §3, `hosttests.txt` |
 | 0.1.1 → 0.1.2 gerçek A/B, geri dönüş, kesinti | **PASS** | §4, `ab-summary.txt` |
-| Kilitlenmeye karşı watchdog | **YAPILMADI**: tasarım kararı bekliyor | §5 |
-| Kapı | **PASS**: `make gate` m00–m08, 0 fail (915 s); m08 son haliyle 21/21 | `gate.txt` |
+| Donan denemeye karşı watchdog | **PASS**: donanım sıfırlar, gerçek 0.1.1 açılır | §5, `watchdog.txt`, `ab-summary.txt` |
+| Kapı | **PASS**: `make gate` m00–m08, 0 fail (869 s); m08 27/27 | `gate.txt` |
 | CI tam katman | push sonrası koşar | GitHub Actions `m00.yml`, tier=full |
 
 ## 2. Kapatılan hatalar
@@ -39,9 +39,10 @@ Kaynak:           dış inceleme (statik); her iddia önce testle üretildi
 | Salt okunur efivarfs'te `unlink` firmware değişkenini siliyor | boot değişkeni kaybı | yok | var |
 | vfat başarısız flush'tan sonra bariyeri unutuyor | çökme sırası garantisi kalkar | yok | var |
 | Salt okunur efivarfs'te `FS_IOC_SETFLAGS` | koruma bayrağı değişir | yok | var |
+| Tanımlayıcı sınırında (`EMFILE`) `open`: dosya oluşturuluyor, pty ve aygıt açık kalıyor | artık dosya, pty sızıntısı | var | var |
 | İmaj derlendiği dizine bağlı (gömülü cgo programının DWARF'ı) | başka dizinde aynı hash çıkmaz | var | var |
 
-İlk iki madde ve efivarfs dış incelemeden geldi; ext4 journal, tek blok, `remount,ro`, dizin izni ve derleme bulguları bu çalışmada çıktı.
+İlk iki madde ve efivarfs dış incelemeden geldi; ext4 journal, tek blok, `remount,ro`, dizin izni, `EMFILE` ve derleme bulguları bu çalışmada çıktı.
 
 ### Hata sonrası davranış (tasarım)
 
@@ -62,7 +63,7 @@ Kaynak:           dış inceleme (statik); her iddia önce testle üretildi
 ## 4. Gerçek A/B güncellemesi (`scripts/ab-test.sh`)
 
 1. **0.1.1** (imzalı release paketi, sürüm anahtarıyla doğrulanır) çalışırken guest içindeki `cookie-release verify` 0.1.2 paketini doğrular, tek baytı değişmiş paketi reddeder, slotları kurar.
-2. Panikleyen 0.1.2 denemesinden firmware **gerçek 0.1.1 imajına** döner.
+2. Panikleyen ve donan 0.1.2 denemelerinden firmware **gerçek 0.1.1 imajına** döner.
 3. Sağlam 0.1.2 denemesi kalıcı yapılır, sonra çalışan 0.1.2 diğer slotu günceller.
 4. Slot yazılırken altı güç kesintisi (kopyalama, sync, rename, umount anında QEMU SIGKILL): makine diğer slottan açılır, yazılan slot ya tam eski ya tam yeni, güncelleme yeniden çalıştırılabilir.
 
@@ -70,19 +71,33 @@ Kaynak:           dış inceleme (statik); her iddia önce testle üretildi
 - `dist/`'te imzalı 0.1.1 yoksa (CI) eski imaj aynı commit'ten derlenir; sonuç hangisinin kullanıldığını yazar (`old-release.txt`).
 - SIGKILL host önbelleğini kaybettirmez; kaybolan yazmaları §3'teki matris kapsar.
 
-## 5. Watchdog: açık karar
+## 5. Donanım watchdog'u (proje sahibi kararı: `i6300esb`)
 
-Panik eden deneme geri dönüyor; **panik vermeden donan deneme dönmüyor**. Seçenekler:
+Panik eden deneme zaten geri dönüyordu; artık **panik vermeden donan deneme de** dönüyor.
 
-| Seçenek | Yakaladığı | Maliyet |
-|---|---|---|
-| Yazılımsal (kernel zamanlayıcısı) | kullanıcı alanı donması; kernel kesme alabildiği sürece | küçük; kesmeler kapalı donmayı ve boot'un ilk adımlarını yakalamaz |
-| QEMU `i6300esb` (PCI) + standart `/dev/watchdog` | çekirdeğin tamamen donması dahil, kurulduğu andan sonra her şey | küçük bir PCI ECAM katmanı ve sürücü; gerçek donanımda başka sürücü gerekir |
+- **Kurma:** `cookie.watchdog=N` boot argümanı. Shim, aygıtı Go runtime başlamadan kurar ve çekirdek onu bir daha beslemez: kullanıcı alanı N saniye içinde devralmazsa donanım makineyi sıfırlar. UEFI `BootNext` tek seferlik olduğundan firmware eski sürümü açar.
+- **Kullanıcı arayüzü:** `/dev/watchdog` ve `/dev/watchdog0`, Linux watchdog arayüzü (sihirli kapatma `V`, `WDIOC_*`, açılış durumunda `WDIOF_CARDRESET`). `reboot(2)` zamanlayıcıyı durdurur.
+- **Aygıt:** PCI ECAM üzerinden yalnızca bus 0, fonksiyon 0. Firmware'in verdiği BAR korunur; `-kernel` ile açılışta BAR'ı shim atar.
+- **Donma nasıl üretildi:** çekirdekte test kancası yok. `scripts/freeze.py` QEMU'nun GDB arayüzüyle bütün CPU'ları kesmeler kapalıyken sonsuz döngüye sokar.
 
-QEMU `virt` kendiliğinden watchdog sunmuyor; `sbsa-gwdt` sistem veri yolu aygıtı ve `virt`'te kullanılabildiği doğrulanmadı.
+| Test | Sonuç |
+|---|---|
+| A/B: 0.1.2 init'ten önce donar, donanım sıfırlar, firmware **gerçek 0.1.1**'i açar | **PASS** (`ab-summary.txt`, `ab-rollback.txt`) |
+| Olumsuz kontrol: aynı donma, watchdog kurulmamış: makine donuk kalır | **PASS** (`watchdog.txt`) |
+| Sihirli kapatma, besleme, süre dolması, `V`'siz kapatma, busybox `watchdog`, normal reboot | **PASS** |
+| `/dev/watchdog` = Linux 6.12 (`softdog`) | **PASS** (`linux-ext.txt`) |
+| Aygıt yok veya değer hatalı: bildirilir, boot sürer | **PASS** |
+
+Sınırlar:
+- Referans çekirdekte `i6300esb` sürücüsü derlenmemiş; arayüz bu yüzden aynı watchdog çekirdeğini kullanan `softdog` ile karşılaştırıldı.
+- Pretimeout yok (`EOPNOTSUPP`; Debian çekirdeği yazılımla sunuyor) ve `/sys/class/watchdog` yok.
+- EFI stub ile shim'in kurması arasındaki kısa aralık kapsanmıyor.
+- Watchdog ile açılan sistemin init'i aygıtı devralmak zorunda; almazsa sağlam sistem de N saniyede sıfırlanır. Cookie OS init'i için gereklilik.
+- Gerçek donanım kendi watchdog sürücüsünü ister.
 
 ## 6. Kalan sınırlar
 
 - Alpine paket indeksi yukarı akışta değişti: `build/alpine` önbelleği olmadan derleme durur. CI şu an önbellekle çalışıyor; önbellek düşerse paket kilidi yenilenmeli.
 - tmpfs seyrek dosya desteklemiyor: sınır ötesi offset EFBIG döner, Linux kabul eder.
+- macOS 15'in `newfs_msdos`'u (CI) normal dosyayı biçimlemiyor; `scripts/mkfat.sh` imajı ham disk olarak bağlar, sonuç birebir aynıdır.
 - Secure Boot ve fiziksel donanım denenmedi.

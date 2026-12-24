@@ -1,0 +1,2 @@
+frozen: cpu 01 pc=0x800000175370 pstate=0x604007c4
+frozen: cpu 02 pc=0x80000014efbc pstate=0x204003c4

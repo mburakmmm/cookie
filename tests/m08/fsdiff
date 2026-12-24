@@ -117,6 +117,9 @@ write)
 ext)
 	t mount -t ext4 $D $M; hp $M ext4; t umount $M
 	mount -t tmpfs tmpfs $M; hp $M tmpfs; umount $M
+	# /dev/watchdog: Linux with softdog, Cookie with the i6300esb.
+	if [ -f /mods/softdog.ko ]; then rmmod softdog; insmod /mods/softdog.ko soft_margin=30; fi
+	if [ -x /wdprobe ]; then /wdprobe abi; else /cookie/wdprobe abi; fi
 	;;
 read)
 	t mount -t vfat $D $M

@@ -1,0 +1,346 @@
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=214738
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] i6300esb watchdog
+[shim] RTC epoch seconds=1798113381
+[shim] CPUs online=2
+[shim] bootargs: boot root=vda rootfstype=ext4 rw init=/cookie/wd
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.2 (commit a54e29f22eca)
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=boot
+COOKIE-M00 shim: syscalls=392 clones=3 frames_used=208/214738 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+[linux] VFS: mounted root (ext4 filesystem) read-write on device vda
+[linux] devtmpfs: mounted
+M00 TEST root-mount             PASS root=vda rootfstype=ext4 rw=true err=<nil> [t=0.2s]
+== WD stage=1
+open /dev/watchdog: ok
+identity "i6300ESB timer"
+GETTIMEOUT: 0 value=0x1e
+GETBOOTSTATUS: 0 value=0x0
+write "V": 1 <nil>
+open /dev/watchdog: ok
+SETTIMEOUT: 0 value=0x2
+write "V": 1 <nil>
+WD alive 4 s after the magic close
+open /dev/watchdog: ok
+SETTIMEOUT: 0 value=0x3
+write ".": 1 <nil>
+write ".": 1 <nil>
+write ".": 1 <nil>
+write ".": 1 <nil>
+write ".": 1 <nil>
+write ".": 1 <nil>
+write ".": 1 <nil>
+WD alive after 7 s with pings
+write ".": 1 <nil>
+WD 0 s without a ping
+WD 1 s without a ping
+WD 2 s without a ping
+WD 3 s without a ping
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=214738
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] i6300esb watchdog; it caused the last reset
+[shim] RTC epoch seconds=1798113401
+[shim] CPUs online=2
+[shim] bootargs: boot root=vda rootfstype=ext4 rw init=/cookie/wd
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.2 (commit a54e29f22eca)
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=boot
+COOKIE-M00 shim: syscalls=392 clones=3 frames_used=204/214738 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.1s]
+[linux] VFS: mounted root (ext4 filesystem) read-write on device vda
+[linux] devtmpfs: mounted
+M00 TEST root-mount             PASS root=vda rootfstype=ext4 rw=true err=<nil> [t=0.1s]
+== WD stage=2
+open /dev/watchdog: ok
+identity "i6300ESB timer"
+GETTIMEOUT: 0 value=0x1e
+GETBOOTSTATUS: 0 value=0x20
+write "V": 1 <nil>
+open /dev/watchdog: ok
+SETTIMEOUT: 0 value=0x2
+[linux] watchdog: watchdog0: watchdog did not stop!
+WD closed without V
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=214738
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] i6300esb watchdog; it caused the last reset
+[shim] RTC epoch seconds=1798113406
+[shim] CPUs online=2
+[shim] bootargs: boot root=vda rootfstype=ext4 rw init=/cookie/wd
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.2 (commit a54e29f22eca)
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=boot
+COOKIE-M00 shim: syscalls=418 clones=3 frames_used=205/214738 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+[linux] VFS: mounted root (ext4 filesystem) read-write on device vda
+[linux] devtmpfs: mounted
+M00 TEST root-mount             PASS root=vda rootfstype=ext4 rw=true err=<nil> [t=0.1s]
+== WD stage=3
+open /dev/watchdog: ok
+identity "i6300ESB timer"
+GETTIMEOUT: 0 value=0x1e
+GETBOOTSTATUS: 0 value=0x20
+write "V": 1 <nil>
+WD alive with busybox watchdog
+sh: you need to specify whom to kill
+WD alive after busybox watchdog ended
+M00 TEST init-reboot            PASS reboot cmd=0x1234567 after 14.012s [t=14.1s]
+COOKIE-BOOT syscalls served: 17:1 24:9 25:14 29:5 40:2 49:1 56:19 57:35 59:2 61:2 63:12 64:26 71:2 78:3 79:26 80:1 81:3 94:12 96:23 98:29 101:55 113:102 123:2 124:13 131:9 132:8 134:143 135:87 139:20 142:1 157:1 160:2 167:1 172:12 173:1 174:13 175:2 178:7 198:1 203:1 214:22 215:2 220:15 221:13 222:42 226:22 233:2 260:31 261:1
+COOKIE-BOOT upcalls=1078 syscalls=858 faults=191 tasks=16
+[perf] upcall syscalls=857 syscall_ms=38889 faults=0 fault_ms=0 lock_waits=34 lock_wait_ms=65 service_ms=38827
+[perf] fault_around pages=0
+[perf] fast_faults n=191 ms=4
+[perf] prefetch pages=549 dropped=0 unlocked_ms=50
+[perf] dispatch take_avg_us=20 takes=840 handoff_avg_us=189 handoffs=1078
+[perf] ext2 dev=65024 data_r=940 data_w=2 ind_r=3 ind_cached=3 ino_r=29 ino_w=13 ino_unchanged=1760 inodes=355 ra_reqs=50
+[perf] nr=101 n=54 ms=24053 avg_us=445443
+[perf] nr=260 n=31 ms=13264 avg_us=427899
+[perf] nr=221 n=13 ms=697 avg_us=53666
+[perf] nr=63 n=12 ms=265 avg_us=22150
+[perf] nr=98 n=29 ms=233 avg_us=8040
+[perf] nr=220 n=15 ms=180 avg_us=12066
+[perf] nr=40 n=2 ms=31 avg_us=15788
+[perf] nr=79 n=26 ms=30 avg_us=1167
+[perf] nr=56 n=19 ms=27 avg_us=1427
+[perf] nr=81 n=3 ms=26 avg_us=8892
+[perf] nr=71 n=2 ms=10 avg_us=5384
+[perf] nr=134 n=143 ms=8 avg_us=59
+[perf] nr=64 n=26 ms=8 avg_us=309
+[perf] nr=135 n=87 ms=5 avg_us=65
+[perf] nr=222 n=42 ms=5 avg_us=134
+[perf] nr=139 n=20 ms=4 avg_us=241
+[perf] nr=113 n=102 ms=4 avg_us=46
+[perf] nr=61 n=2 ms=3 avg_us=1868
+[perf] nr=226 n=22 ms=3 avg_us=151
+[perf] nr=96 n=23 ms=2 avg_us=117
+[perf] nr=78 n=3 ms=2 avg_us=776
+[perf] nr=57 n=35 ms=2 avg_us=58
+[perf] nr=29 n=5 ms=1 avg_us=264
+[perf] nr=214 n=22 ms=1 avg_us=54
+[perf] nr=167 n=1 ms=1 avg_us=1009
+[abi] nr=167 EINVAL n=1 first: pid=6 comm="wdprobe" a0=0x53564d41 a1=0x0 a2=0x7fff78acf000
+[abi] nr=233 EINVAL n=2 first: pid=6 comm="wdprobe" a0=0x7fff321af000 a1=0x2000000 a2=0xf
+[res] procs=1 zombies=0 threads=1 user_tasks=16 user_pages=385 shared_pages=0 files=2 ptys=0
+[res] futex_keys=0 async=0 netlink=0 tcp=0 udp=0 packet=0 shm_maps=0 devpts=0
+[res] page_cache=991 evicted=0 free_frames=211500 mounts=3
+COOKIE-BOOT virtio 0xa003e00 id=2 intid=79 irqs=201
+COOKIE-BOOT disk0 reads=140 writes=44 flushes=17 dma_pages=1011
+COOKIE-M00 shim after tests: syscalls=13092 ctxsw=7066 clones=7 faults=4130 frames_peak=5141 signals_requested=405 irqs=8188 preemptions=147
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=14278056 traps=21153 syscalls=13102 ctx_switches=7071 clones=7 threads_peak=8 futex_waits=3335 futex_wakes=1758 sleeps=4913
+[shim] STATS demand_faults=4130 frames_total=214738 frames_used=3238 frames_peak=5141 pt_frames=42 vmas=19 mmaps=97 munmaps=66 madvises=176 idle_us=25276446
+[shim] STATS signals_sent=405 signals_delivered=405 signals_dropped=0 sigreturns=405 sig_restarts=0 sig_eintr=21 fault_signals=0 sig_kicks=354
+[shim] STATS lock_acquires=25023 lock_contended=4734 lock_spins=4054017 lock_wait_us=593835 tlbi_all=0 tlbi_va=2363 locked_faults=0 rng_bytes=672
+[shim] STATS irqs=8195 timer_irqs=5596 uart_irqs=0 spurious_irqs=0 tables_freed=2 rng_source=1 sgi_irqs=2398 cpus=2 preemptions=147 idle_wfi=3869
+[shim] STATS upcall_pick_us=559850 picks=1078 upcall_to_resume_us=39472852 resumes=1062 resume_to_run_us=167055 dispatcher_wake_us=45863 wakes=832
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=451
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=75
+[shim] SYSCALL nr=64 count=185
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=5366
+[shim] SYSCALL nr=101 count=4913
+[shim] SYSCALL nr=123 count=15
+[shim] SYSCALL nr=124 count=282
+[shim] SYSCALL nr=131 count=405
+[shim] SYSCALL nr=132 count=16
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=23
+[shim] SYSCALL nr=139 count=405
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=405
+[shim] SYSCALL nr=178 count=15
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=7
+[shim] SYSCALL nr=222 count=97
+[shim] SYSCALL nr=233 count=176
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=72
+[shim] RESET
+cookie-boot: stub entered (FDT ok)
+cookie-boot: RAM 0x0000000040000000 + 0x0000000040000000
+cookie-boot: Go ELF loaded, entry 0x0000800000096ca0
+cookie-boot: MMU on, entering shim
+[shim] Cookie Shim M00 (stock Go linux/arm64 runtime host)
+[shim] boot EL=1
+[shim] PSCI version=0x0000000000010001
+[shim] free frames at handoff=214738
+[shim] firmware memory reservations checked: 0
+[shim] entropy: FEAT_RNG (RNDR)
+[shim] AT_HWCAP=0x00000000212209fb
+[shim] MIDR_EL1=0x00000000000f0510
+[shim] CNTFRQ=1000000000
+[shim] FDT cpus=2
+[shim] GICv3 dist=0x0000000008000000
+[shim] GICv3 boot redistributor=0x00000000080a0000
+[shim] virtual timer INTID=27
+[shim] PL011 RX INTID=33
+[shim] virtio-mmio devices: 1
+[shim] i6300esb watchdog
+[shim] RTC epoch seconds=1798113421
+[shim] CPUs online=2
+[shim] bootargs: boot root=vda rootfstype=ext4 rw init=/cookie/wd
+[shim] initial stack argc=3
+[shim] entering stock Go runtime at ELF entry 0x0000800000096ca0
+[shim] openat ENOENT: /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+[shim] openat ENOENT: /proc/self/cgroup
+[shim] UNSUPPORTED syscall nr=261 detail=0x000080000001f3c0
+Cookie Kernel 0.1.2 (commit a54e29f22eca)
+COOKIE-M00 kernel main: go=go1.27.5 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 NumCPU=2 mode=boot
+COOKIE-M00 shim: syscalls=349 clones=3 frames_used=186/214738 hwcap=0x212209fb cntfrq=1000000000
+M00 TEST virtio-blk-open        PASS disks=1 [t=0.0s]
+[linux] VFS: mounted root (ext4 filesystem) read-write on device vda
+[linux] devtmpfs: mounted
+M00 TEST root-mount             PASS root=vda rootfstype=ext4 rw=true err=<nil> [t=0.1s]
+== WD stage=4
+open /dev/watchdog: ok
+identity "i6300ESB timer"
+GETTIMEOUT: 0 value=0x1e
+GETBOOTSTATUS: 0 value=0x0
+write "V": 1 <nil>
+M00 TEST init-poweroff          PASS reboot cmd=0x4321fedc after 1.967s [t=2.0s]
+COOKIE-BOOT syscalls served: 17:1 24:5 25:13 29:3 40:2 56:8 57:17 59:1 63:5 64:8 71:2 79:14 81:3 94:7 96:14 98:32 101:51 113:125 123:2 124:8 131:15 132:8 134:127 135:54 139:22 142:1 160:2 167:1 172:16 173:1 174:9 175:2 178:7 198:1 203:1 214:14 220:10 221:9 222:36 226:14 233:2 260:20 261:1
+COOKIE-BOOT upcalls=915 syscalls=694 faults=182 tasks=11
+[perf] upcall syscalls=695 syscall_ms=2959 faults=0 fault_ms=0 lock_waits=46 lock_wait_ms=42 service_ms=2932
+[perf] fault_around pages=0
+[perf] fast_faults n=182 ms=4
+[perf] prefetch pages=549 dropped=0 unlocked_ms=27
+[perf] dispatch take_avg_us=14 takes=691 handoff_avg_us=170 handoffs=916
+[perf] ext2 dev=65024 data_r=940 data_w=1 ind_r=3 ind_cached=3 ino_r=29 ino_w=8 ino_unchanged=1051 inodes=355 ra_reqs=50
+[perf] nr=260 n=20 ms=1267 avg_us=63381
+[perf] nr=221 n=9 ms=738 avg_us=82011
+[perf] nr=98 n=32 ms=351 avg_us=10986
+[perf] nr=63 n=5 ms=250 avg_us=50165
+[perf] nr=101 n=51 ms=79 avg_us=1564
+[perf] nr=220 n=10 ms=74 avg_us=7470
+[perf] nr=81 n=3 ms=50 avg_us=16697
+[perf] nr=40 n=2 ms=39 avg_us=19792
+[perf] nr=79 n=14 ms=20 avg_us=1479
+[perf] nr=56 n=8 ms=18 avg_us=2354
+[perf] nr=113 n=125 ms=17 avg_us=137
+[perf] nr=134 n=127 ms=6 avg_us=50
+[perf] nr=203 n=1 ms=5 avg_us=5693
+[perf] nr=64 n=8 ms=4 avg_us=590
+[perf] nr=135 n=54 ms=4 avg_us=83
+[perf] nr=222 n=36 ms=4 avg_us=122
+[perf] nr=139 n=22 ms=4 avg_us=184
+[perf] nr=226 n=14 ms=2 avg_us=190
+[perf] nr=96 n=14 ms=2 avg_us=184
+[perf] nr=71 n=2 ms=2 avg_us=1238
+[perf] nr=57 n=17 ms=1 avg_us=69
+[perf] nr=214 n=14 ms=1 avg_us=74
+[perf] nr=167 n=1 ms=1 avg_us=1035
+[perf] nr=131 n=15 ms=1 avg_us=67
+[perf] nr=59 n=1 ms=0 avg_us=793
+[abi] nr=167 EINVAL n=1 first: pid=6 comm="wdprobe" a0=0x53564d41 a1=0x0 a2=0x7fff9d35e000
+[abi] nr=233 EINVAL n=2 first: pid=6 comm="wdprobe" a0=0x7fff56a3e000 a1=0x2000000 a2=0xf
+[res] procs=0 zombies=0 threads=0 user_tasks=11 user_pages=0 shared_pages=0 files=0 ptys=0
+[res] futex_keys=0 async=0 netlink=0 tcp=0 udp=0 packet=0 shm_maps=0 devpts=0
+[res] page_cache=990 evicted=0 free_frames=211367 mounts=3
+COOKIE-BOOT virtio 0xa003e00 id=2 intid=79 irqs=177
+COOKIE-BOOT disk0 reads=140 writes=26 flushes=11 dma_pages=1010
+COOKIE-M00 shim after tests: syscalls=8780 ctxsw=4747 clones=7 faults=3427 frames_peak=4761 signals_requested=194 irqs=4232 preemptions=123
+COOKIE-M00 RESULT: PASS
+[shim] EXIT code=0 reason=exit_group
+[shim] STATS uptime_us=2325749 traps=14813 syscalls=8791 ctx_switches=4749 clones=7 threads_peak=8 futex_waits=2166 futex_wakes=1196 sleeps=2695
+[shim] STATS demand_faults=3427 frames_total=214738 frames_used=3371 frames_peak=4761 pt_frames=30 vmas=20 mmaps=96 munmaps=66 madvises=90 idle_us=1606906
+[shim] STATS signals_sent=194 signals_delivered=194 signals_dropped=0 sigreturns=194 sig_restarts=0 sig_eintr=37 fault_signals=0 sig_kicks=117
+[shim] STATS lock_acquires=16569 lock_contended=1823 lock_spins=4519480 lock_wait_us=657166 tlbi_all=0 tlbi_va=1129 locked_faults=0 rng_bytes=448
+[shim] STATS irqs=4241 timer_irqs=2915 uart_irqs=0 spurious_irqs=0 tables_freed=2 rng_source=1 sgi_irqs=1149 cpus=2 preemptions=124 idle_wfi=1755
+[shim] STATS upcall_pick_us=482466 picks=916 upcall_to_resume_us=3457394 resumes=905 resume_to_run_us=95965 dispatcher_wake_us=46435 wakes=687
+[shim] SYSCALL nr=19 count=1
+[shim] SYSCALL nr=20 count=1
+[shim] SYSCALL nr=21 count=1
+[shim] SYSCALL nr=22 count=117
+[shim] SYSCALL nr=25 count=6
+[shim] SYSCALL nr=56 count=2
+[shim] SYSCALL nr=63 count=40
+[shim] SYSCALL nr=64 count=141
+[shim] SYSCALL nr=94 count=1
+[shim] SYSCALL nr=98 count=3421
+[shim] SYSCALL nr=101 count=2695
+[shim] SYSCALL nr=123 count=3
+[shim] SYSCALL nr=124 count=1303
+[shim] SYSCALL nr=131 count=194
+[shim] SYSCALL nr=132 count=16
+[shim] SYSCALL nr=134 count=114
+[shim] SYSCALL nr=135 count=23
+[shim] SYSCALL nr=139 count=194
+[shim] SYSCALL nr=167 count=1
+[shim] SYSCALL nr=172 count=194
+[shim] SYSCALL nr=178 count=15
+[shim] SYSCALL nr=215 count=66
+[shim] SYSCALL nr=220 count=7
+[shim] SYSCALL nr=222 count=96
+[shim] SYSCALL nr=233 count=90
+[shim] SYSCALL nr=261 count=1 unsupported=1
+[shim] SYSCALL nr=278 count=48
+[shim] POWEROFF

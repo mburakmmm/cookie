@@ -1,0 +1,5 @@
+PASS watchdog-nodevice (reported)
+PASS watchdog-badvalue (reported)
+PASS watchdog-hang (interrupts masked on every CPU before init: reset after cookie.watchdog=6)
+PASS watchdog-control (the same hang without cookie.watchdog=: the machine stays hung)
+PASS watchdog-user (/dev/watchdog: magic close, pings, expiry, busybox watchdog; boot status 0, 0x20, 0x20, 0)

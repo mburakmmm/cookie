@@ -445,6 +445,32 @@ TEXT ·MMIOWrite32(SB),NOSPLIT|NOFRAME,$0-12
 	MOVW	R1, (R0)
 	RET
 
+// The 16- and 8-bit forms, for PCI configuration space and registers whose
+// access size matters.
+// func MMIORead16(va uintptr) uint16
+TEXT ·MMIORead16(SB),NOSPLIT|NOFRAME,$0-10
+	MOVD	va+0(FP), R0
+	MOVHU	(R0), R1
+	DMB	$0x9	// ld
+	MOVH	R1, ret+8(FP)
+	RET
+
+// func MMIOWrite16(va uintptr, v uint16)
+TEXT ·MMIOWrite16(SB),NOSPLIT|NOFRAME,$0-10
+	MOVD	va+0(FP), R0
+	MOVHU	v+8(FP), R1
+	DSB	$0xe	// st
+	MOVH	R1, (R0)
+	RET
+
+// func MMIOWrite8(va uintptr, v uint8)
+TEXT ·MMIOWrite8(SB),NOSPLIT|NOFRAME,$0-9
+	MOVD	va+0(FP), R0
+	MOVBU	v+8(FP), R1
+	DSB	$0xe	// st
+	MOVB	R1, (R0)
+	RET
+
 // func PTimerArm(cval uint64)  -- CNTP_CVAL_EL0 = cval, CNTP_CTL_EL0 = ENABLE
 // (the EL1 physical timer: used only by the shim's sampling profiler)
 TEXT ·PTimerArm(SB),NOSPLIT|NOFRAME,$0-8

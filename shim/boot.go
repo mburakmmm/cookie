@@ -182,6 +182,7 @@ func bootInitPlatform() uintptr {
 		return rc
 	}
 	devInit(blob) // virtio-mmio devices for kernel drivers (M06)
+	watchdogInit(blob)
 	if n, ok := blob.FindCompatible("arm,pl031"); ok {
 		if p, ok := blob.Prop(n, "reg"); ok {
 			if pa, _, ok := fdt.Reg(p, 0); ok {
@@ -463,6 +464,10 @@ func buildInitialStack() (uintptr, bool) {
 				traceSyscalls = true
 				logs("syscall trace enabled")
 			}
+			continue
+		}
+		if hasPrefix(tok, n, "cookie.watchdog=") {
+			watchdogBoot(parseInt(tok+16, n-16))
 			continue
 		}
 		if hasPrefix(tok, n, "panic=") {

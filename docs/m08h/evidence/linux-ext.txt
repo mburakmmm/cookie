@@ -116,4 +116,85 @@ unlink: read-only file system
 remount rw: 0
 fsync: <nil>
 rc=0
+stat /dev/watchdog: <nil> mode=20600 misc=true
+stat /dev/watchdog0: <nil> mode=20600 misc=false
+open /dev/watchdog: ok
+open /dev/watchdog: errno 16
+open /dev/watchdog0: errno 16
+GETSUPPORT: 0 options=0x8180
+GETSTATUS: 0 value=0x8000
+GETSTATUS: 0 value=0x0
+KEEPALIVE: 0 value=0x7
+GETSTATUS: 0 value=0x8000
+GETBOOTSTATUS: 0 value=0x0
+GETTIMEOUT: 0 value=0x1e
+SETTIMEOUT 40: 0 value=0x28
+GETTIMEOUT: 0 value=0x28
+SETTIMEOUT 0: errno 22 value=0x0
+GETTIMEOUT: 0 value=0x28
+SETTIMEOUT -1: errno 22 value=-0x1
+GETTIMEOUT: 0 value=0x28
+SETTIMEOUT 1073741824: errno 22 value=0x40000000
+GETTIMEOUT: 0 value=0x28
+SETTIMEOUT 1: 0 value=0x1
+GETTIMEOUT: 0 value=0x1
+SETTIMEOUT 30: 0 value=0x1e
+GETTIMEOUT: 0 value=0x1e
+GETPRETIMEOUT: 0 value=0x0
+GETTIMELEFT: errno 95 value=-0x1
+GETTEMP: errno 25 value=-0x1
+unknown ioctl: errno 25 value=-0x1
+ioctl 0x80285700 with a bad pointer: errno 14
+ioctl 0x80045701 with a bad pointer: errno 14
+ioctl 0x80045704 with a bad pointer: errno 14
+ioctl 0xc0045706 with a bad pointer: errno 14
+ioctl 0x80045707 with a bad pointer: errno 14
+GETSTATUS: 0 value=0x0
+write "x": 1 <nil>
+GETSTATUS: 0 value=0x8000
+write "": 0 <nil>
+GETSTATUS: 0 value=0x0
+write "abVcd": 5 <nil>
+GETSTATUS: 0 value=0x8100
+GETSTATUS: 0 value=0x100
+write "": 0 <nil>
+GETSTATUS: 0 value=0x100
+write "x": 1 <nil>
+GETSTATUS: 0 value=0x8000
+write from a bad pointer: errno 14
+SETOPTIONS 0: errno 25 value=0x0
+SETOPTIONS 4: errno 25 value=0x4
+SETOPTIONS DISABLECARD: 0 value=0x1
+GETSTATUS: 0 value=0x0
+KEEPALIVE while disabled: 0 value=0x0
+GETSTATUS: 0 value=0x0
+write "x": 1 <nil>
+GETSTATUS: 0 value=0x0
+SETTIMEOUT 20 while disabled: 0 value=0x14
+GETSTATUS: 0 value=0x0
+SETOPTIONS ENABLECARD: 0 value=0x2
+GETSTATUS: 0 value=0x8000
+SETOPTIONS both: 0 value=0x3
+GETSTATUS: 0 value=0x8000
+lseek: errno 29
+fsync: errno 22
+poll: 1 revents=0x145
+open /dev/watchdog: errno 16
+open /dev/watchdog0: ok
+GETSTATUS: 0 value=0x8000
+GETTIMEOUT: 0 value=0x14
+write "V": 1 <nil>
+close: <nil>
+read: errno 22
+GETSTATUS: 0 value=0x8000
+write "V": 1 <nil>
+close: <nil>
+RLIMIT_NOFILE 3: 0
+open /dev/watchdog: errno 24
+open /no/such/file: errno 24
+create at the limit: too many open files
+created: no such file or directory
+open /dev/watchdog: ok
+write "V": 1 <nil>
+close: <nil>
 == END ext

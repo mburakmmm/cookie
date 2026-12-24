@@ -40,6 +40,11 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		flags &= oPath | oCloexec | oDirectory | oNofollow
 		acc = oRDONLY
 	}
+	// As on Linux the descriptor comes first: without one nothing may be
+	// created, and no device opened (a watchdog would start).
+	if p.fds.full() {
+		return -EMFILE
+	}
 	created := false
 	var ino *inode
 	var im *mount

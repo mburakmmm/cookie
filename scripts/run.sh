@@ -15,6 +15,8 @@
 #      ending QEMU.
 #      CUT="<text>:<seconds>": power cut: QEMU is killed that long after the
 #      console shows <text> (exit status 137).
+#      FREEZE="<text>": the machine hangs when the console shows <text>:
+#      every CPU loops with interrupts masked (scripts/freeze.py).
 . "$(dirname "$0")/common.sh"
 img="${IMG:-$BUILD/cookie-m00.img}"
 timeout_s="${TIMEOUT:-120}"
@@ -41,6 +43,9 @@ args+=( -global virtio-mmio.force-legacy=false ) # modern (v2) transport for eve
 # shellcheck disable=SC2206
 [ -n "${QEMU_ARGS:-}" ] && args+=( $QEMU_ARGS )
 [ $# -gt 0 ] && args+=( -append "$*" )
+if [ -n "${FREEZE:-}" ]; then # (a short path: the limit for sockets is 104 bytes)
+  gdbdir=$(mktemp -d /tmp/cookie-gdb.XXXXXX); args+=( -gdb "unix:$gdbdir/s,server=on,wait=off" )
+fi
 # Portable timeout (macOS has no coreutils timeout by default).
 feeder=""
 if [ -n "${FEED:-}" ]; then
@@ -58,6 +63,10 @@ pid=$!
 # a timed-out run always reports status 124 (as coreutils timeout).
 rm -f "$log.timeout"
 ( sleep "$timeout_s"; touch "$log.timeout"; kill -TERM $pid 2>/dev/null ) & watchdog=$!
+freezer=""
+if [ -n "${FREEZE:-}" ]; then
+  python3 -I "$(dirname "$0")/freeze.py" "$gdbdir/s" "$log.tmp" "$FREEZE" > "$log.freeze" 2>&1 & freezer=$!
+fi
 cutter=""
 if [ -n "${CUT:-}" ]; then
   ( while kill -0 $pid 2>/dev/null; do
@@ -67,6 +76,7 @@ if [ -n "${CUT:-}" ]; then
 fi
 rc=0; wait $pid || rc=$?
 [ -n "$cutter" ] && { kill "$cutter" 2>/dev/null || true; wait "$cutter" 2>/dev/null || true; }
+[ -n "$freezer" ] && { kill "$freezer" 2>/dev/null || true; wait "$freezer" 2>/dev/null || true; rm -rf "${gdbdir:?}"; }
 kill $watchdog 2>/dev/null || true; wait $watchdog 2>/dev/null || true
 [ -n "$feeder" ] && { kill "$feeder" 2>/dev/null || true; wait "$feeder" 2>/dev/null || true; rm -f "$log.fifo"; }
 if [ -f "$log.timeout" ]; then rc=124; echo "[run.sh] TIMEOUT after ${timeout_s}s" >> "$log.tmp"; rm -f "$log.timeout"; fi
