@@ -35,7 +35,7 @@ func mkfsFat(t *testing.T, bits, mb, spc int) string {
 		t.Fatal(err)
 	}
 	out, err := exec.Command(fatTool(t, "newfs_msdos"), "-F", fmt.Sprint(bits), "-c", fmt.Sprint(spc), "-S", "512",
-		"-s", fmt.Sprint(mb*2048), "-h", "16", "-u", "63", "-v", "COOKIE", img).CombinedOutput()
+		"-s", fmt.Sprint(mb*2048), "-h", "16", "-u", "63", "-o", "0", "-v", "COOKIE", img).CombinedOutput()
 	if err != nil {
 		t.Fatalf("newfs_msdos: %v\n%s", err, out)
 	}

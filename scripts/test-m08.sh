@@ -80,7 +80,7 @@ FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$ab/root.ext4" >/dev/null
   for f in "$ab/vars"/*; do echo "write $f /cookie/abvars/${f##*/}"; done; } > "$ab/debugfs.cmd"
 E2FSPROGS_FAKE_TIME=1797000000 "$E2/debugfs" -w -f "$ab/debugfs.cmd" "$ab/root.ext4" > "$ab/debugfs.log" 2>&1
 python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(100 << 20)' "$ab/esp.img"
-/sbin/newfs_msdos -F 32 -c 2 -S 512 -h 16 -u 63 -s 204800 -v ESP "$ab/esp.img" > /dev/null 2>&1
+/sbin/newfs_msdos -F 32 -c 2 -S 512 -h 16 -u 63 -o 0 -s 204800 -v ESP "$ab/esp.img" > /dev/null 2>&1
 "$BUILD/mkgpt" -out "$ab/disk.img" -size $(( rootsize / 1048576 + 108 ))M -disk-guid $disk_guid \
   -part "name=root,type=linux,guid=$root_guid,file=$ab/root.ext4" \
   -part "name=esp,type=esp,guid=6b6f6f63-6965-4d30-3800-000000000002,file=$ab/esp.img" > "$ab/mkgpt.txt"
