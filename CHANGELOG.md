@@ -4,8 +4,13 @@ Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
-## Unreleased
+## 0.1.1
 
+Update from 0.1.0: it can lose files on ext2, ext3 and ext4.
+
+- **Fix, data loss (0.1.0 affected):** a directory not yet read in this boot
+  was taken for empty on ext2/3/4: rmdir removed it with its contents, and
+  a rename wrote it back empty.
 - UEFI: the arm64 Image is also a PE32+ EFI application (own EFI stub,
   Assembly): UEFI firmware starts it directly, boot arguments come from the
   load options; the `-kernel` (Linux boot protocol) path is unchanged.
@@ -15,9 +20,6 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
   of the well-known boot variables, immutable non-boot variables.
 - A/B boot entries with BootNext trials, BootOrder commits and rollback;
   `panic=N`, `reboot(2)` RESTART (PSCI reset), `/proc/cmdline`.
-- **Fix, data loss (0.1.0 affected):** a directory not yet read in this boot
-  was taken for empty on ext2/3/4: rmdir removed it with its contents, and
-  a rename wrote it back empty.
 - vfat (FAT12/16/32, long names), read and write, with a crash-safe write
   order; `mount -t vfat`. Cookie installs kernel images on the ESP itself.
 - efivarfs and vfat match Linux 6.12 in a differential run under the same
