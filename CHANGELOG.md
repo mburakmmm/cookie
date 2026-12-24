@@ -4,6 +4,32 @@ Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
+## 0.1.2
+
+Hardening release. Update from 0.1.0 and 0.1.1: any user could crash the
+kernel or lose directories (the first three items).
+
+- **Fix, crash:** sendfile to a tmpfs file at an offset near 2^63 was a
+  kernel panic. All file writes (write, pwrite, writev, sendfile) now pass
+  one check: offset overflow, RLIMIT_FSIZE, the largest file of the file
+  system. A failed write beyond that limit no longer leaves a huge size on
+  ext2/3/4; lseek and truncate refuse such offsets too.
+- **Fix, data loss:** renameat2(RENAME_EXCHANGE) of a directory with one of
+  the directories above it cut both off the tree.
+- **Fix, data loss:** after a failed ext4 journal commit the metadata was
+  dropped and the file system went on. A failed metadata write, commit or
+  device flush now makes the volume read-only, and fsync, sync and msync
+  report EIO from then on (they used to succeed on a stopped volume).
+- **Fix (0.1.1):** unlink on a read-only efivarfs deleted the firmware
+  variable although it returned EROFS; FS_IOC_SETFLAGS ignored read-only.
+- **Fix (0.1.1):** vfat forgot a write barrier after a failed flush.
+- A block that cannot be written fails the fsync of its own file, and no
+  longer keeps the other files from the disk.
+- Remounting read-only is refused (EBUSY) while files on the mount are open
+  or mapped for writing; moving a directory to another parent needs write
+  permission on the directory, both as on Linux.
+- The boot image no longer depends on the directory it is built in.
+
 ## 0.1.1
 
 Update from 0.1.0: it can lose files on ext2, ext3 and ext4.

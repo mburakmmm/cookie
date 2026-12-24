@@ -1,30 +1,34 @@
 #!/bin/sh
-# M08 A/B boot test, PID 1 on the Alpine root (scripts/test-m08.sh,
-# "release-ab"). Boot entries are UEFI variables written through efivarfs
-# (the Linux interface); the firmware's BootNext is a one-shot trial and
-# BootOrder the committed choice:
-#   stage 1 (installer, booted by -kernel): three free Boot#### numbers
-#           (as efibootmgr: never an existing entry) for slot A, slot B
-#           and slot C (an image whose init= is missing, so its boot
-#           panics); BootOrder = A, the previous order, B, C (every entry
-#           is in BootOrder, as efibootmgr -c does: EDK2 takes numbers
-#           missing from BootOrder as free for its own entries); BootNext =
-#           B (trial of B);
-#   stage 2 (slot B, by BootNext): health check, then commit B: BootOrder =
-#           B, then the rest;
-#   stage 3 (slot B, by BootOrder): trial of C: BootNext = C, reboot;
-#           C panics (panic=-1: reset), the firmware falls back to BootOrder;
-#   stage 4 (slot B again): the rollback is checked.
+# A/B update between two kernel releases, PID 1 on the Alpine root
+# (scripts/ab-test.sh). Boot entries are UEFI variables written through
+# efivarfs (the Linux interface); the firmware's BootNext is a one-shot
+# trial and BootOrder the committed choice:
+#   stage 1 (OLD kernel, booted by -kernel): verifies the NEW release
+#           package (cookie-release verify, the public key given by the
+#           image builder), refuses a package with one changed byte, and
+#           installs slot A = OLD, slots B and C = NEW. Three free Boot####
+#           numbers (as efibootmgr: never an existing entry); C's init= is
+#           missing, so its boot panics. BootOrder = A, the previous order,
+#           B, C (every entry is in BootOrder, as efibootmgr -c does: EDK2
+#           takes numbers missing from BootOrder as free for its own);
+#           BootNext = C;
+#   -       NEW from slot C panics (panic=-1: reset), the firmware falls
+#           back to BootOrder;
+#   stage 2 (slot A): the OLD release runs again. BootNext = B, reboot;
+#   stage 3 (slot B): NEW runs, health check, commit: BootOrder = B, ...;
+#   stage 4 (slot B, by BootOrder): the running NEW system updates slot A.
+# cut=1: a loop that keeps replacing slot A, until the host cuts the power;
+# the next boot (by BootOrder) finds /cookie/cut and checks the slots.
 # The slot images are put on the EFI system partition (vda2, empty at
 # first) by Cookie itself, through its vfat: each is written under another
 # name, synced and renamed into place, then read back after a new mount.
-# Stage 2 replaces slot A that way from the running system (an update).
-# Each stage prints one "== AB" line with the variables as hex
-# (attributes then data, as efivarfs shows them). The firmware may append
-# its own entries to BootOrder at every boot.
+# Each stage prints "== AB" lines with the variables as hex (attributes
+# then data, as efivarfs shows them). The firmware may append its own
+# entries to BootOrder at every boot.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
+[ -c /dev/null ] || mount -t devtmpfs dev /dev
 V=/sys/firmware/efi/efivars G=8be4df61-93ca-11d2-aa0d-00e098032b8c
 fail() { echo "AB FAIL $*"; }
 mount -t efivarfs efivarfs $V || fail "efivarfs mount"
@@ -38,23 +42,57 @@ put16() {
 	{ printf '\007\000\000\000'; for w in "$@"; do le16 "$w"; done; } > /cookie/ab.tmp
 	cat /cookie/ab.tmp > "$V/$n-$G" || fail "write $n"
 }
-mkdir -p /esp
-# install SLOT...: /cookie/kernel.efi becomes the image of each slot.
+esp() { mount -t vfat $1 /dev/vda2 /esp || fail "esp mount $1"; }
+sum() { sha256sum < "$1" | cut -d' ' -f1; }
+# install IMAGE SLOT...: IMAGE becomes the kernel of each slot.
 install() {
-	mount -t vfat /dev/vda2 /esp && mkdir -p /esp/EFI/cookie || fail "esp mount"
+	img=$1; shift
+	esp; mkdir -p /esp/EFI/cookie
 	for sl in "$@"; do
-		cp /cookie/kernel.efi /esp/EFI/cookie/$sl.new && sync && mv /esp/EFI/cookie/$sl.new /esp/EFI/cookie/$sl.efi || fail "install $sl"
+		cp $img /esp/EFI/cookie/$sl.new && sync && mv /esp/EFI/cookie/$sl.new /esp/EFI/cookie/$sl.efi || fail "install $sl"
 	done
 	umount /esp || fail "esp umount"
-	mount -t vfat -o ro /dev/vda2 /esp || fail "esp mount ro"
-	for sl in "$@"; do cmp /cookie/kernel.efi /esp/EFI/cookie/$sl.efi && echo "== AB installed $sl.efi" || fail "verify $sl"; done
+	esp "-o ro"
+	for sl in "$@"; do cmp $img /esp/EFI/cookie/$sl.efi && echo "== AB installed $sl.efi = ${img##*/}" || fail "verify $sl"; done
 	umount /esp || fail "esp umount ro"
 }
-slot=$(sed -n 's/.* slot=\([a-z]\).*/\1/p' /proc/cmdline)
+finish() { sync; mount -o remount,ro / || echo "== REMOUNT RO FAILED"; }
+mkdir -p /esp
+arg() { sed -n "s/.* $1=\([^ ]*\).*/\1/p" /proc/cmdline; }
+slot=$(arg slot)
+ver=$(sed -n 's/.*Cookie[^0-9]*\([0-9][0-9.]*\).*/\1/p' /proc/version)
+if [ "$(arg cut)" = 1 ]; then
+	: > /cookie/cut; sync
+	i=0
+	while :; do
+		i=$((i + 1)); img=/cookie/old.efi; [ $((i % 2)) = 1 ] && img=/cookie/new.efi
+		esp; f=/esp/EFI/cookie/a
+		echo "== CUT $i copy"; cp $img $f.new; echo "== CUT $i sync"; sync; echo "== CUT $i rename"; mv $f.new $f.efi; echo "== CUT $i umount"
+		umount /esp || fail "esp umount"
+	done
+fi
+if [ -e /cookie/cut ]; then
+	esp "-o ro"
+	a=$(sum /esp/EFI/cookie/a.efi) b=$(sum /esp/EFI/cookie/b.efi)
+	case $a in $(sum /cookie/old.efi)) w=old ;; $(sum /cookie/new.efi)) w=new ;; *) w=DAMAGED; fail "slot A is neither image" ;; esac
+	[ "$b" = "$(sum /cookie/new.efi)" ] || fail "slot B, which was not being written, is damaged"
+	umount /esp
+	install /cookie/new.efi a # the interrupted update can simply be run again
+	echo "== AB after the power cut: slot=$slot kernel=$ver A=$w B=intact"
+	finish; exec poweroff -f
+fi
 stage=$(( $(cat /cookie/ab.stage 2>/dev/null || echo 0) + 1 )); echo $stage > /cookie/ab.stage
-echo "== AB stage=$stage slot=$slot BootCurrent=$(hex $V/BootCurrent-$G) BootNext=$(hex $V/BootNext-$G) BootOrder=$(hex $V/BootOrder-$G)"
+echo "== AB stage=$stage slot=$slot kernel=$ver BootCurrent=$(hex $V/BootCurrent-$G) BootNext=$(hex $V/BootNext-$G) BootOrder=$(hex $V/BootOrder-$G)"
 case $stage in
-1)	install a b c
+1)	R=/cookie/cookie-release
+	$R verify -pub /cookie/rel.pub /cookie/new.tar || fail "the new package does not verify"
+	img=$(tar -tf /cookie/new.tar | grep '/Image$')
+	tar -xOf /cookie/new.tar "$img" > /cookie/new.efi || fail "unpack"
+	cp /cookie/new.tar /cookie/bad.tar
+	printf X | dd of=/cookie/bad.tar bs=1 seek=9000000 conv=notrunc 2>/dev/null
+	$R verify -pub /cookie/rel.pub /cookie/bad.tar && fail "a changed package verifies" || echo "== AB changed package refused"
+	unlink /cookie/bad.tar
+	install /cookie/old.efi a; install /cookie/new.efi b c
 	set --
 	i=1
 	while [ $# -lt 3 ] && [ $i -lt 4096 ]; do
@@ -68,20 +106,18 @@ case $stage in
 	mkdir "$V/dir-$G" 2>/dev/null && fail "mkdir allowed"
 	printf '\007\000\000\000\001' > "$V/BootNext-$G" 2>/dev/null && fail "malformed BootNext accepted"
 	put16 BootOrder $A $(order) $B $C
-	put16 BootNext $B
+	put16 BootNext $C
 	echo "== AB slots A=$A B=$B C=$C order=$(hex $V/BootOrder-$G) next=$(hex $V/BootNext-$G)" ;;
 2)	read A B C < /cookie/ab.slots
+	put16 BootNext $B
+	echo "== AB rolled back to $ver, trial B next=$(hex $V/BootNext-$G)"
+	finish; exec reboot -f ;;
+3)	read A B C < /cookie/ab.slots
 	[ "$slot" = b ] || fail "trial did not boot slot B"
 	put16 BootOrder $B $(order | grep -v "^$B$")
-	install a
-	echo "== AB committed order=$(hex $V/BootOrder-$G)" ;;
-3)	read A B C < /cookie/ab.slots
-	put16 BootNext $C
-	echo "== AB trial C next=$(hex $V/BootNext-$G)"
-	sync; mount -o remount,ro /; exec reboot -f ;;
-4)	[ "$slot" = b ] || fail "rollback did not boot slot B"
-	echo "== AB rollback slot=$slot" ;;
+	echo "== AB committed $ver order=$(hex $V/BootOrder-$G)" ;;
+4)	install /cookie/new.efi a
+	echo "== AB updated slot A from $ver in slot $slot" ;;
 esac
-sync
-mount -o remount,ro / || echo "== REMOUNT RO FAILED"
+finish
 exec poweroff -f

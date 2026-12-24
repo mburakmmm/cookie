@@ -13,6 +13,8 @@
 #      by the firmware's boot entries instead. REBOOT=1: a guest
 #      reset restarts the machine (the firmware boots again) instead of
 #      ending QEMU.
+#      CUT="<text>:<seconds>": power cut: QEMU is killed that long after the
+#      console shows <text> (exit status 137).
 . "$(dirname "$0")/common.sh"
 img="${IMG:-$BUILD/cookie-m00.img}"
 timeout_s="${TIMEOUT:-120}"
@@ -56,7 +58,15 @@ pid=$!
 # a timed-out run always reports status 124 (as coreutils timeout).
 rm -f "$log.timeout"
 ( sleep "$timeout_s"; touch "$log.timeout"; kill -TERM $pid 2>/dev/null ) & watchdog=$!
+cutter=""
+if [ -n "${CUT:-}" ]; then
+  ( while kill -0 $pid 2>/dev/null; do
+      if grep -qaF -- "${CUT%:*}" "$log.tmp"; then sleep "${CUT##*:}"; kill -KILL $pid 2>/dev/null; break; fi
+      sleep 0.05
+    done ) & cutter=$!
+fi
 rc=0; wait $pid || rc=$?
+[ -n "$cutter" ] && { kill "$cutter" 2>/dev/null || true; wait "$cutter" 2>/dev/null || true; }
 kill $watchdog 2>/dev/null || true; wait $watchdog 2>/dev/null || true
 [ -n "$feeder" ] && { kill "$feeder" 2>/dev/null || true; wait "$feeder" 2>/dev/null || true; rm -f "$log.fifo"; }
 if [ -f "$log.timeout" ]; then rc=124; echo "[run.sh] TIMEOUT after ${timeout_s}s" >> "$log.tmp"; rm -f "$log.timeout"; fi
