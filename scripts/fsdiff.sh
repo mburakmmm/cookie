@@ -25,7 +25,7 @@ margs+=( "/hardprobe=$out/hardprobe" )
 for m in "$mods"/*.ko; do margs+=( "/mods/$(basename "$m")=$m" ); done
 python3 -I "$ROOT/scripts/mkcpio.py" "$out/linux.cpio" "${margs[@]}"
 python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(256 << 20)' "$out/fat-cookie.img"
-/sbin/newfs_msdos -F 32 -c 4 -S 512 -h 16 -u 63 -o 0 -s $((256*2048)) -I 0x12345678 -v COOKIE "$out/fat-cookie.img" >/dev/null 2>&1
+"$ROOT/scripts/mkfat.sh" "$out/fat-cookie.img" -F 32 -c 4 -S 512 -h 16 -u 63 -o 0 -s $((256*2048)) -I 0x12345678 -v COOKIE
 cp "$out/fat-cookie.img" "$out/fat-linux.img"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.img" >/dev/null

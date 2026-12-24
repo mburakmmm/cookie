@@ -34,8 +34,9 @@ func mkfsFat(t *testing.T, bits, mb, spc int) string {
 	if err := os.Truncate(img, int64(mb)<<20); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(fatTool(t, "newfs_msdos"), "-F", fmt.Sprint(bits), "-c", fmt.Sprint(spc), "-S", "512",
-		"-s", fmt.Sprint(mb*2048), "-h", "16", "-u", "63", "-o", "0", "-v", "COOKIE", img).CombinedOutput()
+	fatTool(t, "newfs_msdos")
+	out, err := exec.Command("../../scripts/mkfat.sh", img, "-F", fmt.Sprint(bits), "-c", fmt.Sprint(spc), "-S", "512",
+		"-s", fmt.Sprint(mb*2048), "-h", "16", "-u", "63", "-o", "0", "-v", "COOKIE").CombinedOutput()
 	if err != nil {
 		t.Fatalf("newfs_msdos: %v\n%s", err, out)
 	}

@@ -22,7 +22,7 @@ one() { # fs, kind (flush|write), writes before the fault
   local fs=$1 kind=$2 after=$3 n="$1-$2" why="" s img="$out/$1-$2.img"
   python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(64 << 20)' "$img"
   if [ $fs = ext4 ]; then E2FSPROGS_FAKE_TIME=1797000000 "$E2/mke2fs" -q -t ext4 -b 4096 "$img"
-  else /sbin/newfs_msdos -F 32 -c 1 -S 512 -h 16 -u 63 -o 0 -s 131072 "$img" >/dev/null 2>&1; fi
+  else "$ROOT/scripts/mkfat.sh" "$img" -F 32 -c 1 -S 512 -h 16 -u 63 -o 0 -s 131072; fi
   { for ((s = 1; s <= after; s++)); do printf '[set-state]\nevent = "write_aio"\nstate = "%d"\nnew_state = "%d"\n' $s $((s + 1)); done
     printf '[inject-error]\nevent = "write_aio"\niotype = "%s"\nstate = "%d"\nerrno = "5"\nonce = "on"\n' $kind $((after + 1)); } > "$out/$n.conf"
   boot "$n" "file.driver=blkdebug,file.config=$out/$n.conf,file.image.driver=file,file.image.filename=$img" fs=$fs kind=$kind phase=fault

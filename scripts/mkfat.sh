@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Formats an existing image file as FAT with macOS's newfs_msdos.
+# Usage: mkfat.sh IMAGE newfs_msdos-options...
+# The newfs_msdos of macOS 15 refuses regular files ("Cannot get partition
+# offset"): there the image is attached as a raw disk (hdiutil, not
+# mounted), formatted through the device and detached. MKFAT_ATTACH=1
+# forces that way.
+set -euo pipefail
+img="${1:?usage: mkfat.sh IMAGE options...}"; shift
+if [ "${MKFAT_ATTACH:-0}" != 1 ] && err=$(/sbin/newfs_msdos "$@" "$img" 2>&1 >/dev/null); then exit 0; fi
+dev=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage "$img" 2>/dev/null | awk 'NR==1 {print $1}')
+case "$dev" in /dev/disk[0-9]*) ;; *) echo "mkfat: cannot attach $img (${err:-})" >&2; exit 1 ;; esac
+rc=0; /sbin/newfs_msdos "$@" "${dev/disk/rdisk}" >/dev/null || rc=$?
+for i in 1 2 3 4 5; do hdiutil detach "$dev" >/dev/null 2>&1 && exit $rc; sleep 1; done
+echo "mkfat: cannot detach $dev" >&2; exit 1
