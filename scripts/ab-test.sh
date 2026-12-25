@@ -53,9 +53,13 @@ SIZE=384M FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$ab/root.ext4" >/dev/null
   echo "write $(ls "$key"/rel/*.tar) /cookie/new.tar"
   for f in "$ab/vars"/*; do echo "write $f /cookie/abvars/${f##*/}"; done; } > "$ab/debugfs.cmd"
 E2FSPROGS_FAKE_TIME=1797000000 "$E2/debugfs" -w -f "$ab/debugfs.cmd" "$ab/root.ext4" > "$ab/debugfs.log" 2>&1
-python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(110 << 20)' "$ab/esp.img"
-"$ROOT/scripts/mkfat.sh" "$ab/esp.img" -F 32 -c 2 -S 512 -h 16 -u 63 -o 0 -s 225280 -v ESP
-"$key/mkgpt" -out "$ab/disk.img" -size 500M -disk-guid $disk_guid \
+# Room for the four images of an update and for one more: a power cut
+# between the rename and the release of the replaced file's clusters loses
+# them until fsck (FAT has no journal; the same on Linux).
+espmib=140 espsec=$((140 * 2048))
+python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(int(sys.argv[2]) << 20)' "$ab/esp.img" $espmib
+"$ROOT/scripts/mkfat.sh" "$ab/esp.img" -F 32 -c 2 -S 512 -h 16 -u 63 -o 0 -s $espsec -v ESP
+"$key/mkgpt" -out "$ab/disk.img" -size 530M -disk-guid $disk_guid \
   -part "name=root,type=linux,guid=$root_guid,file=$ab/root.ext4" \
   -part "name=esp,type=esp,guid=6b6f6f63-6965-4d30-3800-000000000002,file=$ab/esp.img" > "$ab/mkgpt.txt"
 rm -f "${ab:?}/root.ext4" "${ab:?}/esp.img"
@@ -100,6 +104,9 @@ one() { # index: cut, then boot by the firmware
   abrun "cut$i" "$ab/cut$i.img" "$ab/cut$i.fd" CUT="$cut" "$ROOT/scripts/run.sh" $base init=/cookie/ab slot=x cut=1
   local seen; seen=$(grep -c '^== CUT' <<<"$t" || true)
   grep -q 'init-poweroff\|Kernel panic' <<<"$t" && bad "release-ab-cut$i: the guest ended by itself"
+  dd if="$ab/cut$i.img" of="$ab/cut$i.esp" bs=512 skip="$espfirst" count=$espsec 2>/dev/null
+  /sbin/fsck_msdos -n "$ab/cut$i.esp" > "$ab/cut$i.fsck" 2>&1 || true # what the cut left behind: evidence only
+  rm -f "${ab:?}/cut$i.esp"
   abrun "cut$i-after" "$ab/cut$i.img" "$ab/cut$i.fd" EFI_NOKERNEL=1 "$ROOT/scripts/run.sh"
   abcheck "cut$i (power cut at \"$cut\" s, $seen steps seen; $(grep -o ' A=[a-zA-Z]* B=[a-z]*' <<<"$t" || true))" "== AB after the power cut: slot=b kernel=$new_v" "B=intact" "init-poweroff          PASS"
   rm -f "${ab:?}/cut$i.img" "${ab:?}/cut$i.fd"
@@ -109,7 +116,7 @@ for i in "${!cuts[@]}"; do cp -c "$d" "$ab/cut$i.img" 2>/dev/null || cp "$d" "$a
 abrun update "$d" "$v" EFI_NOKERNEL=1 "$ROOT/scripts/run.sh"
 abcheck "update (the running $new_v replaces slot A)" "== AB stage=5 slot=b kernel=$new_v BootCurrent=$cur$(lehex $B) BootNext=none BootOrder=07000000$(lehex $B)$(lehex $A)" \
   "== AB installed a.efi = new.efi" "== AB updated slot A from $new_v in slot b" "init-poweroff          PASS"
-dd if="$d" of="$ab/esp.img" bs=512 skip="$espfirst" count=225280 2>/dev/null
+dd if="$d" of="$ab/esp.img" bs=512 skip="$espfirst" count=$espsec 2>/dev/null
 if /sbin/fsck_msdos -n "$ab/esp.img" > "$ab/esp.fsck" 2>&1; then ok "release-ab-esp (written by Cookie's vfat, booted by EDK2, fsck_msdos clean)"; else bad "release-ab-esp: fsck_msdos"; fi
 rm -f "${ab:?}/esp.img"
 ) &
