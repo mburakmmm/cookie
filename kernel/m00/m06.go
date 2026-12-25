@@ -103,13 +103,12 @@ func runM07() { runVirtio("M07", initramfsM07, "/init") }
 // runBoot is the release boot (M08): no initramfs; the kernel mounts
 // root= (vda3, PARTUUID=<guid>) of rootfstype= (default ext4), read-only
 // unless "rw" is given, and starts init= (default /sbin/init) in it, as
-// Linux does with the same arguments.
+// Linux does with the same arguments. Without root= it is the only
+// partition of the arm64 root type (FindRoot): firmware that starts the
+// default program of a disk, \EFI\BOOT\BOOTAA64.EFI, gives no arguments.
+// /proc/cmdline then shows the arguments that this stands for.
 func runBoot() {
 	root := os.Getenv("root")
-	if root == "" {
-		check("root-mount", false, "no root= boot argument")
-		return
-	}
 	fstype := os.Getenv("rootfstype")
 	if fstype == "" {
 		fstype = "ext4"
@@ -128,7 +127,18 @@ func runBoot() {
 		}
 	}
 	runVirtioWith("BOOT", nil, initPath, func(k *linux.Kernel) {
-		err := k.MountRoot(root, fstype, rw)
+		var err error
+		if root == "" {
+			if root, err = k.FindRoot(); err == nil {
+				if k.Cmdline == "" {
+					k.Cmdline = "boot"
+				}
+				k.Cmdline += " root=" + root
+			}
+		}
+		if err == nil {
+			err = k.MountRoot(root, fstype, rw)
+		}
 		check("root-mount", err == nil, fmt.Sprintf("root=%s rootfstype=%s rw=%v err=%v", root, fstype, rw, err))
 	})
 }

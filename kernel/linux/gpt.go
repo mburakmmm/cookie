@@ -207,6 +207,34 @@ func (k *Kernel) BlockByName(s string) (BlockDevice, string, bool) {
 	return nil, "", false
 }
 
+// rootTypeARM64 is the partition type "Root Partition (64-bit ARM/AArch64)"
+// of the UAPI Discoverable Partitions Specification.
+const rootTypeARM64 = "b921b045-1df0-41c3-af44-4c6f280d3fae"
+
+// FindRoot names the one partition of the arm64 root type, for a boot
+// without arguments. With several it does not guess.
+func (k *Kernel) FindRoot() (string, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var found []*blockDev
+	for _, b := range k.blocks {
+		if b.part != nil && b.part.typ == rootTypeARM64 {
+			found = append(found, b)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", errors.New("no partition of the arm64 root type; a root= boot argument is needed")
+	case 1:
+		return "PARTUUID=" + found[0].part.uuid, nil
+	}
+	names := make([]string, len(found))
+	for i, b := range found {
+		names[i] = b.name
+	}
+	return "", fmt.Errorf("several partitions of the arm64 root type (%s); a root= boot argument has to choose", strings.Join(names, ", "))
+}
+
 // procPartitions is /proc/partitions.
 func procPartitions(k *Kernel, p *Process) string {
 	s := "major minor  #blocks  name\n\n"

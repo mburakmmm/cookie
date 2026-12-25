@@ -276,6 +276,9 @@ func testThreads() {
 func main() {
 	anchors = shim.Anchors()
 	mode := "smoke"
+	if shim.EFIBooted() && shim.Bootargs() == "" {
+		mode = "boot" // started by the firmware on its own
+	}
 	if len(os.Args) > 1 {
 		mode = os.Args[1]
 	}

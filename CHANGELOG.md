@@ -6,6 +6,11 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
 ## Unreleased
 
+- **New:** the kernel boots without arguments. Firmware that starts
+  \EFI\BOOT\BOOTAA64.EFI gives none; the kernel then runs in boot mode and
+  its root is the only partition of the arm64 root type (Discoverable
+  Partitions Specification). With several it stops and names them.
+  /proc/cmdline shows the arguments that were used.
 - **Fix:** a release kernel wrote a report of all its goroutines to the
   console 60, 180, 420 and 900 s after it started. That belongs to the test
   images; a release does it only with the boot argument cookie.hangdump=1.

@@ -9,11 +9,13 @@
 //	      -part name=esp,type=esp,guid=G,size=64M[,file=fat.img] \
 //	      -part name=root,type=linux,guid=G,file=root.ext4 ...
 //
-// type is esp, linux (Linux file system data) or a GUID. A partition
+// type is esp, linux (Linux file system data), root-arm64 (found by a
+// kernel without root=) or a GUID. A partition
 // without size= is as large as its file. Partitions are 1 MiB aligned.
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -36,8 +38,9 @@ const (
 )
 
 var knownTypes = map[string]string{
-	"esp":   "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
-	"linux": "0fc63daf-8483-4772-8e79-3d69d8477de4",
+	"esp":        "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+	"root-arm64": "b921b045-1df0-41c3-af44-4c6f280d3fae", // Discoverable Partitions Specification
+	"linux":      "0fc63daf-8483-4772-8e79-3d69d8477de4",
 }
 
 type part struct {
@@ -240,7 +243,7 @@ func run(out, sizeArg, diskGUID string, ps parts) error {
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(io.NewOffsetWriter(f, p.first*sector), src)
+		_, err = copySparse(f, p.first*sector, src)
 		src.Close()
 		if err != nil {
 			return err
@@ -250,4 +253,25 @@ func run(out, sizeArg, diskGUID string, ps parts) error {
 		fmt.Printf("%-8s LBA %8d-%8d  %s\n", p.name, p.first, p.last, p.guid)
 	}
 	return f.Sync()
+}
+
+// copySparse copies src to offset off of the new file f and leaves holes
+// for blocks of zeros.
+func copySparse(f *os.File, off int64, src io.Reader) (int64, error) {
+	b, zero, n := make([]byte, 64<<10), make([]byte, 64<<10), int64(0)
+	for {
+		m, err := io.ReadFull(src, b)
+		if m > 0 && !bytes.Equal(b[:m], zero[:m]) {
+			if _, err := f.WriteAt(b[:m], off+n); err != nil {
+				return n, err
+			}
+		}
+		n += int64(m)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+	}
 }

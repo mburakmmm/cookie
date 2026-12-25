@@ -176,3 +176,25 @@ func TestMountRoot(t *testing.T) {
 		t.Fatalf("e2fsck after a read-only root mount: %v\n%s", err, out)
 	}
 }
+
+// A boot without root=: one arm64 root partition is found, two are not
+// chosen between.
+func TestFindRoot(t *testing.T) {
+	k := &Kernel{} // not New: its goroutines need the shim
+	add := func(name, typ, uuid string) {
+		k.blocks = append(k.blocks, &blockDev{name: name, part: &partition{typ: typ, uuid: uuid}})
+	}
+	k.blocks = append(k.blocks, &blockDev{name: "vda"})
+	add("vda1", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "1")
+	if r, err := k.FindRoot(); err == nil {
+		t.Fatal("found", r)
+	}
+	add("vda2", rootTypeARM64, "2")
+	if r, err := k.FindRoot(); err != nil || r != "PARTUUID=2" {
+		t.Fatal(r, err)
+	}
+	add("vdb2", rootTypeARM64, "3")
+	if _, err := k.FindRoot(); err == nil || !strings.Contains(err.Error(), "vda2, vdb2") {
+		t.Fatal(err)
+	}
+}
