@@ -450,6 +450,13 @@ func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fil
 	if ino.x == nil && off+int64(n) > tmpfsLimit {
 		return -EFBIG
 	}
+	if ino.x == nil { // what still fits is written, as page by page on Linux
+		room := k.tmpfsRoom(ino)
+		if off >= room {
+			return -ENOSPC
+		}
+		n = min(n, uint64(room-off))
+	}
 	b := make([]byte, n)
 	if !fill(b) {
 		return -EFAULT
@@ -469,11 +476,9 @@ func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fil
 
 // resizeLocked sets the size of a regular file, accounting tmpfs space.
 func (k *Kernel) resizeLocked(ino *inode, size int64) int64 {
-	delta := size - k.isize(ino)
-	if delta > 0 && k.fs.used+delta > tmpfsLimit {
-		return -ENOSPC
+	if e := k.tmpfsCharge(ino, size); e != 0 {
+		return e
 	}
-	k.fs.used += delta
 	if ino.mem != nil {
 		ino.mem.truncate(uint64(size))
 		return 0

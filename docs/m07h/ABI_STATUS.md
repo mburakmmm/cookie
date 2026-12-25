@@ -46,6 +46,9 @@ Kaynak: Cookie'nin her boot sonunda bastığı `[abi]` envanteri. Envanter, kull
 | TCP_CORK, FIONREAD (TCP/UDP/unix) | gerçek değerler | nginx |
 | PR_SET/GET_DUMPABLE | uygulandı (procfs sahipliği) | sftp |
 | Paylaşımlı futex | MAP_SHARED shm/sayfa önbelleğinde nesne+konum anahtarı (süreçler arası) | python `multiprocessing.Pool` |
+| futex işlemleri (0.1.3) | WAIT, WAKE, REQUEUE, CMP_REQUEUE, WAKE_OP, WAIT/WAKE_BITSET, CLOCK_REALTIME. PI işlemleri, `futex_waitv` ve robust list yok (ENOSYS) | `tests/m08/futexprobe` = Linux 6.12; `TestFutexQueues` |
+| tmpfs seçenekleri (0.1.3) | size, nr_blocks, nr_inodes, mode, uid, gid, inode32/64, remount; bütün örneklerin toplam sınırı 256 MiB; `huge` yalnızca `never` | `tests/m08/futexprobe`; `TestTmpfsAccounting` |
+| `/proc/<pid>/task` | yok | — |
 | MAP_SHARED anonim ve tmpfs | gerçek paylaşımlı çerçeveler | `TestShmRefs` |
 | Eşlenmiş silinmiş dosya | dosya eşlendiği sürece yaşıyor; son eşleme gidince bloklar geri veriliyor | `85-mapdel` |
 | epoll kenar tetikleme | yeni kenar = dosyada G/Ç ya da yeni hazırlık biti (ağdan gelen FIN/veri) | `TestEpollEdgeOnRisingBit`; nginx sızıntısı (`95-soak`) |

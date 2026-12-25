@@ -61,6 +61,8 @@ type inode struct {
 	nextSeq   int
 	fdRef     *openFile // /proc/<pid>/fd/N: a magic link to this open file (M07)
 	efv       *efiVar   // efivarfs file or root (efivarfs.go, M08)
+	tm        *tmpfs    // the tmpfs instance it belongs to (tmpfs.go)
+	released  bool      // tmpfs: no longer charged
 }
 
 // linkTarget is the target of symlink l as seen by p.
@@ -452,7 +454,11 @@ func (k *Kernel) newChildLocked(p *Process, dm *mount, dir *inode, name string, 
 			mode |= sISGID
 		}
 	}
+	if !dir.tm.addInode() {
+		return nil, -ENOSPC
+	}
 	i := k.fs.newInode(mode, p.cred.FSUID, gid)
+	i.tm = dir.tm
 	if dir.x != nil {
 		if err := dir.x.fs.adopt(dir, i); err != nil {
 			if dir.x.fs.fat != nil {

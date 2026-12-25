@@ -146,7 +146,7 @@ func dirChanged(d *inode) {
 // linkGone is called after the last name of i went away.
 func (k *Kernel) linkGone(i *inode) {
 	if i.x == nil {
-		dropInodeMem(i)
+		k.tmpfsFree(i)
 	}
 	if i.x == nil || i.nlink > 0 && !i.isDir() {
 		return
@@ -209,9 +209,7 @@ func (k *Kernel) reapMapOrphansLocked() {
 
 // fileClosed is called when the last open file of i closes.
 func (k *Kernel) fileClosed(i *inode) {
-	if i.x == nil && i.unlinked {
-		dropInodeMem(i)
-	}
+	k.tmpfsFree(i)
 	if i.x != nil && i.unlinked && i.openCount == 0 {
 		if k.inodeMapped(i) {
 			k.deferRelease(i)

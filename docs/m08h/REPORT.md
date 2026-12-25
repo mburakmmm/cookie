@@ -101,3 +101,18 @@ Sınırlar:
 - tmpfs seyrek dosya desteklemiyor: sınır ötesi offset EFBIG döner, Linux kabul eder.
 - macOS 15'in `newfs_msdos`'u (CI) normal dosyayı biçimlemiyor; `scripts/mkfat.sh` imajı ham disk olarak bağlar, sonuç birebir aynıdır.
 - Secure Boot ve fiziksel donanım denenmedi.
+
+## 7. Ek: 0.1.3 (Cookie Base denemesinin bulduğu hatalar)
+
+Kernel, yalnızca kaynaktan derlenen musl 1.2.6, BusyBox 1.38.0 ve copkg'den oluşan bir kökte açıldı. İlk deneme durdu; altından şu hatalar çıktı. **Hepsi 0.1.0, 0.1.1 ve 0.1.2'de de var.**
+
+| Hata | Etki | Düzeltme |
+|---|---|---|
+| `FUTEX_REQUEUE` ENOSYS dönüyordu, musl sonucu denetlemiyor | birden çok bekleyenli `pthread_cond_broadcast` uyandırma kaybediyor, program sonsuza dek uyuyor | REQUEUE, CMP_REQUEUE, WAKE_OP, BITSET |
+| Zaman aşımıyla aynı ana gelen uyandırma | gönderen uyandırdım sanıyor, bekleyen ETIMEDOUT dönüyor | uyandırma kazanır |
+| tmpfs'te dosya üstüne `rename` | eski dosyanın yeri geri verilmiyor; toplam 256 MiB sonra ENOSPC | yer, son bağ ve son açık dosyayla geri verilir |
+| tmpfs `umount` | yer ve paylaşımlı çerçeveler sızıyor | örnek boşaltılır |
+| tmpfs seçenekleri | `mode=` ve `size=` sessizce yok sayılıyordu | Linux davranışı |
+
+- **Kanıt:** `tests/m08/futexprobe`, Cookie ve Linux 6.12'de aynı 150 satırı verir (`scripts/fsdiff.sh`, dördüncü önyükleme). WAKE_OP'un atomikliği sekiz iş parçacığıyla sınanır.
+- **Sınırlar:** PI futex, `futex_waitv`, robust list ve `/proc/<pid>/task` yok. Varsayılan tmpfs boyutu Linux'taki gibi RAM'in yarısı değil, toplam 256 MiB.

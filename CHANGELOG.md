@@ -4,7 +4,31 @@ Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
+## 0.1.3
+
+Update from every earlier release: threaded programs could hang, and a
+long-running system could run out of tmpfs space.
+
+- **Fix, hang:** futex had only WAIT and WAKE. musl moves waiters with
+  FUTEX_REQUEUE and does not check the answer, so a condition variable with
+  several waiters could lose wakes and the program slept for ever. REQUEUE,
+  CMP_REQUEUE, WAKE_OP and the BITSET forms (with CLOCK_REALTIME deadlines)
+  now work as in Linux 6.12. Not provided: priority inheritance, futex_waitv.
+- **Fix:** a futex wake that met a timeout or a signal was counted by the
+  sender but reported as ETIMEDOUT or EINTR by the waiter.
+- **Fix, leak:** replacing a tmpfs file by rename never gave its space back,
+  nor did unmounting a tmpfs (nor its memory): after 256 MiB in total every
+  write failed with ENOSPC. Space now follows the file: it is freed when
+  the last link and the last open descriptor are gone.
+- **Fix:** tmpfs ignored its mount options. size, nr_blocks, nr_inodes, mode,
+  uid, gid and inode32/64 work, also on remount and in /proc/mounts and
+  statfs; an unknown option is EINVAL. A write that only partly fits
+  writes that part.
+- **New:** fchmodat2. chmod of a symbolic link itself is EOPNOTSUPP.
+- umount is refused (EBUSY) while a file of the mount is mapped.
+
 ## 0.1.2
+
 
 Hardening release. Update from 0.1.0 and 0.1.1: any user could crash the
 kernel or lose directories (the first three items).

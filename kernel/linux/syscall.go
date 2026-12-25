@@ -48,7 +48,7 @@ const (
 	nrPread64, nrPwrite64, nrLseek, nrGetdents64, nrNewfstatat, nrFstat        = 67, 68, 62, 61, 79, 80
 	nrStatx, nrFaccessat, nrFaccessat2, nrMkdirat, nrMknodat, nrUnlinkat       = 291, 48, 439, 34, 33, 35
 	nrSymlinkat, nrLinkat, nrRenameat, nrRenameat2, nrReadlinkat               = 36, 37, 38, 276, 78
-	nrFchmod, nrFchmodat, nrFchownat, nrFchown, nrUtimensat                    = 52, 53, 54, 55, 88
+	nrFchmod, nrFchmodat, nrFchownat, nrFchown, nrUtimensat, nrFchmodat2       = 52, 53, 54, 55, 88, 452
 	nrTruncate, nrFtruncate, nrFsync, nrFdatasync, nrSync, nrSyncfs            = 45, 46, 82, 83, 81, 267
 	nrChdir, nrFchdir, nrChroot, nrUmask, nrStatfs, nrFstatfs, nrSendfile      = 49, 50, 51, 166, 43, 44, 71
 	nrPipe2, nrPpoll, nrPselect6, nrSetsid, nrGetsid                           = 59, 73, 72, 157, 156
@@ -150,7 +150,9 @@ func (k *Kernel) syscall(t *Thread) {
 			set(k.chmodLocked(t, m, i, uint32(a[1])))
 		}
 	case nrFchmodat:
-		set(k.sysFchmodat(t, int(int32(a[0])), a[1], uint32(a[2])))
+		set(k.sysFchmodat(t, int(int32(a[0])), a[1], uint32(a[2]), 0))
+	case nrFchmodat2:
+		set(k.sysFchmodat(t, int(int32(a[0])), a[1], uint32(a[2]), int(int32(a[3]))))
 	case nrFchownat:
 		set(k.sysFchownat(t, int(int32(a[0])), a[1], uint32(a[2]), uint32(a[3]), int(int32(a[4]))))
 	case nrFchown:

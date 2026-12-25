@@ -581,12 +581,7 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 		}
 	}
 	k.fs.unlink(res.parent, res.last)
-	if v.unlinked && v.isReg() && v.x == nil {
-		k.fs.used -= k.isize(v) // freed when the last open file closes (Go GC; frames: dropInodeMem)
-	}
-	if v.unlinked {
-		k.linkGone(v)
-	}
+	k.entryGone(v)
 	return 0
 }
 
@@ -662,6 +657,9 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 	}
 	if src.ino.x != nil && src.ino.x.fs.fat != nil {
 		return -EPERM // vfat has no hard links
+	}
+	if !src.ino.tm.addInode() {
+		return -ENOSPC
 	}
 	src.ino.nlink++
 	src.ino.ctime = wallNow()
@@ -786,9 +784,7 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 		case dst.isDir() && len(dst.ents) > 0:
 			return -ENOTEMPTY
 		}
-		if gone := k.fs.unlink(n.parent, n.last); gone.unlinked {
-			k.linkGone(gone)
-		}
+		k.entryGone(k.fs.unlink(n.parent, n.last))
 	}
 	k.fs.unlink(o.parent, o.last)
 	if !src.isDir() {
@@ -865,6 +861,9 @@ func (k *Kernel) chmodLocked(t *Thread, m *mount, i *inode, mode uint32) int64 {
 	if roAt(m, i) {
 		return -EROFS
 	}
+	if i.mode&sIFMT == sIFLNK {
+		return -EOPNOTSUPP
+	}
 	c := t.p.cred
 	if c.FSUID != 0 && c.FSUID != i.uid {
 		return -EPERM
@@ -916,12 +915,20 @@ func (k *Kernel) chownLocked(t *Thread, m *mount, i *inode, uid, gid uint32) int
 	return 0
 }
 
-func (k *Kernel) sysFchmodat(t *Thread, dirfd int, pathVA uint64, mode uint32) int64 {
-	m, i, e := k.locAt(t, dirfd, pathVA, true)
+// sysFchmodat serves fchmodat (flags 0) and fchmodat2.
+func (k *Kernel) sysFchmodat(t *Thread, dirfd int, pathVA uint64, mode uint32, flags int) int64 {
+	if flags&^(atSymlinkNofollow|atEmptyPath) != 0 {
+		return -EINVAL
+	}
+	path, e := k.pathArg(t, pathVA)
 	if e != 0 {
 		return e
 	}
-	return k.chmodLocked(t, m, i, mode)
+	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
+	if e != 0 {
+		return e
+	}
+	return k.chmodLocked(t, res.mnt, res.ino, mode)
 }
 
 func (k *Kernel) sysFchownat(t *Thread, dirfd int, pathVA uint64, uid, gid uint32, flags int) int64 {
@@ -1177,6 +1184,8 @@ func (k *Kernel) statfsOut(t *Thread, m *mount, i *inode, buf uint64) int64 {
 	b := k.statfsBytes()
 	if i.x != nil {
 		b = i.x.fs.statfs()
+	} else if i.tm != nil {
+		i.tm.statfs(b)
 	}
 	if m != nil && m.fstype == "efivarfs" {
 		b = make([]byte, 120)

@@ -113,6 +113,7 @@ func (k *Kernel) setWallLocked(t time.Time) {
 func (k *Kernel) clockWasSetLocked() {
 	close(k.realtimeSet)
 	k.realtimeSet = make(chan struct{})
+	k.futexClockSetLocked()
 	k.anyChangedLocked()
 }
 

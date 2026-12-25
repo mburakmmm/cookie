@@ -28,7 +28,8 @@ type mount struct {
 	point          *inode // the inode it covers
 	under          *mount // an earlier mount on the same point
 	ext            *volume
-	detached       bool // umounted (MNT_DETACH): still usable by its users, no longer named
+	tm             *tmpfs // tmpfs.go
+	detached       bool   // umounted (MNT_DETACH): still usable by its users, no longer named
 }
 
 const (
@@ -134,6 +135,15 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		if flags&^m.flags&msRdonly != 0 && k.writersOn(func(x *mount) bool { return x == m || m.ext != nil && x.ext == m.ext }) {
 			return -EBUSY // open for writing somewhere: read-only would be a lie
 		}
+		if m.fstype == "tmpfs" {
+			o, e := k.tmpfsData(t, data)
+			if e != 0 {
+				return e
+			}
+			if e := m.tm.remount(o); e != 0 {
+				return e
+			}
+		}
 		if m.ext != nil {
 			ro := flags&msRdonly != 0
 			if ro != m.ext.readOnly {
@@ -170,6 +180,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 	}
 	var root *inode
 	var mExt *volume
+	var mTm *tmpfs
 	switch fstype {
 	case "proc":
 		root = k.procRoot()
@@ -228,17 +239,40 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 			return e
 		}
 	case "tmpfs", "devtmpfs":
-		root = k.fs.newInode(sIFDIR|01777, 0, 0)
+		o, e := k.tmpfsData(t, data)
+		if e != 0 {
+			return e
+		}
+		if o.readOnly {
+			flags |= msRdonly
+		}
+		mTm = k.mountTmpfs(o)
+		root = mTm.root
 		if fstype == "devtmpfs" {
 			root.mode = sIFDIR | 0755
 			k.populateDev(root)
 		}
-		root.parent = root
 	default:
 		return -ENODEV
 	}
-	k.attach(&mount{fstype: fstype, source: src, flags: flags &^ msRec, root: root, ext: mExt}, tm, target)
+	k.attach(&mount{fstype: fstype, source: src, flags: flags &^ msRec, root: root, ext: mExt, tm: mTm}, tm, target)
 	return 0
+}
+
+// tmpfsData reads the option string of a tmpfs mount or remount.
+func (k *Kernel) tmpfsData(t *Thread, data uint64) (tmpfsOpts, int64) {
+	s := ""
+	if data != 0 {
+		var e int64
+		if s, e = k.pathArg(t, data); e != 0 {
+			return tmpfsOpts{}, e
+		}
+	}
+	o, ok := parseTmpfsOptions(s, ramPages())
+	if !ok {
+		return o, -EINVAL
+	}
+	return o, 0
 }
 
 // attach puts m on top of whatever is mounted at (pm, point).
@@ -328,7 +362,7 @@ func (k *Kernel) bindLocked(res lookupRes, tm *mount, target *inode, rec bool) i
 		}
 	}
 	copyOf := func(from *mount, root *inode) *mount {
-		return &mount{fstype: from.fstype, source: from.source, flags: from.flags, root: root, ext: from.ext}
+		return &mount{fstype: from.fstype, source: from.source, flags: from.flags, root: root, ext: from.ext, tm: from.tm}
 	}
 	clones := map[*mount]*mount{sm: copyOf(sm, res.ino)}
 	k.attach(clones[sm], tm, target)
@@ -388,7 +422,11 @@ func (k *Kernel) umountLocked(res lookupRes, flags int) int64 {
 		if x.fstype == "devpts" && !k.devptsMounted(x.root) {
 			k.devptsUnmounted(x.root)
 		}
+		if x.tm != nil && !slices.ContainsFunc(k.mounts, func(y *mount) bool { return y.tm == x.tm }) {
+			k.goneTmpfs = append(k.goneTmpfs, x.tm)
+		}
 	}
+	k.reapTmpfs()
 	return 0
 }
 
@@ -469,9 +507,12 @@ func (k *Kernel) mountBusy(m *mount) bool {
 				return true
 			}
 		}
-		if last && p.mm != nil {
+		if p.mm != nil {
 			for _, v := range p.mm.vmas {
-				if v.file != nil && v.file.x != nil && v.file.x.fs == m.ext {
+				if v.mnt == m && v.file != nil {
+					return true
+				}
+				if last && v.file != nil && v.file.x != nil && v.file.x.fs == m.ext {
 					return true // a mapping still reads its page cache
 				}
 			}
@@ -494,8 +535,8 @@ func mountOpts(m *mount) string {
 		}
 	}
 	o += ",relatime"
-	if m.fstype == "tmpfs" {
-		o += ",inode64" // 64-bit inode numbers (shown by default on 64-bit Linux)
+	if m.fstype == "tmpfs" && m.tm != nil {
+		o += m.tm.text()
 	}
 	if m.ext != nil && m.ext.fat != nil {
 		o += m.ext.fat.opts.text()

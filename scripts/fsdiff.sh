@@ -22,7 +22,8 @@ rootd="$BUILD/m07/root.d"
 margs=( "/init=$ROOT/tests/m08/fsdiff" "/bin/busybox=$rootd/bin/busybox" "/bin/sh=$rootd/bin/busybox" "/lib/ld-musl-aarch64.so.1=$rootd/lib/ld-musl-aarch64.so.1" )
 ( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/hardprobe" ./tests/m08/hardprobe )
 ( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/wdprobe" ./tests/m08/wdprobe )
-margs+=( "/hardprobe=$out/hardprobe" "/wdprobe=$out/wdprobe" )
+( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/futexprobe" ./tests/m08/futexprobe )
+margs+=( "/futexprobe=$out/futexprobe" "/hardprobe=$out/hardprobe" "/wdprobe=$out/wdprobe" )
 for m in "$mods"/*.ko; do margs+=( "/mods/$(basename "$m")=$m" ); done
 python3 -I "$ROOT/scripts/mkcpio.py" "$out/linux.cpio" "${margs[@]}"
 python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(256 << 20)' "$out/fat-cookie.img"
@@ -30,7 +31,7 @@ python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(256 << 20)' "$out/fa
 cp "$out/fat-cookie.img" "$out/fat-linux.img"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.img" >/dev/null
-printf 'write %s /cookie/fsdiff\nsif /cookie/fsdiff mode 0100755\nwrite %s /cookie/hardprobe\nsif /cookie/hardprobe mode 0100755\nwrite %s /cookie/wdprobe\nsif /cookie/wdprobe mode 0100755\n' "$ROOT/tests/m08/fsdiff" "$out/hardprobe" "$out/wdprobe" > "$out/debugfs.cmd"
+printf 'write %s /cookie/fsdiff\nsif /cookie/fsdiff mode 0100755\nwrite %s /cookie/hardprobe\nsif /cookie/hardprobe mode 0100755\nwrite %s /cookie/wdprobe\nsif /cookie/wdprobe mode 0100755\nwrite %s /cookie/futexprobe\nsif /cookie/futexprobe mode 0100755\n' "$ROOT/tests/m08/fsdiff" "$out/hardprobe" "$out/wdprobe" "$out/futexprobe" > "$out/debugfs.cmd"
 "$E2/debugfs" -w -f "$out/debugfs.cmd" "$out/root.img" > "$out/debugfs.log" 2>&1
 code="${EDK2_CODE:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-code.fd}"
 vars="$(edk2_vars)"
@@ -46,6 +47,11 @@ cookie() {
 }
 ext4pair() { # DISK and variables of its own
   cv="$out/vars-linux2.fd" linux ext "$out/ext4-linux.img" & cv="$out/vars-cookie2.fd" rd="$out/root2.img" cookie ext "$out/ext4-cookie.img"; wait
+}
+futexpair() {
+  cp "$out/root.img" "$out/root3.img"; cp "$vars" "$out/vars-linux3.fd"; cp "$vars" "$out/vars-cookie3.fd"
+  cp "$out/fat-linux.img" "$out/fat3.img"; cp "$out/fat3.img" "$out/fat4.img"
+  cv="$out/vars-linux3.fd" linux futex "$out/fat3.img" & cv="$out/vars-cookie3.fd" rd="$out/root3.img" cookie futex "$out/fat4.img"; wait
 }
 cp "$vars" "$out/vars-linux.fd"; cp "$vars" "$out/vars-cookie.fd"
 rc=0
@@ -68,12 +74,14 @@ done
 # (the ext4 phase has its own root disk copy and variables: the pairs run side by side)
 cp "$out/root.img" "$out/root2.img"; cp "$vars" "$out/vars-linux2.fd"; cp "$vars" "$out/vars-cookie2.fd"
 ( ext4pair ) & extpid=$!
+( futexpair ) & futexpid=$!
 linux write "$out/fat-linux.img" & lp=$!; cookie write "$out/fat-cookie.img"; wait $lp
 compare write; check write
 linux read "$out/fat-cookie.img" & lp=$!; cookie read "$out/fat-linux.img"; wait $lp # swapped
 compare read; check read
 wait $extpid; compare ext
+wait $futexpid; compare futex
 for w in linux cookie; do "$E2/e2fsck" -fn "$out/ext4-$w.img" > "$out/fsck-$w-ext.txt" 2>&1 || { echo "fsdiff: e2fsck of the $w ext4 volume"; rc=1; }; done
-[ $rc = 0 ] && echo "fsdiff: $(wc -l < "$out/linux-write.txt" | tr -d ' ') + $(wc -l < "$out/linux-read.txt" | tr -d ' ') + $(wc -l < "$out/linux-ext.txt" | tr -d ' ') lines identical"
-for f in fat-linux.img fat-cookie.img ext4-linux.img ext4-cookie.img root.img root2.img linux.cpio vars-linux.fd vars-cookie.fd vars-linux2.fd vars-cookie2.fd hardprobe wdprobe; do rm -f "${out:?}/$f"; done
+[ $rc = 0 ] && echo "fsdiff: $(wc -l < "$out/linux-write.txt" | tr -d ' ') + $(wc -l < "$out/linux-read.txt" | tr -d ' ') + $(wc -l < "$out/linux-ext.txt" | tr -d ' ') + $(wc -l < "$out/linux-futex.txt" | tr -d ' ') lines identical"
+for f in fat-linux.img fat-cookie.img ext4-linux.img ext4-cookie.img root.img root2.img linux.cpio vars-linux.fd vars-cookie.fd vars-linux2.fd vars-cookie2.fd root3.img fat3.img fat4.img vars-linux3.fd vars-cookie3.fd hardprobe wdprobe futexprobe; do rm -f "${out:?}/$f"; done
 exit $rc
