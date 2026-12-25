@@ -40,9 +40,12 @@ run() { # milestone
   case "$d" in quick) env=("${quick_env[@]}") ;; gate) env=("${gate_env[@]}") ;; full) env=() ;; esac
   local t0=$SECONDS
   if env ${env[@]+"${env[@]}"} "$ROOT/scripts/test-$m.sh" > "$BUILD/tier-$m.out" 2>&1; then r=PASS; else r=FAIL; status=1; fi
-  local total; total=$(grep '^TOTAL' "$BUILD/tier-$m.out" | tail -1)
+  local total; total=$(grep '^TOTAL' "$BUILD/tier-$m.out" | tail -1 || true)
   summary+=("$(printf '%-4s %-5s %-4s %4ds  %s' "$m" "$d" "$r" $((SECONDS - t0)) "$total")")
-  [ $r = PASS ] || grep -E '^FAIL' "$BUILD/tier-$m.out" | head -5 | sed "s/^/  $m: /"
+  [ $r = PASS ] && return
+  # A suite that died without a FAIL line shows its last lines instead (and
+  # must not end this script: set -e, pipefail).
+  { grep -E '^FAIL' "$BUILD/tier-$m.out" || tail -5 "$BUILD/tier-$m.out"; } | head -5 | sed "s/^/  $m: /"
 }
 
 mkdir -p "$BUILD"
