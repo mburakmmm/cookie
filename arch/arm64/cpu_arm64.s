@@ -221,7 +221,9 @@ TEXT ·DSBSY(SB),NOSPLIT|NOFRAME,$0-0
 // ---- SMP primitives ----
 
 // func SpinLock(p *uint32) uint64  -- acquire (LDAXR/STXR), WFE while
-// contended; returns how many times the lock was observed held.
+// contended; returns how many times the lock was observed held. YIELD is
+// for QEMU with one thread for all vCPUs: there WFE does not end the
+// waiter's turn (100 ms), YIELD does; on hardware it costs nothing.
 TEXT ·SpinLock(SB),NOSPLIT|NOFRAME,$0-16
 	MOVD	p+0(FP), R0
 	MOVW	$1, R2
@@ -229,6 +231,7 @@ TEXT ·SpinLock(SB),NOSPLIT|NOFRAME,$0-16
 	SEVL
 spin:
 	WFE
+	YIELD
 retry:
 	LDAXRW	(R0), R1
 	CBNZW	R1, held

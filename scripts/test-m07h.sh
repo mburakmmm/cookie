@@ -25,7 +25,7 @@ for k in cookie linux; do
     if [ $k = linux ]; then
       l=$(DISK="$img" NET=1 "$ROOT/scripts/linux-ref.sh" m07 2>>"$out/linux-ref.err") && cp "$l" "$out/$k-b$b.log"
     else
-      TIMEOUT="${TIMEOUT:-1800}" DISK="$img" NET=1 RNG=1 SMP="${SMP:-2}" LOG="$out/$k-b$b.log" "$ROOT/scripts/run.sh" m07 >/dev/null 2>&1
+      TIMEOUT="${TIMEOUT:-1800}" DISK="$img" NET=1 RNG=1 SMP="${SMP:-2}" LOG="$out/$k-b$b.log" "$ROOT/scripts/run.sh" m07 >/dev/null 2>&1 || true
     fi
     echo "$k-b$b wall=$((SECONDS - t0))s" >> "$out/wall.txt"
     LC_ALL=C "$E2/e2fsck" -fn "$img" > "$out/$k-b$b.fsck" 2>&1 && fs=clean || fs=ERRORS

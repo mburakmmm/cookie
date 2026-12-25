@@ -126,3 +126,13 @@ Kernel, yalnızca kaynaktan derlenen musl 1.2.6, BusyBox 1.38.0 ve copkg'den olu
 | `/sys/class/net` yoktu | `kernel/linux/sysnet.go`; arayüz sayaçları da artık gerçek | aynı karşılaştırma, arayüzler kapalı ve açıkken |
 
 Karşılaştırmanın kapsamı: loopback ve QEMU'nun sanal ağ geçidi. Gerçek bir ağda ve başka bir `ping` uygulamasıyla denenmedi. Kısıtlar [ABI_STATUS](../m07h/ABI_STATUS.md) tablosunda.
+
+## 9. Ek: tam CI katmanının kırmızı kalmasının nedenleri (run 51841230312, 77ae5ec)
+
+| Bulgu | Neden | Çözüm | Kanıt |
+|---|---|---|---|
+| M06 `tcg-single-smp4` 3300 s'de bitmedi | QEMU bütün vCPU'ları tek thread'de sırayla çalıştırırken `WFE`, kilit bekleyen vCPU'nun sırasını (100 ms) bitirmiyor; kilidi tutan ilerleyemiyor | `SpinLock`: `WFE` ardından `YIELD` | yerelde QEMU 11.2.0, aynı açılış: `WFE` ile 60 s'de 0 test, `YIELD` ile 17 s'de tamamı. M03: CI'da 1277 s, yerelde 4,6 s |
+| M07 ve M08 hiç koşmadı, özet yoktu | `set -e`: zaman aşımı test betiğini, `TOTAL` satırı olmayan test de `tier.sh`'ı sonlandırıyordu | sonuç kodu yakalanıyor; `tier.sh` çöken testin son satırlarını yazıyor | zorlanan zaman aşımı `FAIL` ve `TOTAL` üretti; `tier.sh` yapay testlerle |
+| M01 `el2-entry` | `smp-parallel` tek ölçümde 1,15 örtüşme gördü (eşik 1,2): yüklü makinede vCPU'lar aynı anda host CPU'su bulamadı | eşik aynı, en çok beş ölçüm; `tries=` log'da | yerelde ilk ölçümde 1,94 |
+
+Kilitlenme değil yavaşlama: gerçek donanımda ve çok thread'li QEMU'da `WFE` doğru çalışır. Düzeltmeden sonra M00–M08 yerelde geçti (2 ve 4 vCPU, seri profil dahil, birer koşu; HVF atlandı). CI'ın tam katmanı bu düzeltmeyle henüz koşmadı.

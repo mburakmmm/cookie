@@ -46,11 +46,11 @@ check_boot() { # name log -> "" or why
 # sequence NAME [env...]: three boots on one fresh disk, fsck after each.
 sequence() {
   local name=$1; shift
-  local img="$out/$name.img" why="" b
+  local img="$out/$name.img" why="" b rc
   "$ROOT/scripts/mkdisk.sh" "$img"
   for b in 1 2 3; do
-    env TIMEOUT="${TIMEOUT:-600}" DISK="$img" NET=1 "$@" LOG="$out/$name-b$b.log" "$ROOT/scripts/run.sh" m06 ${BOOTARGS:-} >/dev/null 2>&1
-    echo $? > "$out/$name-b$b.rc"
+    env TIMEOUT="${TIMEOUT:-600}" DISK="$img" NET=1 "$@" LOG="$out/$name-b$b.log" "$ROOT/scripts/run.sh" m06 ${BOOTARGS:-} >/dev/null 2>&1 && rc=0 || rc=$? # (set -e: a timeout is a result)
+    echo $rc > "$out/$name-b$b.rc"
     why=$(check_boot "$out/$name-b$b.log")
     [ -n "$why" ] && { echo "boot $b: $why" > "$out/$name.result"; rm -f "$img"; return; }
     if ! LC_ALL=C "$E2/e2fsck" -fn "$img" > "$out/$name-b$b.fsck" 2>&1; then
@@ -75,7 +75,7 @@ for n in "${names[@]}"; do result "$n" "$n (3 boots, e2fsck clean after each)"; 
 
 # Packet loss (Cookie only: the reference kernel has no drop hook).
 loss="$out/loss.img"; "$ROOT/scripts/mkdisk.sh" "$loss"
-DISK="$loss" NET=1 SMP=2 TIMEOUT=600 LOG="$out/loss.log" "$ROOT/scripts/run.sh" m06 net.drop=7 >/dev/null 2>&1; echo $? > "$out/loss.rc"
+DISK="$loss" NET=1 SMP=2 TIMEOUT=600 LOG="$out/loss.log" "$ROOT/scripts/run.sh" m06 net.drop=7 >/dev/null 2>&1 && rc=0 || rc=$?; echo $rc > "$out/loss.rc"
 why=$(check_boot "$out/loss.log"); rm -f "$loss"
 if [ -z "$why" ] && grep -qE 'COOKIE-M06 net .*retransmits=[1-9]' "$out/loss.log"; then
   pass=$((pass+1)); record "PASS tcp-loss-net.drop=7 ($(grep -oE 'retransmits=[0-9]+ .*dropped=[0-9]+' "$out/loss.log"))"

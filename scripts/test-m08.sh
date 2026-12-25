@@ -65,8 +65,7 @@ args="boot root=PARTUUID=$root_guid rootfstype=ext4 rw init=/cookie/stage2"
 for b in 1 2 3; do
   log="$out/cookie-b$b.log"
   efi=0; [ $b = 3 ] && efi=1 # boot 3: through UEFI firmware (EDK2), the image as an EFI application
-  env EFI=$efi TIMEOUT="${TIMEOUT:-900}" FEED="$feed" DISK="$out/disk.img" NET=1 RNG=1 SMP="${SMP:-2}" LOG="$log" "$ROOT/scripts/run.sh" $args >/dev/null 2>&1
-  rc=$?
+  env EFI=$efi TIMEOUT="${TIMEOUT:-900}" FEED="$feed" DISK="$out/disk.img" NET=1 RNG=1 SMP="${SMP:-2}" LOG="$log" "$ROOT/scripts/run.sh" $args >/dev/null 2>&1 && rc=0 || rc=$? # (set -e)
   t=$(tr -d '\r' < "$log")
   why=""
   [ $rc = 0 ] || why="qemu exit status $rc"
@@ -90,7 +89,7 @@ done
 
 # A root that does not exist: a clear failure, no init.
 log="$out/cookie-noroot.log"
-TIMEOUT=120 DISK="$out/disk.img" LOG="$log" "$ROOT/scripts/run.sh" boot root=PARTUUID=00000000-0000-0000-0000-000000000000 >/dev/null 2>&1
+TIMEOUT=120 DISK="$out/disk.img" LOG="$log" "$ROOT/scripts/run.sh" boot root=PARTUUID=00000000-0000-0000-0000-000000000000 >/dev/null 2>&1 || true
 t=$(tr -d '\r' < "$log")
 if grep -q 'root-mount .*FAIL' <<<"$t" && grep -q 'no such block device' <<<"$t" && ! grep -q '== BOOT' <<<"$t"; then ok "missing-root (reported, init not started)"
 else bad "missing-root"; fi

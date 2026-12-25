@@ -56,8 +56,8 @@ sequence() {
   "$ROOT/scripts/mkalpinedisk.sh" "$img" >/dev/null
   for b in 1 2; do
     local t0=$SECONDS
-    env TIMEOUT="${TIMEOUT:-900}" FEED="$feed" DISK="$img" NET=1 RNG=1 "$@" LOG="$out/$name-b$b.log" "$ROOT/scripts/run.sh" m07 >/dev/null 2>&1
-    echo $? > "$out/$name-b$b.rc"
+    env TIMEOUT="${TIMEOUT:-900}" FEED="$feed" DISK="$img" NET=1 RNG=1 "$@" LOG="$out/$name-b$b.log" "$ROOT/scripts/run.sh" m07 >/dev/null 2>&1 && rc=0 || rc=$? # (set -e: a timeout is a result)
+    echo $rc > "$out/$name-b$b.rc"
     echo "$name-b$b wall $((SECONDS - t0))s (whole QEMU run)" >> "$out/timing.txt"
     why=$(check_boot "$out/$name-b$b.log" $b)
     [ -n "$why" ] && { echo "boot $b: $why" > "$out/$name.result"; rm -f "$img"; return; }
@@ -111,7 +111,7 @@ openrc_boot() { # img log kernel(cookie|linux)
   if [ "$3" = linux ]; then
     local l; l=$(DISK="$1" NET=1 "$ROOT/scripts/linux-ref.sh" m07 2>>"$out/linux-ref.err") && cp "$l" "$2"
   else
-    TIMEOUT=300 DISK="$1" NET=1 RNG=1 SMP=2 LOG="$2" "$ROOT/scripts/run.sh" m07 >/dev/null 2>&1
+    TIMEOUT=300 DISK="$1" NET=1 RNG=1 SMP=2 LOG="$2" "$ROOT/scripts/run.sh" m07 >/dev/null 2>&1 || true
   fi
 }
 openrc_text() { tr -d '\r' < "$1" | sed -n '/OpenRC .* is starting up/,/Requesting system poweroff/p' | sed -E 's/starting up Linux [^ ]+/starting up Linux <release>/'; }

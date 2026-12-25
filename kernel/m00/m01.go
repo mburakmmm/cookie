@@ -402,22 +402,34 @@ func testSMP() {
 		return time.Since(t0), sp
 	}
 	t1, _ := work(1)
-	tn, sp := work(n)
-	speed := float64(t1) / float64(tn)
-	minOwn, sum := 1.0, 0.0
-	lo, hi := sp[0].m0, sp[0].m1
-	shares := ""
-	for _, x := range sp {
-		own := float64(x.cpu) / float64(x.m1-x.m0)
-		minOwn = min(minOwn, own)
-		sum += float64(x.cpu)
-		lo, hi = min(lo, x.m0), max(hi, x.m1)
-		shares += fmt.Sprintf("%.2f ", own)
+	// On a loaded host the vCPUs may not get their own host CPUs for the
+	// quarter of a second this takes: one of five measurements has to show
+	// them running at the same time.
+	var tn time.Duration
+	var minOwn, overlap, speed float64
+	var shares string
+	tries := 0
+	for good := false; !good && tries < 5; tries++ {
+		var sp []span
+		tn, sp = work(n)
+		speed = float64(t1) / float64(tn)
+		sum := 0.0
+		minOwn = 1
+		lo, hi := sp[0].m0, sp[0].m1
+		shares = ""
+		for _, x := range sp {
+			own := float64(x.cpu) / float64(x.m1-x.m0)
+			minOwn = min(minOwn, own)
+			sum += float64(x.cpu)
+			lo, hi = min(lo, x.m0), max(hi, x.m1)
+			shares += fmt.Sprintf("%.2f ", own)
+		}
+		overlap = sum / float64(hi-lo)
+		good = minOwn > 0.02 && (serialised || overlap > 1.2)
 	}
-	overlap := sum / float64(hi-lo)
 	check("smp-parallel", minOwn > 0.02 && (serialised || overlap > 1.2),
-		fmt.Sprintf("cpus=%d own_cpu_shares=[%s] overlap=%.2f t1=%v tn=%v speedup=%.2fx (measurement)",
-			n, shares[:len(shares)-1], overlap, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed))
+		fmt.Sprintf("cpus=%d own_cpu_shares=[%s] overlap=%.2f t1=%v tn=%v speedup=%.2fx tries=%d (measurement)",
+			n, shares[:len(shares)-1], overlap, t1.Round(time.Millisecond), tn.Round(time.Millisecond), speed, tries))
 
 	// Cross-CPU mutex + atomic stress.
 	var mu sync.Mutex

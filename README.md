@@ -92,7 +92,7 @@ Written in Turkish. These are the binding specifications:
 | M03 | Protected EL0, processes, Linux syscall dispatch | ✅ passed |
 | M04 | Static musl/BusyBox userland: VFS, initramfs, execve, pipes, TTY | ✅ passed |
 | M05 | Dynamic ELF, musl loader, procfs/sysfs, PID 1 init | ✅ passed |
-| M06 | Persistent I/O, networking (VirtIO, ext2, page cache, sockets) | ✅ passed (gate); CI full: 1 of 12 checks failed (serialised TCG, 4 vCPUs), under investigation |
+| M06 | Persistent I/O, networking (VirtIO, ext2, page cache, sockets) | ✅ passed (gate); CI full: the serialised profile timed out; fixed (M08H report, section 9), CI full not run since |
 | M07 | Alpine ARM64 userland | ✅ passed (gate; CI full pending) |
 | M07.5 | Performance (measured; I/O and upcall paths) | gate passed |
 | M07H | Alpine hardening: own init, real workloads, measured gaps | gate passed |
