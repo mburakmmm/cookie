@@ -25,6 +25,9 @@ func inodeSize(i *inode) int64 {
 
 // readAt returns up to n bytes of i at off (nil at EOF).
 func (k *Kernel) readAt(i *inode, off, n int64) ([]byte, int64) {
+	if i.readErr != 0 {
+		return nil, -i.readErr
+	}
 	if i.efv != nil {
 		k.efiRefresh(i) // each read asks the firmware: end of file once the variable is gone
 	}

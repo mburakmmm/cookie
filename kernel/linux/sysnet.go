@@ -1,0 +1,134 @@
+package linux
+
+import (
+	"fmt"
+
+	knet "cookie/kernel/net"
+)
+
+// /sys/class/net and the network devices below /sys/devices, where the
+// links of the class point. All files are read-only here (on Linux root
+// can also write mtu, flags, ifalias and others); netlink and the ioctls
+// change the interfaces.
+
+// netAttrErr marks a file whose read fails, as Linux's carrier, dormant,
+// speed and duplex do with EINVAL while the interface is down.
+const netAttrErr = "\x00EINVAL"
+
+func (k *Kernel) sysNet(devices map[string]*inode) *inode {
+	class := map[string]*inode{}
+	link := func(to string) *inode { return k.dynLink(func(*Kernel, *Process) string { return to }) }
+	devices["virtual"] = k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{
+		"lo": k.sysNetDev(1, map[string]*inode{"subsystem": link("../../../../class/net")})})})
+	class["lo"] = link("../../devices/virtual/net/lo")
+	if k.netNIC && k.NetDevice != [2]string{} {
+		eth := k.sysNetDev(2, map[string]*inode{"subsystem": link("../../../../../../class/net"), "device": link("../../../" + k.NetDevice[1])})
+		virtio := k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{"eth0": eth}),
+			"device": k.dynFile(func(*Kernel, *Process) string { return "0x0001\n" }, 0444),
+			"vendor": k.dynFile(func(*Kernel, *Process) string { return "0x554d4551\n" }, 0444)})
+		devices["platform"] = k.staticDir(map[string]*inode{k.NetDevice[0]: k.staticDir(map[string]*inode{k.NetDevice[1]: virtio})})
+		class["eth0"] = link("../../devices/platform/" + k.NetDevice[0] + "/" + k.NetDevice[1] + "/net/eth0")
+	}
+	return k.staticDir(class)
+}
+
+func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
+	lo := idx == 1
+	file := func(name, format string, get func(up bool) any) {
+		ents[name] = k.dynFile(func(k *Kernel, _ *Process) string {
+			_, _, _, up, loUp := k.net.Config()
+			if lo {
+				up = loUp
+			}
+			v := get(up)
+			if v == nil {
+				return netAttrErr
+			}
+			return fmt.Sprintf(format+"\n", v)
+		}, 0444)
+	}
+	is := func(name, format string, v any) { file(name, format, func(bool) any { return v }) }
+	pick := func(a, b any) any { // for lo, for eth0
+		if lo {
+			return a
+		}
+		return b
+	}
+	whenUp := func(name, format string, v any) {
+		file(name, format, func(up bool) any {
+			if !up {
+				return nil
+			}
+			return v
+		})
+	}
+	mac, brd := "00:00:00:00:00:00", "00:00:00:00:00:00"
+	if !lo {
+		m := k.net.MAC
+		mac, brd = fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]), "ff:ff:ff:ff:ff:ff"
+	}
+	is("address", "%s", mac)
+	is("broadcast", "%s", brd)
+	is("addr_len", "%d", 6)
+	is("addr_assign_type", "%d", 0)
+	is("type", "%d", pick(arphrdLoopback, arphrdEther))
+	is("mtu", "%d", pick(65536, 1500))
+	is("tx_queue_len", "%d", 1000)
+	is("ifindex", "%d", idx)
+	is("iflink", "%d", idx)
+	is("dev_id", "0x%x", 0)
+	is("dev_port", "%d", 0)
+	is("link_mode", "%d", 0)
+	is("netdev_group", "%d", 0)
+	is("uevent", "%s", fmt.Sprintf("INTERFACE=%s\nIFINDEX=%d", pick("lo", "eth0"), idx))
+	whenUp("carrier", "%d", 1)
+	whenUp("dormant", "%d", 0)
+	whenUp("speed", "%d", pick(nil, -1))
+	whenUp("duplex", "%s", pick(nil, "unknown"))
+	file("flags", "0x%x", func(up bool) any {
+		f := pick(iffLoopback, iffBroadcast|iffMulticast).(int)
+		if up {
+			f |= iffUp
+		}
+		return f
+	})
+	file("operstate", "%s", func(up bool) any {
+		if !up {
+			return "down"
+		}
+		return pick("unknown", "up")
+	})
+	stats := map[string]*inode{}
+	for _, n := range []string{"collisions", "multicast", "rx_bytes", "rx_compressed", "rx_crc_errors", "rx_dropped", "rx_errors",
+		"rx_fifo_errors", "rx_frame_errors", "rx_length_errors", "rx_missed_errors", "rx_nohandler", "rx_over_errors", "rx_packets",
+		"tx_aborted_errors", "tx_bytes", "tx_carrier_errors", "tx_compressed", "tx_dropped", "tx_errors", "tx_fifo_errors",
+		"tx_heartbeat_errors", "tx_packets", "tx_window_errors"} {
+		stats[n] = k.dynFile(func(k *Kernel, _ *Process) string { // what is not counted here is 0
+			eth, l := k.net.Traffic()
+			c := eth
+			if lo {
+				c = l
+			}
+			return fmt.Sprintln(map[string]uint64{"rx_bytes": c.RxBytes, "rx_dropped": c.RxDropped, "rx_packets": c.RxPackets,
+				"tx_bytes": c.TxBytes, "tx_packets": c.TxPackets}[n])
+		}, 0444)
+	}
+	ents["statistics"] = k.staticDir(stats)
+	return k.staticDir(ents)
+}
+
+// procNetDev is /proc/net/dev.
+func procNetDev(k *Kernel, p *Process) string {
+	s := "Inter-|   Receive                                                |  Transmit\n" +
+		" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+	line := func(name string, c knet.Counters) {
+		s += fmt.Sprintf("%6s: %7d %7d    0 %4d    0     0          0         0 %8d %7d    0    0    0     0       0          0\n",
+			name, c.RxBytes, c.RxPackets, c.RxDropped, c.TxBytes, c.TxPackets)
+	}
+	eth, lo := k.net.Traffic()
+	line("lo", lo)
+	if k.netNIC {
+		line("eth0", eth)
+	}
+	return s
+}

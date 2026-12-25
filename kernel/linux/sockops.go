@@ -8,7 +8,7 @@ import (
 
 // Socket families beyond TCP/UDP/AF_UNIX (M07H): NETLINK_ROUTE
 // (netlink.go), AF_PACKET (link-level frames for DHCP clients) and
-// AF_INET SOCK_RAW. They plug into the generic socket calls through
+// raw IP sockets (rawsock.go). They plug into the generic socket calls through
 // sockOps; the address bytes are passed as the caller gave them.
 
 type sockOps interface {
@@ -143,38 +143,3 @@ func (p *packetSock) ready() uint32 {
 }
 
 func (p *packetSock) close() { p.pc.Close() }
-
-// --- AF_INET SOCK_RAW ---
-
-// rawSock is an AF_INET SOCK_RAW socket. Programs open one for interface
-// ioctls (udhcpc's udhcp_read_interface); sending and receiving raw IP is
-// not provided and fails with EOPNOTSUPP rather than dropping data.
-type rawSock struct{ v6 bool }
-
-func (k *Kernel) newRaw(t *Thread, proto int) (*rawSock, int64) {
-	if t.p.cred.EUID != 0 {
-		return nil, -EPERM // CAP_NET_RAW
-	}
-	if proto < 0 || proto > 255 {
-		return nil, -EINVAL
-	}
-	return &rawSock{}, 0
-}
-
-func (*rawSock) bind(*Thread, []byte) int64         { return -EOPNOTSUPP }
-func (*rawSock) send(*Thread, []byte, []byte) int64 { return -EOPNOTSUPP }
-func (*rawSock) recv(*Kernel, *Thread, *openFile, *socket, int, int) ([]byte, []byte, int, int64) {
-	return nil, nil, 0, -EOPNOTSUPP
-}
-func (r *rawSock) sockaddr() []byte {
-	if r.v6 {
-		b := make([]byte, 28)
-		binary.LittleEndian.PutUint16(b, afInet6)
-		return b
-	}
-	b := make([]byte, 16)
-	binary.LittleEndian.PutUint16(b, afInet)
-	return b
-}
-func (*rawSock) ready() uint32 { return epollOut }
-func (*rawSock) close()        {}

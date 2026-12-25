@@ -279,7 +279,11 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 					n = len(s.ux.dq[0].data) // the next datagram (unix_inq_len)
 				}
 			default:
-				return -ENOTTY // netlink, packet, raw: SIOCINQ is not provided
+				r, ok := s.ops.(*rawSock)
+				if !ok {
+					return -ENOTTY // netlink, packet: SIOCINQ is not provided
+				}
+				n = max(r.c.NextSize(), 0)
 			}
 			put32(b[:], uint32(n))
 			if k.copyOutLocked(t.p, arg, b[:]) != nil {

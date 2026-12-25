@@ -71,6 +71,8 @@ func sockErrno(err error) int64 {
 		return -EADDRINUSE
 	case errors.Is(err, knet.ErrAddrNotAvail):
 		return -EADDRNOTAVAIL
+	case errors.Is(err, knet.ErrDestAddrReq):
+		return -EDESTADDRREQ
 	case errors.Is(err, knet.ErrNotConn):
 		return -ENOTCONN
 	case errors.Is(err, knet.ErrIsConn):
@@ -139,14 +141,13 @@ func (k *Kernel) sysSocket(t *Thread, family, typ, proto int) int64 {
 				s.udp = k.net.NewUDP6()
 			}
 		case typ == sockRaw:
-			r, e := k.newRaw(t, proto)
+			r, e := k.newRaw(t, s, proto)
 			if e != 0 {
 				return e
 			}
-			r.v6 = v6
 			s.ops = r
 		case typ == sockDgram && (proto == 1 && !v6 || proto == 58 && v6):
-			return -EPROTONOSUPPORT // ICMP datagram (ping) sockets are not provided
+			return -EACCES // net.ipv4.ping_group_range is "1 0", as Linux has it: nobody may open a ping socket
 		case typ == sockStream || typ == sockDgram:
 			return -EPROTONOSUPPORT
 		default:
@@ -224,6 +225,12 @@ func (k *Kernel) readSockaddrIn(t *Thread, s *socket, va uint64, n uint64) (knet
 	if k.copyInLocked(t.p, va, b) != nil {
 		return knet.Addr{}, -EFAULT
 	}
+	return decodeSockaddrIn(s, b)
+}
+
+// decodeSockaddrIn: b is as long as the family's address, and not AF_UNSPEC.
+func decodeSockaddrIn(s *socket, b []byte) (knet.Addr, int64) {
+	fam := binary.LittleEndian.Uint16(b)
 	if int(fam) != s.family {
 		return knet.Addr{}, -EAFNOSUPPORT
 	}
@@ -420,6 +427,9 @@ func (k *Kernel) sysConnect(t *Thread, fd int, va, n uint64) int64 {
 		}
 		if _, ok := s.ops.(*netlinkSock); ok && len(a) >= 12 && le32(a[4:]) == 0 {
 			return 0 // the kernel: already the only peer
+		}
+		if r, ok := s.ops.(*rawSock); ok {
+			return r.connect(a)
 		}
 		return -EOPNOTSUPP
 	}
@@ -730,7 +740,16 @@ func (k *Kernel) sysRecvmsg(t *Thread, fd int, msg uint64, flags int) int64 {
 	}
 	files := t.scmIn
 	t.scmIn = nil
+	r, isRaw := s.ops.(*rawSock)
+	var hop []byte
+	var hopTrunc bool
+	if isRaw {
+		hop, hopTrunc = r.hopMsg(int(min(le64(m[40:]), 4096))) // of the packet just taken, before the lock may be dropped
+	}
 	ctl, ctrunc := k.deliverRights(t, files, int(le64(m[40:])), flags&msgCmsgCloexec != 0)
+	if isRaw {
+		ctl, ctrunc = hop, hopTrunc
+	}
 	if len(ctl) > 0 && k.copyOutLocked(t.p, le64(m[32:]), ctl) != nil {
 		return -EFAULT
 	}
@@ -746,7 +765,7 @@ func (k *Kernel) sysRecvmsg(t *Thread, fd int, msg uint64, flags int) int64 {
 		off += c
 	}
 	mflags := uint32(0)
-	if full > len(data) && s.typ == sockDgram {
+	if full > len(data) && (s.typ == sockDgram || s.ops != nil) {
 		mflags |= msgTrunc
 	}
 	var out [56]byte
@@ -768,7 +787,7 @@ func (k *Kernel) sysRecvmsg(t *Thread, fd int, msg uint64, flags int) int64 {
 	if k.copyOutLocked(t.p, msg, out[:]) != nil {
 		return -EFAULT
 	}
-	if flags&msgTrunc != 0 && s.typ == sockDgram {
+	if flags&msgTrunc != 0 && (s.typ == sockDgram || s.ops != nil) {
 		return int64(full)
 	}
 	return int64(len(data))
@@ -785,7 +804,11 @@ func (k *Kernel) sysShutdown(t *Thread, fd, how int) int64 {
 	rd, wr := how == 0 || how == 2, how == 1 || how == 2
 	switch {
 	case s.ops != nil:
-		if _, ok := s.ops.(*netlinkSock); !ok {
+		if r, ok := s.ops.(*rawSock); ok {
+			if _, conn := r.c.Peer(); !conn {
+				return -ENOTCONN
+			}
+		} else if _, ok := s.ops.(*netlinkSock); !ok {
 			return -EOPNOTSUPP
 		}
 	case s.tcp != nil:
@@ -826,6 +849,12 @@ func (k *Kernel) sysGetsockname(t *Thread, fd int, va, lenVA uint64, peer bool) 
 				return k.writeAddr(t, va, lenVA, b)
 			}
 			n.autobind(t.p.pid)
+		} else if r, ok := s.ops.(*rawSock); ok && peer {
+			ip, conn := r.c.Peer()
+			if !conn || r.peerPort == 0 { // (inet_dport tells Linux)
+				return -ENOTCONN
+			}
+			return k.writeAddr(t, va, lenVA, sockaddrFor(s, knet.Addr{IP: ip, Port: r.peerPort}))
 		} else if peer {
 			return -ENOTCONN
 		}
@@ -876,8 +905,11 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 		}
 		return int(int32(le32(b))), 0
 	}
+	if r, ok := s.ops.(*rawSock); ok && level != solSocket {
+		return r.setsockopt(level, name, b)
+	}
 	switch {
-	case level == solSocket && name == soBindtodevice && (s.family == afInet || s.family == afInet6) && s.ops == nil:
+	case level == solSocket && name == soBindtodevice && (s.family == afInet || s.family == afInet6):
 		// With one NIC and loopback, eth0 is where every non-loopback
 		// packet goes; the binding is recorded and reported, but traffic
 		// to 127.0.0.0/8 is not excluded from an eth0-bound socket (report).
@@ -959,6 +991,12 @@ func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64)
 		return 0
 	}
 	var out []byte
+	if r, ok := s.ops.(*rawSock); ok && level != solSocket {
+		if out, e = r.getsockopt(level, name); e != 0 {
+			return e
+		}
+		return k.writeAddr(t, va, lenVA, out)
+	}
 	switch {
 	case level == solSocket && name == soType:
 		out = i32(s.typ)

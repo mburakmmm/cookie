@@ -70,6 +70,7 @@ type Kernel struct {
 	efi         EFIVars     // its variable store (nil: no runtime services; efivarfs.go)
 	net         *knet.Stack
 	netNIC      bool
+	NetDevice   [2]string // where /sys shows the NIC: platform device, virtio device
 	abstract    map[string]*unixSock
 	unixBound   map[*inode]*unixSock
 	hostname    string

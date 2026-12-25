@@ -311,3 +311,78 @@ func TestSLAAC(t *testing.T) {
 		t.Fatalf("%s scope %d", want, Scope6(want))
 	}
 }
+
+// Raw sockets between two stacks: a ping, the copies each side sees, the
+// filter, the bound address, a whole packet of the caller, the queue's limit.
+func TestRaw(t *testing.T) {
+	a, b := pair(t, 0)
+	gw := V4(10, 0, 2, 2)
+	c, all := a.NewRaw(protoICMP, false), b.NewRaw(protoICMP, false)
+	other := b.NewRaw(protoICMP, false)
+	if err := other.Bind(V4(1, 2, 3, 4)); !errors.Is(err, ErrAddrNotAvail) {
+		t.Fatal("bind to a foreign address:", err)
+	}
+	echo := func(n int) []byte {
+		m := make([]byte, 8+n)
+		m[0], m[5] = 8, 7
+		binary.BigEndian.PutUint16(m[2:], checksum(m, 0))
+		return m
+	}
+	if err := c.SendTo(echo(4), nil); !errors.Is(err, ErrDestAddrReq) {
+		t.Fatal("no destination:", err)
+	}
+	c.Set(func(c *RawConn) { c.TTL = 5 })
+	if err := c.SendTo(echo(100), &gw); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, "the reply", func() bool { return c.NextSize() == 128 })
+	buf := make([]byte, 200)
+	n, _, from, hop, _ := c.Recv(buf, false)
+	if n != 128 || from != gw || hop != 64 || buf[20] != 0 || !bytes.Equal(buf[24:n], echo(100)[4:]) {
+		t.Fatalf("reply: %d %v %d %x", n, from, hop, buf[:n])
+	}
+	if n, _, from, hop, _ = all.Recv(buf, false); n != 128 || hop != 5 || from != V4(10, 0, 2, 15) || buf[20] != 8 {
+		t.Fatalf("the peer's copy of the request: %d %v %d", n, from, hop)
+	}
+	if err := c.SendTo(make([]byte, 1481), &gw); !errors.Is(err, ErrMsgSize) {
+		t.Fatal("over the MTU:", err)
+	}
+	// A damaged checksum: raw sockets see it (as on Linux), nobody answers.
+	bad := echo(0)
+	bad[2] ^= 1
+	c.SendTo(bad, &gw)
+	wait(t, "the bad request", func() bool { return all.NextSize() == 28 })
+	all.Recv(buf, false)
+	// The filter and connect.
+	all.Set(func(c *RawConn) { c.Filter[0] = 1 << 8 })
+	h := a.NewRaw(ProtoRaw, false)
+	p := ip4Packet(V4(9, 9, 9, 9), gw, protoICMP, 3, 0, append([]byte{13}, make([]byte, 7)...))
+	c.SendTo(echo(0), &gw)
+	if err := h.SendTo(p, &gw); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, "the whole packet", func() bool { return all.NextSize() >= 0 })
+	if _, _, from, hop, _ := all.Recv(buf, false); from != V4(9, 9, 9, 9) || hop != 3 || buf[20] != 13 {
+		t.Fatal("whole packet, or the filter:", from, hop, buf[20])
+	}
+	// Nobody reads: the queue stays bounded.
+	for i := 0; i < 3000; i++ {
+		h.SendTo(p, &gw)
+		if i%200 == 0 {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	wait(t, "a full queue", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.Stats.Dropped > 0 })
+	b.mu.Lock()
+	q := all.qbytes
+	b.mu.Unlock()
+	if q > rawQueueMax {
+		t.Fatal("queue:", q)
+	}
+	for _, x := range []*RawConn{all, other} {
+		x.Close()
+	}
+	if _, _, n := b.Counts(); n != 0 {
+		t.Fatal("sockets left:", n)
+	}
+}

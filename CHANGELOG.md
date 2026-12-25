@@ -4,6 +4,19 @@ Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
+## Unreleased
+
+- **Fix:** a release kernel wrote a report of all its goroutines to the
+  console 60, 180, 420 and 900 s after it started. That belongs to the test
+  images; a release does it only with the boot argument cookie.hangdump=1.
+- **New:** raw IP sockets send and receive (IPv4 and IPv6), so `ping` works.
+  They only served interface ioctls before. Not provided: fragmentation,
+  the error queue, packet information and timestamps.
+- **New:** /sys/class/net with lo and eth0 (read-only).
+- **Fix:** /proc/net/dev showed 0 bytes for eth0 and no traffic at all for lo.
+- **Fix:** recvmsg on netlink and packet sockets did not report a truncated
+  message (MSG_TRUNC). A ping to 255.255.255.255 is no longer answered.
+
 ## 0.1.3
 
 Update from every earlier release: threaded programs could hang, and a

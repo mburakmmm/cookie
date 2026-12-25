@@ -1002,8 +1002,11 @@ func (k *Kernel) sysRoot() *inode {
 	}
 	cpu := k.staticDir(map[string]*inode{"online": k.dynFile(online, 0444), "possible": k.dynFile(online, 0444)})
 	thp := k.staticDir(map[string]*inode{"enabled": k.dynFile(func(*Kernel, *Process) string { return "always madvise [never]\n" }, 0444)})
+	devices := map[string]*inode{"system": k.staticDir(map[string]*inode{"cpu": cpu})}
+	class := k.staticDir(map[string]*inode{"net": k.sysNet(devices)})
 	root := k.staticDir(map[string]*inode{
-		"devices":  k.staticDir(map[string]*inode{"system": k.staticDir(map[string]*inode{"cpu": cpu})}),
+		"devices":  k.staticDir(devices),
+		"class":    class,
 		"kernel":   k.staticDir(map[string]*inode{"mm": k.staticDir(map[string]*inode{"transparent_hugepage": thp})}),
 		"firmware": k.sysFirmware(),
 	})
@@ -1057,18 +1060,6 @@ func (k *Kernel) AddDisk(d BlockDevice) {
 		k.blocks = append(k.blocks, &blockDev{rdev: 254<<8 | uint32(idx*16+p.index), name: fmt.Sprintf("%s%d", name, p.index), dev: p, part: p, disk: d})
 	}
 	fmt.Fprintf(k.log, "[linux] %s: GPT, %d partitions\n", name, len(parts))
-}
-
-func procNetDev(k *Kernel, p *Process) string {
-	s := "Inter-|   Receive                                                |  Transmit\n" +
-		" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
-	s += "    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n"
-	if k.netNIC {
-		st := k.net.Stats
-		s += fmt.Sprintf("  eth0: %7d %7d    0 %4d    0     0          0         0 %8d %7d    0    0    0     0       0          0\n",
-			0, st.RxFrames, st.RxDropped, 0, st.TxFrames)
-	}
-	return s
 }
 
 // /proc/net/route: the default route and the local subnet (hex, host order).

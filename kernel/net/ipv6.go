@@ -349,6 +349,9 @@ func (s *Stack) ip6Input(p []byte, smac []byte) {
 		}
 		nh, body = body[0], body[l:]
 	}
+	if len(s.raw) > 0 && (dst.isMulticast6() || s.local6(dst)) {
+		s.rawInput(src, dst, nh, hop, body, body)
+	}
 	switch nh {
 	case protoICMPv6:
 		s.icmp6Input(src, dst, hop, body, smac)

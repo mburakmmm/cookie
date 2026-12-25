@@ -136,6 +136,16 @@ func runBoot() {
 // runVirtio attaches the virtio disks and NIC, then boots cpio's init.
 func runVirtio(tag string, cpio []byte, initPath string) { runVirtioWith(tag, cpio, initPath, nil) }
 
+// nicPath names the first NIC as Linux's /sys/devices/platform does.
+func nicPath() [2]string {
+	for i, d := range shim.Devices() {
+		if d.DeviceID == virtio.DeviceNet {
+			return [2]string{fmt.Sprintf("%x.virtio_mmio", d.PA), fmt.Sprintf("virtio%d", i)}
+		}
+	}
+	return [2]string{}
+}
+
 func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.Kernel)) {
 	disks := virtio.Find(virtio.DeviceBlock)
 	var blks []*virtio.Blk
@@ -175,6 +185,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		}
 		if st != nil {
 			k.AttachNet(st)
+			k.NetDevice = nicPath()
 		}
 		if after != nil {
 			after(k)

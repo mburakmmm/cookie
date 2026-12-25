@@ -116,3 +116,13 @@ Kernel, yalnızca kaynaktan derlenen musl 1.2.6, BusyBox 1.38.0 ve copkg'den olu
 
 - **Kanıt:** `tests/m08/futexprobe`, Cookie ve Linux 6.12'de aynı 150 satırı verir (`scripts/fsdiff.sh`, dördüncü önyükleme). WAKE_OP'un atomikliği sekiz iş parçacığıyla sınanır.
 - **Sınırlar:** PI futex, `futex_waitv`, robust list ve `/proc/<pid>/task` yok. Varsayılan tmpfs boyutu Linux'taki gibi RAM'in yarısı değil, toplam 256 MiB.
+
+## 8. Ek: Cookie Base'in bulduğu üç sorun (0.1.3'ten sonra, yayımlanmadı)
+
+| Sorun | Çözüm | Kanıt |
+|---|---|---|
+| Release çekirdeği 60, 180, 420 ve 900. saniyelerde konsola bütün goroutine'leri döküyordu | Döküm test imajlarında kaldı; release'te yalnız `cookie.hangdump=1` ile | 60 saniyeyi geçen iki açılış: argümansız 0, argümanla 1 döküm |
+| Raw soketler veri taşımıyordu, `ping` çalışmıyordu | `kernel/net/raw.go`, `kernel/linux/rawsock.go` (IPv4, IPv6) | `TestRaw`; `netprobe` ve BusyBox `ping`: Linux 6.12 ile 354 satır aynı (`scripts/fsdiff.sh`, `net` aşaması) |
+| `/sys/class/net` yoktu | `kernel/linux/sysnet.go`; arayüz sayaçları da artık gerçek | aynı karşılaştırma, arayüzler kapalı ve açıkken |
+
+Karşılaştırmanın kapsamı: loopback ve QEMU'nun sanal ağ geçidi. Gerçek bir ağda ve başka bir `ping` uygulamasıyla denenmedi. Kısıtlar [ABI_STATUS](../m07h/ABI_STATUS.md) tablosunda.

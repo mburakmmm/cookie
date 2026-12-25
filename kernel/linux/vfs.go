@@ -52,6 +52,7 @@ type inode struct {
 	dyn       *dynDir                                    // generated directory (procfs)
 	gen       func(k *Kernel, p *Process) string         // generated file content (on open)
 	genLink   func(k *Kernel, p *Process) string         // generated symlink target
+	readErr   int64                                      // reading an opened generated file fails with this
 	set       func(k *Kernel, t *Thread, b []byte) int64 // writable generated file (sysctl): one write = one value
 	synth     bool                                       // part of procfs/sysfs: no creation or removal
 	x         *extInode                                  // ext2 backing (nil: tmpfs/proc/sys), M06

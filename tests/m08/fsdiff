@@ -6,6 +6,7 @@
 #   phase=write  operations on a fresh volume, then on efivarfs
 #   phase=read   the volume the other kernel wrote is read back
 #   phase=futex  futexprobe: futex, tmpfs mount options, fchmodat2
+#   phase=net    netprobe: raw sockets and /sys/class/net; ping
 #   phase=ext    vda is an ext4 volume: hardprobe (M08H) on it and on tmpfs
 # Everything between == BEGIN and == END must be the same on both.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin TZ=UTC LC_ALL=C
@@ -127,6 +128,17 @@ futex)
 	# Without the Go runtime's own preemption signals: one that arrives in a
 	# wait with a timeout ends it with EINTR, on either kernel.
 	mount -t tmpfs tmpfs /tmp; GODEBUG=asyncpreemptoff=1 $F 2>&1; echo "rc=$?"
+	;;
+net)
+	F=/cookie/netprobe; [ -x $F ] || F=/netprobe
+	echo "-- down"; $F sys
+	ip link set lo up; ip addr add 10.0.2.15/24 dev eth0; ip link set eth0 up; ip route add default via 10.0.2.2
+	export GODEBUG=asyncpreemptoff=1
+	$F 2>&1; echo "rc=$?"; $F user 2>&1
+	for a in "-c 2 -W 3 127.0.0.1" "-c 1 -W 3 10.0.2.2" "-6 -c 1 -W 3 ::1" "-c 1 -s 1000 -t 7 -W 3 127.0.0.1" "-c 1 -W 1 10.0.2.99" "-c 1 -I eth0 -W 3 10.0.2.2"; do
+		echo "-- ping $a"; ping $a 2>&1 | sed 's/time=.*/time/; /^round-trip/d'; done
+	echo "-- up"; $F sys
+	ifconfig eth0 | grep -c 'RX packets:[1-9]'
 	;;
 read)
 	t mount -t vfat $D $M

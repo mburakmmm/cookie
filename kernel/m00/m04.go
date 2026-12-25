@@ -55,14 +55,19 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 		}
 		check("initramfs-unpack", true, fmt.Sprintf("%d bytes", len(cpio)))
 	}
-	// Watchdog: while init has not powered off, at 60, 180, 420 and 900 s
+	// Hang report, for the test images and a release booted with
+	// cookie.hangdump=1: while init has not powered off, at 60, 180, 420 and 900 s
 	// dump every goroutine with a raw write(1) (independent of the kernel
 	// lock and of os.Stdout's own lock), then the tty and process table.
 	// Each dump is bracketed by "[watchdog]" lines, so log comparisons can
 	// drop it exactly (a slow boot under load is not a hang).
 	finished := make(chan struct{})
 	defer close(finished)
+	hangdump := tag != "BOOT" || os.Getenv("cookie.hangdump") == "1"
 	go func() {
+		if !hangdump {
+			return
+		}
 		buf := make([]byte, 1<<20)
 		last := time.Duration(0)
 		for _, at := range []time.Duration{60, 180, 420, 900} {

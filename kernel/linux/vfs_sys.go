@@ -112,6 +112,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		}
 		snap := *ino
 		snap.data, snap.gen = []byte(ino.gen(k, p)), nil
+		if string(snap.data) == netAttrErr {
+			snap.data, snap.readErr = nil, EINVAL
+		}
 		ino = &snap
 	}
 	f := &openFile{k: k, kind: fileInode, ino: ino, mnt: im, flags: acc | flags&(oAppend|oNonblock|oDsync|oDirect|oNoatime|oLargefile)}

@@ -27,6 +27,7 @@ var (
 	ErrAddrInUse    = errors.New("EADDRINUSE")
 	ErrAddrNotAvail = errors.New("EADDRNOTAVAIL")
 	ErrNotConn      = errors.New("ENOTCONN")
+	ErrDestAddrReq  = errors.New("EDESTADDRREQ")
 	ErrIsConn       = errors.New("EISCONN")
 	ErrPipe         = errors.New("EPIPE")
 	ErrInval        = errors.New("EINVAL")
@@ -67,6 +68,7 @@ type Stack struct {
 	nextEph uint16
 	loopq   [][]byte
 	packet  []*PacketConn // AF_PACKET sockets (packet.go)
+	raw     []*RawConn    // SOCK_RAW sockets (raw.go)
 	changed chan struct{}
 	v6      v6state // IPv6 addresses, neighbors, router (ipv6.go)
 
@@ -82,6 +84,7 @@ type Stack struct {
 type Stats struct {
 	RxFrames, TxFrames, RxDropped, BadChecksum, ARPRequests uint64
 	TCPRetransmits, TCPResets, Dropped                      uint64
+	RxBytes, TxBytes, LoPackets, LoBytes                    uint64
 }
 
 type arpPending struct {
@@ -200,6 +203,7 @@ func (s *Stack) Input(frame []byte) {
 	s.mu.Lock()
 	defer s.unlock()
 	s.Stats.RxFrames++
+	s.Stats.RxBytes += uint64(len(frame))
 	if len(frame) < 14 {
 		s.Stats.RxDropped++
 		return
@@ -226,6 +230,8 @@ func (s *Stack) unlock() {
 	for len(s.loopq) > 0 {
 		p := s.loopq[0]
 		s.loopq = s.loopq[1:]
+		s.Stats.LoPackets++
+		s.Stats.LoBytes += uint64(len(p))
 		if p[0]>>4 == 6 {
 			s.ip6Input(p, s.MAC[:])
 		} else {
@@ -284,6 +290,7 @@ func (s *Stack) sendEth(dst [6]byte, typ uint16, payload []byte) {
 	copy(f[14:], payload)
 	if s.link.Send(f) == nil {
 		s.Stats.TxFrames++
+		s.Stats.TxBytes += uint64(len(f))
 	}
 }
 
@@ -307,19 +314,34 @@ func (s *Stack) ipOutput(src, dst IP, proto byte, payload []byte, conn *TCPConn)
 	if !dst.Is4() {
 		return s.ip6Output(src, dst, proto, payload, conn, 0)
 	}
+	return s.ip4Send(ip4Packet(src, dst, proto, 64, 0, payload), dst, conn)
+}
+
+// ip4Reply answers an ICMP message with its own type of service.
+func (s *Stack) ip4Reply(src, dst IP, tos byte, m []byte) {
+	s.ip4Send(ip4Packet(src, dst, protoICMP, 64, tos, m), dst, nil)
+}
+
+// ip4Packet puts an IPv4 header before payload.
+func ip4Packet(src, dst IP, proto, ttl, tos byte, payload []byte) []byte {
 	p := make([]byte, 20+len(payload))
-	p[0], p[1] = 0x45, 0
+	p[0], p[1] = 0x45, tos
 	binary.BigEndian.PutUint16(p[2:], uint16(len(p)))
 	var id [2]byte
 	rand.Read(id[:])
 	copy(p[4:6], id[:])
 	binary.BigEndian.PutUint16(p[6:], 0x4000) // DF
-	p[8], p[9] = 64, proto
+	p[8], p[9] = ttl, proto
 	s4, d4 := src.As4(), dst.As4()
 	copy(p[12:], s4[:])
 	copy(p[16:], d4[:])
 	binary.BigEndian.PutUint16(p[10:], checksum(p[:20], 0))
 	copy(p[20:], payload)
+	return p
+}
+
+// ip4Send sends a complete IPv4 packet towards dst.
+func (s *Stack) ip4Send(p []byte, dst IP, conn *TCPConn) error {
 	if s.local(dst) {
 		s.loopq = append(s.loopq, p)
 		return nil
@@ -382,9 +404,12 @@ func (s *Stack) ipInput(p []byte) {
 		return
 	}
 	body := p[ihl:total]
+	if len(s.raw) > 0 {
+		s.rawInput(src, dst, p[9], p[8], p[:total], body)
+	}
 	switch p[9] {
 	case protoICMP:
-		s.icmpInput(src, dst, body)
+		s.icmpInput(src, dst, p[1], body)
 	case protoUDP:
 		s.udpInput(src, dst, body)
 	case protoTCP:
@@ -392,16 +417,16 @@ func (s *Stack) ipInput(p []byte) {
 	}
 }
 
-func (s *Stack) icmpInput(src, dst IP, b []byte) {
+func (s *Stack) icmpInput(src, dst IP, tos byte, b []byte) {
 	if len(b) < 8 || checksum(b, 0) != 0 {
 		return
 	}
-	if b[0] == 8 { // echo request -> reply
+	if b[0] == 8 && dst != bcast4 { // echo request -> reply (none to a broadcast, as Linux)
 		r := append([]byte(nil), b...)
 		r[0] = 0
 		r[2], r[3] = 0, 0
 		binary.BigEndian.PutUint16(r[2:], checksum(r, 0))
-		s.ipOutput(dst, src, protoICMP, r, nil)
+		s.ip4Reply(dst, src, tos, r)
 	}
 }
 
@@ -449,12 +474,13 @@ func (s *Stack) timers() {
 }
 
 // Counts reports the live connections (resource accounting): TCP
-// connections in any state (TIME_WAIT included), UDP and packet sockets.
+// connections in any state (TIME_WAIT included), UDP, and packet and raw
+// sockets.
 func (s *Stack) Counts() (tcp, udp, packet int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, l := range s.udp {
 		udp += len(l)
 	}
-	return len(s.tcp), udp, len(s.packet)
+	return len(s.tcp), udp, len(s.packet) + len(s.raw)
 }
