@@ -126,7 +126,7 @@ futex)
 	F=/cookie/futexprobe; [ -x $F ] || F=/futexprobe
 	# Without the Go runtime's own preemption signals: one that arrives in a
 	# wait with a timeout ends it with EINTR, on either kernel.
-	mount -t tmpfs tmpfs /tmp; GODEBUG=asyncpreemptoff=1 GOGC=off $F 2>&1; echo "rc=$?"
+	mount -t tmpfs tmpfs /tmp; GODEBUG=asyncpreemptoff=1 $F 2>&1; echo "rc=$?"
 	;;
 read)
 	t mount -t vfat $D $M

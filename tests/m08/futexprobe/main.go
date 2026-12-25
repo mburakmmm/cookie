@@ -392,8 +392,9 @@ func tmpfs() {
 	fmt.Println("still readable:", n, err, syscall.Ftruncate(f, 10))
 	syscall.Close(f)
 	bad := 0
+	big := make([]byte, 40<<20)
 	for i := 0; i < 12; i++ { // 12 times 40 MiB, one instance at a time
-		if mount(d, "tmpfs", "size=48m", 0) != "0" || os.WriteFile(d+"/big", make([]byte, 40<<20), 0o600) != nil || umount(d, 0) != "0" {
+		if mount(d, "tmpfs", "size=48m", 0) != "0" || os.WriteFile(d+"/big", big, 0o600) != nil || umount(d, 0) != "0" {
 			bad++
 		}
 	}
