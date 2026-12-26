@@ -7,6 +7,8 @@
 #     started by UEFI from a disk: tests/kernel/desktop.sh there; and Debian's
 #     Wayland programs, unmodified, on its compositor. The full tier runs the
 #     desktop under TCG too; the others on HVF only, and say so.
+#   - App Store (updates, removal, going back) and the live medium with its
+#     installation wizard, started as a CD on a machine with virtio-pci
 # Raw logs and pictures: artifacts/logs/m10-<stamp>/.
 . "$(dirname "$0")/common.sh"
 . "$ROOT/scripts/gatelib.sh"
@@ -40,6 +42,8 @@ if [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/packages" ]; then
   ok='^DESKTOP checks=[0-9]* failed=0 '
   if [ $hvf = 1 ]; then
     add desktop-hvf "$ok" "desktop, HVF only (not TCG)" env SMP=2 ACCEL=hvf CPU=host "$OS/tests/kernel/desktop.sh" "$out/desktop-hvf"
+    add store-hvf "$ok" "App Store, HVF only (not TCG)" env SMP=2 ACCEL=hvf CPU=host "$OS/tests/kernel/desktop.sh" "$out/store-hvf" store
+    add install-hvf "$ok" "live CD, installation, start from the disk; virtio-pci; HVF only (not TCG)" env SMP=2 ACCEL=hvf CPU=host BUS=pci "$OS/tests/kernel/install.sh" "$out/install-hvf" cd
     if [ -d "$BUILD/debian" ]; then
       add wayland-hvf "$ok" "Debian's Wayland programs, HVF only (not TCG)" env SMP=2 ACCEL=hvf CPU=host "$OS/tests/kernel/desktop.sh" "$out/wayland-hvf" wayland
     else skip=$((skip+1)); record "SKIP Debian's Wayland programs: not fetched"; fi

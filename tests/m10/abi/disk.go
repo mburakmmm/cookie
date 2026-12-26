@@ -129,4 +129,5 @@ func disk() {
 	_, err = os.Stat("/dev/" + name + "1")
 	say("its node", err != nil)
 	d.Close()
+	say("the root again", syscall.Mount("", "/", "", syscall.MS_REMOUNT, ""), os.WriteFile("/written", nil, 0o600))
 }

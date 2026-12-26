@@ -122,7 +122,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 	tm, target := res.mnt, res.ino
 	if flags&msRemount != 0 {
 		m := tm // the path must be the root of a mount
-		if m == nil || target != m.root || m == k.rootMnt {
+		if m == nil || target != m.root {
 			return -EINVAL
 		}
 		perMount := uint64(msRdonly | msNosuid | msNodev | msNoexec)
