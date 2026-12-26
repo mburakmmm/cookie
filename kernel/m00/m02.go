@@ -771,9 +771,29 @@ func runStress(secs int) {
 	const window = 10 * time.Second
 	last := make([]uint64, len(ws))
 	starved := 0
-	var framesFirst, framesSecond uint64
 	var heapPeak uint64
 	start := time.Now()
+	// Frames in use, ten times a second. Garbage waiting for a collection
+	// makes high peaks at random moments; what a leak raises is the floor.
+	// (The first sixth is the start-up.)
+	var floor, peak [2]uint64
+	floor = [2]uint64{math.MaxUint64, math.MaxUint64}
+	sampled := make(chan struct{})
+	go func() {
+		defer close(sampled)
+		for ctx.Err() == nil {
+			time.Sleep(100 * time.Millisecond)
+			el := time.Since(start)
+			if el < dur/6 {
+				continue
+			}
+			h, n := 0, shim.Snapshot().FramesUsed
+			if el >= dur/2 {
+				h = 1
+			}
+			floor[h], peak[h] = min(floor[h], n), max(peak[h], n)
+		}
+	}()
 	tick := time.NewTicker(window)
 	for loop := true; loop; {
 		select {
@@ -784,11 +804,6 @@ func runStress(secs int) {
 			runtime.ReadMemStats(&ms)
 			st := shim.Snapshot()
 			el := time.Since(start)
-			if el < dur/2 {
-				framesFirst = max(framesFirst, st.FramesUsed)
-			} else {
-				framesSecond = max(framesSecond, st.FramesUsed)
-			}
 			heapPeak = max(heapPeak, ms.HeapSys)
 			stalled := ""
 			for i, w := range ws {
@@ -806,6 +821,7 @@ func runStress(secs int) {
 	}
 	tick.Stop()
 	wg.Wait()
+	<-sampled
 	signal.Stop(sigc)
 	elapsed := time.Since(start)
 
@@ -823,10 +839,10 @@ func runStress(secs int) {
 	check("stress-liveness", starved == 0, fmt.Sprintf("windows=%v stalled_worker_windows=%d", window, starved))
 	check("stress-signals", sent.Load() > 0 && recv.Load() > 0 && recv.Load() <= sent.Load(),
 		fmt.Sprintf("sent=%d received=%d (standard signals coalesce)", sent.Load(), recv.Load()))
-	// Bounded growth: the second half may not need much more memory than the
-	// first (a leak grows linearly with time).
-	check("stress-memory-bounded", framesSecond <= framesFirst+framesFirst/4+2048,
-		fmt.Sprintf("frames_peak first_half=%d second_half=%d heap_sys_peak=%dMiB", framesFirst, framesSecond, heapPeak>>20))
+	// Bounded: what is in use between two peaks does not grow (a leak grows
+	// linearly with time), and no peak passes 256 MiB.
+	check("stress-memory-bounded", peak[0] > 0 && peak[1] > 0 && floor[1] <= floor[0]+floor[0]/8+256 && max(peak[0], peak[1]) <= 256<<20/4096,
+		fmt.Sprintf("frames floor %d then %d, peak %d then %d, heap_sys_peak=%dMiB", floor[0], floor[1], peak[0], peak[1], heapPeak>>20))
 
 	// Baseline measurements.
 	var ms runtime.MemStats
