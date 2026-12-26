@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Test tiers (see README "Testing"):
-#   quick  every edit       host tests + each milestone suite once on 2 vCPUs,
+#   dev    every edit       everything quick runs, but on the Mac's own CPU
+#                           (HVF) instead of emulated: about a minute.
+#                           Never evidence: TCG is the reference
+#   quick  before a commit  host tests + each milestone suite once on 2 vCPUs,
 #                           Linux differentials, short stress (minutes)
 #   gate   before a push    1/2/4 vCPUs x 2 runs, parallel boots; the deep
 #                           set only for what changed (below) (~15-20 min)
@@ -18,10 +21,12 @@ tier="${1:-quick}"
 quick_env=(CPU_PROFILES=2 RUNS=1 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=30 STRESS_CPUS=2 PAR=${TIER_PAR:-4} BOOTS=2)
 gate_env=(CPU_PROFILES="1 2 4" RUNS=2 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=60 PAR=${TIER_PAR:-4} BOOTS=3)
 full_env=()
+dev_env=("${quick_env[@]}" AB_SELF=1 AB_TIMEOUT=60 ACCEL=hvf CPU=host RNG=1)
+if [ "$tier" = dev ] && [ "$(sysctl -n kern.hv_support 2>/dev/null)" != 1 ]; then echo "tier: dev needs Hypervisor.framework (macOS); use quick" >&2; exit 1; fi
 
 depth_for() { # milestone -> quick|gate|full
   case "$tier" in
-    quick|full) echo "$tier"; return ;;
+    dev|quick|full) echo "$tier"; return ;;
   esac
   local changed
   changed=$( { git -C "$ROOT" diff --name-only origin/main 2>/dev/null; git -C "$ROOT" diff --name-only; git -C "$ROOT" ls-files -o --exclude-standard; } | sort -u)
@@ -38,7 +43,7 @@ status=0
 run() { # milestone
   local m=$1 d env
   d=$(depth_for "$m")
-  case "$d" in quick) env=("${quick_env[@]}") ;; gate) env=("${gate_env[@]}") ;; full) env=() ;; esac
+  case "$d" in dev) env=("${dev_env[@]}") ;; quick) env=("${quick_env[@]}") ;; gate) env=("${gate_env[@]}") ;; full) env=() ;; esac
   # (one TCG thread for all vCPUs: a few seconds, and otherwise only CI sees it)
   [ "$m" = m02 ] && [ "$d" != full ] && env+=(SERIAL=1)
   local t0=$SECONDS
@@ -55,15 +60,16 @@ mkdir -p "$BUILD"
 t0=$SECONDS
 "$ROOT/scripts/build.sh" > "$BUILD/tier-build.out" 2>&1 || { tail -20 "$BUILD/tier-build.out"; exit 1; }
 ( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (build/tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
-lanes=1; [ "$tier" = quick ] && [ "$(getconf _NPROCESSORS_ONLN)" -ge 8 ] && lanes=3
+lanes=1; [[ $tier = quick || $tier = dev ]] && [ "$(getconf _NPROCESSORS_ONLN)" -ge 8 ] && lanes=3
 if [ "${LANES:-$lanes}" -gt 1 ]; then
   # The two longest suites beside the others: the same suites and depths.
   lane="$BUILD/tier-lane"
-  rm -f "$lane-m07" "$lane-m08"
-  for m in m07 m08; do ( run $m; printf '%s\n' "${summary[@]}" > "$lane-$m"; exit $status ) & lanepids="${lanepids:-} $!"; done
-  for m in m00 m01 m02 m03 m04 m05 m06; do run $m; done
+  aside="m07 m08"; [ $tier = dev ] && aside="m02 $aside" # (its stress test is 30 s)
+  for m in $aside; do rm -f "$lane-$m"; done
+  for m in $aside; do ( run $m; printf '%s\n' "${summary[@]}" > "$lane-$m"; exit $status ) & lanepids="${lanepids:-} $!"; done
+  for m in m00 m01 m02 m03 m04 m05 m06; do [[ " $aside " = *" $m "* ]] || run $m; done
   for p in $lanepids; do wait $p || status=1; done
-  for m in m07 m08; do summary+=("$(cat "$lane-$m" 2>/dev/null || echo "$m  did not finish")"); [ -f "$lane-$m" ] || status=1; done
+  for m in $aside; do summary+=("$(cat "$lane-$m" 2>/dev/null || echo "$m  did not finish")"); [ -f "$lane-$m" ] || status=1; done
 else
   for m in m00 m01 m02 m03 m04 m05 m06 m07 m08; do run $m; done
 fi

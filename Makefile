@@ -1,5 +1,5 @@
 # Cookie developer entry points (macOS Apple Silicon host).
-.PHONY: kernel test-m08 release quick gate full host-tests toolchain verify-goroot build test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05 test-m06 test-m07 env clean graph
+.PHONY: dev kernel test-m08 release quick gate full host-tests toolchain verify-goroot build test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05 test-m06 test-m07 env clean graph
 
 toolchain:
 	./scripts/toolchain.sh
@@ -12,6 +12,9 @@ build:
 
 # Test tiers (scripts/tier.sh): quick = every edit, gate = before a push,
 # full = milestone close (the evidence run, also CI nightly / tags).
+dev: # every edit: all suites on the Mac's CPU (HVF)
+	./scripts/tier.sh dev
+
 quick:
 	./scripts/tier.sh quick
 

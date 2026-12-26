@@ -23,6 +23,8 @@ timeout_s="${TIMEOUT:-120}"
 log="${LOG:-$BUILD/last-run.log}"
 machine="${MACHINE:-$QEMU_MACHINE}"
 [ "${EFI:-0}" = 1 ] && machine="$machine,acpi=off"
+# (a suite on HVF, make dev: what asks for TCG still gets TCG's CPU)
+case "${ACCEL:-$QEMU_ACCEL}" in tcg*) [ "${CPU:-}" = host ] && CPU=$QEMU_CPU ;; esac
 args=( -M "$machine" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-$QEMU_ACCEL}" -m "${MEM:-$QEMU_MEM}" -smp "${SMP:-$QEMU_SMP}"
        -nographic -monitor none -serial stdio )
 [ "${REBOOT:-0}" = 1 ] || args+=( -no-reboot )

@@ -52,7 +52,8 @@ Three tiers (`scripts/tier.sh`); each builds first and runs the host tests.
 
 | Tier | When | What | Time (M4 Mac) |
 |---|---|---|---|
-| `make quick` | every edit | host tests, each milestone suite once on 2 vCPUs, Linux 6.12 differentials (M03 to M08), 30 s stress; with 8 or more CPUs the long suites run beside each other | ~3 min |
+| `make dev` | every edit | the suites of `quick` on the Mac's own CPU (HVF); the A/B test updates from this source under another version, not from the last release. For feedback, not evidence: emulation (TCG) is the reference | ~70 s |
+| `make quick` | before a commit | host tests, each milestone suite once on 2 vCPUs, Linux 6.12 differentials (M03 to M08), 30 s stress; with 8 or more CPUs the long suites run beside each other | ~3 min |
 | `make gate` | before a push | 1/2/4 vCPUs × 2 runs, 60 s stress, parallel; full depth only for what changed since `origin/main` (shim/arch/boot changes deepen every milestone, kernel/userland changes deepen M03/M04) | ~2–5 min |
 | `make full` | milestone close | the milestone gates as reported: 5 runs per profile, serialised TCG, HVF secondary, 3 × 600 s stress, sequential boots | ~1.5–2 h |
 

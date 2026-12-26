@@ -22,3 +22,7 @@ edk2_vars() {
   done
   echo "no UEFI variable store (set EDK2_VARS)" >&2; return 1
 }
+
+# clone FROM TO: copy a disk image. An APFS clone where there is one: cp of
+# a sparse image of 256 MB was seen to take minutes of CPU time on macOS.
+clone() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }

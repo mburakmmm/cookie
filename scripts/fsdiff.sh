@@ -30,7 +30,7 @@ for m in "$mods"/*.ko; do margs+=( "/mods/$(basename "$m")=$m" ); done
 python3 -I "$ROOT/scripts/mkcpio.py" "$out/linux.cpio" "${margs[@]}"
 python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(256 << 20)' "$out/fat-cookie.img"
 "$ROOT/scripts/mkfat.sh" "$out/fat-cookie.img" -F 32 -c 4 -S 512 -h 16 -u 63 -o 0 -s $((256*2048)) -I 0x12345678 -v COOKIE
-cp "$out/fat-cookie.img" "$out/fat-linux.img"
+clone "$out/fat-cookie.img" "$out/fat-linux.img"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.img" >/dev/null
 printf 'write %s /cookie/fsdiff\nsif /cookie/fsdiff mode 0100755\nwrite %s /cookie/hardprobe\nsif /cookie/hardprobe mode 0100755\nwrite %s /cookie/wdprobe\nsif /cookie/wdprobe mode 0100755\nwrite %s /cookie/futexprobe\nsif /cookie/futexprobe mode 0100755\nwrite %s /cookie/netprobe\nsif /cookie/netprobe mode 0100755\n' "$ROOT/tests/m08/fsdiff" "$out/hardprobe" "$out/wdprobe" "$out/futexprobe" "$out/netprobe" > "$out/debugfs.cmd"
@@ -51,8 +51,8 @@ ext4pair() { # DISK and variables of its own
   cv="$out/vars-linux2.fd" linux ext "$out/ext4-linux.img" & cv="$out/vars-cookie2.fd" rd="$out/root2.img" cookie ext "$out/ext4-cookie.img"; wait
 }
 futexpair() {
-  cp "$out/root.img" "$out/root3.img"; cp "$vars" "$out/vars-linux3.fd"; cp "$vars" "$out/vars-cookie3.fd"
-  cp "$out/fat-linux.img" "$out/fat3.img"; cp "$out/fat3.img" "$out/fat4.img"
+  clone "$out/root.img" "$out/root3.img"; cp "$vars" "$out/vars-linux3.fd"; cp "$vars" "$out/vars-cookie3.fd"
+  clone "$out/fat-linux.img" "$out/fat3.img"; clone "$out/fat3.img" "$out/fat4.img"
   # (a sparse disk of 3 TiB: sizes that need more than 32 bits of sectors)
   python3 -I -c 'import sys; f = open(sys.argv[1], "wb"); f.truncate(3 << 40); f.seek(-5, 2); f.write(b"Large")' "$out/big.img"
   # (the disk that QEMU gets last is vda: the FAT volume on both; Cookie's root moves on)
@@ -60,8 +60,8 @@ futexpair() {
   cv="$out/vars-linux3.fd" linux futex "$out/fat3.img" & cv="$out/vars-cookie3.fd" rd="$out/root3.img" cookie futex "$out/fat4.img"; wait
 }
 netpair() { # a NIC and the raw sockets (netprobe)
-  cp "$out/root.img" "$out/root4.img"; cp "$vars" "$out/vars-linux4.fd"; cp "$vars" "$out/vars-cookie4.fd"
-  cp "$out/fat-linux.img" "$out/fat5.img"; cp "$out/fat5.img" "$out/fat6.img"
+  clone "$out/root.img" "$out/root4.img"; cp "$vars" "$out/vars-linux4.fd"; cp "$vars" "$out/vars-cookie4.fd"
+  clone "$out/fat-linux.img" "$out/fat5.img"; clone "$out/fat5.img" "$out/fat6.img"
   NET=1 cv="$out/vars-linux4.fd" linux net "$out/fat5.img" & NET=1 cv="$out/vars-cookie4.fd" rd="$out/root4.img" cookie net "$out/fat6.img"; wait
 }
 cp "$vars" "$out/vars-linux.fd"; cp "$vars" "$out/vars-cookie.fd"
@@ -85,7 +85,7 @@ for w in linux cookie; do
   E2FSPROGS_FAKE_TIME=1797000000 "$E2/mke2fs" -q -t ext4 -b 4096 -U 6b6f6f63-6965-4d30-3800-000000000004 "$out/ext4-$w.img"
 done
 # (the ext4 phase has its own root disk copy and variables: the pairs run side by side)
-cp "$out/root.img" "$out/root2.img"; cp "$vars" "$out/vars-linux2.fd"; cp "$vars" "$out/vars-cookie2.fd"
+clone "$out/root.img" "$out/root2.img"; cp "$vars" "$out/vars-linux2.fd"; cp "$vars" "$out/vars-cookie2.fd"
 ( ext4pair ) & extpid=$!
 ( futexpair ) & futexpid=$!
 ( netpair ) & netpid=$!

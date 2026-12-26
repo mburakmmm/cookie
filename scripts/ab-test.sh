@@ -9,6 +9,10 @@
 # slot and find both slots whole. Persistent variables: a pflash copy of
 # EDK2's store. Usage: ab-test.sh OUTDIR; prints PASS/FAIL lines.
 . "$(dirname "$0")/common.sh"
+# AB_SELF=1 (make dev): OLD is this source too, under another version. Real
+# releases up to 0.1.4 stop in the first UEFI runtime call on a real CPU (a
+# stale table walk, fixed after 0.1.4), so with those it is always emulated.
+[ "${AB_SELF:-0}" = 1 ] || export ACCEL="$QEMU_ACCEL" CPU="$QEMU_CPU"
 ab="${1:?usage: ab-test.sh OUTDIR}"; mkdir -p "$ab/vars"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 disk_guid=6b6f6f63-6965-4d30-3800-000000000000
@@ -16,7 +20,11 @@ root_guid=6b6f6f63-6965-4d30-3800-000000000003
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; }
 new_v=$(cat "$ROOT/VERSION"); old_v=$(sed -n "s/^version=\([^ ]*\) .*/\1/p" "$ROOT/scripts/old-release.sh")
-from=$("$ROOT/scripts/old-release.sh" "$ab/old.efi" 2> "$ab/old-release.txt"); echo "$from" >> "$ab/old-release.txt"
+if [ "${AB_SELF:-0}" = 1 ]; then
+  old_v=0.0.1; mkdir -p "$ab/self"
+  CLANG="$CLANG" LLD="$LLD" TAGS=nopayload VERSION=$old_v COMMIT=0000000000000000000000000000000000000000 "$ROOT/scripts/image.sh" "$ab/self" > "$ab/old-release.txt" 2>&1
+  mv "$ab/self/cookie-m00.img" "$ab/old.efi"; from="this source as $old_v (not a release)"
+else from=$("$ROOT/scripts/old-release.sh" "$ab/old.efi" 2> "$ab/old-release.txt"); fi; echo "$from" >> "$ab/old-release.txt"
 cmp -s "$ab/old.efi" "$BUILD/release/cookie-m00.img" && bad "release-ab: the two releases are the same image"
 # The NEW package, signed with an ephemeral key outside the repository.
 key=$(mktemp -d "${TMPDIR:-/tmp}/cookie-abkey.XXXXXX")

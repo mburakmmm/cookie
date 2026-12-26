@@ -73,10 +73,10 @@ fi
 spawn boot el2-smp2 MACHINE=virt,gic-version=3,virtualization=on SMP=2 -- m01
 later expect el2-entry "$out/el2-smp2.log" "${OK[@]}" "[shim] boot EL=2" "[shim] CPUs online=2"
 
-spawn boot virtio-rng RNG=1 CPU=cortex-a72 SMP=2 -- m01
+spawn boot virtio-rng ACCEL="$QEMU_ACCEL" RNG=1 CPU=cortex-a72 SMP=2 -- m01
 later expect virtio-rng-entropy "$out/virtio-rng.log" "${OK[@]}" "[shim] entropy: virtio-rng"
 
-spawn boot no-entropy CPU=cortex-a72 --
+spawn boot no-entropy ACCEL="$QEMU_ACCEL" RNG=0 CPU=cortex-a72 --
 later expect no-entropy-refused "$out/no-entropy.log" "FATAL: no entropy source" "[shim] POWEROFF" '!COOKIE-M00 RESULT'
 
 printf 'cookie-rx-line\n' > "$out/console-input.txt"

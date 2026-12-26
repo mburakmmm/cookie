@@ -83,7 +83,7 @@ else
 fi
 
 # No FEAT_PAN: runs, but the isolation claim does not rest on it.
-spawn boot no-pan-cortex-a72 CPU=cortex-a72 RNG=1 SMP=2 -- m03
+spawn boot no-pan-cortex-a72 ACCEL="$QEMU_ACCEL" CPU=cortex-a72 RNG=1 SMP=2 -- m03
 settle
 if grep -qF "COOKIE-M00 RESULT: PASS" "$out/no-pan-cortex-a72.log" && grep -qF "PAN=false" "$out/no-pan-cortex-a72.log"; then
   record "PASS no-pan-cortex-a72 (informational: PAN=false)"

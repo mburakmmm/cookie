@@ -45,7 +45,7 @@ python3 -I "$ROOT/scripts/mkcpio.py" "$ref/initramfs.cpio" \
 fi
 out="$ROOT/artifacts/linux-ref"; mkdir -p "$out"
 log="$out/${1:-m03}-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
-qargs=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel tcg -m 1G -smp "${SMP:-2}" -nographic -monitor none
+qargs=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-tcg}" -m 1G -smp "${SMP:-2}" -nographic -monitor none
   -serial stdio -no-reboot -kernel "$ref/Image" -initrd "$initrd" -append "console=ttyAMA0 rdinit=$rdinit quiet"
   -global virtio-mmio.force-legacy=false )
 [ -n "${DISK:-}" ] && qargs+=( -drive "file=$DISK,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-device,drive=d0 )
