@@ -4,7 +4,13 @@ Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
-## Unreleased
+## 0.1.5
+
+Update from every earlier release: updating the kernel through UEFI is only
+safe with this one. The running kernel does the update, so the two faults
+below still apply once, while 0.1.1 to 0.1.4 install 0.1.5: do not cut the
+power during it, and with Hypervisor.framework put the image in place from
+outside the guest.
 
 - **New:** unmodified glibc programs run. Checked against Linux 6.12 with
   Debian 13 arm64 packages: Bash, Python, Git, curl, SQLite, GCC, Debian's
