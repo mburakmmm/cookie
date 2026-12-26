@@ -59,6 +59,7 @@ Hepsi 2026-12-26'da:
 | Masaüstü | HVF | 48/48 |
 | App Store (yerel test deposu) | HVF | 23/23 |
 | ISO'dan kurulum, CD olarak PCI üzerinde | HVF | 20/20 |
+| Yayımlanmış ilk paketlerden ikinci yayına: `cookie-store` 0.1.0 → 0.1.1 ([resim](evidence/published2-02-updates.png)) | HVF | 16/16 |
 | App Store gerçek depoyla: 8 paket ve çekirdek 0.1.5 → 0.1.6, kurma, kaldırma, geri alma | HVF | 16/16 |
 | Gerçek sunucuya HTTPS; sertifikasız ret | HVF | 4/4 |
 | UTM 5.0.9: canlı açılış, kurulum, diskten açılış, ağ | HVF, elle | çalıştı |
@@ -67,8 +68,8 @@ Hepsi 2026-12-26'da:
 
 ## 5. Açık kalanlar
 
-- **İkinci yayın:** gerçek depo denemesi bir kusur buldu: mağaza, kendi güncellemesinden sonra servis yeniden başlarken hata gösteriyordu. Düzeltmesi (`cookie-store` 0.1.1) derlendi, yayını imza bekliyor. Yayımlanmış 0.1.0'da "Try again" sorunu geçiriyor.
-- **Eski paketler testte üretildi:** depoda her paketin tek sürümü var. Güncelleme denemesinde sistem, bugünkü kaynaktan 0.0.9 numarasıyla paketlenmiş programlarla başladı; çekirdek ise gerçek 0.1.5'ti.
+- **`cookie-store` 0.1.0 kusuru:** kendi güncellemesinden sonra servis yeniden başlarken hata gösterir; "Try again" ya da pencereyi yeniden açmak geçirir. 0.1.1 düzeltir.
+- **Eski paketlerin çoğu testte üretildi:** gerçek iki sürümü olan tek uygulama paketi `cookie-store`. Sekiz paketlik denemede sistem, bugünkü kaynaktan 0.0.9 numarasıyla paketlenmiş programlarla başladı; çekirdek ise gerçek 0.1.5'ti.
 - **Yedek imza anahtarı:** yazılımı hazır, anahtar üretilmedi. Şu an tek anahtar kaybolursa kurulu sistemler yeni yayın alamaz.
 - **CI:** masaüstü, mağaza ve kurulum CI'da koşmaz (cookie-os orada yok, SKIP yazar).
 
