@@ -125,6 +125,7 @@ Kernel hâlâ bağımsız kullanılabilir, Cookie OS ayrı repo. Resmi boot arti
 - Kernel upgrade: new version install, retain previous boot entry, signature/checksum, boot health marker, reboot, fallback. Live patching yok. Stable/testing/nightly channels; independent component SemVer (compat break documented).
 - **Exit:** Clean Cookie OS image + package install/update/remove, tam sahte olmayan registry roundtrip, interrupted transaction/rollback, iki kernel boot revision ve rollback, package tamper reject. Kernel independently bootable with non-Cookie rootfs.
 - **Durum (dilim 1, 2026-12-23):** kernel 0.1.0 imzalı release artifact'ı (`cmd/cookie-release`) ve GPT `root=PARTUUID` ile initramfs'siz Alpine kök boot'u PASS; ince taneli kilitler faz 2 release'te. UEFI/ESP + A/B rollback, Cookie OS reposu ve copkg sonraki dilimler (`docs/m08/REPORT.md`).
+- **Durum (2026-12-26):** çıkış koşulunun bütün adımları yerelde geçti: Cookie OS reposunda `tests/kernel/e2e.sh` (gerçek registry, kurma/güncelleme/kaldırma, kesinti, geri alma, iki kernel, bozuk paket reddi), burada `scripts/test-m08.sh` (Alpine kökü ile bağımsız boot, sürümler arası A/B). Eksik: CI tam katmanı. Bu kapsamın dışında kalanlar: AMD64 paketleri, herkese açık registry.
 
 ## M08H — Release hardening (proje sahibi kararı, 2026-12-24)
 
