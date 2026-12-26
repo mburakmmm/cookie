@@ -6,6 +6,22 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
 ## Unreleased
 
+- **New:** unmodified glibc programs run. Checked against Linux 6.12 with
+  Debian 13 arm64 packages: Bash, Python, Git, curl, SQLite, GCC, Debian's
+  Go toolchain and cgo (docs/m09/REPORT.md has the list and the limits).
+- **New:** robust and priority-inheritance futexes, /proc/PID/task and
+  mountinfo, signalfd, timerfd, POSIX timers, memfd_create with seals,
+  pidfds, clone3, waitid, sigqueue, copy_file_range, fallocate, preadv and
+  pwritev, sendmmsg and recvmmsg, mlock, capget.
+- **New:** nice and CPU affinity have an effect; RLIMIT_AS and RLIMIT_DATA
+  are enforced; writing to a running program is ETXTBSY.
+- **New:** a vDSO for processes: reading the clock is no system call.
+- **Changed:** execve reads a program's pages as they are touched.
+- **Fix:** a process was killed for lack of memory once it had touched
+  256 MiB in total, even if it had given most of it back.
+- **Fix:** large ext4 directories (hash index) were read as empty on file
+  systems with metadata checksums.
+- **Fix:** a deleted tmpfs file that was still mapped lost its contents.
 - **Fix:** on a real CPU (seen with Hypervisor.framework on Apple Silicon)
   the first access to a UEFI variable stopped the kernel: "exception in a
   UEFI runtime service". The CPU still held a page table of the boot stub in

@@ -98,7 +98,9 @@ Written in Turkish. These are the binding specifications:
 | M07.5 | Performance (measured; I/O and upcall paths) | gate passed |
 | M07H | Alpine hardening: own init, real workloads, measured gaps | gate passed |
 | M08 | Cookie OS/Base, copkg, kernel release | next |
-| M08+ | Cookie OS, packages, glibc, desktop, x86-64 | planned |
+| M09 | glibc: Debian 13 programs (Bash, Python, Git, curl, SQLite, GCC, native Go, cgo) | ✅ passed locally ([report](docs/m09/REPORT.md)) |
+| M10 | Cookie Desktop (VirtIO GPU, DRM/KMS, evdev, Wayland) | in progress |
+| M11+ | Arch Linux ARM, x86-64 | planned |
 
 See [ROADMAP.md](ROADMAP.md) for each milestone's exit criteria.
 

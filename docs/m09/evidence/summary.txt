@@ -1,0 +1,4 @@
+PASS TCG, 2 vCPUs, scenarios 10 15 20 25 30: DIFF-LINUX programs=5 compared_lines=211 differences=0
+PASS TCG, 2 vCPUs, scenarios 40 50 60 70 : DIFF-LINUX programs=4 compared_lines=211 differences=0
+PASS HVF only (not TCG), native Go toolchain and cgo: DIFF-LINUX programs=1 compared_lines=15 differences=0
+TOTAL pass=3 fail=0 skip=0 logs=artifacts/logs/m09-20261226T130648Z

@@ -143,6 +143,8 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - VISION.md/LINUX_ABI.md uygulama matrix: BusyBox, Bash, Python, Go application + native toolchain build için ayrı test, curl, Git, SQLite; test specific versions/arch/libc/hash. Kontrol edilen local network ve HTTPS endpoint. Native compiler execution ve cgo testleri ayrı etiketli.
 - **Exit:** Her named application için gerçek işlevsel scenario `verified`, limitations raporu, regression suite; Go native toolchain henüz yoksa bunu ilk MVP eksikliği olarak açıkça raporla ve gerekirse alt faz. Tüm Linux özellikleri destekli demek değil.
 
+**Durum (2026-12-26):** yerel PASS. Bütün adlandırılmış uygulamalar, yerel Go araç zinciri ve cgo doğrulandı; ayrıntı ve sınırlar [docs/m09/REPORT.md](docs/m09/REPORT.md).
+
 ## M10 — Cookie Desktop
 
 > **Proje sahibi kararı (2026-12-26):** çekirdek arayüzü Linux DRM/KMS (dumb buffer, yazılımla çizim) ve evdev. Compositor Go ile yazılır ve Wayland çekirdeğini (`wl_shm`, `xdg-shell`) konuşur; kendi uygulamalarımız da Wayland istemcisidir.
