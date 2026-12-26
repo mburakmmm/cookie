@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Hang a running guest kernel: freeze.py GDB_SOCKET CONSOLE_LOG TEXT
+"""Hang a running guest kernel: freeze.py GDB_SOCKET CONSOLE_LOG TEXT QEMU_PID
 
 When TEXT appears in the console log ("a|b": a, and later b), QEMU's GDB stub stops the machine;
 the instruction at every CPU's pc becomes "b ." and all interrupts are
 masked there, so each CPU loops for ever once the machine goes on. Virtual
 time and the devices go on too. The kernel needs no hook for this.
 """
-import re, socket, sys, time
+import os, re, signal, socket, sys, time
 
 path, log, text = sys.argv[1], sys.argv[2], sys.argv[3].encode()
 at = 0
@@ -29,7 +29,14 @@ def recv():
             buf = buf[m.end():]
             s.sendall(b"+")
             return m.group(1).decode()
-        d = s.recv(65536)
+        try:
+            d = s.recv(65536)
+        except TimeoutError:
+            # QEMU itself hangs (HVF: its GDB stub waits for a CPU that
+            # sleeps in the hypervisor). Nothing can be learned from this run.
+            print("freeze: QEMU does not answer")
+            os.kill(int(sys.argv[4]), signal.SIGKILL)
+            sys.exit(1)
         if not d:
             raise SystemExit("freeze: the GDB connection closed")
         buf += d

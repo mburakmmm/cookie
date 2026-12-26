@@ -21,8 +21,17 @@ boot() { # name, VAR=value..., "--", boot arguments -> $t
   local name=$1 ev=(); shift
   while [ "$1" != -- ]; do ev+=( "$1" ); shift; done; shift
   cp -c "$out/root.img" "$out/$name.img" 2>/dev/null || cp "$out/root.img" "$out/$name.img"
-  env LOG="$out/$name.log" DISK="$out/$name.img" SMP=2 TIMEOUT=200 ${ev[@]+"${ev[@]}"} \
-    "$ROOT/scripts/run.sh" boot root=vda rootfstype=ext4 rw "$@" >/dev/null 2>&1 || true
+  run() {
+    env LOG="$out/$name.log" DISK="$out/$name.img" SMP=2 TIMEOUT=200 ${ev[@]+"${ev[@]}"} \
+      "$ROOT/scripts/run.sh" boot root=vda rootfstype=ext4 rw "$@" >/dev/null 2>&1 || true
+  }
+  run "$@"
+  if grep -qs 'QEMU does not answer' "$out/$name.log.freeze"; then # not the kernel's fault: once more, and said
+    echo "NOTE watchdog-$name: QEMU itself hung while the machine was being stopped (host bug); second and last try"
+    mv "$out/$name.log" "$out/$name-qemu-hung.log"
+    cp -c "$out/root.img" "$out/$name.img" 2>/dev/null || cp "$out/root.img" "$out/$name.img"
+    run "$@"
+  fi
   t=$(tr -d '\r' < "$out/$name.log"); rm -f "${out:?}/$name.img"
 }
 check() { # name (text), expected lines (fixed strings)...

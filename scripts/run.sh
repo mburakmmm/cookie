@@ -64,10 +64,11 @@ pid=$!
 # QEMU exits with status 0 on SIGTERM, so the watchdog leaves a marker and
 # a timed-out run always reports status 124 (as coreutils timeout).
 rm -f "$log.timeout"
-( sleep "$timeout_s"; touch "$log.timeout"; kill -TERM $pid 2>/dev/null ) & watchdog=$!
+# (A QEMU that hangs itself does not answer SIGTERM.)
+( sleep "$timeout_s"; touch "$log.timeout"; kill -TERM $pid 2>/dev/null; sleep 10; kill -KILL $pid 2>/dev/null ) & watchdog=$!
 freezer=""
 if [ -n "${FREEZE:-}" ]; then
-  python3 -I "$(dirname "$0")/freeze.py" "$gdbdir/s" "$log.tmp" "$FREEZE" > "$log.freeze" 2>&1 & freezer=$!
+  python3 -I "$(dirname "$0")/freeze.py" "$gdbdir/s" "$log.tmp" "$FREEZE" $pid > "$log.freeze" 2>&1 & freezer=$!
 fi
 cutter=""
 if [ -n "${CUT:-}" ]; then
