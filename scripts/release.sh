@@ -9,7 +9,7 @@
 # nightly may be unsigned or signed with any ed25519 key. KEY must be
 # outside the repository (cookie-release refuses otherwise); SSH_KEYGEN
 # picks an ssh-keygen built with FIDO2 support. Output:
-# dist/cookie-kernel-<version>-arm64/ and dist/cookie-kernel-<version>-arm64.tar.
+# dist/cookie-kernel-<version>-<arch>/ and dist/cookie-kernel-<version>-<arch>.tar.
 # Verify with: build/cookie-release verify -pub keys/cookie-release.pub dist/<...>.tar
 . "$(dirname "$0")/common.sh"
 version=$(cat "$ROOT/VERSION")
@@ -20,7 +20,7 @@ dirty=false
 [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] && dirty=true
 [ -f "$BUILD/release/cookie-m00.img" ] || { echo "release: no build (run make kernel)" >&2; exit 1; }
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/cookie-release" ./cmd/cookie-release )
-out="$ROOT/dist/cookie-kernel-$version-arm64"
+out="$ROOT/dist/cookie-kernel-$version-$ARCH"
 rm -rf "$out" "$out.tar"; mkdir -p "$ROOT/dist"
 args=(pack -build "$BUILD/release" -root "$ROOT" -version "$version" -channel "$channel" -commit "$commit" -source-date "$date" -out "$out")
 [ "$dirty" = true ] && args+=(-dirty)

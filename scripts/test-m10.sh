@@ -18,7 +18,8 @@ record() { echo "$1" | tee -a "$summary"; }
 OS=${COOKIE_OS:-$ROOT/../cookie-os}
 cp "$BUILD/cookie-m00.manifest.json" "$out/"
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null; tier_note "$out/env.txt"
-hvf=0; [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n kern.hv_support 2>/dev/null)" = 1 ] && hvf=1
+[ $ARCH = arm64 ] || export EDK2_CODE="$(edk2_code)"
+hvf=0; [ $ARCH = arm64 ] && [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n kern.hv_support 2>/dev/null)" = 1 ] && hvf=1
 
 one() { # NAME COMMAND...
   local n=$1 t0=$SECONDS; shift
@@ -37,7 +38,7 @@ if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
   fi
 else skip=$((skip+1)); record "SKIP ABI: no reference kernel (93 MB); scripts/m10abi.py fetches it"; fi
 
-if [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/packages" ]; then
+if [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/$([ $ARCH = arm64 ] || echo "$ARCH/")packages" ]; then
   export KERNEL="$BUILD/cookie-m00.img" COOKIE="$ROOT"
   ok='^DESKTOP checks=[0-9]* failed=0 '
   if [ $hvf = 1 ]; then
@@ -49,7 +50,13 @@ if [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/packages" ]; then
     else skip=$((skip+1)); record "SKIP Debian's Wayland programs: not fetched"; fi
   fi
   if [ "${STRESS_SECS:-600}" = 600 ] && [ "${ACCEL:-tcg}" != hvf ]; then # the full tier
-    add desktop-tcg "$ok" "desktop, TCG, 2 vCPUs" env SMP=2 ACCEL="$QEMU_ACCEL" CPU="$QEMU_CPU" "$OS/tests/kernel/desktop.sh" "$out/desktop-tcg"
+    tcg=(env SMP=2 ACCEL="$QEMU_ACCEL" CPU="$QEMU_CPU")
+    add desktop-tcg "$ok" "desktop, TCG, 2 vCPUs" "${tcg[@]}" "$OS/tests/kernel/desktop.sh" "$out/desktop-tcg"
+    if [ $ARCH = amd64 ]; then # what arm64 has on HVF
+      add store-tcg "$ok" "App Store, TCG, 2 vCPUs" "${tcg[@]}" "$OS/tests/kernel/desktop.sh" "$out/store-tcg" store
+      add install-tcg "$ok" "live CD, installation, start from the disk, TCG, 2 vCPUs" "${tcg[@]}" "$OS/tests/kernel/install.sh" "$out/install-tcg" cd
+      if [ -d "$BUILD/debian" ]; then add wayland-tcg "$ok" "Debian's Wayland programs, TCG, 2 vCPUs" "${tcg[@]}" "$OS/tests/kernel/desktop.sh" "$out/wayland-tcg" wayland; fi
+    fi
   fi
 else skip=$((skip+1)); record "SKIP desktop: no cookie-os beside this repository"; fi
 settle

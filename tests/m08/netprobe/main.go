@@ -1,4 +1,4 @@
-//go:build linux && arm64
+//go:build linux && (arm64 || amd64)
 
 // Command netprobe exercises raw IP sockets through raw system calls and
 // prints every result, and the files of /sys/class/net; scripts/fsdiff.sh
@@ -26,7 +26,7 @@ const (
 	peek, trunc  = 2, 0x20
 	dontwait     = 0x40
 	icmp, icmp6  = 1, 58
-	sendto, recv = 206, 207
+	sendto, recv = syscall.SYS_SENDTO, syscall.SYS_RECVFROM
 )
 
 func call(n int, a ...uintptr) (int, syscall.Errno) {
@@ -52,7 +52,7 @@ func say(what string, r int, e syscall.Errno) {
 }
 
 func sock(fam, typ, proto int) int {
-	fd, e := call(198, uintptr(fam), uintptr(typ), uintptr(proto))
+	fd, e := call(syscall.SYS_SOCKET, uintptr(fam), uintptr(typ), uintptr(proto))
 	if e != 0 {
 		say(fmt.Sprintf("socket %d %d %d", fam, typ, proto), fd, e)
 		return -1
@@ -61,7 +61,7 @@ func sock(fam, typ, proto int) int {
 }
 
 func try(what string, fam, typ, proto int) {
-	fd, e := call(198, uintptr(fam), uintptr(typ), uintptr(proto))
+	fd, e := call(syscall.SYS_SOCKET, uintptr(fam), uintptr(typ), uintptr(proto))
 	if e == 0 {
 		syscall.Close(fd)
 		fd = 0
@@ -84,7 +84,7 @@ func loop6() []byte {
 }
 
 func set(fd, level, name int, b []byte) string {
-	_, e := call(208, uintptr(fd), uintptr(level), uintptr(name), p(b), uintptr(len(b)))
+	_, e := call(syscall.SYS_SETSOCKOPT, uintptr(fd), uintptr(level), uintptr(name), p(b), uintptr(len(b)))
 	if e != 0 {
 		return fmt.Sprint("errno ", int(e))
 	}
@@ -94,7 +94,7 @@ func set(fd, level, name int, b []byte) string {
 func get(fd, level, name, n int) string {
 	b := make([]byte, n+1)
 	l := []byte{byte(n), 0, 0, 0}
-	if _, e := call(209, uintptr(fd), uintptr(level), uintptr(name), p(b), p(l)); e != 0 {
+	if _, e := call(syscall.SYS_GETSOCKOPT, uintptr(fd), uintptr(level), uintptr(name), p(b), p(l)); e != 0 {
 		return fmt.Sprint("errno ", int(e))
 	}
 	return fmt.Sprintf("%d:%x", l[0], b[:min(n, int(l[0]))])
@@ -175,7 +175,7 @@ func takeMsg(what string, fd, size, room, flags int) {
 	iov := [2]uint64{uint64(p(b)), uint64(size)}
 	h := msghdr{name: p(name), namelen: 32, iov: uintptr(unsafe.Pointer(&iov)), iovlen: 1, ctl: p(ctl), ctllen: uint64(room)}
 	time.Sleep(20 * time.Millisecond)
-	r, e := call(212, uintptr(fd), uintptr(unsafe.Pointer(&h)), uintptr(flags|dontwait))
+	r, e := call(syscall.SYS_RECVMSG, uintptr(fd), uintptr(unsafe.Pointer(&h)), uintptr(flags|dontwait))
 	if e != 0 {
 		say("recvmsg "+what, r, e)
 		return
@@ -186,7 +186,7 @@ func takeMsg(what string, fd, size, room, flags int) {
 func name(what string, fd int) {
 	for i, n := range []string{"sockname", "peername"} {
 		b, l := make([]byte, 32), []byte{32, 0, 0, 0}
-		if _, e := call(204+i, uintptr(fd), p(b), p(l)); e != 0 {
+		if _, e := call(syscall.SYS_GETSOCKNAME+i, uintptr(fd), p(b), p(l)); e != 0 {
 			fmt.Printf("%s %s: errno %d\n", what, n, int(e))
 		} else {
 			fmt.Printf("%s %s: %x\n", what, n, b[:l[0]])
@@ -200,9 +200,9 @@ func poll(fd int) string {
 		ev, re int16
 	}{int32(fd), 5, 0}
 	ts := [2]int64{}
-	n, _ := call(73, uintptr(unsafe.Pointer(&f)), 1, uintptr(unsafe.Pointer(&ts)), 0)
+	n, _ := call(syscall.SYS_PPOLL, uintptr(unsafe.Pointer(&f)), 1, uintptr(unsafe.Pointer(&ts)), 0)
 	q := make([]byte, 4)
-	_, e := call(29, uintptr(fd), 0x541b, p(q))
+	_, e := call(syscall.SYS_IOCTL, uintptr(fd), 0x541b, p(q))
 	return fmt.Sprintf("poll %d %#x queued %d errno %d", n, f.re, binary.LittleEndian.Uint32(q), int(e))
 }
 
@@ -269,21 +269,21 @@ func v4() {
 	// bind, connect, shutdown
 	say2 := func(what string, n int, a ...uintptr) { r, e := call(n, a...); say(what, r, e) }
 	bad := in4(inet, 0, 10, 9, 9, 9)
-	say2("bind elsewhere", 200, uintptr(fd), p(bad), 16)
-	say2("bind short", 200, uintptr(fd), p(lo), 8)
-	say2("bind", 200, uintptr(fd), p(lo), 16)
+	say2("bind elsewhere", syscall.SYS_BIND, uintptr(fd), p(bad), 16)
+	say2("bind short", syscall.SYS_BIND, uintptr(fd), p(lo), 8)
+	say2("bind", syscall.SYS_BIND, uintptr(fd), p(lo), 16)
 	name("bound", fd)
 	send("bound echo", fd, echo(8, 2, 1, 0), nil)
-	say2("shutdown unconnected", 210, uintptr(fd), 2)
-	say2("listen", 201, uintptr(fd), 1)
-	say2("connect", 203, uintptr(fd), p(lo), 16)
+	say2("shutdown unconnected", syscall.SYS_SHUTDOWN, uintptr(fd), 2)
+	say2("listen", syscall.SYS_LISTEN, uintptr(fd), 1)
+	say2("connect", syscall.SYS_CONNECT, uintptr(fd), p(lo), 16)
 	name("connected", fd)
 	send("connected echo", fd, echo(8, 2, 1, 0), nil)
 	take("connected", fd, 100, 0)
-	say2("disconnect", 203, uintptr(fd), p(in4(0, 0, 0, 0, 0, 0)), 16)
+	say2("disconnect", syscall.SYS_CONNECT, uintptr(fd), p(in4(0, 0, 0, 0, 0, 0)), 16)
 	name("disconnected", fd)
-	say2("connect again", 203, uintptr(fd), p(lo), 16)
-	say2("shutdown", 210, uintptr(fd), 0)
+	say2("connect again", syscall.SYS_CONNECT, uintptr(fd), p(lo), 16)
+	say2("shutdown", syscall.SYS_SHUTDOWN, uintptr(fd), 0)
 	take("after the shutdown", fd, 100, 0)
 	syscall.Close(fd)
 	// IP_HDRINCL
@@ -301,7 +301,7 @@ func v4() {
 	// Other protocols: a UDP datagram is seen by a raw UDP socket, headers and all.
 	u, c := sock(inet, raw, 17), sock(inet, 2, 0)
 	to := in4(inet, 9, 127, 0, 0, 1)
-	call(200, uintptr(c), p(in4(inet, 4000, 127, 0, 0, 1)), 16)
+	call(syscall.SYS_BIND, uintptr(c), p(in4(inet, 4000, 127, 0, 0, 1)), 16)
 	send("udp", c, []byte("hello"), in4(inet, 4000, 127, 0, 0, 1))
 	b = make([]byte, 100)
 	time.Sleep(20 * time.Millisecond)
@@ -344,7 +344,7 @@ func v6() {
 		takeMsg(fmt.Sprint("both hop limits, room ", room), fd, 100, room, 0)
 	}
 	send("one byte", fd, []byte{128}, lo)
-	call(203, uintptr(fd), p(lo), 28)
+	call(syscall.SYS_CONNECT, uintptr(fd), p(lo), 28)
 	name("connected6", fd)
 	send("connected", fd, echo(128, 0x77, 3, 0), nil)
 	take("reply", fd, 100, 0)

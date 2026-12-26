@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # M07H trial (ROADMAP M07H): the M07H disk (tests/m07h: minirootfs + the
 # wider locked package set) booted twice on Cookie and on Linux 6.12, one
-# kernel at a time:
+# kernel at a time (PAR=2: side by side; the wall times then say less):
 #   boot 1: the test runner installs the packages and configures Alpine's
 #           own services (tests/m07h/disk/cookie/tests/10-install.sh);
 #   boot 2: Alpine's /sbin/init + OpenRC; the local service runs the
@@ -15,10 +15,11 @@ out="$LOGS/m07h-$stamp"; mkdir -p "$out"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 [ -f "$BUILD/m07h/owners.debugfs" ] || { echo "no M07H root; run scripts/build.sh" >&2; exit 1; }
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null
-cp "$ROOT/tests/m07h/packages.lock" "$out/"
+cp "$(lock m07h)" "$out/"
 summary="$out/summary.txt"; : > "$summary"
 record() { echo "$1" | tee -a "$summary"; }
-for k in cookie linux; do
+kernel() {
+  local k=$1 img b t0 l fs st all
   img="$out/$k.img"; ROOTSET=m07h SIZE=1G FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$img" >/dev/null
   for b in 1 2; do
     t0=$SECONDS
@@ -34,7 +35,8 @@ for k in cookie linux; do
     record "$k boot $b: $st/$all scenarios status=0, e2fsck $fs, wall $((SECONDS - t0))s"
   done
   [ "${KEEP_IMG:-0}" = 1 ] || rm -f "$img"  # KEEP_IMG=1: keep the disk for debugfs
-done
+}
+if [ "${PAR:-1}" -gt 1 ]; then kernel cookie & kernel linux & wait; else kernel cookie; kernel linux; fi
 for b in 1 2; do
   python3 -I "$ROOT/scripts/diff-linux.py" "$out/cookie-b$b.log" "$out/linux-b$b.log" > "$out/diff-b$b.txt" && r=same || r=DIFFERENT
   record "linux differential boot $b: $r ($(tail -1 "$out/diff-b$b.txt"))"

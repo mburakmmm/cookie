@@ -123,16 +123,13 @@ func insideTree(path string) (bool, error) {
 // ---------------------------------------------------------------- pack
 
 // syscallTable lists the syscall numbers the dispatcher handles (the case
-// labels of Kernel.syscall in kernel/linux/syscall.go, valued from the
+// labels of Kernel.syscall in kernel/linux/syscall.go and of syscallArch,
+// the older calls that only one architecture has; valued from the
 // package's integer constants). Being dispatched
 // is not being fully implemented: LINUX_ABI.md and the milestone ABI
 // tables say how far each one goes.
-func syscallTable(src string) ([]map[string]any, error) {
+func syscallTable(src, arch string) ([]map[string]any, error) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, src, nil, 0)
-	if err != nil {
-		return nil, err
-	}
 	// The nr* constants are spread over the package's files.
 	others, err := filepath.Glob(filepath.Join(filepath.Dir(src), "*.go"))
 	if err != nil {
@@ -140,7 +137,8 @@ func syscallTable(src string) ([]map[string]any, error) {
 	}
 	var decls []ast.Decl
 	for _, o := range others {
-		if strings.HasSuffix(o, "_test.go") {
+		foreign := map[string]string{"arm64": "_amd64.go", "amd64": "_arm64.go"}[arch]
+		if strings.HasSuffix(o, "_test.go") || strings.HasSuffix(o, foreign) {
 			continue
 		}
 		g, err := parser.ParseFile(fset, o, nil, 0)
@@ -171,9 +169,9 @@ func syscallTable(src string) ([]map[string]any, error) {
 		}
 	}
 	seen := map[string]bool{}
-	for _, d := range f.Decls {
+	for _, d := range decls {
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "syscall" || fn.Recv == nil {
+		if !ok || fn.Recv == nil || fn.Name.Name != "syscall" && fn.Name.Name != "syscallArch" {
 			continue
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -335,16 +333,21 @@ func pack(build, root, version, channel, commit string, dirty bool, date int64) 
 		return nil, nil, err
 	}
 	var pm struct {
-		ImageSHA256  string `json:"image_sha256"`
-		KernelSHA256 string `json:"kernel_elf_sha256"`
-		GoVersion    string `json:"go_version"`
-		Unmodified   bool   `json:"go_elf_bytes_unmodified"`
+		ImageSHA256  string            `json:"image_sha256"`
+		KernelSHA256 string            `json:"kernel_elf_sha256"`
+		GoVersion    string            `json:"go_version"`
+		Unmodified   bool              `json:"go_elf_bytes_unmodified"`
+		Settings     map[string]string `json:"build_settings"`
 	}
 	if err := json.Unmarshal(prov, &pm); err != nil {
 		return nil, nil, fmt.Errorf("pack: provenance manifest: %v", err)
 	}
 	if pm.ImageSHA256 != hexSum(img) || pm.KernelSHA256 != hexSum(elf) || !pm.Unmodified {
 		return nil, nil, errors.New("pack: the image or ELF does not match mkimage's provenance manifest")
+	}
+	arch := pm.Settings["GOARCH"]
+	if arch != "arm64" && arch != "amd64" {
+		return nil, nil, fmt.Errorf("pack: the kernel was built for architecture %q", arch)
 	}
 	// scripts/build.sh links the commit and VERSION into the kernel (-X):
 	// the build must be of this source.
@@ -358,12 +361,13 @@ func pack(build, root, version, channel, commit string, dirty bool, date int64) 
 	if tc["GO_VERSION"] != pm.GoVersion {
 		return nil, nil, fmt.Errorf("pack: built with %s, toolchain.lock pins %s", pm.GoVersion, tc["GO_VERSION"])
 	}
-	sys, err := syscallTable(filepath.Join(root, "kernel/linux/syscall.go"))
+	tc["GOARCH"] = arch // (the file names the default)
+	sys, err := syscallTable(filepath.Join(root, "kernel/linux/syscall.go"), arch)
 	if err != nil {
 		return nil, nil, err
 	}
 	abi, _ := json.MarshalIndent(map[string]any{
-		"abi_profile": "linux-6.12-arm64",
+		"abi_profile": "linux-6.12-" + arch,
 		"note":        "syscall numbers routed by the dispatcher; their semantics and limits are in LINUX_ABI.md and docs/*/ABI_STATUS.md",
 		"syscalls":    sys,
 	}, "", "  ")
@@ -403,8 +407,8 @@ func pack(build, root, version, channel, commit string, dirty bool, date int64) 
 		{"NOTICE", notice},
 	}
 	m := &Manifest{
-		Format: format, Name: "cookie-kernel", Version: version, Channel: channel, Arch: "arm64",
-		ABIProfile: "linux-6.12-arm64", Commit: commit, Dirty: dirty,
+		Format: format, Name: "cookie-kernel", Version: version, Channel: channel, Arch: arch,
+		ABIProfile: "linux-6.12-" + arch, Commit: commit, Dirty: dirty,
 		SourceDate: time.Unix(date, 0).UTC().Format(time.RFC3339),
 		Toolchain:  map[string]string{"go": tc["GO_VERSION"], "go_archive_sha256": tc["GO_ARCHIVE_SHA256"], "goos": tc["GOOS"], "goarch": tc["GOARCH"], "cgo": tc["CGO_ENABLED"]},
 	}
@@ -444,7 +448,7 @@ func write(out string, m *Manifest, files []payload, signer func([]byte) ([]byte
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	base := fmt.Sprintf("cookie-kernel-%s-arm64", m.Version)
+	base := fmt.Sprintf("cookie-kernel-%s-%s", m.Version, m.Arch)
 	var tb bytes.Buffer
 	tw := tar.NewWriter(&tb)
 	mt := time.Unix(date, 0).UTC()

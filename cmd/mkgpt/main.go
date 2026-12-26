@@ -9,7 +9,7 @@
 //	      -part name=esp,type=esp,guid=G,size=64M[,file=fat.img] \
 //	      -part name=root,type=linux,guid=G,file=root.ext4 ...
 //
-// type is esp, linux (Linux file system data), root-arm64 (found by a
+// type is esp, linux (Linux file system data), root-arm64 and root-amd64 (found by a
 // kernel without root=) or a GUID. A partition
 // without size= is as large as its file. Partitions are 1 MiB aligned.
 package main
@@ -40,6 +40,7 @@ const (
 var knownTypes = map[string]string{
 	"esp":        "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
 	"root-arm64": "b921b045-1df0-41c3-af44-4c6f280d3fae", // Discoverable Partitions Specification
+	"root-amd64": "4f68bce3-e8cd-4db1-96e7-fbcaf984b709",
 	"linux":      "0fc63daf-8483-4772-8e79-3d69d8477de4",
 }
 

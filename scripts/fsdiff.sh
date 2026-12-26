@@ -4,27 +4,28 @@
 # volume is made by newfs_msdos; each kernel then reads the volume the
 # other wrote, and fsck_msdos checks both. Usage: fsdiff.sh OUTDIR (needs
 # scripts/build.sh). ONLY=net or futex: just that phase. Exit status 0: no
-# difference.
+# difference. (loglevel=1: the messages of Linux would break into the lines.)
 . "$(dirname "$0")/common.sh"
 export LC_ALL=C # the logs hold bytes that are not UTF-8
 out="${1:?usage: fsdiff.sh OUTDIR}"; mkdir -p "$out"
-ref="$BUILD/linux-ref"; rel=6.12.107+deb13-cloud-arm64
+ref="$BUILD/linux-ref"; rel=6.12.107+deb13-cloud-$ARCH
 [ -f "$ref/Image" ] || "$ROOT/scripts/linux-ref.sh" m03 >/dev/null
 mods="$ref/mods-m08"
-if [ ! -f "$mods/virtio_net.ko" ]; then
+if [ ! -f "$mods/virtio_net.ko" ] || [ $ARCH$([ -f "$mods/watchdog.ko" ] || echo -none) = amd64-none ]; then
   mkdir -p "$mods"
   ar p "$ref/k.deb" data.tar.xz > "$ref/m08-data.tar.xz"
-  for m in drivers/virtio/virtio_mmio drivers/block/virtio_blk fs/fat/fat fs/fat/vfat fs/nls/nls_cp437 fs/nls/nls_ascii fs/efivarfs/efivarfs drivers/watchdog/softdog drivers/net/virtio_net drivers/net/net_failover net/core/failover; do
+  for m in $([ $ARCH = arm64 ] && echo drivers/virtio/virtio_mmio) drivers/block/virtio_blk fs/fat/fat fs/fat/vfat fs/nls/nls_cp437 fs/nls/nls_ascii fs/efivarfs/efivarfs $([ $ARCH = amd64 ] && echo drivers/watchdog/watchdog) drivers/watchdog/softdog drivers/net/virtio_net drivers/net/net_failover net/core/failover; do
     tar -xOf "$ref/m08-data.tar.xz" "./usr/lib/modules/$rel/kernel/$m.ko.xz" | xz -dc > "$mods/$(basename $m).ko"
   done
   rm -f "${ref:?}/m08-data.tar.xz"
 fi
 rootd="$BUILD/m07/root.d"
-margs=( "/init=$ROOT/tests/m08/fsdiff" "/bin/busybox=$rootd/bin/busybox" "/bin/sh=$rootd/bin/busybox" "/lib/ld-musl-aarch64.so.1=$rootd/lib/ld-musl-aarch64.so.1" )
-( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/hardprobe" ./tests/m08/hardprobe )
-( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/wdprobe" ./tests/m08/wdprobe )
-( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/futexprobe" ./tests/m08/futexprobe )
-( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/netprobe" ./tests/m08/netprobe )
+margs=( "/init=$ROOT/tests/m08/fsdiff" "/bin/busybox=$rootd/bin/busybox" "/bin/sh=$rootd/bin/busybox" "/lib/ld-musl-$MACH.so.1=$rootd/lib/ld-musl-$MACH.so.1" )
+probe "$out/hardprobe" tests/m08/hardprobe &
+probe "$out/wdprobe" tests/m08/wdprobe &
+probe "$out/futexprobe" tests/m08/futexprobe &
+probe "$out/netprobe" tests/m08/netprobe &
+wait
 margs+=( "/netprobe=$out/netprobe" "/futexprobe=$out/futexprobe" "/hardprobe=$out/hardprobe" "/wdprobe=$out/wdprobe" )
 for m in "$mods"/*.ko; do margs+=( "/mods/$(basename "$m")=$m" ); done
 python3 -I "$ROOT/scripts/mkcpio.py" "$out/linux.cpio" "${margs[@]}"
@@ -35,12 +36,12 @@ E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.img" >/dev/null
 printf 'write %s /cookie/fsdiff\nsif /cookie/fsdiff mode 0100755\nwrite %s /cookie/hardprobe\nsif /cookie/hardprobe mode 0100755\nwrite %s /cookie/wdprobe\nsif /cookie/wdprobe mode 0100755\nwrite %s /cookie/futexprobe\nsif /cookie/futexprobe mode 0100755\nwrite %s /cookie/netprobe\nsif /cookie/netprobe mode 0100755\n' "$ROOT/tests/m08/fsdiff" "$out/hardprobe" "$out/wdprobe" "$out/futexprobe" "$out/netprobe" > "$out/debugfs.cmd"
 "$E2/debugfs" -w -f "$out/debugfs.cmd" "$out/root.img" > "$out/debugfs.log" 2>&1
-code="${EDK2_CODE:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-code.fd}"
+code="$(edk2_code)"
 vars="$(edk2_vars)"
 linux() { # phase fat-image
   LOG="$out/linux-$1.log" IMG="$ref/Image" EFI=1 EDK2_CODE="$code" EFI_VARS="${cv:-$out/vars-linux.fd}" SMP=2 TIMEOUT=300 \
     QEMU_ARGS="-initrd $out/linux.cpio${more:-} -drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \
-    "$ROOT/scripts/run.sh" console=ttyAMA0 rdinit=/init quiet phase="$1" >/dev/null 2>&1 || true
+    "$ROOT/scripts/run.sh" console=$CONSOLE rdinit=/init quiet loglevel=1 phase="$1" >/dev/null 2>&1 || true
 }
 cookie() {
   LOG="$out/cookie-$1.log" DISK="${rd:-$out/root.img}" EFI=1 EDK2_CODE="$code" EFI_VARS="${cv:-$out/vars-cookie.fd}" SMP=2 TIMEOUT=300 \

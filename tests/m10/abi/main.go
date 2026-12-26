@@ -508,7 +508,7 @@ func main() {
 		for _, m := range strings.Fields(string(order)) {
 			if b, err := os.ReadFile("/mods/" + m); err != nil {
 				fmt.Println(m, err)
-			} else if _, _, e := syscall.Syscall(105, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), uintptr(unsafe.Pointer(&[]byte{0}[0]))); e != 0 {
+			} else if _, _, e := syscall.Syscall(syscall.SYS_INIT_MODULE, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), uintptr(unsafe.Pointer(&[]byte{0}[0]))); e != 0 {
 				fmt.Println(m, e)
 			}
 		}

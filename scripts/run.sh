@@ -48,6 +48,10 @@ fi
 [ $ARCH = amd64 ] || args+=( -global virtio-mmio.force-legacy=false ) # modern (v2) transport for every virtio device
 # shellcheck disable=SC2206
 [ -n "${QEMU_ARGS:-}" ] && args+=( $QEMU_ARGS )
+if [ $ARCH = amd64 ]; then # on virtio-mmio the last disk is vda, on PCI the first: turn them round
+  blk=(); for i in "${!args[@]}"; do [[ ${args[i]} = virtio-blk-* ]] && blk+=( $i ); done
+  for ((i = 0, j = ${#blk[@]} - 1; i < j; i++, j--)); do t=${args[blk[i]]}; args[blk[i]]=${args[blk[j]]}; args[blk[j]]=$t; done
+fi
 [ "${BUS:-mmio}" = pci ] && for i in "${!args[@]}"; do [[ ${args[i]} = virtio-*-device* ]] && args[i]=${args[i]/-device/-pci}; done
 # (an image the firmware starts without arguments is an installed system's)
 [ $ARCH = amd64 ] && [ $# = 0 ] && [ "${EFI_NOKERNEL:-0}" = 0 ] && set -- smoke

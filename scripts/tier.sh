@@ -16,12 +16,14 @@
 #   anything else (docs...)           -> quick
 # On a machine with 8 or more CPUs quick runs M07, M08 and the other suites
 # beside each other (LANES=1: one after the other, as gate and full do).
+# ARCH=amd64: the same suites on x86-64 (q35, TCG; there is no HVF for it).
 . "$(dirname "$0")/common.sh"
 tier="${1:-quick}"
 quick_env=(CPU_PROFILES=2 RUNS=1 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=30 STRESS_CPUS=2 PAR=${TIER_PAR:-4} BOOTS=2)
 gate_env=(CPU_PROFILES="1 2 4" RUNS=2 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=60 PAR=${TIER_PAR:-4} BOOTS=3)
 full_env=()
 dev_env=("${quick_env[@]}" AB_SELF=1 AB_TIMEOUT=60 ACCEL=hvf CPU=host RNG=1)
+if [ "$tier" = dev ] && [ $ARCH != arm64 ]; then echo "tier: dev runs on the Mac's own CPU: arm64 only; use quick" >&2; exit 1; fi
 if [ "$tier" = dev ] && [ "$(sysctl -n kern.hv_support 2>/dev/null)" != 1 ]; then echo "tier: dev needs Hypervisor.framework (macOS); use quick" >&2; exit 1; fi
 
 depth_for() { # milestone -> quick|gate|full
@@ -59,7 +61,7 @@ run() { # milestone
 mkdir -p "$BUILD"
 t0=$SECONDS
 "$ROOT/scripts/build.sh" > "$BUILD/tier-build.out" 2>&1 || { tail -20 "$BUILD/tier-build.out"; exit 1; }
-( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (build/tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
+( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
 lanes=1; [[ $tier = quick || $tier = dev ]] && [ "$(getconf _NPROCESSORS_ONLN)" -ge 8 ] && lanes=3
 if [ "${LANES:-$lanes}" -gt 1 ]; then
   # The two longest suites beside the others: the same suites and depths.
@@ -73,6 +75,6 @@ if [ "${LANES:-$lanes}" -gt 1 ]; then
 else
   for m in m00 m01 m02 m03 m04 m05 m06 m07 m08 m09 m10; do run $m; done
 fi
-echo "tier=$tier  ($((SECONDS - t0)) s total)"
+echo "tier=$tier arch=$ARCH  ($((SECONDS - t0)) s total)"
 printf '%s\n' "${summary[@]}"
 exit $status

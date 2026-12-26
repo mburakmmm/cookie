@@ -12,6 +12,8 @@
 # AB_SELF=1 (make dev): OLD is this source too, under another version. Real
 # releases up to 0.1.4 stop in the first UEFI runtime call on a real CPU (a
 # stale table walk, fixed after 0.1.4), so with those it is always emulated.
+# There is no release for x86-64 before M12: there OLD is always this source.
+[ $ARCH = arm64 ] || AB_SELF=1
 [ "${AB_SELF:-0}" = 1 ] || export ACCEL="$QEMU_ACCEL" CPU="$QEMU_CPU"
 ab="${1:?usage: ab-test.sh OUTDIR}"; mkdir -p "$ab/vars"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
@@ -32,7 +34,7 @@ trap 'rm -rf "${key:?}"' EXIT
 ssh-keygen -q -t ed25519 -N "" -C cookie-ab-test -f "$key/id"
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$key/cookie-release" ./cmd/cookie-release
   GOOS= GOARCH= CGO_ENABLED=0 go build -o "$key/mkgpt" ./cmd/mkgpt
-  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$key/cookie-release.arm64" ./cmd/cookie-release )
+  GOOS=linux GOARCH=$ARCH CGO_ENABLED=0 go build -o "$key/cookie-release.guest" ./cmd/cookie-release )
 "$key/cookie-release" pack -build "$BUILD/release" -root "$ROOT" -version "$new_v" -channel nightly \
   -commit "$(git -C "$ROOT" rev-parse HEAD)" -source-date "$(git -C "$ROOT" log -1 --format=%ct)" \
   $( [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] && echo -dirty ) -key "$key/id" -out "$key/rel/r" > "$ab/pack.txt" 2>&1
@@ -56,7 +58,7 @@ PY
 SIZE=384M FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$ab/root.ext4" >/dev/null
 { echo "mkdir /cookie/abvars"
   echo "write $ROOT/tests/m08/ab /cookie/ab"; echo "sif /cookie/ab mode 0100755"
-  echo "write $key/cookie-release.arm64 /cookie/cookie-release"; echo "sif /cookie/cookie-release mode 0100755"
+  echo "write $key/cookie-release.guest /cookie/cookie-release"; echo "sif /cookie/cookie-release mode 0100755"
   echo "write $ab/old.efi /cookie/old.efi"; echo "write $key/id.pub /cookie/rel.pub"
   echo "write $(ls "$key"/rel/*.tar) /cookie/new.tar"
   for f in "$ab/vars"/*; do echo "write $f /cookie/abvars/${f##*/}"; done; } > "$ab/debugfs.cmd"

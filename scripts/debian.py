@@ -1,6 +1,6 @@
-"""M09 inputs: unmodified Debian 13 (trixie) arm64 packages, resolved from
-the signed release list and locked by path and sha256 in
-tests/m09/packages.lock.
+"""M09 inputs: unmodified Debian 13 (trixie) packages of $ARCH (arm64 by
+default, or amd64), resolved from the signed release list and locked by path
+and sha256 in tests/m09/packages.lock (packages.amd64.lock).
 
   debian.py lock CACHE PKG...   verify the list's signature, resolve, write the lock
   debian.py size CACHE PKG...   resolve only: package count and download size
@@ -22,7 +22,8 @@ KEYS = {  # Debian Archive Automatic Signing Keys: primary fingerprints
     "https://ftp-master.debian.org/keys/archive-key-12.asc": "B8B80B5B623EAB6AD8775C45B7C5D7D6350947F8",
     "https://ftp-master.debian.org/keys/archive-key-13.asc": "04B54C3CDCA79751B16BC6B5225629DF75B188BD",
 }
-LOCK = os.environ.get("DEBIAN_LOCK") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "m09", "packages.lock")
+ARCH = os.environ.get("ARCH", "arm64")
+LOCK = os.environ.get("DEBIAN_LOCK") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "m09", "packages.lock" if ARCH == "arm64" else f"packages.{ARCH}.lock")
 LIMIT = 500 << 20  # what the project's owner allowed
 
 
@@ -60,8 +61,8 @@ def release(cache):
 
 def packages(cache):
     sums, version, date = release(cache)
-    p = get(f"{MIRROR}/dists/trixie/main/binary-arm64/Packages.xz", os.path.join(cache, "Packages.xz"))
-    if sha256(p) != sums["main/binary-arm64/Packages.xz"]:
+    p = get(f"{MIRROR}/dists/trixie/main/binary-{ARCH}/Packages.xz", os.path.join(cache, "Packages.xz"))
+    if sha256(p) != sums[f"main/binary-{ARCH}/Packages.xz"]:
         sys.exit("debian: Packages.xz is not the one that the release list names")
     out, prov = {}, {}
     for block in lzma.open(p, "rt").read().split("\n\n"):
@@ -114,7 +115,7 @@ def main():
             sys.exit("debian: more than the agreed 500 MB")
         if cmd == "lock":
             with open(LOCK, "w") as f:
-                f.write(f"# Debian {version} arm64 (list of {date}); scripts/debian.py lock CACHE {' '.join(sys.argv[3:])}\n")
+                f.write(f"# Debian {version} {ARCH} (list of {date}); scripts/debian.py lock CACHE {' '.join(sys.argv[3:])}\n")
                 for n in sorted(have):
                     e = have[n]
                     pri = "essential" if e.get("Essential") == "yes" else "required" if e.get("Priority") == "required" else "extra"

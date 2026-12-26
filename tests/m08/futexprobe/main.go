@@ -1,4 +1,4 @@
-//go:build linux && arm64
+//go:build linux && (arm64 || amd64)
 
 // Command futexprobe runs the futex operations, the tmpfs mount options
 // and fchmodat2 through raw system calls and prints every result;
@@ -36,7 +36,7 @@ func res(r uintptr, e syscall.Errno) string {
 }
 
 func futex(a uintptr, op int, val uint32, a4, a5 uintptr, val3 uint32) string {
-	r, _, e := syscall.Syscall6(98, a, uintptr(op), uintptr(val), a4, a5, uintptr(val3))
+	r, _, e := syscall.Syscall6(syscall.SYS_FUTEX, a, uintptr(op), uintptr(val), a4, a5, uintptr(val3))
 	return res(r, e)
 }
 
@@ -236,7 +236,7 @@ func main() {
 			runtime.LockOSThread()
 			for j := 0; j < per; j++ {
 				if i < 4 {
-					syscall.RawSyscall6(98, A, wakeOp|private, 1, 1, B, uintptr(enc(1, 0, 1, -1)))
+					syscall.RawSyscall6(syscall.SYS_FUTEX, A, wakeOp|private, 1, 1, B, uintptr(enc(1, 0, 1, -1)))
 				} else {
 					atomic.AddUint32(b, 1)
 				}
@@ -259,7 +259,7 @@ func main() {
 	}
 	now := func(clk int, d time.Duration) syscall.Timespec {
 		var t syscall.Timespec
-		syscall.RawSyscall(113, uintptr(clk), uintptr(unsafe.Pointer(&t)), 0)
+		syscall.RawSyscall(syscall.SYS_CLOCK_GETTIME, uintptr(clk), uintptr(unsafe.Pointer(&t)), 0)
 		return syscall.NsecToTimespec(t.Nano() + int64(d))
 	}
 	fmt.Println("wait 0:", timed(wait, syscall.Timespec{}), "wait 100 ms:", timed(wait, *ms(100)))
@@ -270,13 +270,13 @@ func main() {
 	w2 := start(A, waitBitset|private|clockRealtime, 0, &t, 2)
 	back := now(0, 0)
 	fwd := now(0, 2*time.Hour)
-	_, _, e := syscall.RawSyscall(112, 0, uintptr(unsafe.Pointer(&fwd)), 0)
+	_, _, e := syscall.RawSyscall(syscall.SYS_CLOCK_SETTIME, 0, uintptr(unsafe.Pointer(&fwd)), 0)
 	fmt.Println("clock two hours on:", res(0, e), <-w.out, <-w2.out)
-	syscall.RawSyscall(112, 0, uintptr(unsafe.Pointer(&back)), 0)
+	syscall.RawSyscall(syscall.SYS_CLOCK_SETTIME, 0, uintptr(unsafe.Pointer(&back)), 0)
 	t = now(0, time.Hour)
 	w = start(A, waitBitset|private|clockRealtime, 0, &t, all)
 	fwd = now(0, 0)
-	syscall.RawSyscall(112, 0, uintptr(unsafe.Pointer(&fwd)), 0)
+	syscall.RawSyscall(syscall.SYS_CLOCK_SETTIME, 0, uintptr(unsafe.Pointer(&fwd)), 0)
 	fmt.Println("clock set, not reached:", done([]*waiter{w}), "wake", futex(A, wake|private, 1, 0, 0, 0), <-w.out)
 
 	fmt.Println("-- signals")
@@ -287,7 +287,7 @@ func main() {
 		ts *syscall.Timespec
 	}{{wait, nil}, {wait, ms(5000)}, {waitBitset, nil}} {
 		w = start(A, x.op|private, 0, x.ts, all)
-		syscall.RawSyscall(131, uintptr(os.Getpid()), uintptr(w.tid), uintptr(syscall.SIGUSR1))
+		syscall.RawSyscall(syscall.SYS_TGKILL, uintptr(os.Getpid()), uintptr(w.tid), uintptr(syscall.SIGUSR1))
 		<-c
 		fmt.Println("op", x.op, "timeout", x.ts != nil, done([]*waiter{w}), "wake", futex(A, wake|private, 1, 0, 0, 0))
 	}
@@ -316,12 +316,12 @@ func must(err error) {
 }
 
 func mount(dir, typ, data string, flags uintptr) string {
-	r, _, e := syscall.RawSyscall6(40, ptr("none"), ptr(dir), ptr(typ), flags, ptr(data), 0)
+	r, _, e := syscall.RawSyscall6(syscall.SYS_MOUNT, ptr("none"), ptr(dir), ptr(typ), flags, ptr(data), 0)
 	return res(r, e)
 }
 
 func umount(dir string, fl int) string {
-	r, _, e := syscall.RawSyscall(39, ptr(dir), uintptr(fl), 0)
+	r, _, e := syscall.RawSyscall(syscall.SYS_UMOUNT2, ptr(dir), uintptr(fl), 0)
 	return res(r, e)
 }
 

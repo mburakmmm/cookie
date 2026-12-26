@@ -186,7 +186,7 @@ func (d *Device) poll() {
 		// FUTEX_WAIT_PRIVATE on the event word, with a timeout as a safety
 		// net against a lost interrupt (the rings are then polled again).
 		ts := syscall.Timespec{Sec: 0, Nsec: 50_000_000}
-		_, _, e := syscall.Syscall6(98, uintptr(unsafe.Pointer(d.events)), 0|128, uintptr(seen), uintptr(unsafe.Pointer(&ts)), 0, 0)
+		_, _, e := syscall.Syscall6(syscall.SYS_FUTEX, uintptr(unsafe.Pointer(d.events)), 0|128, uintptr(seen), uintptr(unsafe.Pointer(&ts)), 0, 0)
 		switch e {
 		case syscall.ETIMEDOUT:
 			d.pollTimeouts++

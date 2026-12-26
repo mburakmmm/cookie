@@ -4,10 +4,11 @@
 # then Debian's own dpkg installs and configures everything.
 /bin/busybox mkdir -p /proc /sys /dev /t; /bin/busybox --install -s /bin; export PATH=/bin
 mount -t proc p /proc; mount -t devtmpfs d /dev
-for m in virtio_mmio virtio_blk; do insmod /mods/$m.ko; done
+for m in virtio_mmio virtio_blk; do [ ! -f /mods/$m.ko ] || insmod /mods/$m.ko; done
 n=0; while [ ! -b /dev/vda ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
 mount -t ext4 /dev/vda /t || exec poweroff -f
-for d in bin sbin lib; do mkdir -p /t/usr/$d; ln -s usr/$d /t/$d; done # (merged /usr, as debootstrap)
+l=; [ "$(uname -m)" = x86_64 ] && l=lib64
+for d in bin sbin lib $l; do mkdir -p /t/usr/$d; ln -s usr/$d /t/$d; done # (merged /usr, as debootstrap)
 tar -xf /t/cookie/first.tar -C /t && rm /t/cookie/first.tar
 mkdir -p /t/proc /t/sys /t/dev /t/tmp; mount -t proc p /t/proc; mount -t sysfs s /t/sys; mount --bind /dev /t/dev; mkdir -p /t/dev/pts /t/dev/shm; mount -t devpts x /t/dev/pts
 cat > /t/cookie/second.sh <<'S'

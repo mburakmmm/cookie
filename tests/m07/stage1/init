@@ -4,7 +4,7 @@
 mount -t devtmpfs devtmpfs /dev
 case "$(uname -r)" in
 *cookie*) ;;
-*) for m in virtio_mmio failover net_failover virtio_net virtio_blk; do insmod /lib/modules/linux/$m.ko; done
+*) for m in virtio_mmio failover net_failover virtio_net virtio_blk; do [ -f /lib/modules/linux/$m.ko ] && insmod /lib/modules/linux/$m.ko; done
    n=0; while [ ! -b /dev/vda ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done ;;
 esac
 mkdir -p /newroot

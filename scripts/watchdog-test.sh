@@ -11,7 +11,7 @@
 . "$(dirname "$0")/common.sh"
 out="${1:?usage: watchdog-test.sh OUTDIR}"; mkdir -p "$out"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
-( cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$out/wdprobe" ./tests/m08/wdprobe )
+probe "$out/wdprobe" tests/m08/wdprobe
 FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.img" >/dev/null 2>&1
 printf 'write %s /cookie/wd\nsif /cookie/wd mode 0100755\nwrite %s /cookie/wdprobe\nsif /cookie/wdprobe mode 0100755\n' \
   "$ROOT/tests/m08/wd" "$out/wdprobe" > "$out/debugfs.cmd"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M09 gate (ROADMAP GATE 3): unmodified Debian 13 arm64 (glibc) packages.
+# M09 gate (ROADMAP GATE 3): unmodified Debian 13 (glibc) packages.
 #   - the disk of scripts/mkdebian.sh (packages.lock; installed by Debian's
 #     own dpkg under the Linux reference), one fresh copy per boot
 #   - scenarios (tests/m09/disk/cookie/tests): dpkg, bash, coreutils and
@@ -16,11 +16,11 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"; out="$LOGS/m09-$stamp"; mkdir -p "$out"
 summary="$out/summary.txt"; : > "$summary"; pass=0 fail=0 skip=0
 record() { echo "$1" | tee -a "$summary"; }
 if [ ! -f "$BUILD/m09/debian.img" ] && [ ! -d "$BUILD/debian" ]; then
-  # The packages (166 MB) are fetched only when asked for.
+  # The packages (170 MB) are fetched only when asked for.
   record "SKIP m09: no Debian packages; scripts/debian.py fetch build/debian"; echo "TOTAL pass=0 fail=0 skip=1 logs=$out" | tee -a "$summary"; exit 0
 fi
 "$ROOT/scripts/mkdebian.sh" > "$out/mkdebian.txt" 2>&1 || { record "FAIL Debian disk (mkdebian.txt)"; echo "TOTAL pass=0 fail=1 logs=$out"; exit 1; }
-cp "$ROOT/tests/m09/packages.lock" "$out/"; cp "$BUILD/cookie-m00.manifest.json" "$out/"
+cp "$(lock m09)" "$out/"; cp "$BUILD/cookie-m00.manifest.json" "$out/"
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null; tier_note "$out/env.txt"
 all=$(cd "$ROOT/tests/m09/disk/cookie/tests" && ls [0-9]*.sh | cut -c1-2 | tr '\n' ' ')
 base=${all/80 /}
@@ -56,7 +56,7 @@ else
     s=$base; [ "$c" = 4 ] && s=$all
     add "tcg-$c" "$s" "TCG, $c vCPUs, scenarios $s" SMP="$c" TIMEOUT=2700
   done
-  if hvf_available || { [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n kern.hv_support 2>/dev/null)" = 1 ]; }; then
+  if hvf_available || { [ $ARCH = arm64 ] && [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n kern.hv_support 2>/dev/null)" = 1 ]; }; then
     add hvf-go "80" "HVF only (not TCG), native Go toolchain and cgo" SMP=4 ACCEL=hvf CPU=host
   else skip=$((skip+1)); record "SKIP native Go toolchain on HVF: no hypervisor"; fi
 fi

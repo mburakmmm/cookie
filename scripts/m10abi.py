@@ -1,19 +1,24 @@
 """m10abi.py OUT [cookie|linux]...: the display and input ABI test
 (tests/m10/abi) on Cookie and on Linux 6.12 with a screen, keyboard, mouse
 and tablet; sends the input it asks for, takes the screen shots, compares
-lines and pixels. Env: ACCEL, CPU, SMP, QEMU, BUILD, BUS=pci (Cookie's devices on PCI). Exit 1 on a difference."""
+lines and pixels. Env: ACCEL, CPU, SMP, QEMU, BUILD, ARCH, BUS=pci (Cookie's devices on PCI). Exit 1 on a difference."""
 import hashlib, os, re, shutil, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # (not run with -I: qmp.py is beside it)
 import qmp
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BUILD = os.environ.get("BUILD") or os.path.join(ROOT, "build")
-QEMU = os.environ.get("QEMU", "qemu-system-aarch64")
+ARCH = os.environ.get("ARCH", "arm64")
+AMD64 = ARCH == "amd64"
+BUILD = os.environ.get("BUILD") or os.path.join(ROOT, "build", *(["amd64"] if AMD64 else []))
+QEMU = os.environ.get("QEMU") or ("qemu-system-x86_64" if AMD64 else "qemu-system-aarch64")
 E2 = os.environ.get("E2FSPROGS", "/opt/homebrew/opt/e2fsprogs/sbin")
-DEB = "https://deb.debian.org/debian/pool/main/l/linux/linux-image-6.12.107+deb13-arm64-unsigned_6.12.107-1_arm64.deb"
-SHA = "2f986ade1a1336423adf2316ea89c3525dd4c05a646b2141626490ca2f388339"
+DEB = "https://deb.debian.org/debian/pool/main/l/linux/linux-image-6.12.107+deb13-%s-unsigned_6.12.107-1_%s.deb" % (ARCH, ARCH)
+SHA = {"arm64": "2f986ade1a1336423adf2316ea89c3525dd4c05a646b2141626490ca2f388339",
+       "amd64": "7d13cd82a1d377e40826c313f5dbbdb2edf1b48c713a375e4cfe5e207749cb4e"}[ARCH]
 MODS = ["virtio/virtio_mmio", "virtio/virtio_dma_buf", "gpu/drm/drm", "gpu/drm/drm_kms_helper", "gpu/drm/drm_shmem_helper",
         "gpu/drm/virtio/virtio-gpu", "virtio/virtio_input", "input/evdev", "block/virtio_blk"]
+if AMD64:  # no virtio-mmio there
+    MODS.remove("virtio/virtio_mmio")
 DEVICES = ["-device", "virtio-rng-device", "-device", "virtio-gpu-device,xres=1280,yres=800", "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device", "-device", "virtio-tablet-device"]
 
 
@@ -27,9 +32,9 @@ def reference():
         if hashlib.sha256(open(ref + "/k.deb", "rb").read()).hexdigest() != SHA:
             sys.exit("m10abi: the kernel package has the wrong hash")
         subprocess.run(["ar", "x", "k.deb", "data.tar.xz"], cwd=ref, check=True)
-        want = ["./usr/lib/modules/6.12.107+deb13-arm64/kernel/drivers/%s.ko.xz" % m for m in MODS]
-        subprocess.run(["tar", "-xf", "data.tar.xz", "./boot/vmlinuz-6.12.107+deb13-arm64"] + want, cwd=ref, check=True)
-        shutil.move(ref + "/boot/vmlinuz-6.12.107+deb13-arm64", ref + "/Image")
+        want = ["./usr/lib/modules/6.12.107+deb13-%s/kernel/drivers/%s.ko.xz" % (ARCH, m) for m in MODS]
+        subprocess.run(["tar", "-xf", "data.tar.xz", "./boot/vmlinuz-6.12.107+deb13-" + ARCH] + want, cwd=ref, check=True)
+        shutil.move(ref + "/boot/vmlinuz-6.12.107+deb13-" + ARCH, ref + "/Image")
         for m, p in zip(MODS, want):
             with open("%s/mods/%s.ko" % (ref, os.path.basename(m)), "wb") as f:
                 subprocess.run(["xz", "-dc", os.path.join(ref, p)], stdout=f, check=True)
@@ -40,8 +45,11 @@ def reference():
 def boot(kind, out, prog):
     sock = tempfile.mkdtemp(prefix="ck", dir="/tmp") + "/q"
     accel = os.environ.get("ACCEL", "tcg")
-    args = [QEMU, "-M", "virt,gic-version=3", "-cpu", os.environ.get("CPU", "cortex-a72"), "-accel", accel, "-m", "1G", "-smp", os.environ.get("SMP", "2"),
-            "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-global", "virtio-mmio.force-legacy=false", "-qmp", "unix:%s,server=on,wait=off" % sock]
+    pci = AMD64 or kind == "cookie" and os.environ.get("BUS") == "pci"
+    # (without the PC's own keyboard controller and display)
+    machine = ["-M", "q35,i8042=off", "-vga", "none", "-cpu", os.environ.get("CPU", "max")] if AMD64 else ["-M", "virt,gic-version=3", "-cpu", os.environ.get("CPU", "cortex-a72"), "-global", "virtio-mmio.force-legacy=false"]
+    args = [QEMU] + machine + [ "-accel", accel, "-m", "1G", "-smp", os.environ.get("SMP", "2"),
+            "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-qmp", "unix:%s,server=on,wait=off" % sock]
     if kind == "linux":
         ref = reference()
         order = os.path.join(out, "order")
@@ -49,7 +57,7 @@ def boot(kind, out, prog):
         cpio = os.path.join(out, "linux.cpio")
         subprocess.run([sys.executable, "-I", ROOT + "/scripts/mkcpio.py", cpio, "/init=" + prog, "/mods/order=" + order] +
                        ["/mods/%s.ko=%s/mods/%s.ko" % (n, ref, n) for n in map(os.path.basename, MODS)], check=True)
-        args += ["-kernel", ref + "/Image", "-initrd", cpio, "-append", "console=ttyAMA0 rdinit=/init quiet"]
+        args += ["-kernel", ref + "/Image", "-initrd", cpio, "-append", "console=%s rdinit=/init quiet" % ("ttyS0" if AMD64 else "ttyAMA0")]
     else:
         with tempfile.TemporaryDirectory() as d:
             for n in ("dev", "proc", "sbin"):
@@ -62,10 +70,13 @@ def boot(kind, out, prog):
     scratch = os.path.join(out, kind + "-scratch.img")
     with open(scratch, "wb") as f:
         f.truncate((16 << 20) + 512)
-    args[1:1] = ["-drive", "file=%s,if=none,format=raw,id=s0" % scratch, "-device", "virtio-blk-device,drive=s0"]  # (the last virtio-mmio device is the first disk)
+    second = ["-drive", "file=%s,if=none,format=raw,id=s0" % scratch, "-device", "virtio-blk-device,drive=s0"]
+    args = args + second if pci else args[:1] + second + args[1:]  # (the last virtio-mmio device is the first disk, on PCI the first)
     log = open(os.path.join(out, kind + ".log"), "w")
     args += DEVICES
-    if kind == "cookie" and os.environ.get("BUS") == "pci":
+    if AMD64 and kind == "cookie":
+        args += ["-drive", "if=pflash,format=raw,readonly=on,file=" + os.environ["EDK2_CODE"]]
+    if pci:
         args = [re.sub("^(virtio-[a-z]+)-device", r"\1-pci", a) for a in args]
     p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     timer = threading.Timer(float(os.environ.get("TIMEOUT", "180")), p.kill)
@@ -114,7 +125,7 @@ def main():
     kinds = sys.argv[2:] or ["cookie", "linux"]
     os.makedirs(out, exist_ok=True)
     prog = os.path.join(out, "abi")
-    subprocess.run(["go", "build", "-trimpath", "-o", prog, "./tests/m10/abi"], cwd=ROOT, check=True, env=dict(os.environ, GOOS="linux", GOARCH="arm64", CGO_ENABLED="0"))
+    subprocess.run(["go", "build", "-trimpath", "-o", prog, "./tests/m10/abi"], cwd=ROOT, check=True, env=dict(os.environ, GOOS="linux", GOARCH=ARCH, CGO_ENABLED="0"))
     ts = [threading.Thread(target=boot, args=(k, out, prog)) for k in kinds]
     [t.start() for t in ts]
     [t.join() for t in ts]
@@ -122,7 +133,7 @@ def main():
     if None in logs.values() or len(logs) < 2:
         sys.exit("m10abi: a run is missing or did not finish")
     import difflib
-    diff = [l for l in difflib.unified_diff(logs["linux"], logs["cookie"], "linux", "cookie", lineterm="", n=0) if not l.startswith("@@")]
+    diff = [l for l in difflib.unified_diff(logs["linux"], logs["cookie"], "linux", "cookie", lineterm="", n=0) if not l.startswith("7d13cd82a1d377e40826c313f5dbbdb2edf1b48c713a375e4cfe5e207749cb4e")]
     shots = 0
     for s in ("gradient", "plain", "box"):
         a, b = (qmp.png("%s/%s-%s.png" % (out, k, s)) for k in ("cookie", "linux"))

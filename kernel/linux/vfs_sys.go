@@ -320,9 +320,9 @@ func (k *Kernel) sysStatx(t *Thread, dirfd int, pathVA uint64, flags int, mask u
 	}
 	st := statBytes(ino)
 	b := make([]byte, 256)
-	put32(b[0:], 0x7ff)          // STATX_BASIC_STATS (no btime)
-	put32(b[4:], le32(st[56:]))  // blksize
-	put32(b[16:], le32(st[20:])) // nlink
+	put32(b[0:], 0x7ff)         // STATX_BASIC_STATS (no btime)
+	put32(b[4:], le32(st[56:])) // blksize
+	put32(b[16:], ino.nlink)
 	put32(b[20:], ino.uid)
 	put32(b[24:], ino.gid)
 	b[28], b[29] = byte(ino.mode), byte(ino.mode>>8)

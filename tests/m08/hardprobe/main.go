@@ -1,4 +1,4 @@
-//go:build linux && arm64
+//go:build linux && (arm64 || amd64)
 
 // Command hardprobe exercises the M08H hardening cases through raw system
 // calls and prints every result; scripts/fsdiff.sh runs it on Cookie and
@@ -35,7 +35,7 @@ func res(r uintptr, e syscall.Errno) string {
 
 func rename(a, b string, fl int) {
 	d := int64(atFDCWD)
-	r, _, e := syscall.RawSyscall6(276, uintptr(d), ptr(a), uintptr(d), ptr(b), uintptr(fl), 0)
+	r, _, e := syscall.RawSyscall6(sysRenameat2, uintptr(d), ptr(a), uintptr(d), ptr(b), uintptr(fl), 0)
 	fmt.Printf("rename %s %s flags=%d: %s\n", a, b, fl, res(r, e))
 }
 
@@ -62,12 +62,12 @@ func open(name string, fl int) int {
 }
 
 func sendfile(out, in int, off *int64, n uint64) string {
-	r, _, e := syscall.RawSyscall6(71, uintptr(out), uintptr(in), uintptr(unsafe.Pointer(off)), uintptr(n), 0, 0)
+	r, _, e := syscall.RawSyscall6(syscall.SYS_SENDFILE, uintptr(out), uintptr(in), uintptr(unsafe.Pointer(off)), uintptr(n), 0, 0)
 	return res(r, e)
 }
 
 func remount(dir string, fl uintptr) string {
-	r, _, e := syscall.RawSyscall6(40, ptr("none"), ptr(dir), 0, msRemount|fl, 0, 0)
+	r, _, e := syscall.RawSyscall6(syscall.SYS_MOUNT, ptr("none"), ptr(dir), 0, msRemount|fl, 0, 0)
 	return res(r, e)
 }
 
@@ -105,12 +105,12 @@ func main() {
 		os.Chmod("t1", 0o777)
 		os.Chmod("t2", 0o777)
 		must(os.Chown("t1/d", 5, 5))
-		syscall.RawSyscall(151, 5, 0, 0) // setfsuid
+		syscall.RawSyscall(syscall.SYS_SETFSUID, 5, 0, 0) // setfsuid
 		rename("t1/d", "t2/d", 0)
 		rename("t1/d", "t2/f", exchng)
 		rename("t2/f", "t1/d", exchng)
 		rename("t1/d", "t1/e", 0)
-		syscall.RawSyscall(151, 0, 0, 0)
+		syscall.RawSyscall(syscall.SYS_SETFSUID, 0, 0, 0)
 	}
 
 	write("in", "0123456789")
@@ -128,7 +128,7 @@ func main() {
 		n := fmt.Sprint("w", i)
 		fd := open(n, syscall.O_RDWR|syscall.O_CREAT)
 		b := []byte("abcdefghij")
-		r, _, e := syscall.RawSyscall6(68, uintptr(fd), uintptr(unsafe.Pointer(&b[0])), 10, uintptr(off), 0, 0)
+		r, _, e := syscall.RawSyscall6(syscall.SYS_PWRITE64, uintptr(fd), uintptr(unsafe.Pointer(&b[0])), 10, uintptr(off), 0, 0)
 		fmt.Printf("pwrite at %#x: %s size=%#x\n", off, res(r, e), size(n))
 		must(syscall.Ftruncate(fd, 0))
 		p, err := syscall.Seek(fd, off, 0)

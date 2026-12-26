@@ -2,7 +2,7 @@
 """Hang a running guest kernel: freeze.py GDB_SOCKET CONSOLE_LOG TEXT QEMU_PID
 
 When TEXT appears in the console log ("a|b": a, and later b), QEMU's GDB stub stops the machine;
-the instruction at every CPU's pc becomes "b ." and all interrupts are
+the instruction at every CPU's pc becomes a jump to itself and all interrupts are
 masked there, so each CPU loops for ever once the machine goes on. Virtual
 time and the devices go on too. The kernel needs no hook for this.
 """
@@ -54,7 +54,21 @@ def reg(n):
 
 cmd("qXfer:features:read:target.xml:0,ffb")  # QEMU serves p/P only after this
 cmd("?")
-PC, CPSR = 32, 33
+X86 = os.environ.get("ARCH") == "amd64"
+# Register numbers, the endless loop, and the flags with interrupts masked.
+PC, FLAGS = (16, 17) if X86 else (32, 33)
+LOOP = "2:ebfe" if X86 else "4:00000014"
+
+
+def in_kernel(pc, flags):
+    """In the kernel's code: at EL1, or in ring 0 (register 18 is CS)."""
+    return pc >> 47 and (reg(18) & 3 == 0 if X86 else flags >> 2 & 3 == 1)
+
+
+def masked(flags):
+    return flags & ~0x200 if X86 else flags | 0x3C0
+
+
 for attempt in range(200):
     cpus = []
     ids, r = [], cmd("qfThreadInfo")
@@ -63,9 +77,10 @@ for attempt in range(200):
         r = cmd("qsThreadInfo")
     for t in ids:
         cmd("Hg" + t)
-        cpus.append((t, reg(PC), reg(CPSR)))
+        pc, flags = reg(PC), reg(FLAGS)
+        cpus.append((t, pc, flags, in_kernel(pc, flags)))
     # All started, at EL1 and in the kernel's code.
-    if all(c >> 2 & 3 == 1 and pc >> 47 for _, pc, c in cpus):
+    if all(c[3] for c in cpus):
         break
     cmd("c", reply=False)
     time.sleep(0.01)
@@ -73,11 +88,11 @@ for attempt in range(200):
     recv()
 else:
     raise SystemExit("freeze: the CPUs are never all in the kernel")
-for t, pc, cpsr in cpus:
+for t, pc, flags, _ in cpus:
     cmd("Hg" + t)
-    for c in ("M%x,4:00000014" % pc, "P%x=%s" % (CPSR, (cpsr | 0x3C0).to_bytes(4, "little").hex())):
+    for c in ("M%x,%s" % (pc, LOOP), "P%x=%s" % (FLAGS, masked(flags).to_bytes(4, "little").hex())):
         r = cmd(c)
         if r != "OK":
             raise SystemExit("freeze: %s: %r" % (c, r))
-    print("frozen: cpu %s pc=%#x pstate=%#x" % (t, pc, cpsr | 0x3C0))
+    print("frozen: cpu %s pc=%#x flags=%#x" % (t, pc, masked(flags)))
 cmd("D")

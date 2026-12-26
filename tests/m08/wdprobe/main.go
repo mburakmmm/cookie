@@ -1,4 +1,4 @@
-//go:build linux && arm64
+//go:build linux && (arm64 || amd64)
 
 // Command wdprobe uses /dev/watchdog through raw system calls.
 //

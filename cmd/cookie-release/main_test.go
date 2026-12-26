@@ -32,7 +32,7 @@ func fixture(t *testing.T) (build, root string) {
 	os.MkdirAll(filepath.Join(root, "kernel/linux"), 0o755)
 	img, elf := []byte("IMAGE-BYTES"), []byte("\x7fELF-KERNEL 0.1.0 "+testCommit)
 	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
-	prov, _ := json.Marshal(map[string]any{"image_sha256": sum(img), "kernel_elf_sha256": sum(elf), "go_version": "go1.27.5", "go_elf_bytes_unmodified": true})
+	prov, _ := json.Marshal(map[string]any{"image_sha256": sum(img), "kernel_elf_sha256": sum(elf), "go_version": "go1.27.5", "go_elf_bytes_unmodified": true, "build_settings": map[string]string{"GOARCH": "arm64"}})
 	os.WriteFile(filepath.Join(build, "cookie-m00.img"), img, 0o644)
 	os.WriteFile(filepath.Join(build, "kernel-m00.elf"), elf, 0o644)
 	os.WriteFile(filepath.Join(build, "cookie-m00.manifest.json"), prov, 0o644)
