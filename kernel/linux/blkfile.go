@@ -83,6 +83,9 @@ func (k *Kernel) blkIoctl(t *Thread, b *blockDev, cmd uint32, arg uint64) int64 
 	case blkBszGet:
 		put32(out, blkSoftSector)
 	case blkRoGet:
+		if readOnlyDev(b.dev) {
+			put32(out, 1)
+		}
 	default:
 		return -ENOTTY
 	}

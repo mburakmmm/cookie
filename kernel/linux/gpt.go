@@ -58,6 +58,15 @@ func (p *partition) WriteAt(b []byte, off int64) error {
 func (p *partition) Flush() error { return p.disk.Flush() }
 func (p *partition) Size() int64  { return p.size }
 
+func (p *partition) IsReadOnly() bool { return readOnlyDev(p.disk) }
+
+// readOnlyDev reports whether the device itself refuses writes; one that
+// does not say is writable.
+func readOnlyDev(d BlockDevice) bool {
+	r, ok := d.(interface{ IsReadOnly() bool })
+	return ok && r.IsReadOnly()
+}
+
 // guid formats a mixed-endian GUID as text.
 func guid(b []byte) string {
 	return fmt.Sprintf("%08x-%04x-%04x-%x-%x", binary.LittleEndian.Uint32(b), binary.LittleEndian.Uint16(b[4:]),

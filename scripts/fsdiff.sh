@@ -39,13 +39,13 @@ code="${EDK2_CODE:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64
 vars="$(edk2_vars)"
 linux() { # phase fat-image
   LOG="$out/linux-$1.log" IMG="$ref/Image" EFI=1 EDK2_CODE="$code" EFI_VARS="${cv:-$out/vars-linux.fd}" SMP=2 TIMEOUT=300 \
-    QEMU_ARGS="-initrd $out/linux.cpio -drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \
+    QEMU_ARGS="-initrd $out/linux.cpio${more:-} -drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \
     "$ROOT/scripts/run.sh" console=ttyAMA0 rdinit=/init quiet phase="$1" >/dev/null 2>&1 || true
 }
 cookie() {
   LOG="$out/cookie-$1.log" DISK="${rd:-$out/root.img}" EFI=1 EDK2_CODE="$code" EFI_VARS="${cv:-$out/vars-cookie.fd}" SMP=2 TIMEOUT=300 \
-    QEMU_ARGS="-device i6300esb -drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \
-    "$ROOT/scripts/run.sh" boot root=vdb rootfstype=ext4 rw init=/cookie/fsdiff phase="$1" >/dev/null 2>&1 || true
+    QEMU_ARGS="-device i6300esb${more:-} -drive file=$2,if=none,format=raw,id=f0 -device virtio-blk-device,drive=f0" \
+    "$ROOT/scripts/run.sh" boot root=${rootdev:-vdb} rootfstype=ext4 rw init=/cookie/fsdiff phase="$1" >/dev/null 2>&1 || true
 }
 ext4pair() { # DISK and variables of its own
   cv="$out/vars-linux2.fd" linux ext "$out/ext4-linux.img" & cv="$out/vars-cookie2.fd" rd="$out/root2.img" cookie ext "$out/ext4-cookie.img"; wait
@@ -53,6 +53,10 @@ ext4pair() { # DISK and variables of its own
 futexpair() {
   cp "$out/root.img" "$out/root3.img"; cp "$vars" "$out/vars-linux3.fd"; cp "$vars" "$out/vars-cookie3.fd"
   cp "$out/fat-linux.img" "$out/fat3.img"; cp "$out/fat3.img" "$out/fat4.img"
+  # (a sparse disk of 3 TiB: sizes that need more than 32 bits of sectors)
+  python3 -I -c 'import sys; f = open(sys.argv[1], "wb"); f.truncate(3 << 40); f.seek(-5, 2); f.write(b"Large")' "$out/big.img"
+  # (the disk that QEMU gets last is vda: the FAT volume on both; Cookie's root moves on)
+  local rootdev=vdc more=" -drive file=$out/big.img,if=none,format=raw,readonly=on,id=b0 -device virtio-blk-device,drive=b0"
   cv="$out/vars-linux3.fd" linux futex "$out/fat3.img" & cv="$out/vars-cookie3.fd" rd="$out/root3.img" cookie futex "$out/fat4.img"; wait
 }
 netpair() { # a NIC and the raw sockets (netprobe)
@@ -94,5 +98,5 @@ wait $futexpid; compare futex
 wait $netpid; compare net
 for w in linux cookie; do "$E2/e2fsck" -fn "$out/ext4-$w.img" > "$out/fsck-$w-ext.txt" 2>&1 || { echo "fsdiff: e2fsck of the $w ext4 volume"; rc=1; }; done
 [ $rc = 0 ] && echo "fsdiff: $(wc -l < "$out/linux-write.txt" | tr -d ' ') + $(wc -l < "$out/linux-read.txt" | tr -d ' ') + $(wc -l < "$out/linux-ext.txt" | tr -d ' ') + $(wc -l < "$out/linux-futex.txt" | tr -d ' ') + $(wc -l < "$out/linux-net.txt" | tr -d ' ') lines identical"
-for f in fat-linux.img fat-cookie.img ext4-linux.img ext4-cookie.img root.img root2.img linux.cpio vars-linux.fd vars-cookie.fd vars-linux2.fd vars-cookie2.fd root3.img fat3.img fat4.img vars-linux3.fd vars-cookie3.fd root4.img fat5.img fat6.img vars-linux4.fd vars-cookie4.fd netprobe hardprobe wdprobe futexprobe; do rm -f "${out:?}/$f"; done
+for f in big.img fat-linux.img fat-cookie.img ext4-linux.img ext4-cookie.img root.img root2.img linux.cpio vars-linux.fd vars-cookie.fd vars-linux2.fd vars-cookie2.fd root3.img fat3.img fat4.img vars-linux3.fd vars-cookie3.fd root4.img fat5.img fat6.img vars-linux4.fd vars-cookie4.fd netprobe hardprobe wdprobe futexprobe; do rm -f "${out:?}/$f"; done
 exit $rc

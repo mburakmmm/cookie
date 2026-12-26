@@ -91,7 +91,35 @@ func enc(op, cmp, oparg, cmparg int) uint32 {
 	return uint32(op&15)<<28 | uint32(cmp&15)<<24 | uint32(oparg&0xfff)<<12 | uint32(cmparg&0xfff)
 }
 
+// blk prints how many bytes each of a block device's ioctls writes and
+// what they are: the buffer is all ones before.
+func blk(dev string) {
+	f, err := os.Open(dev)
+	must(err)
+	defer f.Close()
+	ro := false
+	for _, cmd := range []uintptr{0x125e, 0x1260, 0x1268, 0x127b, 0x80081270, 0x80081272} {
+		b := [16]byte{}
+		for i := range b {
+			b[i] = 0xff
+		}
+		r, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), cmd, uintptr(unsafe.Pointer(&b)))
+		_, _, e2 := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), cmd, 4096)
+		fmt.Printf("ioctl %#x: %s % x, unmapped %s\n", cmd, res(r, e), b, res(0, e2))
+		ro = ro || cmd == 0x125e && b[0] != 0
+	}
+	for _, fs := range []string{"ext4", "vfat"} { // (last: on Linux a mount that fails changes the block size)
+		if ro { // a read-only disk without a file system
+			fmt.Println(fs, "mount rw:", syscall.Mount(dev, "/tmp", fs, 0, ""), "ro:", syscall.Mount(dev, "/tmp", fs, syscall.MS_RDONLY, ""))
+		}
+	}
+}
+
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "blk" {
+		blk(os.Args[2])
+		return
+	}
 	page, err := syscall.Mmap(-1, 0, 16384, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
 	must(err)
 	a, b := (*uint32)(unsafe.Pointer(&page[0])), (*uint32)(unsafe.Pointer(&page[64]))

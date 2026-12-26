@@ -4,6 +4,17 @@ Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
+## Unreleased
+
+- **Fix:** the kernel lock executed WFE and YIELD even when it was free. In
+  QEMU with one thread for all CPUs both leave the translated code, at every
+  system call and interrupt: four CPUs on one thread were almost three times
+  slower than now. Hardware and QEMU with a thread per CPU are not affected.
+- **Fix:** a disk that refuses writes (VIRTIO_BLK_F_RO) says so in BLKROGET,
+  and mounting it or remounting it read-write is EACCES. It said writable,
+  and the first write failed later.
+- `make kernel` builds the release image alone: no test inputs, no network.
+
 ## 0.1.4
 
 Update from 0.1.3: its image writes debug reports to the console, and it

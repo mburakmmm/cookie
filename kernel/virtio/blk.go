@@ -47,6 +47,9 @@ type Blk struct {
 	Reads, Writes, Flushes uint64
 }
 
+// IsReadOnly reports whether the device refuses writes (VIRTIO_BLK_F_RO).
+func (b *Blk) IsReadOnly() bool { return b.ReadOnly }
+
 // OpenBlk initialises a virtio-blk device.
 func OpenBlk(info shim.Dev) (*Blk, error) {
 	d, err := Open(info, blkFeatRO|blkFeatFlush|blkFeatBlkSize)

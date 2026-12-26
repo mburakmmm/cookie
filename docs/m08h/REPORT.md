@@ -97,7 +97,7 @@ Sınırlar:
 
 ## 6. Kalan sınırlar
 
-- Alpine paket indeksi yukarı akışta değişti: `build/alpine` önbelleği olmadan derleme durur. CI şu an önbellekle çalışıyor; önbellek düşerse paket kilidi yenilenmeli.
+- Alpine paket indeksi yukarı akışta değişti: `build/alpine` önbelleği olmadan **test** derlemesi durur (release derlemesi durmaz, §10). CI şu an önbellekle çalışıyor; önbellek düşerse paket kilidi yenilenmeli.
 - tmpfs seyrek dosya desteklemiyor: sınır ötesi offset EFBIG döner, Linux kabul eder.
 - macOS 15'in `newfs_msdos`'u (CI) normal dosyayı biçimlemiyor; `scripts/mkfat.sh` imajı ham disk olarak bağlar, sonuç birebir aynıdır.
 - Secure Boot ve fiziksel donanım denenmedi.
@@ -136,3 +136,16 @@ Karşılaştırmanın kapsamı: loopback ve QEMU'nun sanal ağ geçidi. Gerçek 
 | M01 `el2-entry` | `smp-parallel` tek ölçümde 1,15 örtüşme gördü (eşik 1,2): yüklü makinede vCPU'lar aynı anda host CPU'su bulamadı | eşik aynı, en çok beş ölçüm; `tries=` log'da | yerelde ilk ölçümde 1,94 |
 
 Kilitlenme değil yavaşlama: gerçek donanımda ve çok thread'li QEMU'da `WFE` doğru çalışır. Düzeltmeden sonra M00–M08 yerelde geçti (2 ve 4 vCPU, seri profil dahil, birer koşu; HVF atlandı). CI'ın tam katmanı bu düzeltmeyle henüz koşmadı.
+
+## 10. Ek: 0.1.4 sonrası dış inceleme ve tam CI (run 51923553258 ve 51923799745)
+
+| İddia / bulgu | Sonuç | Kanıt |
+|---|---|---|
+| `BLKGETSIZE` 32 bit yazıyor | **Doğru değil.** Kod ilk commit'inden (4b4d5cf) beri 8 bayt yazıyor | `futexprobe blk`: `0xff` dolu tampon ve 3 TiB disk, Linux 6.12 ile aynı |
+| (bu test sırasında bulundu) salt okunur disk `BLKROGET`'te 0 veriyor, yazılabilir bağlanıyordu | düzeltildi: 1 ve EACCES | aynı karşılaştırma |
+| Release derlemesi Alpine'e bağlı | derleme sırası öyleydi, içerik değil. `make kernel` ayrıldı | temiz klon, ağ kapalı: imzalı 0.1.4 imajıyla bayt bayt aynı |
+| ESP tekrarlanan kesintilerde dolar | yeniden üretilemedi. Yazma sırasına yayılan 30 kesintide kayıp küme yok; boş alan denetimi, çalışan yuvayı koruma ve yarım dosyayı silme zaten vardı | cookie-os `tests/kernel/upgrade.sh`, `again` |
+| CI: M02 `tcg-single-smp4` 600 s'de bitmedi (iki koşuda da) | §9'daki düzeltmenin yan etkisi: `YIELD` boş kilitte de çalışıyordu | yerelde (QEMU 11.2.0) 14 s -> 5 s. CI'ın sürümü 11.1.4; orada **henüz doğrulanmadı** |
+| CI: M07 `smp1` 900 s'de bitmedi (iki koşuda da) | **neden kesin değil.** Aynı commit'ten beri düşüyor, ama yeni kilit yerelde süreyi değiştirmedi (146 -> 145 s) | CI koşusu gerekiyor |
+
+FAT'te günlük yok: kötü bir anda kesilen yazma yine en çok bir imajlık (5,6 MB) sahipsiz küme bırakabilir; ESP'de yaklaşık 146 MiB boş. Onarım aracı yok.

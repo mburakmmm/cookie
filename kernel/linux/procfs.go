@@ -146,6 +146,9 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		}
 		if m.ext != nil {
 			ro := flags&msRdonly != 0
+			if !ro && readOnlyDev(m.ext.dev) {
+				return -EACCES
+			}
 			if ro != m.ext.readOnly {
 				// Read-only: write back and mark the volume clean (the root
 				// cannot be unmounted, so this is its clean shutdown, as on
@@ -195,6 +198,9 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		if e != 0 {
 			return e
 		}
+		if flags&msRdonly == 0 && readOnlyDev(dev) {
+			return -EACCES
+		}
 		if k.blockBusy(dev) {
 			return -EBUSY
 		}
@@ -210,6 +216,9 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		dev, e := k.blockSource(t, src)
 		if e != 0 {
 			return e
+		}
+		if flags&msRdonly == 0 && readOnlyDev(dev) {
+			return -EACCES
 		}
 		if k.blockBusy(dev) {
 			return -EBUSY

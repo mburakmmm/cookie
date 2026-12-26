@@ -220,18 +220,16 @@ TEXT ·DSBSY(SB),NOSPLIT|NOFRAME,$0-0
 
 // ---- SMP primitives ----
 
-// func SpinLock(p *uint32) uint64  -- acquire (LDAXR/STXR), WFE while
-// contended; returns how many times the lock was observed held. YIELD is
-// for QEMU with one thread for all vCPUs: there WFE does not end the
-// waiter's turn (100 ms), YIELD does; on hardware it costs nothing.
+// func SpinLock(p *uint32) uint64  -- acquire (LDAXR/STXR); returns how
+// many times the lock was observed held. Only then it waits: the LDAXR has
+// armed the exclusive monitor, so the release ends the WFE. YIELD is for
+// QEMU with one thread for all vCPUs, where WFE does not end the waiter's
+// turn (100 ms). Neither may be on the way to a free lock: with one thread
+// both leave QEMU's translated code, at every system call and interrupt.
 TEXT ·SpinLock(SB),NOSPLIT|NOFRAME,$0-16
 	MOVD	p+0(FP), R0
 	MOVW	$1, R2
 	MOVD	ZR, R4
-	SEVL
-spin:
-	WFE
-	YIELD
 retry:
 	LDAXRW	(R0), R1
 	CBNZW	R1, held
@@ -241,7 +239,9 @@ retry:
 	RET
 held:
 	ADD	$1, R4
-	JMP	spin
+	WFE
+	YIELD
+	JMP	retry
 
 // func SpinUnlock(p *uint32)  -- release store; the cleared exclusive
 // monitor of waiters generates the wake-up event for their WFE.

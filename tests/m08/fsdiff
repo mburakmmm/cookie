@@ -139,6 +139,9 @@ futex)
 	s "dd if=$D of=/dev/null bs=1M skip=256 count=1 2>&1 | head -1"
 	s "dd if=$D of=/dev/null bs=1M skip=300 count=1 2>&1 | head -1"
 	t blockdev --getsize64 $D; t blockdev --getsz $D; t blockdev --getss $D; t blockdev --getbsz $D; t blockdev --getro $D
+	echo "-- ioctls: this disk, one of 3 TiB"; $F blk $D
+	for x in /dev/vd[a-z]; do [ "$(blockdev --getsize64 $x)" = 3298534883328 ] || continue
+		$F blk $x; s "dd if=$x bs=1M skip=3145727 2>/dev/null | wc -c"; s "tail -c 5 $x | od -c"; done
 	mount -t tmpfs -o nodev tmpfs /tmp; mknod /tmp/disk b $((0x$(stat -c %t $D))) $((0x$(stat -c %T $D)))
 	s 'head -c 1 /tmp/disk'; umount /tmp; mknod /tmp/none b 254 239; s 'head -c 1 /tmp/none'
 	;;
