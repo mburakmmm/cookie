@@ -304,6 +304,9 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 			return 0
 		}
 	case fileInode:
+		if e.f.blk != nil {
+			return k.blkIoctl(t, e.f.blk, cmd, arg)
+		}
 		if v := e.f.ino.efv; v != nil && !v.dir && (cmd == fsIocGetflags || cmd == fsIocSetflags) {
 			var b [4]byte
 			if cmd == fsIocSetflags && k.copyInLocked(t.p, arg, b[:]) != nil {

@@ -3,7 +3,7 @@
 # the reference Linux 6.12, both under the same UEFI firmware. The FAT
 # volume is made by newfs_msdos; each kernel then reads the volume the
 # other wrote, and fsck_msdos checks both. Usage: fsdiff.sh OUTDIR (needs
-# scripts/build.sh). ONLY=net: just the network phase. Exit status 0: no
+# scripts/build.sh). ONLY=net or futex: just that phase. Exit status 0: no
 # difference.
 . "$(dirname "$0")/common.sh"
 export LC_ALL=C # the logs hold bytes that are not UTF-8
@@ -75,6 +75,7 @@ check() {
   done
 }
 if [ "${ONLY:-}" = net ]; then netpair; compare net; exit $rc; fi
+if [ "${ONLY:-}" = futex ]; then futexpair; compare futex; exit $rc; fi
 for w in linux cookie; do
   python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(64 << 20)' "$out/ext4-$w.img"
   E2FSPROGS_FAKE_TIME=1797000000 "$E2/mke2fs" -q -t ext4 -b 4096 -U 6b6f6f63-6965-4d30-3800-000000000004 "$out/ext4-$w.img"

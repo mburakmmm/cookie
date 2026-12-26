@@ -11,6 +11,9 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
   its root is the only partition of the arm64 root type (Discoverable
   Partitions Specification). With several it stops and names them.
   /proc/cmdline shows the arguments that were used.
+- **New:** block devices (/dev/vda, /dev/vda1) can be opened for reading:
+  read, pread, lseek and the BLK size ioctls. Every open was ENXIO before,
+  and opening for writing still is.
 - **Fix:** a release kernel wrote a report of all its goroutines to the
   console 60, 180, 420 and 900 s after it started. That belongs to the test
   images; a release does it only with the boot argument cookie.hangdump=1.

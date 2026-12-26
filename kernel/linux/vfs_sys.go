@@ -141,7 +141,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if mask&mayWrite != 0 && ino.isReg() && roAt(im, ino) {
 		return -EROFS
 	}
-	if ino.mode&sIFMT == sIFCHR && im != nil && im.flags&msNodev != 0 {
+	if ft := ino.mode & sIFMT; (ft == sIFCHR || ft == sIFBLK) && im != nil && im.flags&msNodev != 0 {
 		return -EACCES // may_open_dev
 	}
 	switch ino.mode & sIFMT {
@@ -166,7 +166,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			return e
 		}
 	case sIFBLK:
-		return -ENXIO
+		if f.blk = k.blockByRdev(ino.rdev); f.blk == nil || acc != oRDONLY {
+			return -ENXIO // no such device; writing is not provided (blkfile.go)
+		}
 	case sIFSOCK:
 		return -ENXIO // a bound AF_UNIX name cannot be open()ed
 	}

@@ -41,6 +41,7 @@ Kaynak: Cookie'nin her boot sonunda bastığı `[abi]` envanteri. Envanter, kull
 | AF_INET, AF_INET6 SOCK_RAW | gönderme, alma, bind, connect, `IP_HDRINCL`, TTL/TOS, `ICMP_FILTER`, `ICMP6_FILTER`, `IPV6_CHECKSUM`, `IP_RECVTTL`/`IPV6_RECVHOPLIMIT`; `ping` çalışır. Yok: parçalama (EMSGSIZE), hata kuyruğu (`IP_RECVERR`), `IP_PKTINFO`, `SO_TIMESTAMP`. Fark: AF_INET6 soketten `::ffff:a.b.c.d` adresine gönderme EINVAL (Linux paketi IPv6 yoluna verir) | `TestRaw`; `netprobe` Linux 6.12 ile aynı |
 | ICMP datagram soketi | EACCES: `ping_group_range` Linux öntanımlısında ("1 0"), dosyası yok | `netprobe` |
 | `/sys/class/net` | `lo` ve `eth0`: öznitelikler ve `statistics` (salt okunur; Linux'ta root'un yazabildikleri yazılamaz). Sayılmayan hata sayaçları 0 | `netprobe` |
+| Blok aygıtı dosyaları (`/dev/vda`, `/dev/vda1`) | yalnızca okuma: `read`, `pread`, `lseek`, `BLKGETSIZE64`, `BLKGETSIZE`, `BLKSSZGET`, `BLKPBSZGET`, `BLKBSZGET`, `BLKROGET`. Yazmak için açmak `ENXIO`; `mmap` ve aygıttan `sendfile` yok | `TestBlkRange`; `fsdiff` `futex` aşaması |
 | Unix98 pty (`/dev/ptmx`, devpts) | TIOCGPTN/TIOCSPTLCK, kapanışta SIGHUP, devpts seçenekleri (gid/mode/ptmxmode); 256 pty. TIOCPKT ve TIOCGPTPEER yok | `TestPtyPair`; `ssh -tt`, tmux |
 | SCM_RIGHTS, SO_PEERCRED | ≤253 fd, MSG_CTRUNC, MSG_CMSG_CLOEXEC. SCM_CREDENTIALS ve unix GC yok | `TestUnixRights`; sshd ayrıcalık ayrımı |
 | rlimit | NOFILE, FSIZE (SIGXFSZ), NPROC uygulanıyor; CORE/LOCKS/MSGQUEUE/RSS her değeri kabul ediyor; diğerleri yalnızca mevcut değere yeniden ayarlanabiliyor (EINVAL) | sshd sandbox |

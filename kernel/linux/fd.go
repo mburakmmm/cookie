@@ -42,6 +42,7 @@ type openFile struct {
 	dev        chardev
 	asyncOwner *asyncState // F_SETOWN / O_ASYNC (async.go)
 	pipe       *pipe
+	blk        *blockDev // a block device (kind fileInode, blkfile.go)
 	pathOnly   bool
 	counted    bool   // counted in ino.openCount (open): uncounted at the last close
 	path       string // resolved name at open (for /proc/<pid>/fd)
@@ -336,8 +337,13 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 	case fileInode:
 		f.refs++ // a close by another thread meanwhile must not end the description (pageio.go)
 		defer f.release()
-		k.prefetchLocked(f.ino, f.off, int64(n)) // the disk read without k.mu (pageio.go)
-		r := k.readInodeLocked(t, f.ino, f.off, buf, n)
+		var r int64
+		if f.blk != nil {
+			r = k.blkReadLocked(t, f.blk, f.off, buf, n)
+		} else {
+			k.prefetchLocked(f.ino, f.off, int64(n)) // the disk read without k.mu (pageio.go)
+			r = k.readInodeLocked(t, f.ino, f.off, buf, n)
+		}
 		if r > 0 {
 			f.off += r
 		}
@@ -570,6 +576,9 @@ func (k *Kernel) sysPrw(t *Thread, fd int, buf, n uint64, off int64, write bool)
 	f := e.f
 	f.refs++
 	defer f.release()
+	if n = min(n, ioMax); f.blk != nil {
+		return k.blkReadLocked(t, f.blk, off, buf, n)
+	}
 	k.prefetchLocked(f.ino, off, int64(n)) // the disk read without k.mu (pageio.go)
 	return k.readInodeLocked(t, f.ino, off, buf, n)
 }
@@ -586,25 +595,29 @@ func (k *Kernel) sysLseek(t *Thread, fd int, off int64, whence int) int64 {
 		}
 		return -ESPIPE
 	}
+	size := k.isize(f.ino)
+	if f.blk != nil {
+		size = f.blk.dev.Size()
+	}
 	var base int64
 	switch whence {
 	case 0:
 	case 1:
 		base = f.off
 	case 2:
-		base = k.isize(f.ino)
+		base = size
 	case 3, 4: // SEEK_DATA / SEEK_HOLE: holes are not reported (all data)
-		if off < 0 || off >= k.isize(f.ino) {
+		if off < 0 || off >= size {
 			return -ENXIO
 		}
 		if whence == 4 {
-			off = k.isize(f.ino)
+			off = size
 		}
 	default:
 		return -EINVAL
 	}
 	n := base + off
-	if n < 0 || off > 0 && n < base || f.ino.isReg() && n > maxFileSize(f.ino) {
+	if n < 0 || off > 0 && n < base || f.blk != nil && n > size || f.ino.isReg() && n > maxFileSize(f.ino) {
 		return -EINVAL
 	}
 	f.off = n

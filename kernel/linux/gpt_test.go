@@ -198,3 +198,35 @@ func TestFindRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Reads of a block device touch whole sectors inside the device only, and
+// give exactly the bytes asked for.
+func TestBlkRange(t *testing.T) {
+	const size = 5 * sectorSize
+	disk := make([]byte, size)
+	for i := range disk {
+		disk[i] = byte(i * 7 / 3)
+	}
+	for off := int64(-1); off < size+3; off++ {
+		for _, n := range []int64{-1, 0, 1, 2, 511, 512, 513, 1500, size, 1 << 40, 1<<63 - 1} {
+			first, length, skip, count := blkRange(size, off, n)
+			want := int64(0)
+			if off >= 0 && off < size && n > 0 {
+				want = min(n, size-off)
+			}
+			if count != want {
+				t.Fatalf("off=%d n=%d: %d bytes, want %d", off, n, count, want)
+			}
+			if count == 0 {
+				continue
+			}
+			if first%sectorSize != 0 || length%sectorSize != 0 || first < 0 || first+int64(length) > size ||
+				!bytes.Equal(disk[first:][:length][skip:skip+count], disk[off:off+count]) {
+				t.Fatalf("off=%d n=%d: sectors at %d+%d, skip %d", off, n, first, length, skip)
+			}
+		}
+	}
+	if _, length, _, count := blkRange(1<<40, 1, 1<<30); length != blkReadChunk+sectorSize || count != blkReadChunk {
+		t.Fatal("one chunk:", length, count)
+	}
+}
