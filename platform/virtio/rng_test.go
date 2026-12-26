@@ -10,7 +10,7 @@ import (
 func TestFillLateAnswer(t *testing.T) {
 	regs, q, buf := make([]uint64, 64), make([]uint64, 512), make([]byte, BufferBytes)
 	va := func(p unsafe.Pointer) uintptr { return uintptr(p) }
-	r := &RNG{base: va(unsafe.Pointer(&regs[0])), qVA: va(unsafe.Pointer(&q[0])), bufVA: va(unsafe.Pointer(&buf[0])), Ready: true}
+	r := &RNG{t: Transport{mmio: va(unsafe.Pointer(&regs[0]))}, qVA: va(unsafe.Pointer(&q[0])), bufVA: va(unsafe.Pointer(&buf[0])), Ready: true}
 	used := uint16(0)
 	answer := func() { // the device completes one request
 		w32(r.qVA+offUsed+4+uintptr(used%queueSize)*8+4, BufferBytes)

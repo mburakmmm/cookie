@@ -1,5 +1,5 @@
-// Package virtio implements the minimal virtio-mmio (version 2, "modern")
-// transport needed for one virtio-rng (entropy, device ID 4) request queue,
+// Package virtio is the way to virtio devices (transport.go: virtio-mmio version 2
+// and PCI) and a driver for one virtio-rng (entropy, device ID 4) request queue,
 // driven by polling. It is the M01 entropy source for CPUs without FEAT_RNG
 // (e.g. QEMU HVF on Apple Silicon); the general VirtIO device core is M06.
 // All functions are nosplit and allocation-free (trap-context safe). Memory
@@ -65,7 +65,7 @@ func r16(a uintptr) uint16 { return *(*uint16)(unsafe.Pointer(a)) }
 
 // RNG is one initialised virtio-rng device.
 type RNG struct {
-	base             uintptr
+	t                Transport
 	qVA, qPA         uintptr // one zeroed 4 KiB frame: desc | avail | used
 	bufVA, bufPA     uintptr // BufferBytes of device-writable memory
 	availIdx, usedIx uint16
@@ -87,43 +87,43 @@ func Probe(base uintptr) uint32 {
 // Init negotiates VIRTIO_F_VERSION_1 only and sets up request queue 0.
 //
 //go:nosplit
-func (r *RNG) Init(base, qVA, qPA, bufVA, bufPA uintptr) bool {
-	r.base, r.qVA, r.qPA, r.bufVA, r.bufPA = base, qVA, qPA, bufVA, bufPA
-	w32(base+regStatus, 0)
-	for i := 0; i < pollLimit && r32(base+regStatus) != 0; i++ {
+func (r *RNG) Init(t *Transport, qVA, qPA, bufVA, bufPA uintptr) bool {
+	r.t, r.qVA, r.qPA, r.bufVA, r.bufPA = *t, qVA, qPA, bufVA, bufPA
+	r.t.W32(regStatus, 0)
+	for i := 0; i < pollLimit && r.t.R32(regStatus) != 0; i++ {
 	}
-	w32(base+regStatus, statusAck)
-	w32(base+regStatus, statusAck|statusDrv)
-	w32(base+regDevFeatSel, 1)
-	if r32(base+regDeviceFeatures)&featVersion == 0 {
-		w32(base+regStatus, statusFail)
+	r.t.W32(regStatus, statusAck)
+	r.t.W32(regStatus, statusAck|statusDrv)
+	r.t.W32(regDevFeatSel, 1)
+	if r.t.R32(regDeviceFeatures)&featVersion == 0 {
+		r.t.W32(regStatus, statusFail)
 		return false
 	}
-	w32(base+regDrvFeatSel, 1)
-	w32(base+regDriverFeatures, featVersion)
-	w32(base+regDrvFeatSel, 0)
-	w32(base+regDriverFeatures, 0)
-	w32(base+regStatus, statusAck|statusDrv|statusFeat)
-	if r32(base+regStatus)&statusFeat == 0 {
-		w32(base+regStatus, statusFail)
+	r.t.W32(regDrvFeatSel, 1)
+	r.t.W32(regDriverFeatures, featVersion)
+	r.t.W32(regDrvFeatSel, 0)
+	r.t.W32(regDriverFeatures, 0)
+	r.t.W32(regStatus, statusAck|statusDrv|statusFeat)
+	if r.t.R32(regStatus)&statusFeat == 0 {
+		r.t.W32(regStatus, statusFail)
 		return false
 	}
-	w32(base+regQueueSel, 0)
-	if r32(base+regQueueReady) != 0 || r32(base+regQueueNumMax) < queueSize {
-		w32(base+regStatus, statusFail)
+	r.t.W32(regQueueSel, 0)
+	if r.t.R32(regQueueReady) != 0 || r.t.R32(regQueueNumMax) < queueSize {
+		r.t.W32(regStatus, statusFail)
 		return false
 	}
-	w32(base+regQueueNum, queueSize)
+	r.t.W32(regQueueNum, queueSize)
 	desc, avail, used := uint64(qPA), uint64(qPA+offAvail), uint64(qPA+offUsed)
-	w32(base+regQueueDescLo, uint32(desc))
-	w32(base+regQueueDescHi, uint32(desc>>32))
-	w32(base+regQueueDriverLo, uint32(avail))
-	w32(base+regQueueDriverHi, uint32(avail>>32))
-	w32(base+regQueueDeviceLo, uint32(used))
-	w32(base+regQueueDeviceHi, uint32(used>>32))
-	w32(base+regQueueReady, 1)
-	w32(base+regStatus, statusAck|statusDrv|statusFeat|statusOK)
-	r.Ready = r32(base+regStatus)&statusFail == 0
+	r.t.W32(regQueueDescLo, uint32(desc))
+	r.t.W32(regQueueDescHi, uint32(desc>>32))
+	r.t.W32(regQueueDriverLo, uint32(avail))
+	r.t.W32(regQueueDriverHi, uint32(avail>>32))
+	r.t.W32(regQueueDeviceLo, uint32(used))
+	r.t.W32(regQueueDeviceHi, uint32(used>>32))
+	r.t.W32(regQueueReady, 1)
+	r.t.W32(regStatus, statusAck|statusDrv|statusFeat|statusOK)
+	r.Ready = r.t.R32(regStatus)&statusFail == 0
 	return r.Ready
 }
 
@@ -149,7 +149,7 @@ func (r *RNG) Fill() (uintptr, int) {
 		r.availIdx++
 		w16(r.qVA+offAvail+2, r.availIdx)
 		arm64.DSBSY()
-		w32(r.base+regQueueNotify, 0)
+		r.t.W32(regQueueNotify, 0)
 		r.posted = true
 	}
 	for i := 0; i < pollLimit; i++ {

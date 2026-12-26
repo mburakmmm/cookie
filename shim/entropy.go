@@ -17,10 +17,11 @@ import (
 var (
 	haveRNDR  bool
 	vrng      virtio.RNG
+	vrngBus   virtio.Transport
 	vpool     uintptr // VA of the last device-filled buffer
 	vpoolLen  int
 	vpoolOff  int
-	vrngPA    uintptr // the virtio-rng window the shim owns
+	vrngPA    uintptr // the virtio-rng device the shim owns (as Dev.PA)
 	rngSource int     // 1 = FEAT_RNG, 2 = virtio-rng (an int: no pointer stores in trap code)
 )
 
@@ -49,25 +50,49 @@ func entropyInit(blob fdt.Blob) uintptr {
 		if !ok {
 			return 40
 		}
-		if virtio.Probe(va) != virtio.DeviceRNG {
+		if !vrngBus.OpenMMIO(va) || vrngBus.ID != virtio.DeviceRNG {
 			continue
 		}
-		q, b := allocFrame(), allocFrame()
-		if q == 0 || b == 0 {
-			return 41
+		if rc := vrngInit(uintptr(pa)); rc != 1 {
+			return rc
 		}
-		if !vrng.Init(va, physOff+q, q, physOff+b, b) {
-			logHex("virtio-rng initialisation failed at ", pa)
+	}
+	for i := 0; i < nPCI; i++ {
+		f := pciAt(i)
+		if virtio.PCIDevice(*f) != virtio.DeviceRNG {
 			continue
 		}
-		rngSource = 2
-		vrngPA = uintptr(pa)
-		logHex("entropy: virtio-rng (virtio-mmio v2) at ", pa)
-		return 0
+		vrngBus = virtio.Transport{}
+		if !pciVirtio(f, &vrngBus) {
+			logHex("virtio-rng (PCI) without usable registers at ", uint64(pciPA(f)))
+			continue
+		}
+		if rc := vrngInit(pciPA(f)); rc != 1 {
+			return rc
+		}
 	}
 	logs("FATAL: no entropy source: CPU lacks FEAT_RNG and no virtio-rng device")
-	logs("       (QEMU: -cpu max on TCG, or -device virtio-rng-device -global virtio-mmio.force-legacy=false)")
+	logs("       (QEMU: -cpu max on TCG, or -device virtio-rng-pci, or -device virtio-rng-device -global virtio-mmio.force-legacy=false)")
 	return 2
+}
+
+// vrngInit starts the device of vrngBus: 0, a boot failure code, or 1 if
+// this device does not work.
+//
+//go:nosplit
+func vrngInit(pa uintptr) uintptr {
+	q, b := allocFrame(), allocFrame()
+	if q == 0 || b == 0 {
+		return 41
+	}
+	if !vrng.Init(&vrngBus, physOff+q, q, physOff+b, b) {
+		logHex("virtio-rng initialisation failed at ", uint64(pa))
+		return 1
+	}
+	rngSource = 2
+	vrngPA = pa
+	logHex("entropy: virtio-rng at ", uint64(pa))
+	return 0
 }
 
 // rndr returns 64 random bits from the active source.

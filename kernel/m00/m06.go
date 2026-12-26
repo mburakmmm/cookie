@@ -139,14 +139,17 @@ func runBoot() {
 // runVirtio attaches the virtio disks and NIC, then boots cpio's init.
 func runVirtio(tag string, cpio []byte, initPath string) { runVirtioWith(tag, cpio, initPath, nil) }
 
-// nicPath names the first NIC as Linux's /sys/devices/platform does.
-func nicPath() [2]string {
+// nicPath names the first NIC as Linux's /sys/devices does.
+func nicPath() [3]string {
 	for i, d := range shim.Devices() {
-		if d.DeviceID == virtio.DeviceNet {
-			return [2]string{fmt.Sprintf("%x.virtio_mmio", d.PA), fmt.Sprintf("virtio%d", i)}
+		if d.ID == virtio.DeviceNet {
+			if dev, fn, ok := d.PCISlot(); ok {
+				return [3]string{"pci0000:00", fmt.Sprintf("0000:00:%02x.%d", dev, fn), fmt.Sprintf("virtio%d", i)}
+			}
+			return [3]string{"platform", fmt.Sprintf("%x.virtio_mmio", d.PA), fmt.Sprintf("virtio%d", i)}
 		}
 	}
-	return [2]string{}
+	return [3]string{}
 }
 
 // attachDesktop gives the kernel its display and input devices, if any. One
@@ -163,7 +166,7 @@ func attachDesktop(k *linux.Kernel) {
 		fmt.Printf("[virtio] gpu %#x: %v\n", d.PA, err)
 	}
 	for n, d := range shim.Devices() {
-		if d.DeviceID != virtio.DeviceInput {
+		if d.ID != virtio.DeviceInput {
 			continue
 		}
 		in, err := virtio.OpenInput(d)
@@ -228,7 +231,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		}
 	})
 	for _, d := range shim.Devices() {
-		fmt.Printf("COOKIE-%s virtio %#x id=%d intid=%d irqs=%d\n", tag, d.PA, d.DeviceID, d.INTID, shim.DevIRQs(d.PA))
+		fmt.Printf("COOKIE-%s virtio %#x id=%d intid=%d irqs=%d\n", tag, d.PA, d.ID, d.INTID, shim.DevIRQs(d.PA))
 	}
 	if st != nil {
 		fmt.Printf("COOKIE-%s net rx=%d tx=%d retransmits=%d resets=%d dropped=%d bad_checksum=%d arp=%d\n",

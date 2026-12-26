@@ -43,8 +43,8 @@ type Input struct {
 }
 
 func (in *Input) cfg(sel, sub byte) []byte {
-	shim.MMIOWrite8(in.d.Info.VA+regConfig+inSelect, sel)
-	shim.MMIOWrite8(in.d.Info.VA+regConfig+inSubsel, sub)
+	in.d.Info.SetConfig8(inSelect, sel)
+	in.d.Info.SetConfig8(inSubsel, sub)
 	n := min(int(in.d.Config8(inSize)), 128)
 	b := make([]byte, n)
 	for i := range b {

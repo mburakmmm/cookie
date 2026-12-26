@@ -13,6 +13,7 @@
 #      by the firmware's boot entries instead. REBOOT=1: a guest
 #      reset restarts the machine (the firmware boots again) instead of
 #      ending QEMU.
+#      BUS=pci: the virtio devices on PCI instead of virtio-mmio.
 #      CUT="<text>:<seconds>": power cut: QEMU is killed that long after the
 #      console shows <text> (exit status 137).
 #      FREEZE="<text>": the machine hangs when the console shows <text>:
@@ -44,6 +45,7 @@ fi
 args+=( -global virtio-mmio.force-legacy=false ) # modern (v2) transport for every virtio device
 # shellcheck disable=SC2206
 [ -n "${QEMU_ARGS:-}" ] && args+=( $QEMU_ARGS )
+[ "${BUS:-mmio}" = pci ] && for i in "${!args[@]}"; do [[ ${args[i]} = virtio-*-device* ]] && args[i]=${args[i]/-device/-pci}; done
 [ $# -gt 0 ] && args+=( -append "$*" )
 if [ -n "${FREEZE:-}" ]; then # (a short path: the limit for sockets is 104 bytes)
   gdbdir=$(mktemp -d /tmp/cookie-gdb.XXXXXX); args+=( -gdb "unix:$gdbdir/s,server=on,wait=off" )

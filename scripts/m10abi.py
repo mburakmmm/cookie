@@ -1,7 +1,7 @@
 """m10abi.py OUT [cookie|linux]...: the display and input ABI test
 (tests/m10/abi) on Cookie and on Linux 6.12 with a screen, keyboard, mouse
 and tablet; sends the input it asks for, takes the screen shots, compares
-lines and pixels. Env: ACCEL, CPU, SMP, QEMU, BUILD. Exit 1 on a difference."""
+lines and pixels. Env: ACCEL, CPU, SMP, QEMU, BUILD, BUS=pci (Cookie's devices on PCI). Exit 1 on a difference."""
 import hashlib, os, re, shutil, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # (not run with -I: qmp.py is beside it)
 import qmp
@@ -60,7 +60,10 @@ def boot(kind, out, prog):
         args += ["-kernel", BUILD + "/cookie-m00.img", "-append", "boot root=/dev/vda rootfstype=ext4 rw",
                  "-drive", "file=%s,if=none,format=raw,id=d0" % disk, "-device", "virtio-blk-device,drive=d0"]
     log = open(os.path.join(out, kind + ".log"), "w")
-    p = subprocess.Popen(args + DEVICES, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    args += DEVICES
+    if kind == "cookie" and os.environ.get("BUS") == "pci":
+        args = [re.sub("^(virtio-[a-z]+)-device", r"\1-pci", a) for a in args]
+    p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     timer = threading.Timer(float(os.environ.get("TIMEOUT", "180")), p.kill)
     timer.start()
     q = qmp.QMP(sock)

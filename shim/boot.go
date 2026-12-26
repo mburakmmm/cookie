@@ -157,6 +157,8 @@ func bootInitPlatform() uintptr {
 		return rc
 	}
 
+	pciInit(blob)
+
 	// AT_RANDOM / getrandom need real entropy (FEAT_RNG or virtio-rng).
 	if rc := entropyInit(blob); rc != 0 {
 		return rc
@@ -181,8 +183,9 @@ func bootInitPlatform() uintptr {
 	if rc := irqInit(blob); rc != 0 {
 		return rc
 	}
-	devInit(blob) // virtio-mmio devices for kernel drivers (M06)
-	watchdogInit(blob)
+	devInit(blob) // virtio devices for kernel drivers (M06)
+	devInitPCI()
+	watchdogInit()
 	if n, ok := blob.FindCompatible("arm,pl031"); ok {
 		if p, ok := blob.Prop(n, "reg"); ok {
 			if pa, _, ok := fdt.Reg(p, 0); ok {

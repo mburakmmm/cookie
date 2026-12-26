@@ -1,8 +1,6 @@
 package shim
 
 import (
-	"cookie/arch/arm64"
-	"cookie/platform/fdt"
 	"cookie/platform/i6300esb"
 )
 
@@ -22,20 +20,13 @@ var (
 // watchdogInit finds the device and stops it.
 //
 //go:nosplit
-func watchdogInit(blob fdt.Blob) {
-	ecam, bus, cpu, size, ok := i6300esb.Window(blob)
-	if !ok {
-		return
-	}
-	for slot := uintptr(0); slot < 32; slot++ {
-		cfg, ok := mapDevice(uintptr(ecam)+slot<<15, arm64.PageSize)
-		if !ok {
-			return
-		}
-		if arm64.MMIORead32(cfg) != i6300esb.ID {
+func watchdogInit() {
+	for i := 0; i < nPCI; i++ {
+		f := pciAt(i)
+		if f.ID() != i6300esb.ID {
 			continue
 		}
-		pa, ok := i6300esb.BAR(cfg, bus, cpu, size)
+		pa, _, ok := pciHost.BAR(*f, 0)
 		if !ok {
 			logs("i6300esb: no usable address for BAR 0")
 			return
@@ -44,7 +35,8 @@ func watchdogInit(blob fdt.Blob) {
 		if !ok {
 			return
 		}
-		wdt = i6300esb.Dev{Cfg: cfg, Reg: reg}
+		f.Start(false)
+		wdt = i6300esb.Dev{Cfg: f.Cfg, Reg: reg}
 		if wdtExpired = wdt.Init(); wdtExpired {
 			logs("i6300esb watchdog; it caused the last reset")
 		} else {

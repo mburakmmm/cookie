@@ -1,6 +1,5 @@
-// Package virtio is the VirtIO-MMIO (version 2) transport and split
-// virtqueue for Cookie's kernel drivers (M06, ADR-0007). It is normal Go
-// code in the runtime domain: MMIO, DMA frames and the interrupt top half
+// Package virtio is the device setup and split virtqueue of VirtIO 1 for Cookie's kernel drivers (M06, ADR-0007). It is normal Go
+// code in the runtime domain: the registers (on virtio-mmio or PCI), DMA frames and the interrupt top half
 // come from the shim (shim/dev.go).
 //
 // Device-supplied data is not trusted: used-ring ids and lengths are
@@ -24,30 +23,30 @@ import (
 	"cookie/shim"
 )
 
-// MMIO register offsets (virtio 1.2 §4.2.2).
+// Registers by their virtio-mmio offsets (virtio 1.2 §4.2.2); on PCI the
+// transport finds the matching field (platform/virtio/transport.go).
 const (
-	regMagic           = 0x000
-	regVersion         = 0x004
-	regDeviceID        = 0x008
-	regDeviceFeatures  = 0x010
-	regDevFeatSel      = 0x014
-	regDriverFeatures  = 0x020
-	regDrvFeatSel      = 0x024
-	regQueueSel        = 0x030
-	regQueueNumMax     = 0x034
-	regQueueNum        = 0x038
-	regQueueReady      = 0x044
-	regQueueNotify     = 0x050
-	regStatus          = 0x070
-	regInterruptStatus = 0x060 // read only: the shim acknowledges (shim/dev.go)
-	regQueueDescLo     = 0x080
-	regQueueDescHi     = 0x084
-	regQueueDriverLo   = 0x090
-	regQueueDriverHi   = 0x094
-	regQueueDeviceLo   = 0x0a0
-	regQueueDeviceHi   = 0x0a4
-	regConfigGen       = 0x0fc
-	regConfig          = 0x100
+	regMagic          = 0x000
+	regVersion        = 0x004
+	regDeviceID       = 0x008
+	regDeviceFeatures = 0x010
+	regDevFeatSel     = 0x014
+	regDriverFeatures = 0x020
+	regDrvFeatSel     = 0x024
+	regQueueSel       = 0x030
+	regQueueNumMax    = 0x034
+	regQueueNum       = 0x038
+	regQueueReady     = 0x044
+	regQueueNotify    = 0x050
+	regStatus         = 0x070
+	regQueueDescLo    = 0x080
+	regQueueDescHi    = 0x084
+	regQueueDriverLo  = 0x090
+	regQueueDriverHi  = 0x094
+	regQueueDeviceLo  = 0x0a0
+	regQueueDeviceHi  = 0x0a4
+	regConfigGen      = 0x0fc
+	regConfig         = 0x100
 
 	statusAck, statusDriver, statusDriverOK, statusFeaturesOK = 1, 2, 4, 8
 	statusNeedsReset, statusFailed                            = 64, 128
@@ -66,7 +65,7 @@ var (
 	ErrBroken  = errors.New("virtio: device is unusable")
 )
 
-// Device is one initialised virtio-mmio device.
+// Device is one initialised virtio device.
 type Device struct {
 	Info     shim.Dev
 	Features uint64
@@ -79,8 +78,8 @@ type Device struct {
 	pollWakes, pollTimeouts, pollChanged uint64
 }
 
-func (d *Device) r32(off uintptr) uint32      { return shim.MMIORead32(d.Info.VA + off) }
-func (d *Device) w32(off uintptr, v uint32)   { shim.MMIOWrite32(d.Info.VA+off, v) }
+func (d *Device) r32(off uintptr) uint32      { return d.Info.R32(off) }
+func (d *Device) w32(off uintptr, v uint32)   { d.Info.W32(off, v) }
 func (d *Device) Config32(off uintptr) uint32 { return d.r32(regConfig + off) }
 
 // Config64 reads a 64-bit config field consistently (generation check).
@@ -96,7 +95,7 @@ func (d *Device) Config64(off uintptr) uint64 {
 
 // Config8 reads one byte of config space.
 func (d *Device) Config8(off uintptr) byte {
-	return shim.MMIORead8(d.Info.VA + regConfig + off)
+	return d.Info.Config8(off)
 }
 
 // Open resets the device and negotiates features: VERSION_1 is required,
@@ -104,7 +103,7 @@ func (d *Device) Config8(off uintptr) byte {
 func Open(info shim.Dev, want uint64) (*Device, error) {
 	d := &Device{Info: info}
 	if d.r32(regMagic) != 0x74726976 || d.r32(regVersion) != 2 {
-		return nil, fmt.Errorf("virtio: %#x is not a virtio-mmio v2 device", info.PA)
+		return nil, fmt.Errorf("virtio: %#x is not a virtio 1 device", info.PA)
 	}
 	d.w32(regStatus, 0) // reset
 	for i := 0; d.r32(regStatus) != 0; i++ {
@@ -278,6 +277,9 @@ func (d *Device) Queue(idx uint16, size uint16) (*Queue, error) {
 		d.w32(reg+4, uint32(uint64(pas[i])>>32))
 	}
 	d.w32(regQueueReady, 1)
+	if d.r32(regQueueReady) != 1 {
+		return nil, fmt.Errorf("virtio: queue %d cannot be enabled", idx)
+	}
 	d.queues = append(d.queues, q)
 	return q, nil
 }
@@ -452,7 +454,7 @@ func (q *Queue) failAll(err error) {
 func Find(id uint32) []shim.Dev {
 	var out []shim.Dev
 	for _, d := range shim.Devices() {
-		if d.DeviceID == id {
+		if d.ID == id {
 			out = append(out, d)
 		}
 	}
@@ -481,8 +483,8 @@ func DumpState() string {
 	registry.Unlock()
 	var b strings.Builder
 	for _, d := range devs {
-		fmt.Fprintf(&b, "[virtio] dev pa=%#x id=%d status=%#x isr=%#x events=%d broken=%v slow=%d poll(wake=%d timeout=%d changed=%d)\n",
-			d.Info.PA, d.Info.DeviceID, d.r32(regStatus), d.r32(regInterruptStatus), *(*uint32)(unsafe.Pointer(d.events)), d.broken, d.slow, d.pollWakes, d.pollTimeouts, d.pollChanged)
+		fmt.Fprintf(&b, "[virtio] dev pa=%#x id=%d status=%#x events=%d broken=%v slow=%d poll(wake=%d timeout=%d changed=%d)\n",
+			d.Info.PA, d.Info.ID, d.r32(regStatus), *(*uint32)(unsafe.Pointer(d.events)), d.broken, d.slow, d.pollWakes, d.pollTimeouts, d.pollChanged)
 		for _, q := range d.queues {
 			heads := make([]uint16, 0, 8)
 			for h := range q.pend {

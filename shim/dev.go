@@ -12,32 +12,32 @@ import (
 // ---------------------------------------------------------------------------
 // Device primitives for kernel drivers (M06, ADR-0007). The drivers
 // themselves are normal Go (kernel/virtio); the shim only:
-//   - lists the virtio-mmio devices of the FDT (base, size, INTID, device id)
-//     and maps their windows Device-nGnRnE, EL1-only, in the physmap;
-//   - gives 32-bit MMIO accessors and barriers;
+//   - lists the virtio devices, on virtio-mmio (from the FDT) and on PCI
+//     (pci.go), and maps their registers Device-nGnRnE, EL1-only, in the
+//     physmap; the registers' accessors are platform/virtio's Transport;
 //   - hands out DMA frames (zeroed, outside the Go heap, explicit lifetime);
-//   - runs the IRQ top half: it acknowledges the virtio-mmio interrupt
-//     (InterruptStatus -> InterruptACK, so the level line drops), bumps the
+//   - runs the IRQ top half: it acknowledges the device's interrupt (so the
+//     level line drops; PCI devices share lines, so each is asked), bumps the
 //     device's event word and wakes the futex waiters on it.
 // No driver code runs in IRQ context.
 // ---------------------------------------------------------------------------
 
 const (
-	maxDevs        = 32
-	irqPrioDev     = 0xb0
-	vmmioIntStatus = 0x60
-	vmmioIntACK    = 0x64
+	maxDevs    = 32
+	irqPrioDev = 0xb0
 )
 
-// Dev describes one virtio-mmio device window.
+// Dev describes one virtio device. PA names it: its virtio-mmio window or
+// its PCI configuration space.
 type Dev struct {
-	PA, VA, Size uintptr
-	INTID        uint32
-	DeviceID     uint32 // virtio device id (1 net, 2 block, 4 rng...)
-	level        bool
-	enabled      bool
-	events       uint32 // futex word: bumped by every interrupt of the device
-	irqs         uint64
+	virtio.Transport
+	PA      uintptr
+	pci     int // index of its function + 1; 0: virtio-mmio
+	INTID   uint32
+	level   bool
+	enabled bool
+	events  uint32 // futex word: bumped by every interrupt of the device
+	irqs    uint64
 }
 
 var (
@@ -75,16 +75,35 @@ func devInit(blob fdt.Blob) {
 		if !ok {
 			continue
 		}
-		id := virtio.Probe(va)
-		if id == 0 {
+		d := devAt(nDevs)
+		if !d.OpenMMIO(va) {
 			continue // empty slot (QEMU lists 32 transports)
 		}
-		d := devAt(nDevs)
-		d.PA, d.VA, d.Size, d.INTID, d.DeviceID, d.level = uintptr(pa), va, uintptr(size), intid, id, level
+		d.PA, d.INTID, d.level = uintptr(pa), intid, level
 		nDevs++
 	}
 	if nDevs > 0 {
 		logDec("virtio-mmio devices: ", uint64(nDevs))
+	}
+}
+
+// devInitPCI adds the virtio devices on PCI (apart from devInit: the boot
+// stack's limit).
+//
+//go:nosplit
+func devInitPCI() {
+	first := nDevs
+	for i := 0; i < nPCI && nDevs < maxDevs; i++ {
+		f, d := pciAt(i), devAt(nDevs)
+		var ok bool
+		if d.INTID, d.level, ok = pciHost.IRQ(*f); !ok || !pciVirtio(f, &d.Transport) {
+			continue
+		}
+		d.PA, d.pci = pciPA(f), i+1
+		nDevs++
+	}
+	if nDevs > first {
+		logDec("virtio-pci devices: ", uint64(nDevs-first))
 	}
 }
 
@@ -94,7 +113,7 @@ func Devices() []Dev {
 	var out []Dev
 	for i := 0; i < nDevs; i++ {
 		d := devAt(i)
-		if rngSource == 2 && d.DeviceID == virtio.DeviceRNG && d.PA == vrngPA {
+		if rngSource == 2 && d.ID == virtio.DeviceRNG && d.PA == vrngPA {
 			continue
 		}
 		out = append(out, *d)
@@ -124,6 +143,9 @@ func EnableDevIRQ(pa uintptr) *uint32 {
 	dv := devAt(i)
 	ok := dv.enabled || gic.EnableSPI(dv.INTID, irqPrioDev, dv.level, bootMPIDR)
 	dv.enabled = ok
+	if ok && dv.pci != 0 {
+		pciAt(dv.pci - 1).INTx(true)
+	}
 	apiUnlock(d)
 	if !ok {
 		return nil
@@ -135,14 +157,16 @@ func EnableDevIRQ(pa uintptr) *uint32 {
 // from ackIRQs). False if intid is not a device's.
 //
 //go:nosplit
-func devIRQ(intid uint32) bool {
+func devIRQ(intid uint32) (found bool) {
 	for i := 0; i < nDevs; i++ {
 		d := devAt(i)
 		if !d.enabled || d.INTID != intid {
 			continue
 		}
-		st := arm64.MMIORead32(d.VA + vmmioIntStatus)
-		arm64.MMIOWrite32(d.VA+vmmioIntACK, st)
+		found = true
+		if d.AckIRQ() == 0 && d.pci != 0 {
+			continue // another device on the same line
+		}
 		d.events++
 		d.irqs++
 		w := uintptr(unsafe.Pointer(&d.events))
@@ -153,26 +177,19 @@ func devIRQ(intid uint32) bool {
 				t.deadline, t.futex = 0, 0
 			}
 		}
-		return true
 	}
-	return false
+	return found
 }
 
-// MMIO accessors for driver code (device windows from Devices only).
-//
-//go:nosplit
-func MMIORead32(va uintptr) uint32 { return arm64.MMIORead32(va) }
-
-//go:nosplit
-func MMIOWrite32(va uintptr, v uint32) { arm64.MMIOWrite32(va, v) }
-
-// MMIORead8 and MMIOWrite8 are for device configuration fields of one byte.
-//
-//go:nosplit
-func MMIORead8(va uintptr) uint8 { return arm64.MMIORead8(va) }
-
-//go:nosplit
-func MMIOWrite8(va uintptr, v uint8) { arm64.MMIOWrite8(va, v) }
+// PCISlot is the device and function number of a device on PCI; false: it
+// is on virtio-mmio.
+func (d *Dev) PCISlot() (dev, fn int, ok bool) {
+	if d.pci == 0 {
+		return 0, 0, false
+	}
+	a := pciAt(d.pci - 1).Dev
+	return int(a >> 11), int(a >> 8 & 7), true
+}
 
 // Barrier orders normal-memory writes (descriptor rings, buffers) before
 // a following MMIO write (queue notify), and the reverse.
