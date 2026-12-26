@@ -6,6 +6,9 @@ tests/m09/packages.lock.
   debian.py size CACHE PKG...   resolve only: package count and download size
   debian.py fetch CACHE         download what the lock names, verify sha256
 
+With DEBIAN_LOCK=<file> it is another lock, of only the named packages and
+what they need, but for the ones given as -NAME (M10's Wayland clients).
+
 The signature is checked with gpgv against the archive key, which is pinned
 by fingerprint here. "fetch" needs no signature: the lock has the hashes;
 packages that left the mirror come from snapshot.debian.org.
@@ -19,7 +22,7 @@ KEYS = {  # Debian Archive Automatic Signing Keys: primary fingerprints
     "https://ftp-master.debian.org/keys/archive-key-12.asc": "B8B80B5B623EAB6AD8775C45B7C5D7D6350947F8",
     "https://ftp-master.debian.org/keys/archive-key-13.asc": "04B54C3CDCA79751B16BC6B5225629DF75B188BD",
 }
-LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "m09", "packages.lock")
+LOCK = os.environ.get("DEBIAN_LOCK") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "m09", "packages.lock")
 LIMIT = 500 << 20  # what the project's owner allowed
 
 
@@ -74,11 +77,14 @@ def packages(cache):
 
 def resolve(cache, want):
     pk, prov, version, date = packages(cache)
-    todo = [n for n, e in pk.items() if e.get("Essential") == "yes" or e.get("Priority") == "required"] + want
+    todo = [n for n in want if n[0] != "-"]
+    if "DEBIAN_LOCK" not in os.environ:
+        todo = [n for n, e in pk.items() if e.get("Essential") == "yes" or e.get("Priority") == "required"] + todo
+    skip = {n[1:] for n in want if n[0] == "-"}
     have = {}
     while todo:
         n = todo.pop(0)
-        if n in have:
+        if n in have or n in skip:
             continue
         if n not in pk:
             sys.exit(f"debian: no package {n}")

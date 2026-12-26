@@ -38,6 +38,7 @@ type Kernel struct {
 	futex       map[futexKey][]*futexWaiter
 	bootID      string
 	lastMountID int
+	devTm       *tmpfs                // the devtmpfs
 	lastTmpfs   uint32                // device numbers of tmpfs instances
 	pi          map[futexKey]*piState // robust.go
 	rtTimers    map[*ktimer]bool      // armed on CLOCK_REALTIME (ktimer.go)

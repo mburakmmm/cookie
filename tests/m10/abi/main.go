@@ -430,6 +430,15 @@ func input() {
 // been replaced or removed (an upgrade).
 func self() {
 	fmt.Println("== self")
+	// Every devtmpfs is the same one.
+	os.Mkdir("/dev/dir", 0o755)
+	os.Mkdir("/dev2", 0o755)
+	fmt.Println("devtmpfs again:", syscall.Mount("dev", "/dev2", "devtmpfs", 0, ""))
+	_, err0 := os.Stat("/dev2/dir")
+	var a, b0 syscall.Stat_t
+	syscall.Stat("/dev", &a)
+	syscall.Stat("/dev2", &b0)
+	fmt.Println("the same:", err0, a.Dev == b0.Dev, a.Ino == b0.Ino, syscall.Unmount("/dev2", 0), os.Remove("/dev/dir"))
 	run := func(what, path string, uid uint32) {
 		c := exec.Command(path, "-again")
 		c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}

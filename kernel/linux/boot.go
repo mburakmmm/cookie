@@ -48,10 +48,8 @@ func (k *Kernel) MountRoot(src, fstype string, rw bool) error {
 	k.initRoot = m
 	fmt.Fprintf(k.log, "[linux] VFS: mounted root (%s filesystem) %s on device %s\n", fstype, map[bool]string{true: "read-write", false: "readonly"}[rw], name)
 	if d := k.dirChild(root, "dev"); d != nil && d.isDir() {
-		dt := k.fs.newInode(sIFDIR|0755, 0, 0)
-		dt.parent = dt
-		k.populateDev(dt)
-		k.attach(&mount{fstype: "devtmpfs", source: "devtmpfs", root: dt}, m, d)
+		dt := k.devTmpfs()
+		k.attach(&mount{fstype: "devtmpfs", source: "devtmpfs", root: dt.root, tm: dt}, m, d)
 		fmt.Fprintf(k.log, "[linux] devtmpfs: mounted\n")
 	}
 	return nil

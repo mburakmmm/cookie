@@ -256,12 +256,12 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		if o.readOnly {
 			flags |= msRdonly
 		}
-		mTm = k.mountTmpfs(o)
-		root = mTm.root
 		if fstype == "devtmpfs" {
-			root.mode = sIFDIR | 0755
-			k.populateDev(root)
+			mTm = k.devTmpfs()
+		} else {
+			mTm = k.mountTmpfs(o)
 		}
+		root = mTm.root
 	default:
 		return -ENODEV
 	}
@@ -436,7 +436,7 @@ func (k *Kernel) umountLocked(res lookupRes, flags int) int64 {
 		if x.fstype == "devpts" && !k.devptsMounted(x.root) {
 			k.devptsUnmounted(x.root)
 		}
-		if x.tm != nil && !slices.ContainsFunc(k.mounts, func(y *mount) bool { return y.tm == x.tm }) {
+		if x.tm != nil && x.tm != k.devTm && !slices.ContainsFunc(k.mounts, func(y *mount) bool { return y.tm == x.tm }) {
 			k.goneTmpfs = append(k.goneTmpfs, x.tm)
 		}
 	}
@@ -585,6 +585,17 @@ func (k *Kernel) devDir(d *inode, name string) *inode {
 	e := k.fs.newInode(sIFDIR|0755, 0, 0)
 	k.fs.link(d, name, e)
 	return e
+}
+
+// devTmpfs is the devtmpfs: there is one, and every mount shows it, even
+// after all of them were unmounted (public_dev_mount).
+func (k *Kernel) devTmpfs() *tmpfs {
+	if k.devTm == nil {
+		k.devTm = k.mountTmpfs(tmpfsOpts{})
+		k.devTm.root.mode = sIFDIR | 0755
+		k.populateDev(k.devTm.root)
+	}
+	return k.devTm
 }
 
 // populateDev creates the device nodes of a devtmpfs.
