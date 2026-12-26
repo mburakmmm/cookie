@@ -403,6 +403,28 @@ func TestVfatCrash(t *testing.T) {
 		if got := h.read(i); !bytes.Equal(got, old) && !bytes.Equal(got, new) {
 			t.Fatalf("crash at write %d (%s): the slot is a mix", at, how)
 		}
+		// The interrupted update can be run again, by a system that has read
+		// nothing yet.
+		h = mountFatTest(t, &ramDisk{append([]byte(nil), b...)}, "", io.Discard)
+		again := pattern(90000, 5)
+		if i = h.at("/EFI/slot.new"); i == nil {
+			h.must("/EFI/slot.new", again)
+		} else if e := h.k.truncateLocked(h.th, i, 0); e != 0 {
+			t.Fatalf("crash at write %d (%s): truncate: %d", at, how, e)
+		} else if e := h.k.writeAt(i, 0, again); e != 0 {
+			t.Fatalf("crash at write %d (%s): write: %d", at, how, e)
+		}
+		if err := h.fat.sync(); err != nil {
+			t.Fatalf("crash at write %d (%s): sync: %v", at, how, err)
+		}
+		if e := h.mv("/EFI/slot.new", "/EFI/slot.efi"); e != 0 {
+			t.Fatalf("crash at write %d (%s): rename: %d", at, how, e)
+		}
+		h.umount()
+		h = mountFatTest(t, &ramDisk{h.fat.dev.(*ramDisk).b}, "", io.Discard)
+		if !bytes.Equal(h.read(h.at("/EFI/slot.efi")), again) || !bytes.Equal(h.read(h.at("/EFI/keep.efi")), keep) || h.at("/EFI/slot.new") != nil || h.fat.errs != 0 {
+			t.Fatalf("crash at write %d (%s): the second update went wrong", at, how)
+		}
 	}
 	durable := append([]byte(nil), base...)
 	var since []crashOp
@@ -413,6 +435,7 @@ func TestVfatCrash(t *testing.T) {
 				copy(durable[o.off:], o.b)
 			}
 			since = nil
+			check(n, "at the flush", durable)
 			continue
 		}
 		since = append(since, op)

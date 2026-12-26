@@ -29,6 +29,10 @@ import (
 // A freed cluster is therefore not reused before the sync that forgets its
 // old owner: a crash at any point leaves every file that was not being
 // changed intact, and at most lost clusters or a file with both names.
+// Both names then lead to the same clusters. A volume that was not cleanly
+// unmounted is searched for such pairs (findTwins); the clusters are freed
+// with the last of the names. (Linux frees them with the first, and stops
+// the volume when the second meets the free clusters.)
 //
 // Limits: 512..4096-byte sectors, a FAT of at most fatMaxTable bytes (it is
 // kept in memory), files below 4 GiB (the format's limit).
@@ -74,6 +78,7 @@ type fatFS struct {
 	hint     uint32
 	late     map[uint32]uint32 // FAT entries that change only after step 4
 	lateFree uint32            // how many of them are frees
+	twins    map[uint32]int    // first cluster -> names that lead to it, where more than one
 	infoSec  uint32            // FSINFO sector (FAT32; 0: none)
 	wasDirty bool              // the volume was not cleanly unmounted before
 	nextNo   uint32
@@ -227,6 +232,7 @@ func (k *Kernel) mountFat(dev BlockDevice, devID uint32, ro bool, o fatOptions) 
 	fs.wasDirty = b[fs.stateOff()]&1 != 0
 	if fs.wasDirty {
 		fmt.Fprintf(k.log, "[linux] FAT-fs: volume was not properly unmounted; some data may be corrupt, run fsck\n")
+		fs.findTwins(root.x.fat.img)
 	}
 	if !ro {
 		if err := fs.setDirty(true); err != nil {
@@ -408,6 +414,13 @@ func (fs *fatFS) freeFrom(x *extInode, keep int64) {
 		return
 	}
 	n := x.fat
+	if len(n.chain) > 0 && fs.twins[n.chain[0]] > 1 {
+		if keep == 0 { // the other name keeps them
+			fs.twins[n.chain[0]]--
+			n.chain, x.blocks512 = nil, 0
+		}
+		return
+	}
 	k := (keep + int64(fs.spc) - 1) / int64(fs.spc)
 	if k >= int64(len(n.chain)) {
 		return
@@ -426,6 +439,52 @@ func (fs *fatFS) freeFrom(x *extInode, keep int64) {
 		fs.late[n.chain[k-1]] = fs.eoc()
 	}
 	x.blocks512 = uint32(int64(len(n.chain)) * fs.clusterSize() / 512)
+}
+
+// findTwins fills fs.twins from every directory, starting with the image of
+// the root. What it cannot read it leaves to the first use of it.
+func (fs *fatFS) findTwins(img []byte) {
+	fs.twins = map[uint32]int{}
+	seen := make([]uint64, (fs.clusters+2+63)/64)
+	cs := fs.clusterSize()
+	for dirs := []uint32(nil); ; {
+		for ; len(img) >= 32 && img[0] != 0; img = img[32:] {
+			if a := img[11]; img[0] == 0xE5 || img[0] == '.' || a&fatAttrVol != 0 { // (long names have that bit too)
+				continue
+			}
+			c := uint32(le16(img[26:]))
+			if fs.bits == 32 {
+				c |= uint32(le16(img[20:])) << 16
+			}
+			if !fs.valid(c) {
+				continue
+			}
+			if seen[c/64]&(1<<(c%64)) != 0 {
+				fs.twins[c] = max(fs.twins[c], 1) + 1
+				continue
+			}
+			seen[c/64] |= 1 << (c % 64)
+			if img[11]&fatAttrDir != 0 {
+				dirs = append(dirs, c)
+			}
+		}
+		if len(dirs) == 0 {
+			break
+		}
+		c := dirs[len(dirs)-1]
+		dirs = dirs[:len(dirs)-1]
+		img = nil
+		for fs.valid(c) && int64(len(img)) < fatMaxDir {
+			b := make([]byte, cs)
+			if fs.dev.ReadAt(b, int64(fs.sector(c))*fs.bs) != nil {
+				break
+			}
+			img, c = append(img, b...), fs.get(c)
+		}
+	}
+	if len(fs.twins) > 0 {
+		fmt.Fprintf(fs.k.log, "[linux] FAT-fs: %d files with two names, from an interrupted rename\n", len(fs.twins))
+	}
 }
 
 // extend grows x with zeros: FAT has no holes, so they take clusters.
