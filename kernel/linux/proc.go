@@ -42,6 +42,7 @@ type Process struct {
 	argv       []string
 	envp       []string
 	exePath    string
+	exeMnt     *mount        // that exe was found through
 	deadCPU    time.Duration // CPU time of exited threads
 	childCPU   time.Duration // of reaped children
 

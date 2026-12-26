@@ -198,7 +198,7 @@ func (k *Kernel) spawnInitLocked(path string, argv, envp []string, depth int) (*
 		k.dropProcessLocked(p)
 		return nil, err
 	}
-	p.execed, p.exe = true, res.ino
+	p.execed, p.exe, p.exeMnt = true, res.ino, res.mnt
 	var r shim.UserRegs
 	r.PC, r.SP = entry, sp
 	t, err := k.newThreadLocked(p, &r)

@@ -139,7 +139,8 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		}
 	}
 	c.sig = &sh
-	c.exitSig, c.exe = exitSig, p.exe
+	c.exitSig, c.exe, c.exeMnt = exitSig, p.exe, p.exeMnt
+	c.argv, c.envp, c.exePath = p.argv, p.envp, p.exePath // (/proc shows its parent's until it execs)
 	r := t.regs
 	r.X[0] = 0
 	if newsp != 0 {

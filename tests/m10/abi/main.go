@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -423,7 +425,59 @@ func input() {
 	}
 }
 
+// self: a program starts itself again through /proc/self/exe, as the
+// desktop's session manager does: as another user, and when its file has
+// been replaced or removed (an upgrade).
+func self() {
+	fmt.Println("== self")
+	run := func(what, path string, uid uint32) {
+		c := exec.Command(path, "-again")
+		c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: uid}}
+		out, err := c.CombinedOutput()
+		if err != nil { // (it has the process number)
+			err = errors.Unwrap(err)
+		}
+		fmt.Printf("%s: %v %s\n", what, err, strings.TrimSpace(string(out)))
+	}
+	run("as root", "/proc/self/exe", 0)
+	run("as another user", "/proc/self/exe", 990)
+	b, err := os.ReadFile("/proc/self/exe")
+	if err == nil {
+		err = os.WriteFile("/copy", b, 0o755)
+	}
+	fmt.Println("copy:", err)
+	c := exec.Command("/copy", "-wait")
+	in, _ := c.StdinPipe()
+	fmt.Println("start:", c.Start())
+	time.Sleep(200 * time.Millisecond) // (it has begun)
+	fmt.Println("remove:", os.Remove("/copy"))
+	link := fmt.Sprintf("/proc/%d/exe", c.Process.Pid)
+	l, err := os.Readlink(link)
+	fmt.Println("link:", l, err)
+	run("a removed one", link, 0)
+	run("another user's", link, 990) // (its own rights do not reach into root's process)
+	in.Close()
+	c.Wait()
+	// Go tried its pidfds with a child that sends no signal, and waited for
+	// it with __WCLONE: no zombie may be left.
+	l2, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, p := range l2 {
+		if b, _ := os.ReadFile(p); strings.Contains(string(b), ") Z ") {
+			fmt.Println("a zombie is left")
+		}
+	}
+}
+
 func main() {
+	if len(os.Args) > 1 {
+		if os.Args[1] == "-wait" {
+			os.Stdin.Read(make([]byte, 1))
+			return
+		}
+		l, err := os.Readlink("/proc/self/exe")
+		fmt.Println("again: uid", os.Getuid(), strings.TrimPrefix(l, "/sbin"), err) // (the initramfs has it elsewhere)
+		return
+	}
 	os.Mkdir("/dev", 0755)
 	os.Mkdir("/proc", 0755)
 	syscall.Mount("dev", "/dev", "devtmpfs", 0, "")
@@ -439,6 +493,7 @@ func main() {
 		time.Sleep(time.Second)
 	}
 	fmt.Println("\n== START")
+	self()
 	display()
 	input()
 	fmt.Println("== END")

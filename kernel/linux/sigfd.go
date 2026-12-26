@@ -333,6 +333,7 @@ func rusageOf(cpu time.Duration) (b [144]byte) {
 }
 
 func (k *Kernel) sysWait4(t *Thread, pid int, status uint64, options int, rusage uint64) int64 {
+	options = int(uint32(options)) // (__WCLONE is the int's sign bit)
 	if options&^(wNohang|wUntraced|wContinued|wNothread|wAll|wClone) != 0 {
 		return -EINVAL
 	}
@@ -362,6 +363,7 @@ func (k *Kernel) sysWait4(t *Thread, pid int, status uint64, options int, rusage
 }
 
 func (k *Kernel) sysWaitid(t *Thread, which, id int, infoVA uint64, options int, rusage uint64) int64 {
+	options = int(uint32(options)) // (__WCLONE is the int's sign bit)
 	if options&^(wNohang|wNowait|wExited|wStopped|wContinued|wNothread|wAll|wClone) != 0 || options&(wExited|wStopped|wContinued) == 0 {
 		return -EINVAL
 	}

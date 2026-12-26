@@ -735,6 +735,21 @@ func (k *Kernel) pidDir(o *Process) *inode {
 	return k.ownedDir(o, k.pidFiles(o, nil))
 }
 
+// exeLink is /proc/<pid>/exe: a magic link to the program's file, which
+// works while the file has another name or none.
+func (k *Kernel) exeLink(o *Process) *inode {
+	l := k.dynLink(func(k *Kernel, p *Process) string {
+		if o.exe != nil && o.exe.nlink == 0 {
+			return o.exePath + " (deleted)"
+		}
+		return o.exePath
+	})
+	if o.exe != nil {
+		l.fdRef, l.guard = &openFile{kind: fileInode, ino: o.exe, mnt: o.exeMnt}, o
+	}
+	return l
+}
+
 // pidFiles are the entries for a process (t nil) or for one of its threads.
 func (k *Kernel) pidFiles(o *Process, t *Thread) map[string]*inode {
 	priv := func(gen func(k *Kernel, o *Process) string) func(*Kernel, *Process) string {
@@ -750,7 +765,7 @@ func (k *Kernel) pidFiles(o *Process, t *Thread) map[string]*inode {
 		"mountinfo": k.dynFile(func(k *Kernel, p *Process) string { return k.mountInfoText(o) }, 0444),
 		"limits":    k.dynFile(priv(procLimits), 0444),
 		"statm":     k.dynFile(priv(procStatm), 0444),
-		"exe":       k.dynLink(func(k *Kernel, p *Process) string { return o.exePath }),
+		"exe":       k.exeLink(o),
 		"cwd":       k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.cwdM, o.cwd); return s }),
 		"root":      k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.rootM, o.root); return s }),
 		"task":      k.taskDir(o),

@@ -171,7 +171,9 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		p.persona &^= addrNoRandomize // PER_CLEAR_ON_SETID: a set-id image is always randomized
 	}
 	p.undumpable = p.secure || p.cred.UID != p.cred.EUID || p.cred.GID != p.cred.EGID
-	if abs, ok := k.realpathLocked(t, path); ok {
+	if l, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: path}); e == 0 && l.ino != nil && l.ino.guard != nil {
+		p.exePath = l.ino.guard.exePath // through /proc/<pid>/exe: the same file, which may have no name now
+	} else if abs, ok := k.realpathLocked(t, path); ok {
 		p.exePath = abs
 	}
 	entry, sp, err := k.loadELF(p, image, argv, envp)
@@ -206,7 +208,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	}
 	t.alt = altStack{flags: ssDisable}
 	t.savedMask = nil
-	p.name, p.execed, p.exe = name, true, ino
+	p.name, p.execed, p.exe, p.exeMnt = name, true, ino, res.mnt
 	t.name = [16]byte{} // comm is the new program's
 	p.exitSig = sigCHLD
 	k.stopPtimersLocked(p)
