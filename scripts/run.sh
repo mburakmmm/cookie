@@ -37,8 +37,8 @@ if [ "${EFI:-0}" = 1 ]; then
   else
     args+=( -bios "$edk2" )
   fi
-  [ "${NET:-0}" = 1 ] || args+=( -nic none ) # no firmware network boot attempts
 fi
+[ "${NET:-0}" = 1 ] || args+=( -nic none ) # else QEMU adds a card of its own (virtio-net on PCI)
 [ "${RNG:-0}" = 1 ] && args+=( -device virtio-rng-device )
 [ -n "${DISK:-}" ] && args+=( -drive "file=$DISK,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-device,drive=d0 )
 [ "${NET:-0}" = 1 ] && args+=( -netdev "user,id=n0,net=10.0.2.0/24,restrict=on${NETFWD:-}" -device virtio-net-device,netdev=n0,mac=52:54:00:12:34:56 )

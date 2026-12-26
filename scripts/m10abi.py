@@ -41,7 +41,7 @@ def boot(kind, out, prog):
     sock = tempfile.mkdtemp(prefix="ck", dir="/tmp") + "/q"
     accel = os.environ.get("ACCEL", "tcg")
     args = [QEMU, "-M", "virt,gic-version=3", "-cpu", os.environ.get("CPU", "cortex-a72"), "-accel", accel, "-m", "1G", "-smp", os.environ.get("SMP", "2"),
-            "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-global", "virtio-mmio.force-legacy=false", "-qmp", "unix:%s,server=on,wait=off" % sock]
+            "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-global", "virtio-mmio.force-legacy=false", "-qmp", "unix:%s,server=on,wait=off" % sock]
     if kind == "linux":
         ref = reference()
         order = os.path.join(out, "order")
