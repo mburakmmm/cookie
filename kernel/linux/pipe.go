@@ -13,6 +13,7 @@ const (
 type pipe struct {
 	buf              []byte
 	readers, writers int
+	taken, filled    bool   // a splice waits with the read end, with the write end
 	id               uint64 // for /proc/<pid>/fd links
 	node             *inode // the pipefs inode, made when /proc/<pid>/fd/N is followed
 	uid, gid         uint32 // its owner: the creator (pipefs: mode 0600)
@@ -100,8 +101,8 @@ func (k *Kernel) pipeRead(t *Thread, p *pipe, f *openFile, buf, n uint64) int64 
 		return 0
 	}
 	orig := t.regs.X[0]
-	for len(p.buf) == 0 {
-		if p.writers == 0 {
+	for len(p.buf) == 0 || p.taken {
+		if p.writers == 0 && !p.taken {
 			return 0
 		}
 		if f.flags&oNonblock != 0 {
@@ -139,7 +140,7 @@ func (k *Kernel) pipeWrite(t *Thread, p *pipe, f *openFile, buf, n uint64) int64
 		if n-done <= pipeBuf {
 			need = n - done // atomic: all of it or nothing
 		}
-		if free < need {
+		if free < need || p.filled {
 			if f.flags&oNonblock != 0 {
 				if done > 0 {
 					return int64(done)

@@ -1314,7 +1314,7 @@ func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
 			return -EPIPE
 		}
 		free := pipeSize - len(p.buf)
-		if free == 0 {
+		if free == 0 || p.filled {
 			return -EAGAIN
 		}
 		n := min(free, len(b))

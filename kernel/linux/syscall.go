@@ -81,12 +81,18 @@ func (k *Kernel) syscall(t *Thread) {
 		}
 		switch nr {
 		case nrRead, nrWrite, nrReadv, nrWritev, nrPread64, nrPwrite64, nrSendfile,
-			nrSendto, nrRecvfrom, nrSendmsg, nrRecvmsg, nrSendmmsg, nrRecvmmsg, nrAccept, nrAccept4, nrConnect:
+			nrSendto, nrRecvfrom, nrSendmsg, nrRecvmsg, nrSendmmsg, nrRecvmmsg, nrAccept, nrAccept4, nrConnect, nrSplice, nrTee:
 			// Edge-triggered epoll: I/O on the file re-arms its edge, so
 			// readiness that returns after a drain or a short write (EAGAIN,
 			// a full socket buffer) is reported again, as Linux's wakeup
 			// callbacks do (epoll.go).
 			if e := t.p.fds.fd[int(int32(a[0]))]; e != nil {
+				e.f.gen++
+			}
+			if nr != nrSplice && nr != nrTee {
+				break
+			}
+			if e := t.p.fds.fd[int(int32(a[map[uint64]int{nrSplice: 2, nrTee: 1}[nr]]))]; e != nil {
 				e.f.gen++
 			}
 		}
@@ -197,6 +203,10 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysFstatfs(t, int(int32(a[0])), a[1]))
 	case nrSendfile:
 		set(k.sysSendfile(t, int(int32(a[0])), int(int32(a[1])), a[2], a[3]))
+	case nrSplice:
+		set(k.sysSplice(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3], a[4], uint32(a[5])))
+	case nrTee:
+		set(k.sysTee(t, int(int32(a[0])), int(int32(a[1])), a[2], uint32(a[3])))
 	case nrPipe2:
 		set(k.sysPipe2(t, a[0], int(int32(a[1]))))
 	case nrPpoll:
