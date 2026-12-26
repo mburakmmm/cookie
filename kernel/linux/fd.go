@@ -142,6 +142,9 @@ func (f *openFile) release() {
 		f.k.ofdRelease(f) // flock and OFD locks belong to the description
 	}
 	f.closeInode()
+	if f.blk != nil {
+		f.blk.closed(f.flags&oAccmode != oRDONLY)
+	}
 	if f.k != nil && f.flags&oAsync != 0 {
 		delete(f.k.async, f)
 	}
@@ -391,6 +394,15 @@ func (k *Kernel) sysWrite(t *Thread, fd int, buf, n uint64) int64 {
 	case filePipe:
 		return k.pipeWrite(t, f.pipe, f, buf, n)
 	case fileInode:
+		if f.blk != nil {
+			f.refs++
+			r := k.blkWriteLocked(t, f.blk, f.off, buf, n)
+			f.release()
+			if r > 0 {
+				f.off += r
+			}
+			return r
+		}
 		if f.flags&oAppend != 0 {
 			f.off = k.isize(f.ino)
 		}
@@ -587,12 +599,15 @@ func (k *Kernel) sysPrw(t *Thread, fd int, buf, n uint64, off int64, write bool)
 	if off < 0 {
 		return -EINVAL
 	}
-	if write {
-		return k.writeInodeLocked(t, e.f.ino, off, buf, n)
-	}
 	f := e.f
+	if write && f.blk == nil {
+		return k.writeInodeLocked(t, f.ino, off, buf, n)
+	}
 	f.refs++
 	defer f.release()
+	if write {
+		return k.blkWriteLocked(t, f.blk, off, buf, min(n, ioMax))
+	}
 	if n = min(n, ioMax); f.blk != nil {
 		return k.blkReadLocked(t, f.blk, off, buf, n)
 	}

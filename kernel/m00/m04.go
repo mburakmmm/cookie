@@ -40,7 +40,7 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 	}
 	t0 := time.Now()
 	if cpio != nil { // nil: setup mounted root= (the release boot, runBoot)
-		if err := k.LoadInitramfs(cpio); err != nil {
+		if err := k.LoadInitramfs(cpio, tag == "BOOT"); err != nil {
 			check("initramfs-unpack", false, err.Error())
 			return
 		}

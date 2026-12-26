@@ -2,6 +2,7 @@ package linux
 
 import (
 	"bytes"
+	"compress/gzip"
 	"fmt"
 	"testing"
 )
@@ -51,7 +52,7 @@ func testKernel(t *testing.T) (*Kernel, *Thread) {
 		a = append(a, cpioEntry(e.n, e.m, e.u, e.g, []byte(e.d), e.r[0], e.r[1])...)
 	}
 	a = append(a, cpioEntry("TRAILER!!!", 0, 0, 0, nil, 0, 0)...)
-	if err := k.LoadInitramfs(a); err != nil {
+	if err := k.LoadInitramfs(a, false); err != nil {
 		t.Fatal(err)
 	}
 	p := &Process{cwd: k.fs.root, root: k.fs.root, cwdM: k.rootMnt, rootM: k.rootMnt, fds: newFDTable()}
@@ -232,5 +233,28 @@ func TestPtyPair(t *testing.T) {
 	m.p.slaveClosed(k)
 	if k.ptys[0] != nil {
 		t.Fatal("pty not freed")
+	}
+}
+
+func TestGunzip(t *testing.T) {
+	plain := bytes.Repeat([]byte("070701 an archive"), 5000)
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	z.Write(plain)
+	z.Close()
+	if got, err := Gunzip(b.Bytes()); err != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("%d bytes, %v", len(got), err)
+	}
+	if got, err := Gunzip(plain); err != nil || &got[0] != &plain[0] {
+		t.Fatalf("not compressed: %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		do   func(b []byte) []byte
+	}{{"checksum", func(b []byte) []byte { b[len(b)-6]++; return b }}, {"size", func(b []byte) []byte { b[len(b)-4]--; return b }},
+		{"huge", func(b []byte) []byte { b[len(b)-1] = 0xff; return b }}, {"cut", func(b []byte) []byte { return b[:len(b)/2] }}} {
+		if _, err := Gunzip(c.do(bytes.Clone(b.Bytes()))); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		}
 	}
 }

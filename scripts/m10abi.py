@@ -13,7 +13,7 @@ E2 = os.environ.get("E2FSPROGS", "/opt/homebrew/opt/e2fsprogs/sbin")
 DEB = "https://deb.debian.org/debian/pool/main/l/linux/linux-image-6.12.107+deb13-arm64-unsigned_6.12.107-1_arm64.deb"
 SHA = "2f986ade1a1336423adf2316ea89c3525dd4c05a646b2141626490ca2f388339"
 MODS = ["virtio/virtio_mmio", "virtio/virtio_dma_buf", "gpu/drm/drm", "gpu/drm/drm_kms_helper", "gpu/drm/drm_shmem_helper",
-        "gpu/drm/virtio/virtio-gpu", "virtio/virtio_input", "input/evdev"]
+        "gpu/drm/virtio/virtio-gpu", "virtio/virtio_input", "input/evdev", "block/virtio_blk"]
 DEVICES = ["-device", "virtio-rng-device", "-device", "virtio-gpu-device,xres=1280,yres=800", "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device", "-device", "virtio-tablet-device"]
 
 
@@ -59,6 +59,10 @@ def boot(kind, out, prog):
             subprocess.run([E2 + "/mke2fs", "-q", "-F", "-t", "ext4", "-E", "root_owner=0:0", "-d", d, disk, "32M"], check=True)
         args += ["-kernel", BUILD + "/cookie-m00.img", "-append", "boot root=/dev/vda rootfstype=ext4 rw",
                  "-drive", "file=%s,if=none,format=raw,id=d0" % disk, "-device", "virtio-blk-device,drive=d0"]
+    scratch = os.path.join(out, kind + "-scratch.img")
+    with open(scratch, "wb") as f:
+        f.truncate((16 << 20) + 512)
+    args[1:1] = ["-drive", "file=%s,if=none,format=raw,id=s0" % scratch, "-device", "virtio-blk-device,drive=s0"]  # (the last virtio-mmio device is the first disk)
     log = open(os.path.join(out, kind + ".log"), "w")
     args += DEVICES
     if kind == "cookie" and os.environ.get("BUS") == "pci":
@@ -93,6 +97,7 @@ def boot(kind, out, prog):
     p.wait()
     timer.cancel()
     shutil.rmtree(os.path.dirname(sock))
+    os.unlink(scratch)
     if kind == "cookie":
         os.unlink(disk)
 

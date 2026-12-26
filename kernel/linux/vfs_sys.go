@@ -169,9 +169,14 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			return e
 		}
 	case sIFBLK:
-		if f.blk = k.blockByRdev(ino.rdev); f.blk == nil || acc != oRDONLY {
-			return -ENXIO // no such device; writing is not provided (blkfile.go)
+		b := k.blockByRdev(ino.rdev)
+		if b == nil {
+			return -ENXIO
 		}
+		if e := k.blkOpenLocked(b, acc != oRDONLY); e != 0 {
+			return e
+		}
+		f.blk = b
 	case sIFSOCK:
 		return -ENXIO // a bound AF_UNIX name cannot be open()ed
 	}
@@ -185,6 +190,8 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if fd >= 0 {
 		ino.openCount++
 		f.counted = true
+	} else if f.blk != nil {
+		f.blk.closed(acc != oRDONLY)
 	}
 	return fd
 }

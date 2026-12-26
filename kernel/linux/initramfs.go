@@ -1,8 +1,11 @@
 package linux
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +26,38 @@ func hex8(b []byte) (uint64, bool) {
 	return v, err == nil
 }
 
-// LoadInitramfs fills the root file system from a cpio archive.
-func (k *Kernel) LoadInitramfs(a []byte) error {
+// Gunzip unpacks a compressed initramfs; what is none is returned as it is.
+// The size at the file's end has to be right, so that the memory is asked
+// for once.
+func Gunzip(a []byte) ([]byte, error) {
+	if len(a) < 18 || a[0] != 0x1f || a[1] != 0x8b {
+		return a, nil
+	}
+	size := int64(le32(a[len(a)-4:]))
+	if size > 2*tmpfsLimit {
+		return nil, fmt.Errorf("%w: %d bytes unpacked", errCPIO, size)
+	}
+	z, err := gzip.NewReader(bytes.NewReader(a))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errCPIO, err)
+	}
+	out := make([]byte, size)
+	if _, err = io.ReadFull(z, out); err == nil {
+		var more [1]byte
+		if n, e := z.Read(more[:]); n != 0 || e != io.EOF { // (this checks the checksum)
+			err = fmt.Errorf("wrong size or checksum (%v)", e)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errCPIO, err)
+	}
+	return out, nil
+}
+
+// LoadInitramfs fills the root file system from a cpio archive. With keep
+// the archive belongs to the file system from now on: files stay where they
+// are in it until they grow, instead of being copied.
+func (k *Kernel) LoadInitramfs(a []byte, keep bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	links := map[[2]uint64]*inode{}
@@ -97,10 +130,18 @@ func (k *Kernel) LoadInitramfs(a []byte) error {
 		i.ctime, i.atime = i.mtime, i.mtime
 		switch mode & sIFMT {
 		case sIFREG:
-			if e := k.resizeLocked(i, int64(size)); e != 0 {
+			charge := k.resizeLocked
+			if keep {
+				charge = k.tmpfsCharge
+			}
+			if e := charge(i, int64(size)); e != 0 {
 				return fmt.Errorf("%w: %q exceeds the tmpfs limit", errCPIO, name)
 			}
-			copy(i.data, data)
+			if keep {
+				i.data = data[:size:size]
+			} else {
+				copy(i.data, data)
+			}
 			if nlink > 1 {
 				links[key] = i
 			}

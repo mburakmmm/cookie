@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"strings"
+	"sync"
 	"unicode/utf16"
 )
 
@@ -163,6 +164,9 @@ type blockDev struct {
 	dev  BlockDevice
 	part *partition
 	disk BlockDevice // the whole disk under it
+
+	opens, writers int         // open files, and those that may write (blkfile.go)
+	rmw            *sync.Mutex // one per disk: writes of parts of sectors
 }
 
 // span is the byte range of b on its disk.

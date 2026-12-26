@@ -233,11 +233,17 @@ at_el1:
 	adr	x0, err_dtboverlap
 	b.hi	fatal
 4:	/* EFI stub: the command line and the handoff block follow the FDT;
-	 * the handoff block is last (efi.S). Allocate after it. */
+	 * the handoff block and the live system, if any, are last (efi.S).
+	 * Allocate after them. */
 	ldr	x4, [x21, #BI_EFI_PA]
 	cbz	x4, 5f
+	ldp	x5, x6, [x4, #80]
 	add	x4, x4, #EFI_HANDOFF_SIZE
-	cmp	x4, x3
+	cbz	x5, 6f
+	add	x4, x5, x6
+	add	x4, x4, #(PAGE_SIZE - 1)
+	and	x4, x4, #~(PAGE_SIZE - 1)
+6:	cmp	x4, x3
 	csel	x3, x4, x3, hi
 5:	mov	x22, x3                 /* x22 = bump pointer */
 	str	x22, [x21, #BI_ALLOC_START]

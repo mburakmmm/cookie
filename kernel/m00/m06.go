@@ -100,6 +100,8 @@ func runM07() { runVirtio("M07", initramfsM07, "/init") }
 // partition of the arm64 root type (FindRoot): firmware that starts the
 // default program of a disk, \EFI\BOOT\BOOTAA64.EFI, gives no arguments.
 // /proc/cmdline then shows the arguments that this stands for.
+//
+// A live system (shim/initrd.go) has its root in memory instead.
 func runBoot() {
 	root := os.Getenv("root")
 	fstype := os.Getenv("rootfstype")
@@ -117,6 +119,23 @@ func runBoot() {
 			rw = true
 		case "ro":
 			rw = false
+		}
+	}
+	if live := shim.Initrd(); live != nil { // the medium of a live system: everything runs from memory
+		t0, n := time.Now(), len(live)
+		cpio, err := linux.Gunzip(live)
+		if err == nil && len(cpio) > 0 && &cpio[0] == &live[0] {
+			cpio = append([]byte(nil), live...) // (it was not compressed)
+		}
+		check("live-system", err == nil, fmt.Sprintf("%d of %d bytes in %v err=%v", len(cpio), n, time.Since(t0).Round(time.Millisecond), err))
+		if err == nil {
+			shim.ReleaseInitrd()
+			runVirtioWith("BOOT", cpio, initPath, func(k *linux.Kernel) {
+				if k.Cmdline == "" {
+					k.Cmdline = "boot"
+				}
+			})
+			return
 		}
 	}
 	runVirtioWith("BOOT", nil, initPath, func(k *linux.Kernel) {

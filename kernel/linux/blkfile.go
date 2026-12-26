@@ -1,18 +1,27 @@
 package linux
 
-import "fmt"
+import (
+	"fmt"
+	"sync"
+)
 
-// Block devices as files: open(2) for reading, read, pread, lseek and the
-// size ioctls, as Linux's block special files behave for a reader. What a
-// mounted file system has not written back yet is not seen here, as on
-// Linux, whose buffer cache of the device is not the files' page cache.
+// Block devices as files: read, write, lseek, fsync, the size ioctls and
+// BLKRRPART, as Linux's block special files behave. There is no cache: a
+// write is on its way to the disk when it returns, and fsync makes it
+// durable. What a mounted file system has not written back yet is not seen
+// here, as on Linux.
 //
-// Not provided: opening for writing (ENXIO, as every open was before),
-// mmap, sendfile from a device (EINVAL: callers fall back to read), and
-// the partitioning ioctls.
+// A device with a mounted file system on it cannot be opened for writing
+// (EPERM), nor be mounted while it is (EBUSY): Linux built without
+// CONFIG_BLK_DEV_WRITE_MOUNTED.
+//
+// Not provided: mmap, sendfile from a device (EINVAL: callers fall back to
+// read), and the ioctls that change single partitions.
 
 const (
 	blkRoGet      = 0x125e
+	blkRrPart     = 0x125f
+	blkFlsBuf     = 0x1261
 	blkGetSize    = 0x1260
 	blkSszGet     = 0x1268
 	blkPbszGet    = 0x127b
@@ -68,10 +77,171 @@ func (k *Kernel) blkReadLocked(t *Thread, b *blockDev, off int64, buf, n uint64)
 	return done
 }
 
+// blkOpenLocked counts the open files of a device; blkClosed is its end.
+func (k *Kernel) blkOpenLocked(b *blockDev, write bool) int64 {
+	if write && k.blockMounted(b.dev) {
+		return -EPERM
+	}
+	b.opens++
+	if write {
+		b.writers++
+	}
+	return 0
+}
+
+func (b *blockDev) closed(write bool) {
+	b.opens--
+	if write {
+		b.writers--
+	}
+}
+
+// blkWriteLocked writes the user's buffer at off, as blkReadLocked reads.
+func (k *Kernel) blkWriteLocked(t *Thread, b *blockDev, off int64, buf, n uint64) int64 {
+	if readOnlyDev(b.dev) {
+		return -EPERM
+	}
+	if n == 0 {
+		return 0
+	}
+	if off >= b.dev.Size() {
+		return -ENOSPC
+	}
+	var done int64
+	for uint64(done) < n {
+		first, length, skip, count := blkRange(b.dev.Size(), off+done, int64(n)-done)
+		if count == 0 {
+			break // the end
+		}
+		p := make([]byte, length)
+		e := int64(0)
+		if k.copyInLocked(t.p, buf+uint64(done), p[skip:skip+count]) != nil {
+			e = -EFAULT
+		} else {
+			k.mu.Unlock()
+			err := b.writeAt(p, first, skip, count)
+			k.mu.Lock()
+			if err != nil {
+				fmt.Fprintf(k.log, "[linux] %s: write at %d: %v\n", b.name, first, err)
+				e = -EIO
+			}
+		}
+		if e != 0 {
+			if done > 0 {
+				return done
+			}
+			return e
+		}
+		done += count
+		if t.p.exiting || t.exit {
+			break
+		}
+	}
+	return done
+}
+
+// writeAt writes whole sectors of which only [skip, skip+count) is new.
+func (b *blockDev) writeAt(p []byte, first, skip, count int64) error {
+	if skip == 0 && count == int64(len(p)) {
+		return b.dev.WriteAt(p, first)
+	}
+	b.rmw.Lock() // two writers of one sector
+	defer b.rmw.Unlock()
+	old := make([]byte, sectorSize)
+	if skip > 0 {
+		if err := b.dev.ReadAt(old, first); err != nil {
+			return err
+		}
+		copy(p[:skip], old)
+	}
+	if end := skip + count; end < int64(len(p)) {
+		last := int64(len(p)) - sectorSize
+		if err := b.dev.ReadAt(old, first+last); err != nil {
+			return err
+		}
+		copy(p[end:], old[end-last:])
+	}
+	return b.dev.WriteAt(p, first)
+}
+
+// addPartitions registers the partitions of a disk's GPT, if it has one.
+func (k *Kernel) addPartitions(w *blockDev) {
+	parts, err := readGPT(w.dev)
+	if err != nil {
+		return // no partition table: the whole disk only
+	}
+	at := len(k.blocks)
+	for i, b := range k.blocks {
+		if b == w {
+			at = i + 1
+		}
+	}
+	var l []*blockDev
+	for _, p := range parts {
+		l = append(l, &blockDev{rdev: w.rdev + uint32(p.index), name: fmt.Sprintf("%s%d", w.name, p.index), dev: p, part: p, disk: w.dev, rmw: w.rmw})
+	}
+	k.blocks = append(k.blocks[:at:at], append(l, k.blocks[at:]...)...)
+	fmt.Fprintf(k.log, "[linux] %s: GPT, %d partitions\n", w.name, len(parts))
+}
+
+// rereadPartitions is BLKRRPART: the partitions as the disk has them now.
+func (k *Kernel) rereadPartitions(w *blockDev) int64 {
+	if w.part != nil {
+		return -EINVAL
+	}
+	if k.blockMounted(w.dev) {
+		return -EBUSY
+	}
+	var keep []*blockDev
+	for _, b := range k.blocks {
+		if b.disk != w.dev || b.part == nil {
+			keep = append(keep, b)
+		} else if b.opens > 0 {
+			return -EBUSY
+		}
+	}
+	var dev *inode
+	if k.devTm != nil {
+		dev = k.devTm.root
+	}
+	for _, b := range k.blocks {
+		if b.disk == w.dev && b.part != nil && dev != nil && dev.ents[b.name] != nil {
+			k.fs.unlink(dev, b.name)
+		}
+	}
+	k.blocks = keep
+	k.addPartitions(w)
+	for _, b := range k.blocks {
+		if b.disk == w.dev && b.part != nil && dev != nil && dev.ents[b.name] == nil {
+			k.blockNode(dev, b)
+		}
+	}
+	return 0
+}
+
+// blockNode makes the device's node in the devtmpfs d.
+func (k *Kernel) blockNode(d *inode, b *blockDev) {
+	i := k.fs.newInode(sIFBLK|0600, 0, 0) // as devtmpfs on Linux: brw------- root root
+	i.rdev = b.rdev
+	k.fs.link(d, b.name, i)
+}
+
+func newDisk(idx int, d BlockDevice) *blockDev {
+	return &blockDev{rdev: 254<<8 | uint32(idx*16), name: "vd" + string(rune('a'+idx)), dev: d, disk: d, rmw: &sync.Mutex{}}
+}
+
 func (k *Kernel) blkIoctl(t *Thread, b *blockDev, cmd uint32, arg uint64) int64 {
 	var v [8]byte
 	out := v[:4]
 	switch cmd {
+	case blkRrPart, blkFlsBuf:
+		if t.p.cred.EUID != 0 {
+			return -EACCES
+		}
+		if cmd == blkRrPart {
+			return k.rereadPartitions(b)
+		}
+		return 0 // nothing is kept
 	case blkGetSize64:
 		out = v[:]
 		put64(out, uint64(b.dev.Size()))

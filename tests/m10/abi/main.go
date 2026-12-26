@@ -517,6 +517,7 @@ func main() {
 	fmt.Println("\n== START")
 	self()
 	splice()
+	disk()
 	display()
 	input()
 	fmt.Println("== END")

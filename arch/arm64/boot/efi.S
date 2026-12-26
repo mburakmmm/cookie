@@ -7,6 +7,9 @@
  * calling convention, MMU on, identity mapped):
  *   1. LoadedImage protocol: load options (UCS-2) -> ASCII command line.
  *   2. The FDT from the configuration table (EFI_DTB_TABLE_GUID).
+ *      2b. Without load options (the firmware started the default program
+ *      of a medium): \COOKIE\LIVE.CGZ of the same volume, if it is there,
+ *      is the initramfs of a live system; it goes after the handoff block.
  *   3. AllocatePages (AllocateAddress) at the start of the largest free
  *      range (2 MiB aligned) for a copy of the whole image, the FDT, the command line
  *      and the EFI handoff block; copy them.
@@ -20,7 +23,7 @@
  *      arm64 boot protocol does: x0 = FDT, plus x1 = command line,
  *      x2 = EFI handoff (bootinfo.h).
  * Firmware maps the loaded image W^X (EDK2 does, whatever the section
- * flags say), so every variable lives on the stack (sp + 96 .. 160) and
+ * flags say), so every variable lives on the stack (sp + 96 .. 208) and
  * everything written goes to the pages allocated in step 3.
  * Failure before ExitBootServices returns EFI_LOAD_ERROR to the firmware
  * with a message on ConOut; after it, there is no way back (spins).
@@ -41,8 +44,15 @@
 #define BS_HANDLE_PROTO 152
 #define BS_EXIT_BOOT    232
 /* EFI_LOADED_IMAGE_PROTOCOL */
+#define LI_DEVICE       24
 #define LI_OPTS_SIZE    48
 #define LI_OPTS         56
+/* EFI_SIMPLE_FILE_SYSTEM_PROTOCOL, EFI_FILE_PROTOCOL */
+#define FS_OPEN_VOLUME  8
+#define FILE_OPEN       8
+#define FILE_READ       32
+#define FILE_GETPOS     48
+#define FILE_SETPOS     56
 /* EFI_MEMORY_DESCRIPTOR */
 #define MD_TYPE         0
 #define MD_START        8
@@ -58,7 +68,7 @@
 	.balign 16
 	.globl efi_entry
 efi_entry:
-	stp	x29, x30, [sp, #-160]!
+	stp	x29, x30, [sp, #-208]!
 	mov	x29, sp
 	stp	x19, x20, [sp, #16]
 	stp	x21, x22, [sp, #32]
@@ -112,11 +122,67 @@ efi_entry:
 	add	x24, x24, #4095
 	and	x24, x24, #~4095
 
+	/* 2b. The live system: file -> [sp, #160] (0: none), size -> [sp, #168] */
+	str	xzr, [sp, #160]
+	str	xzr, [sp, #168]
+	ldr	w9, [x22, #LI_OPTS_SIZE]
+	ldr	x10, [x22, #LI_OPTS]
+	cbz	w9, 1f
+	cbz	x10, 1f
+	ldrh	w10, [x10]
+	cbnz	w10, 3f
+1:	ldr	x0, [x22, #LI_DEVICE]
+	adr	x1, guid_file_system
+	add	x2, sp, #176
+	ldr	x9, [x21, #BS_HANDLE_PROTO]
+	blr	x9
+	cbnz	x0, 3f
+	ldr	x0, [sp, #176]
+	add	x1, sp, #176
+	ldr	x9, [x0, #FS_OPEN_VOLUME]
+	blr	x9
+	cbnz	x0, 3f
+	ldr	x0, [sp, #176]
+	add	x1, sp, #160
+	adr	x2, u_live
+	mov	x3, #1                  /* EFI_FILE_MODE_READ */
+	mov	x4, #0
+	ldr	x9, [x0, #FILE_OPEN]
+	blr	x9
+	cbz	x0, 2f
+	str	xzr, [sp, #160]
+	b	3f
+2:	adr	x0, u_loading
+	bl	efi_puts
+	ldr	x0, [sp, #160]
+	mov	x1, #-1                 /* to the end of the file */
+	ldr	x9, [x0, #FILE_SETPOS]
+	blr	x9
+	adr	x1, u_err_live
+	cbnz	x0, efi_fail
+	ldr	x0, [sp, #160]
+	add	x1, sp, #168
+	ldr	x9, [x0, #FILE_GETPOS]
+	blr	x9
+	adr	x1, u_err_live
+	cbnz	x0, efi_fail
+	ldr	x0, [sp, #160]
+	mov	x1, #0
+	ldr	x9, [x0, #FILE_SETPOS]
+	blr	x9
+	adr	x1, u_err_live
+	cbnz	x0, efi_fail
+3:
 	/* 3. Sizes: image (Image header image_size), FDT, cmdline, handoff. */
 	adr	x9, _head
 	ldr	x25, [x9, #16]          /* image_size, page aligned by mkimage */
 	add	x26, x25, x24
 	add	x26, x26, #(CMDLINE_MAX + HANDOFF_SIZE)  /* x26 = bytes needed */
+	str	x26, [sp, #184]         /* where the live system begins */
+	ldr	x9, [sp, #168]
+	add	x26, x26, x9
+	add	x26, x26, #4095
+	and	x26, x26, #~4095
 	/* memory map buffer (pool) */
 	mov	x0, #2
 	mov	x1, #MMAP_BUF
@@ -197,6 +263,23 @@ efi_entry:
 	ldr	w2, [x23, #4]
 	rev	w2, w2
 	bl	efi_memcpy
+	ldr	x0, [sp, #160]
+	cbz	x0, 4f
+	ldr	x2, [sp, #184]
+	add	x2, x27, x2
+	str	x2, [sp, #176]          /* its address */
+	ldr	x9, [sp, #168]
+	str	x9, [sp, #192]
+	add	x1, sp, #192
+	ldr	x9, [x0, #FILE_READ]
+	blr	x9
+	adr	x1, u_err_live
+	cbnz	x0, efi_fail
+	ldp	x9, x10, [sp, #184]     /* x10 = bytes read */
+	ldr	x9, [sp, #168]
+	cmp	x9, x10
+	b.ne	efi_fail
+4:
 	/* cmdline: ASCII of the UCS-2 load options, at dest + image + fdt */
 	add	x28, x27, x25
 	add	x28, x28, x24           /* x28 = cmdline */
@@ -261,7 +344,13 @@ efi_entry:
 	str	x20, [x24, #8]          /* SystemTable */
 	ldr	x9, [x20, #ST_RUNTIME]
 	str	x9, [x24, #40]          /* RuntimeServices */
-	add	x9, sp, #128
+	stp	xzr, xzr, [x24, #80]
+	ldr	x9, [sp, #160]
+	cbz	x9, 9f
+	ldr	x9, [sp, #176]
+	ldr	x10, [sp, #168]
+	stp	x9, x10, [x24, #80]     /* the live system: address, size */
+9:	add	x9, sp, #128
 	ldr	x12, [x9]               /* x12 = descriptor size */
 	str	x12, [x24, #32]
 	add	x9, sp, #104
@@ -311,8 +400,8 @@ efi_entry:
 	and	x16, x16, #~0x1fffff    /* hi aligned down */
 	str	x15, [x24, #16]
 	str	x16, [x24, #24]
-	/* the copy must fit: dest + handoff end <= hi */
-	add	x9, x24, #HANDOFF_SIZE
+	/* the copy must fit: its end <= hi */
+	bl	efi_end
 	cmp	x9, x16
 	b.hi	efi_dead
 
@@ -373,14 +462,15 @@ efi_entry:
 	b	20b
 21:
 
-	/* 6. Clean [dest, handoff end) to PoC, then MMU and caches off. */
+	/* 6. Clean the copy to PoC, then MMU and caches off. */
+	bl	efi_end
+	mov	x1, x9
 	mrs	x9, ctr_el0
 	ubfx	x9, x9, #16, #4         /* DminLine (log2 words) */
 	mov	x10, #4
 	lsl	x10, x10, x9            /* line size */
 	sub	x11, x10, #1
 	bic	x0, x27, x11
-	add	x1, x24, #HANDOFF_SIZE
 20:	dc	civac, x0
 	add	x0, x0, x10
 	cmp	x0, x1
@@ -414,6 +504,15 @@ efi_entry:
 	add	x9, x27, x9
 	br	x9
 
+/* x9 = end of the copy (clobbers x10): the live system or the handoff. */
+efi_end:
+	ldp	x9, x10, [x24, #80]
+	add	x10, x9, x10
+	cbnz	x9, 1f
+	add	x10, x24, #HANDOFF_SIZE
+1:	mov	x9, x10
+	ret
+
 efi_dead:
 	wfe
 	b	efi_dead
@@ -428,7 +527,7 @@ efi_fail:
 	ldp	x23, x24, [sp, #48]
 	ldp	x25, x26, [sp, #64]
 	ldp	x27, x28, [sp, #80]
-	ldp	x29, x30, [sp], #160
+	ldp	x29, x30, [sp], #208
 	ret
 
 /* x0 = UCS-2 string: ConOut->OutputString (x20 = SystemTable). */
@@ -459,7 +558,12 @@ guid_dtb:          /* B1B621D5-F19C-41A5-830B-D9152C69AAE0 */
 	.byte 0xd5,0x21,0xb6,0xb1, 0x9c,0xf1, 0xa5,0x41, 0x83,0x0b,0xd9,0x15,0x2c,0x69,0xaa,0xe0
 guid_mat:          /* DCFA911D-26EB-469F-A220-38B7DC461220 (EFI_MEMORY_ATTRIBUTES_TABLE) */
 	.byte 0x1d,0x91,0xfa,0xdc, 0xeb,0x26, 0x9f,0x46, 0xa2,0x20,0x38,0xb7,0xdc,0x46,0x12,0x20
+guid_file_system:  /* 964E5B22-6459-11D2-8E39-00A0C969723B (EFI_SIMPLE_FILE_SYSTEM_PROTOCOL) */
+	.byte 0x22,0x5b,0x4e,0x96, 0x59,0x64, 0xd2,0x11, 0x8e,0x39,0x00,0xa0,0xc9,0x69,0x72,0x3b
 	.balign 2
+u_live:		.short '\\','C','O','O','K','I','E','\\','L','I','V','E','.','C','G','Z',0
+u_loading:	.short 'L','o','a','d','i','n','g',' ','t','h','e',' ','l','i','v','e',' ','s','y','s','t','e','m','\r','\n',0
+u_err_live:	.short 'L','I','V','E','.','C','G','Z',' ','c','a','n','n','o','t',' ','b','e',' ','r','e','a','d','\r','\n',0
 u_hello:	.short 'C','o','o','k','i','e',' ','E','F','I',' ','s','t','u','b','\r','\n',0
 u_err_li:	.short 'n','o',' ','L','o','a','d','e','d','I','m','a','g','e','\r','\n',0
 u_err_dtb:	.short 'n','o',' ','d','e','v','i','c','e','t','r','e','e','\r','\n',0

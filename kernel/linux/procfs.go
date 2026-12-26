@@ -628,9 +628,7 @@ func (k *Kernel) populateDev(d *inode) {
 		k.fs.link(k.devDir(d, "input"), fmt.Sprintf("event%d", in.n), i)
 	}
 	for _, b := range k.blocks { // virtio-blk: vda, vda1..., vdb... (major 254, 16 minors each)
-		i := k.fs.newInode(sIFBLK|0600, 0, 0) // as devtmpfs on Linux: brw------- root root
-		i.rdev = b.rdev
-		k.fs.link(d, b.name, i)
+		k.blockNode(d, b)
 	}
 }
 
@@ -1176,16 +1174,9 @@ func (k *Kernel) AddDisk(d BlockDevice) {
 	defer k.mu.Unlock()
 	idx := len(k.disks)
 	k.disks = append(k.disks, d)
-	name := "vd" + string(rune('a'+idx))
-	k.blocks = append(k.blocks, &blockDev{rdev: 254<<8 | uint32(idx*16), name: name, dev: d, disk: d})
-	parts, err := readGPT(d)
-	if err != nil {
-		return // no partition table: the whole disk only
-	}
-	for _, p := range parts {
-		k.blocks = append(k.blocks, &blockDev{rdev: 254<<8 | uint32(idx*16+p.index), name: fmt.Sprintf("%s%d", name, p.index), dev: p, part: p, disk: d})
-	}
-	fmt.Fprintf(k.log, "[linux] %s: GPT, %d partitions\n", name, len(parts))
+	w := newDisk(idx, d)
+	k.blocks = append(k.blocks, w)
+	k.addPartitions(w)
 }
 
 // /proc/net/route: the default route and the local subnet (hex, host order).
@@ -1241,8 +1232,20 @@ func (k *Kernel) moveMount(t *Thread, srcVA uint64, tm *mount, target *inode) in
 }
 
 // blockBusy reports whether a mounted file system or an open-for-write
-// raw device uses bytes of dev (blockdev.go).
+// raw device uses bytes of dev (blkfile.go).
 func (k *Kernel) blockBusy(dev BlockDevice) bool {
+	if b := k.blockByDev(dev); b != nil {
+		for _, x := range k.blocks {
+			if x.writers > 0 && x.overlaps(b) {
+				return true
+			}
+		}
+	}
+	return k.blockMounted(dev)
+}
+
+// blockMounted: a mounted file system uses bytes of dev.
+func (k *Kernel) blockMounted(dev BlockDevice) bool {
 	b := k.blockByDev(dev)
 	for _, x := range k.mounts {
 		if x.ext == nil {

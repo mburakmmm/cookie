@@ -347,6 +347,18 @@ func (k *Kernel) sysFsync(t *Thread, fd int) int64 {
 	if e.f.kind != fileInode {
 		return -EINVAL
 	}
+	if b := e.f.blk; b != nil {
+		f := e.f
+		f.refs++
+		k.mu.Unlock()
+		err := b.dev.Flush()
+		k.mu.Lock()
+		f.release()
+		if err != nil {
+			return -EIO
+		}
+		return 0
+	}
 	if x := e.f.ino.x; x != nil {
 		return ext2Errno(x.fs.fsync(e.f.ino))
 	}
