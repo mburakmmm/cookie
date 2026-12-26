@@ -137,11 +137,15 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 
 ## M09 — glibc ve ilk geniş uygulama MVP'si (GATE 3)
 
+> **Proje sahibi kararı (2026-12-26):** M09 ve M10 art arda yapılır; M08'in tam CI kapısı açıkken başlanır. Geliştirme `make dev` ile yürür; uzun takımlar (`quick`, `full`, CI) az sayıda ve faz sonunda koşar. glibc uygulamaları değiştirilmemiş Debian 13 arm64 paketleridir (en çok 500 MB, imzalı listeyle doğrulanır, kilitlenir); yalnızca test girdisidir, Cookie OS'ye girmez.
+
 - Dynamic glibc ELF/loader, TLS, process/thread flags/signals, file/locks/network/epoll/clock/error semantics, compatibility gaps reference tests. musl desteği korunur.
 - VISION.md/LINUX_ABI.md uygulama matrix: BusyBox, Bash, Python, Go application + native toolchain build için ayrı test, curl, Git, SQLite; test specific versions/arch/libc/hash. Kontrol edilen local network ve HTTPS endpoint. Native compiler execution ve cgo testleri ayrı etiketli.
 - **Exit:** Her named application için gerçek işlevsel scenario `verified`, limitations raporu, regression suite; Go native toolchain henüz yoksa bunu ilk MVP eksikliği olarak açıkça raporla ve gerekirse alt faz. Tüm Linux özellikleri destekli demek değil.
 
 ## M10 — Cookie Desktop
+
+> **Proje sahibi kararı (2026-12-26):** çekirdek arayüzü Linux DRM/KMS (dumb buffer, yazılımla çizim) ve evdev. Compositor Go ile yazılır ve Wayland çekirdeğini (`wl_shm`, `xdg-shell`) konuşur; kendi uygulamalarımız da Wayland istemcisidir.
 
 - VirtIO GPU/input, framebuffer/DRM benzeri gerekli user-facing interface (herhangi Linux graphics ioctl uyumu ayrı test), compositor architecture, window management, input, terminal, settings, file manager. Cookie Desktop Go-native ayrı userspace process; graphics servers kullanıcı hatasını kernel failure'a dönüştürmez.
 - Wayland protocol uyumluluğu aşamalı hedef, GPU acceleration ve mevcut GUI apps ayrı kapsam. İlk milestone minimal compositor + native clients; desktop standard Linux ABI kullanır.
