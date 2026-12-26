@@ -39,6 +39,8 @@ type Kernel struct {
 	bootID      string
 	lastMountID int
 	devTm       *tmpfs                // the devtmpfs
+	wbEvery     int                   // dirty_writeback_centisecs
+	wbSet       chan int              // tells writeback of a new one
 	lastTmpfs   uint32                // device numbers of tmpfs instances
 	pi          map[futexKey]*piState // robust.go
 	rtTimers    map[*ktimer]bool      // armed on CLOCK_REALTIME (ktimer.go)
@@ -126,6 +128,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 	go k.netEvents(k.net)
 	go k.dispatch()
 	go k.readInput(k.stdin)
+	k.wbEvery, k.wbSet = defaultWriteback, make(chan int, 1)
 	go k.writeback()
 	k.klog = k.log.(*klog)
 	return k

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -257,13 +259,40 @@ func (k *Kernel) extVolumes() []*volume {
 	return out
 }
 
-// writeback runs the periodic flush of dirty ext2 data (as Linux's
-// dirty_writeback_centisecs, 5 s).
+// writeback runs the periodic flush of dirty data, every
+// /proc/sys/vm/dirty_writeback_centisecs (5 s at first; 0 or, as on Linux, a negative value: never).
 func (k *Kernel) writeback() {
+	every := defaultWriteback
 	for {
-		time.Sleep(5 * time.Second)
-		k.mu.Lock()
-		k.syncAll()
-		k.mu.Unlock()
+		var tick <-chan time.Time
+		if every > 0 {
+			tick = time.After(time.Duration(every) * 10 * time.Millisecond)
+		}
+		select {
+		case every = <-k.wbSet:
+		case <-tick:
+			k.mu.Lock()
+			k.syncAll()
+			k.mu.Unlock()
+		}
 	}
+}
+
+const defaultWriteback = 500 // hundredths of a second
+
+func setWriteback(k *Kernel, t *Thread, b []byte) int64 {
+	if t.p.cred.EUID != 0 {
+		return -EPERM
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 32)
+	if err != nil {
+		return -EINVAL
+	}
+	k.wbEvery = int(n)
+	select { // (one value waits at most: the newest)
+	case <-k.wbSet:
+	default:
+	}
+	k.wbSet <- k.wbEvery
+	return int64(len(b))
 }

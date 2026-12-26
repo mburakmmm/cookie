@@ -12,6 +12,8 @@ arg() { sed -n "s/.* $1=\([^ ]*\).*/\1/p" /proc/cmdline; }
 fs=$(arg fs); M=/mnt; mkdir -p $M
 fail() { echo "FAULT FAIL $*"; }
 data() { i=0; while [ $i -lt 400 ]; do echo "file $1 line $i"; i=$((i + 1)); done; }
+# The fault is counted in writes: none may come from the kernel's own clock.
+echo 0 > /proc/sys/vm/dirty_writeback_centisecs || fail "writeback stays on"
 mount -t $fs /dev/vda $M || fail "mount"
 case $(arg phase) in
 fault)

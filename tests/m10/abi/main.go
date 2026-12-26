@@ -430,6 +430,19 @@ func input() {
 // been replaced or removed (an upgrade).
 func self() {
 	fmt.Println("== self")
+	const wb = "/proc/sys/vm/dirty_writeback_centisecs"
+	for _, v := range []string{"0", "250\n", "-1", "x", "500"} {
+		_, e := func() (int, error) {
+			f, e := os.OpenFile(wb, os.O_WRONLY, 0)
+			if e != nil {
+				return 0, e
+			}
+			defer f.Close()
+			return f.Write([]byte(v))
+		}()
+		b, _ := os.ReadFile(wb)
+		fmt.Printf("writeback %q: %v, %q\n", v, e, b)
+	}
 	// Every devtmpfs is the same one.
 	os.Mkdir("/dev/dir", 0o755)
 	os.Mkdir("/dev2", 0o755)

@@ -50,7 +50,7 @@ static void signals(void) {
 	siginfo_t i; memset(&i, 0, sizeof i); R(waitid(P_PID, c, &i, WEXITED | WNOWAIT)); printf("waitid %d %d %d\n", i.si_code, i.si_status, i.si_pid == c); R(waitid(P_PID, c, &i, WEXITED)); R(waitid(P_PID, c, &i, WEXITED)); R(waitid(P_ALL, 0, &i, 0)); close(fd);
 	c = fork(); if (!c) { pause(); _exit(0); } int pf = syscall(SYS_pidfd_open, c, 0); struct pollfd q = {pf, POLLIN, 0}; R(poll(&q, 1, 20)); R(syscall(SYS_pidfd_send_signal, pf, SIGTERM, 0, 0)); R(poll(&q, 1, 2000)); R(waitid(3, pf, &i, WEXITED)); printf("killed %d %d\n", i.si_code, i.si_status); R(syscall(SYS_pidfd_send_signal, pf, 0, 0, 0)); R(syscall(SYS_pidfd_open, 999999, 0)); R(syscall(SYS_pidfd_open, getpid(), 1));
 	struct { unsigned long f, pidfd, ctid, ptid, sig, sp, sz, tls; } a = {.f = 0x1000, .sig = SIGCHLD}; int nfd = -1; a.pidfd = (unsigned long)&nfd; long r = syscall(SYS_clone3, &a, sizeof a); if (!r) _exit(5); int st; waitpid(r, &st, 0); printf("clone3 %d %d %d\n", r > 0, nfd > 2, WEXITSTATUS(st)); a.f = 0x7f; R(syscall(SYS_clone3, &a, sizeof a)); R(syscall(SYS_clone3, &a, 8));
-	r = syscall(SYS_clone, SIGUSR1, 0, 0, 0, 0); if (!r) _exit(1); signal(SIGUSR1, SIG_IGN); R(waitpid(r, &st, 0) > 0); R(waitpid(r, &st, __WALL) > 0);
+	signal(SIGUSR1, SIG_IGN); r = syscall(SYS_clone, SIGUSR1, 0, 0, 0, 0); if (!r) _exit(1); R(waitpid(r, &st, 0) > 0); R(waitpid(r, &st, __WALL) > 0);
 }
 static void sched(void) {
 	cpu_set_t s; CPU_ZERO(&s); CPU_SET(1, &s); R(sched_setaffinity(0, sizeof s, &s)); for (int i = 0; i < 1000; i++) getppid(); unsigned c = 9; getcpu(&c, 0); printf("cpu %u count %d\n", c, (sched_getaffinity(0, sizeof s, &s), CPU_COUNT(&s))); CPU_ZERO(&s); CPU_SET(63, &s); R(sched_setaffinity(0, sizeof s, &s)); R(sched_setaffinity(999999, sizeof s, &s));

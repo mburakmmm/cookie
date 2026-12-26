@@ -690,7 +690,8 @@ func (k *Kernel) procRoot() *inode {
 				"nr_open":       k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", maxFDs) }, 0444),
 				"pipe-max-size": k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", pipeSize) }, 0444)}),
 			// 1: memory is given out on first use and never refused beforehand.
-			"vm": k.staticDir(map[string]*inode{"overcommit_memory": k.dynFile(func(*Kernel, *Process) string { return "1\n" }, 0444)}),
+			"vm": k.staticDir(map[string]*inode{"overcommit_memory": k.dynFile(func(*Kernel, *Process) string { return "1\n" }, 0444),
+				"dirty_writeback_centisecs": k.sysctl(func(k *Kernel, p *Process) string { return fmt.Sprintln(k.wbEvery) }, setWriteback)}),
 		}),
 		"net": k.staticDir(map[string]*inode{"dev": k.dynFile(procNetDev, 0444), "route": k.dynFile(procNetRoute, 0444),
 			"if_inet6": k.dynFile(procIfInet6, 0444)}),
