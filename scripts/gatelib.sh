@@ -42,6 +42,19 @@ settle() {
   _later=()
 }
 
+# aside CMD...: run CMD beside what follows on a machine with 8 or more CPUs,
+# and at once, one after the other, on a smaller one (CI). Its result goes to
+# files; together: wait for all of them.
+_aside=()
+aside() {
+  if [ "$(getconf _NPROCESSORS_ONLN)" -ge 8 ] && [ "$PAR" -gt 1 ]; then "$@" & _aside+=($!); else "$@"; fi
+}
+together() {
+  local p
+  for p in ${_aside[@]+"${_aside[@]}"}; do wait "$p" 2>/dev/null || true; done
+  _aside=()
+}
+
 hvf_available() {
   [ "$HVF_PROFILE" = 1 ] && [ "$(uname -s)" = Darwin ] && sysctl -n kern.hv_support 2>/dev/null | grep -q 1
 }

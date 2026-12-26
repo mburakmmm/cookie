@@ -66,6 +66,29 @@ result() { # name label
   if [ "$r" = ok ]; then pass=$((pass+1)); record "PASS $2"; else fail=$((fail+1)); record "FAIL $2: $r"; fi
 }
 
+# Packet loss (Cookie only: the reference kernel has no drop hook).
+lossy() {
+  local loss="$out/loss.img" rc
+  "$ROOT/scripts/mkdisk.sh" "$loss"
+  DISK="$loss" NET=1 SMP=2 TIMEOUT=600 LOG="$out/loss.log" "$ROOT/scripts/run.sh" m06 net.drop=7 >/dev/null 2>&1 && rc=0 || rc=$?; echo $rc > "$out/loss.rc"
+  rm -f "$loss"
+}
+
+# Linux 6.12 reference: three boots on its own fresh image.
+reference() {
+local ref="$out/linux.img" okref=1 b l
+"$ROOT/scripts/mkdisk.sh" "$ref"
+for b in 1 2 3; do
+  if l=$(DISK="$ref" NET=1 "$ROOT/scripts/linux-ref.sh" m06 2>>"$out/linux-ref.err"); then
+    cp "$l" "$out/linux-6.12-b$b.log"
+    LC_ALL=C "$E2/e2fsck" -fn "$ref" > "$out/linux-b$b.fsck" 2>&1 || okref=0
+  else okref=0; fi
+done
+rm -f "$ref"
+echo $okref > "$out/linux.ok"
+}
+
+aside reference; aside lossy
 names=()
 for cpus in $CPU_PROFILES; do
   for i in $(seq 1 "$runs"); do spawn sequence "m06-smp$cpus-$i" SMP=$cpus; names+=( "m06-smp$cpus-$i" ); done
@@ -73,10 +96,9 @@ done
 settle
 for n in "${names[@]}"; do result "$n" "$n (3 boots, e2fsck clean after each)"; done
 
-# Packet loss (Cookie only: the reference kernel has no drop hook).
-loss="$out/loss.img"; "$ROOT/scripts/mkdisk.sh" "$loss"
-DISK="$loss" NET=1 SMP=2 TIMEOUT=600 LOG="$out/loss.log" "$ROOT/scripts/run.sh" m06 net.drop=7 >/dev/null 2>&1 && rc=0 || rc=$?; echo $rc > "$out/loss.rc"
-why=$(check_boot "$out/loss.log"); rm -f "$loss"
+together
+
+why=$(check_boot "$out/loss.log")
 if [ -z "$why" ] && grep -qE 'COOKIE-M06 net .*retransmits=[1-9]' "$out/loss.log"; then
   pass=$((pass+1)); record "PASS tcp-loss-net.drop=7 ($(grep -oE 'retransmits=[0-9]+ .*dropped=[0-9]+' "$out/loss.log"))"
 else fail=$((fail+1)); record "FAIL tcp-loss-net.drop=7: ${why:-no retransmissions}"; fi
@@ -86,17 +108,8 @@ if [ "$SERIAL" = 1 ]; then
   result tcg-single-smp4 "tcg-single-smp4 (3 boots)"
 fi
 
-# Linux 6.12 reference: three boots on its own fresh image.
-ref="$out/linux.img"; "$ROOT/scripts/mkdisk.sh" "$ref"; okref=1
-for b in 1 2 3; do
-  if l=$(DISK="$ref" NET=1 "$ROOT/scripts/linux-ref.sh" m06 2>>"$out/linux-ref.err"); then
-    cp "$l" "$out/linux-6.12-b$b.log"
-    LC_ALL=C "$E2/e2fsck" -fn "$ref" > "$out/linux-b$b.fsck" 2>&1 || okref=0
-  else okref=0; fi
-done
-rm -f "$ref"
 diffsrc="m06-smp2-1"; [ -f "$out/$diffsrc-b1.log" ] || diffsrc=$(basename "$(ls "$out"/m06-smp*-1-b1.log | head -1)" -b1.log)
-d=0; lines=0
+d=0; lines=0; okref=$(cat "$out/linux.ok" 2>/dev/null || echo 0)
 for b in 1 2 3; do
   if python3 -I "$ROOT/scripts/diff-linux.py" "$out/$diffsrc-b$b.log" "$out/linux-6.12-b$b.log" > "$out/diff-linux-b$b.txt"; then :; else d=$((d+1)); fi
   lines=$((lines + $(tail -1 "$out/diff-linux-b$b.txt" | grep -oE 'compared_lines=[0-9]+' | cut -d= -f2)))

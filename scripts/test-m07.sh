@@ -74,15 +74,10 @@ result() { # name label
   if [ "$r" = ok ]; then pass=$((pass+1)); record "PASS $2"; else fail=$((fail+1)); record "FAIL $2: $r"; fi
 }
 
-names=()
-for cpus in $CPU_PROFILES; do
-  for i in $(seq 1 "$runs"); do spawn sequence "m07-smp$cpus-$i" SMP=$cpus; names+=( "m07-smp$cpus-$i" ); done
-done
-settle
-for n in "${names[@]}"; do result "$n" "$n (2 boots: apk install, then persisted; e2fsck clean after each)"; done
-
 # Linux 6.12 reference: two boots on its own fresh disk.
-ref="$out/linux.img"; "$ROOT/scripts/mkalpinedisk.sh" "$ref" >/dev/null; okref=1
+reference() {
+local ref="$out/linux.img" okref=1 b t0 l
+"$ROOT/scripts/mkalpinedisk.sh" "$ref" >/dev/null
 for b in 1 2; do
   t0=$SECONDS
   if l=$(FEED="$feed" DISK="$ref" NET=1 "$ROOT/scripts/linux-ref.sh" m07 2>>"$out/linux-ref.err"); then
@@ -92,14 +87,8 @@ for b in 1 2; do
   else okref=0; fi
 done
 rm -f "$ref"
-diffsrc="m07-smp2-1"; [ -f "$out/$diffsrc-b1.log" ] || diffsrc=$(basename "$(ls "$out"/m07-smp*-1-b1.log | head -1)" -b1.log)
-d=0; lines=0
-for b in 1 2; do
-  if python3 -I "$ROOT/scripts/diff-linux.py" "$out/$diffsrc-b$b.log" "$out/linux-6.12-b$b.log" > "$out/diff-linux-b$b.txt"; then :; else d=$((d+1)); fi
-  n=$(tail -1 "$out/diff-linux-b$b.txt" | grep -oE 'compared_lines=[0-9]+' | cut -d= -f2); lines=$((lines + ${n:-0}))
-done
-if [ $okref = 1 ] && [ $d = 0 ]; then pass=$((pass+1)); record "PASS linux-differential (2 boots, $lines lines, 0 differences; Linux e2fsck clean)"
-else fail=$((fail+1)); record "FAIL linux-differential: $d boots differ, reference ok=$okref"; fi
+echo $okref > "$out/linux.ok"
+}
 
 # Alpine's own boot (separate profile): on a disk after its install boot,
 # /cookie/use-openrc makes stage 1 switch_root to /sbin/init (BusyBox init,
@@ -115,14 +104,37 @@ openrc_boot() { # img log kernel(cookie|linux)
   fi
 }
 openrc_text() { tr -d '\r' < "$1" | sed -n '/OpenRC .* is starting up/,/Requesting system poweroff/p' | sed -E 's/starting up Linux [^ ]+/starting up Linux <release>/'; }
-for k in cookie linux; do
+openrc() { # cookie|linux: the install boot, then the OpenRC boot
+  local k=$1 img l
   img="$out/openrc-$k.img"; "$ROOT/scripts/mkalpinedisk.sh" "$img" >/dev/null
   if [ $k = linux ]; then l=$(FEED="$feed" DISK="$img" NET=1 "$ROOT/scripts/linux-ref.sh" m07 2>>"$out/linux-ref.err") && cp "$l" "$out/openrc-$k-install.log"
   else env TIMEOUT=900 FEED="$feed" DISK="$img" NET=1 RNG=1 SMP=2 LOG="$out/openrc-$k-install.log" "$ROOT/scripts/run.sh" m07 >/dev/null 2>&1; fi
   openrc_boot "$img" "$out/openrc-$k.log" $k
   LC_ALL=C "$E2/e2fsck" -fn "$img" > "$out/openrc-$k.fsck" 2>&1; echo $? > "$out/openrc-$k.fsckrc"
   rm -f "$img"
+}
+
+# The reference and the OpenRC boots have disks of their own: beside the
+# sequences where there are CPUs for it.
+aside reference; aside openrc cookie; aside openrc linux
+names=()
+for cpus in $CPU_PROFILES; do
+  for i in $(seq 1 "$runs"); do spawn sequence "m07-smp$cpus-$i" SMP=$cpus; names+=( "m07-smp$cpus-$i" ); done
 done
+settle
+for n in "${names[@]}"; do result "$n" "$n (2 boots: apk install, then persisted; e2fsck clean after each)"; done
+
+together
+
+diffsrc="m07-smp2-1"; [ -f "$out/$diffsrc-b1.log" ] || diffsrc=$(basename "$(ls "$out"/m07-smp*-1-b1.log | head -1)" -b1.log)
+d=0; lines=0; okref=$(cat "$out/linux.ok" 2>/dev/null || echo 0)
+for b in 1 2; do
+  if python3 -I "$ROOT/scripts/diff-linux.py" "$out/$diffsrc-b$b.log" "$out/linux-6.12-b$b.log" > "$out/diff-linux-b$b.txt"; then :; else d=$((d+1)); fi
+  n=$(tail -1 "$out/diff-linux-b$b.txt" | grep -oE 'compared_lines=[0-9]+' | cut -d= -f2); lines=$((lines + ${n:-0}))
+done
+if [ $okref = 1 ] && [ $d = 0 ]; then pass=$((pass+1)); record "PASS linux-differential (2 boots, $lines lines, 0 differences; Linux e2fsck clean)"
+else fail=$((fail+1)); record "FAIL linux-differential: $d boots differ, reference ok=$okref"; fi
+
 openrc_text "$out/openrc-cookie.log" > "$out/openrc-cookie.txt"; openrc_text "$out/openrc-linux.log" > "$out/openrc-linux.txt"
 if [ -s "$out/openrc-cookie.txt" ] && grep -q '^== OPENRC END' "$out/openrc-cookie.txt" && diff "$out/openrc-cookie.txt" "$out/openrc-linux.txt" > "$out/openrc-diff.txt" &&
    [ "$(cat "$out/openrc-cookie.fsckrc")" = 0 ] && [ "$(cat "$out/openrc-linux.fsckrc")" = 0 ]; then

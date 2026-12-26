@@ -11,7 +11,8 @@
 #   kernel/linux|virtio|net, kernel/m00/m03-7*, user*, tests/ -> M03-M07 at gate
 #                                     depth, M00-M02 at quick depth
 #   anything else (docs...)           -> quick
-# LANES=2 runs M07 beside the other suites.
+# On a machine with 8 or more CPUs quick runs M07, M08 and the other suites
+# beside each other (LANES=1: one after the other, as gate and full do).
 . "$(dirname "$0")/common.sh"
 tier="${1:-quick}"
 quick_env=(CPU_PROFILES=2 RUNS=1 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=30 STRESS_CPUS=2 PAR=${TIER_PAR:-4} BOOTS=2)
@@ -38,6 +39,8 @@ run() { # milestone
   local m=$1 d env
   d=$(depth_for "$m")
   case "$d" in quick) env=("${quick_env[@]}") ;; gate) env=("${gate_env[@]}") ;; full) env=() ;; esac
+  # (one TCG thread for all vCPUs: a few seconds, and otherwise only CI sees it)
+  [ "$m" = m02 ] && [ "$d" != full ] && env+=(SERIAL=1)
   local t0=$SECONDS
   if env ${env[@]+"${env[@]}"} "$ROOT/scripts/test-$m.sh" > "$BUILD/tier-$m.out" 2>&1; then r=PASS; else r=FAIL; status=1; fi
   local total; total=$(grep '^TOTAL' "$BUILD/tier-$m.out" | tail -1 || true)
@@ -52,14 +55,15 @@ mkdir -p "$BUILD"
 t0=$SECONDS
 "$ROOT/scripts/build.sh" > "$BUILD/tier-build.out" 2>&1 || { tail -20 "$BUILD/tier-build.out"; exit 1; }
 ( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (build/tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
-if [ "${LANES:-1}" = 2 ]; then
-  # Two lanes: M07 (by far the longest) beside the others, one after another
-  # as usual. The same suites and depths; for a machine with 8 or more cores.
+lanes=1; [ "$tier" = quick ] && [ "$(getconf _NPROCESSORS_ONLN)" -ge 8 ] && lanes=3
+if [ "${LANES:-$lanes}" -gt 1 ]; then
+  # The two longest suites beside the others: the same suites and depths.
   lane="$BUILD/tier-lane"
-  ( run m07; printf '%s\n' "${summary[@]}" > "$lane"; exit $status ) & lanepid=$!
-  for m in m00 m01 m02 m03 m04 m05 m06 m08; do run $m; done
-  wait $lanepid || status=1
-  summary+=("$(cat "$lane")")
+  rm -f "$lane-m07" "$lane-m08"
+  for m in m07 m08; do ( run $m; printf '%s\n' "${summary[@]}" > "$lane-$m"; exit $status ) & lanepids="${lanepids:-} $!"; done
+  for m in m00 m01 m02 m03 m04 m05 m06; do run $m; done
+  for p in $lanepids; do wait $p || status=1; done
+  for m in m07 m08; do summary+=("$(cat "$lane-$m" 2>/dev/null || echo "$m  did not finish")"); [ -f "$lane-$m" ] || status=1; done
 else
   for m in m00 m01 m02 m03 m04 m05 m06 m07 m08; do run $m; done
 fi

@@ -85,5 +85,4 @@ python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m05.cpio" \
 python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m06.cpio" \
   "$S/bin/busybox" "$D6/userbin" "$ROOT/tests/m06" m06 "$S/lib/ld-musl-aarch64.so.1" "$D/lib"
 CLANG="$CLANG" LLD="$LLD" COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown) "$ROOT/scripts/image.sh" "$BUILD"
-# What is given to others: the same kernel without the test programs.
-mkdir -p "$BUILD/release"; CLANG="$CLANG" LLD="$LLD" TAGS=nopayload COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown) "$ROOT/scripts/image.sh" "$BUILD/release"
+"$ROOT/scripts/build-release.sh"

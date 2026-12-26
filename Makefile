@@ -1,5 +1,5 @@
 # Cookie developer entry points (macOS Apple Silicon host).
-.PHONY: test-m08 release quick gate full host-tests toolchain verify-goroot build test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05 test-m06 test-m07 env clean graph
+.PHONY: kernel test-m08 release quick gate full host-tests toolchain verify-goroot build test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05 test-m06 test-m07 env clean graph
 
 toolchain:
 	./scripts/toolchain.sh
@@ -15,7 +15,10 @@ build:
 quick:
 	./scripts/tier.sh quick
 
-release: build # dist/cookie-kernel-<VERSION>-arm64 (CHANNEL, KEY: scripts/release.sh)
+kernel: # the release image alone, build/release: no test inputs, no network
+	./scripts/build-release.sh
+
+release: kernel # dist/cookie-kernel-<VERSION>-arm64 (CHANNEL, KEY: scripts/release.sh)
 	./scripts/release.sh
 
 gate:

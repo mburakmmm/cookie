@@ -23,13 +23,17 @@ elif [ "${1:-}" = m06 ] || [ "${1:-}" = m07 ]; then
   # The M06 rootfs plus the reference kernel's virtio modules (a second cpio
   # archive; Linux unpacks concatenated archives). Only rcS on Linux loads them.
   mods="$ref/mods"; mkdir -p "$mods"
+  # (several of these may run at once: the modules are unpacked by one, the
+  # archives below appear under their names when they are complete)
+  until mkdir "$ref/lock" 2>/dev/null; do sleep 0.2; [ -z "$(find "$ref/lock" -maxdepth 0 -mmin +2 2>/dev/null)" ] || rmdir "$ref/lock" 2>/dev/null || true; done
   if [ ! -f "$mods/virtio_blk.ko" ]; then
     ( cd "$ref" && ar x k.deb data.tar.xz && for m in drivers/virtio/virtio_mmio drivers/block/virtio_blk drivers/net/virtio_net drivers/net/net_failover net/core/failover; do
         tar -xOf data.tar.xz "./usr/lib/modules/6.12.107+deb13-cloud-arm64/kernel/$m.ko.xz" | xz -dc > "$mods/$(basename $m).ko"; done; rm -f data.tar.xz )
   fi
   margs=(); for m in "$mods"/*.ko; do margs+=( "/lib/modules/linux/$(basename "$m")=$m" ); done
   python3 -I "$ROOT/scripts/mkcpio.py" "$ref/mods.cpio" "${margs[@]}"
-  cat "$ROOT/kernel/m00/initramfs/$1.cpio" "$ref/mods.cpio" > "$ref/$1-ref.cpio"
+  cat "$ROOT/kernel/m00/initramfs/$1.cpio" "$ref/mods.cpio" > "$ref/$1-ref.cpio.new"; mv "$ref/$1-ref.cpio.new" "$ref/$1-ref.cpio"
+  rmdir "$ref/lock"
   initrd="$ref/$1-ref.cpio" rdinit=/sbin/init
   [ "$1" = m07 ] && rdinit=/init
 else
@@ -40,7 +44,7 @@ python3 -I "$ROOT/scripts/mkcpio.py" "$ref/initramfs.cpio" \
   /victim="$ROOT/kernel/m00/userbin/victim.elf" /gohello="$ROOT/kernel/m00/userbin/gohello.elf"
 fi
 out="$ROOT/artifacts/linux-ref"; mkdir -p "$out"
-log="$out/${1:-m03}-$(date -u +%Y%m%dT%H%M%SZ).log"
+log="$out/${1:-m03}-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
 qargs=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel tcg -m 1G -smp "${SMP:-2}" -nographic -monitor none
   -serial stdio -no-reboot -kernel "$ref/Image" -initrd "$initrd" -append "console=ttyAMA0 rdinit=$rdinit quiet"
   -global virtio-mmio.force-legacy=false )
