@@ -3,9 +3,9 @@ package shim
 // ---------------------------------------------------------------------------
 // Sampling profiler (M07.5, boot argument shim.prof=1).
 //
-// The EL1 physical timer interrupts every CPU at profHz. Each sample records
-// where the CPU was: idle (WFI in the shim's idle loop), EL0 (a Linux user
-// task) or EL1 runtime domain (the interrupted PC, counted in a fixed hash
+// A timer interrupts every CPU at profHz (prof_<arch>.go). Each sample records
+// where the CPU was: idle (WFI in the shim's idle loop), user mode (a Linux
+// task) or the runtime domain (the interrupted PC, counted in a fixed hash
 // table, symbolised on the host with the kernel ELF). Shim code runs with
 // interrupts masked, so its time is not sampled directly: it shows in the
 // STATS lock and trap counters instead.
@@ -24,6 +24,24 @@ var (
 	profPC                                   [profSlots]uint64
 	profN                                    [profSlots]uint64
 )
+
+// profCount counts a sample at pc in the runtime domain; its lowest align
+// bits are always 0.
+//
+//go:nosplit
+func profCount(pc uint64, align uint) {
+	profKernel++
+	h := (pc >> align) * 0x9e3779b97f4a7c15 >> 50 // 14 bits
+	for i := uint64(0); i < 16; i++ {
+		s := (h + i) & (profSlots - 1)
+		if profPC[s] == pc || profPC[s] == 0 {
+			profPC[s] = pc
+			profN[s]++
+			return
+		}
+	}
+	profLost++
+}
 
 // profReport prints the samples ([prof] lines; scripts/prof.py symbolises).
 //

@@ -2,6 +2,8 @@
 minirootfs, the locked .apk files under /cookie/pkgs, the M07 tests and
 binaries under /cookie. Everything added is owned by root with fixed
 times. Usage: mkalpine.py OUT.tar MINIROOTFS.tar.gz DISKDIR BIN=SRC... -- APK..."""
+import os
+MACH = os.environ.get("MACH", "aarch64")
 import io, os, sys, tarfile
 
 out, mini, disk = sys.argv[1:4]
@@ -28,7 +30,7 @@ with tarfile.open(mini, "r:gz") as src, tarfile.open(out, "w", format=tarfile.GN
         dst.addfile(m, src.extractfile(m) if m.isfile() else None)
     repos = sorted({a.split("=", 1)[0] for a in apks})
     for d in ["cookie", "cookie/repo", "cookie/bin", "cookie/tests"] + \
-             [f"cookie/repo/{r}" for r in repos] + [f"cookie/repo/{r}/aarch64" for r in repos]:
+             [f"cookie/repo/{r}" for r in repos] + [f"cookie/repo/{r}/{MACH}" for r in repos]:
         add(dst, "./" + d, mode=0o755, typ=tarfile.DIRTYPE)
     for root, dirs, files in os.walk(disk):
         rel = os.path.relpath(root, disk)
@@ -48,4 +50,4 @@ with tarfile.open(mini, "r:gz") as src, tarfile.open(out, "w", format=tarfile.GN
         name = os.path.basename(p)
         if name.startswith("APKINDEX-"):
             name = "APKINDEX.tar.gz"
-        add(dst, f"./cookie/repo/{r}/aarch64/{name}", open(p, "rb").read(), 0o644)
+        add(dst, f"./cookie/repo/{r}/{MACH}/{name}", open(p, "rb").read(), 0o644)

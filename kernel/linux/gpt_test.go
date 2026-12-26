@@ -189,11 +189,11 @@ func TestFindRoot(t *testing.T) {
 	if r, err := k.FindRoot(); err == nil {
 		t.Fatal("found", r)
 	}
-	add("vda2", rootTypeARM64, "2")
+	add("vda2", rootType, "2")
 	if r, err := k.FindRoot(); err != nil || r != "PARTUUID=2" {
 		t.Fatal(r, err)
 	}
-	add("vdb2", rootTypeARM64, "3")
+	add("vdb2", rootType, "3")
 	if _, err := k.FindRoot(); err == nil || !strings.Contains(err.Error(), "vda2, vdb2") {
 		t.Fatal(err)
 	}

@@ -47,8 +47,9 @@ else:  # m05: the dynamic loader and libraries, BusyBox init as PID 1
     ldso, libdir = sys.argv[6], sys.argv[7]
     for x in ["lib", "usr/lib", "sbin", "proc", "sys", "mnt", "run", "etc/init.d"]:
         d(x)
-    f("lib/ld-musl-aarch64.so.1", open(ldso, "rb").read(), 0o755)
-    l("lib/libc.musl-aarch64.so.1", "ld-musl-aarch64.so.1")
+    ld = os.path.basename(ldso)  # ld-musl-<machine>.so.1
+    f("lib/" + ld, open(ldso, "rb").read(), 0o755)
+    l("lib/libc." + ld[3:], ld)
     for n in sorted(os.listdir(libdir)):
         f("usr/lib/" + n, open(os.path.join(libdir, n), "rb").read(), 0o755)
     for a in ["init", "poweroff", "reboot", "halt"]:

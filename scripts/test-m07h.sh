@@ -11,7 +11,7 @@
 # Raw logs: artifacts/logs/m07h-<stamp>/. Env: SMP (default 2), TIMEOUT.
 . "$(dirname "$0")/common.sh"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$ROOT/artifacts/logs/m07h-$stamp"; mkdir -p "$out"
+out="$LOGS/m07h-$stamp"; mkdir -p "$out"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 [ -f "$BUILD/m07h/owners.debugfs" ] || { echo "no M07H root; run scripts/build.sh" >&2; exit 1; }
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null

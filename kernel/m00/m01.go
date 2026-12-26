@@ -22,12 +22,11 @@ import (
 )
 
 const (
-	sysEventfd2    = 19
-	sysEpollCreate = 20
-	sysEpollCtl    = 21
-	sysEpollPwait  = 22
-	sysGetrandom   = 278
-	sysFutex       = 98
+	sysEventfd2    = syscall.SYS_EVENTFD2
+	sysEpollCreate = syscall.SYS_EPOLL_CREATE1
+	sysEpollCtl    = syscall.SYS_EPOLL_CTL
+	sysEpollPwait  = syscall.SYS_EPOLL_PWAIT
+	sysFutex       = syscall.SYS_FUTEX
 
 	futexWaitPriv = 0 | 128
 	futexWakePriv = 1 | 128
@@ -506,7 +505,7 @@ func readTPIDR() uint64
 func writeTPIDR(v uint64)
 func fpSpin(seed uint64, rounds int) uint64
 
-// testThreadState: per-thread TPIDR_EL0 and FP/SIMD registers survive time
+// testThreadState: the per-thread TLS register (what it leads to, on amd64) and FP/SIMD registers survive time
 // slicing, blocking and (on SMP) migration between CPUs.
 func testThreadState() {
 	const workers = 6

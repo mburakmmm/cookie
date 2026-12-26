@@ -502,7 +502,7 @@ func sysClone(ctx uintptr) {
 		setRet(ctx, negErrno(EFAULT))
 		return
 	}
-	if flags&cloneChildSettid != 0 && !accessOK(ctid, 4, true) {
+	if flags&cloneChildSettid != 0 && !accessOK(ctid, 4, true) || flags&cloneSettls != 0 && !tlsReady(tls) {
 		setRet(ctx, negErrno(EFAULT))
 		return
 	}

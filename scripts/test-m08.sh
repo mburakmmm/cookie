@@ -14,7 +14,7 @@
 # verifies the image. Raw logs: artifacts/logs/m08-<stamp>/.
 . "$(dirname "$0")/common.sh"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$ROOT/artifacts/logs/m08-$stamp"
+out="$LOGS/m08-$stamp"
 mkdir -p "$out"
 [ -f "$BUILD/cookie-m00.img" ] || { echo "no image; run scripts/build.sh" >&2; exit 1; }
 cp "$BUILD/cookie-m00.manifest.json" "$out/"

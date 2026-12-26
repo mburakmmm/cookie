@@ -125,6 +125,16 @@ func restartSyscall(t *thread) {
 //go:nosplit
 func ctxCopy(child, parent *thread) { child.ctx = parent.ctx }
 
+// tlsReady: the shim does not use the thread's TLS register.
+//
+//go:nosplit
+func tlsReady(tls uint64) bool { return true }
+
+// sysArch serves the system calls only this architecture has: none.
+//
+//go:nosplit
+func sysArch(ctx uintptr, nr uint64) bool { return false }
+
 // isSyscall: the exception was an SVC.
 //
 //go:nosplit

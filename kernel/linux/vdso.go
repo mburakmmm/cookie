@@ -60,7 +60,7 @@ func sysvHash(s string) (h uint32) {
 
 // vdsoImage builds the code page; sigreturn is the offset of that function.
 func vdsoImage() (img [pageSize]byte, sigreturn uintptr) {
-	const dyn, hash, versym, strtab, symtab, verdef = 0x100, 0x1c0, 0x200, 0x218, 0x2b0, 0x330
+	const dyn, hash, versym, strtab, symtab, verdef = 0x100, 0x1c0, 0x200, 0x218, 0x2b0, 0x348
 	p16 := func(o int, v uint16) { img[o], img[o+1] = byte(v), byte(v>>8) }
 	p32 := func(o int, v uint32) { put32(img[o:], v) }
 	p64 := func(o int, v uint64) { put64(img[o:], v) }
@@ -101,11 +101,11 @@ func vdsoImage() (img [pageSize]byte, sigreturn uintptr) {
 	at := 0
 	for i, name := range vdsoNames {
 		start := at
-		for ; [vdsoStep]byte(src[at:]) != vdsoMark; at += vdsoStep {
+		for ; [len(vdsoMark)]byte(src[at:]) != vdsoMark; at += vdsoStep {
 			copy(img[vdsoCode+at:], src[at:at+vdsoStep])
 		}
 		copy(img[vdsoCode+at:], vdsoMark[:])
-		at += vdsoStep
+		at += len(vdsoMark)
 		sigreturn = uintptr(vdsoCode + start)
 		if i+1 < len(vdsoNames) {
 			p32(hash+12+(i+1)*4, uint32(i+2))
@@ -115,7 +115,7 @@ func vdsoImage() (img [pageSize]byte, sigreturn uintptr) {
 		img[s+4] = 1<<4 | 2 // GLOBAL FUNC
 		p16(s+6, 1)
 		p64(s+8, uint64(sigreturn))
-		p64(s+16, uint64(at-vdsoStep-start))
+		p64(s+16, uint64(at-len(vdsoMark)-start))
 		p16(versym+(i+1)*2, 2)
 	}
 	so, ver := str("linux-vdso.so.1"), str(vdsoVersion)

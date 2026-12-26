@@ -305,7 +305,7 @@ func freeUserTables(root uintptr) {
 //
 //go:nosplit
 func Map(id int, va uintptr, prot int, src unsafe.Pointer, n uintptr) int {
-	if va&(arch.PageSize-1) != 0 || va >= rtVABase || va < arch.PageSize || n > arch.PageSize || id <= 0 || id >= maxMMs {
+	if va&(arch.PageSize-1) != 0 || va >= userVATop || va < arch.PageSize || n > arch.PageSize || id <= 0 || id >= maxMMs {
 		return 1
 	}
 	if n > 0 {
@@ -361,7 +361,7 @@ func memmoveBytes(dst, src, n uintptr) {
 //
 //go:nosplit
 func Unmap(id int, va, n uintptr) (freed uint64) {
-	if id <= 0 || id >= maxMMs || va >= rtVABase || n > rtVABase-va {
+	if id <= 0 || id >= maxMMs || va >= userVATop || n > userVATop-va {
 		return 0
 	}
 	d := apiLock()
@@ -397,7 +397,7 @@ func Unmap(id int, va, n uintptr) (freed uint64) {
 //
 //go:nosplit
 func Protect(id int, va, n uintptr, prot int) {
-	if id <= 0 || id >= maxMMs || va >= rtVABase || n > rtVABase-va {
+	if id <= 0 || id >= maxMMs || va >= userVATop || n > userVATop-va {
 		return
 	}
 	d := apiLock()
@@ -429,7 +429,7 @@ func Protect(id int, va, n uintptr, prot int) {
 //
 //go:nosplit
 func Present(id int, va uintptr) (present, writable bool) {
-	if id <= 0 || id >= maxMMs || va >= rtVABase {
+	if id <= 0 || id >= maxMMs || va >= userVATop {
 		return false, false
 	}
 	d := apiLock()
@@ -735,7 +735,7 @@ func CopyIn(id int, dst unsafe.Pointer, src, n uintptr) uintptr {
 	if n == 0 {
 		return 0
 	}
-	if id <= 0 || id >= maxMMs || src >= rtVABase || n > rtVABase-src {
+	if id <= 0 || id >= maxMMs || src >= userVATop || n > userVATop-src {
 		return 0
 	}
 	t := (*thread)(unsafe.Pointer(uintptr(arch.Thread())))
@@ -754,7 +754,7 @@ func CopyOut(id int, dst uintptr, src unsafe.Pointer, n uintptr) uintptr {
 	if n == 0 {
 		return 0
 	}
-	if id <= 0 || id >= maxMMs || dst >= rtVABase || n > rtVABase-dst {
+	if id <= 0 || id >= maxMMs || dst >= userVATop || n > userVATop-dst {
 		return 0
 	}
 	t := (*thread)(unsafe.Pointer(uintptr(arch.Thread())))
@@ -816,7 +816,7 @@ const pteShared = 1 << 55
 //
 //go:nosplit
 func MapFrame(id int, va, pa uintptr, prot int) int {
-	if va&(arch.PageSize-1) != 0 || pa&(arch.PageSize-1) != 0 || va >= rtVABase || va < arch.PageSize || id <= 0 || id >= maxMMs {
+	if va&(arch.PageSize-1) != 0 || pa&(arch.PageSize-1) != 0 || va >= userVATop || va < arch.PageSize || id <= 0 || id >= maxMMs {
 		return 1
 	}
 	if pa < memBase || pa >= memEnd {

@@ -26,7 +26,9 @@ func (c *fakeCtx) ptr() uintptr { return uintptr(unsafe.Pointer(c)) }
 
 func call(f func(uintptr), args ...uint64) int64 {
 	var c fakeCtx
-	copy(c[:], args)
+	for i, a := range args {
+		c[testArgs[i]/8] = a
+	}
 	f(c.ptr())
 	return int64(c[0])
 }
@@ -101,7 +103,7 @@ func TestMmapSemantics(t *testing.T) {
 	}
 	// A hint in the process half (e.g. the Go runtime's arena hints) is
 	// ignored: runtime mmaps always land in the runtime-domain window.
-	if r := call(sysMmapImpl, 0xc000000000, 1<<20, 0, anon, ^uint64(0), 0); r < int64(rtVABase) {
+	if r := call(sysMmapImpl, 0xc000000000, 1<<20, 0, anon, ^uint64(0), 0); uint64(r) < rtVABase || r < 0 && r > -4096 {
 		t.Fatalf("hint below the runtime window must be ignored: %#x", r)
 	}
 	hint := uint64(rtVABase + 0xc000000000)
@@ -109,7 +111,7 @@ func TestMmapSemantics(t *testing.T) {
 		t.Fatalf("free hint must be honoured: %#x", r)
 	}
 	// Same hint again: occupied, so a different address is chosen.
-	if r := call(sysMmapImpl, hint, 1<<20, rw, anon, ^uint64(0), 0); r == int64(hint) || r < 0 {
+	if r := call(sysMmapImpl, hint, 1<<20, rw, anon, ^uint64(0), 0); uint64(r) == hint || r < 0 && r > -4096 {
 		t.Fatalf("occupied hint: %#x", r)
 	}
 	// MAP_FIXED inside the PROT_NONE reservation commits a RW sub-range.

@@ -398,11 +398,6 @@ func onAltStack(t *thread, sp uint64) bool {
 	return t.altSize != 0 && sp-t.altSP <= t.altSize && sp > t.altSP
 }
 
-// Implemented in entry_<arch>.s: the rt_sigreturn syscall, for a handler
-// without SA_RESTORER (arm64: in place of the Linux vDSO trampoline).
-func sigreturnTramp()
-func sigreturnTrampPC() uintptr
-
 //go:nosplit
 func put64(a, v uint64) { *(*uint64)(unsafe.Pointer(uintptr(a))) = v }
 

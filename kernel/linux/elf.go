@@ -64,7 +64,7 @@ func parseELFHead(b []byte, size uint64) (*elfImage, error) {
 	typ := uint16(b[16]) | uint16(b[17])<<8
 	mach := uint16(b[18]) | uint16(b[19])<<8
 	if mach != emNative {
-		return bad("e_machine is not EM_AARCH64")
+		return bad("e_machine is not this machine's")
 	}
 	if typ != 2 && typ != 3 {
 		return bad("not ET_EXEC or ET_DYN")
@@ -350,7 +350,7 @@ func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias,
 			return 0, err
 		}
 	}
-	hw := shim.Snapshot().HWCAP &^ (1 << 11) // no HWCAP_CPUID: MRS emulation for EL0 is not provided
+	hw := shim.Snapshot().HWCAP & hwcapMask
 	c := p.cred
 	secure := uint64(0)
 	if p.secure {

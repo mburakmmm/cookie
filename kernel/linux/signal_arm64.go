@@ -22,7 +22,7 @@ const (
 
 // framePlace returns where the frame goes on a stack that ends at sp, and
 // the end of it with the frame record (fp, lr) above.
-func framePlace(sp uint64, fault bool) (frame, end uint64) {
+func framePlace(sp uint64, fault, _ bool) (frame, end uint64) {
 	size := uint64(sfReserved + fpsimdSize + termSize)
 	if fault {
 		size += esrSize
@@ -33,7 +33,8 @@ func framePlace(sp uint64, fault bool) (frame, end uint64) {
 
 func frameHandler(*sigaction) bool { return true }
 
-func putFrameRegs(b []byte, r *shim.UserRegs, n, addr uint64, fault bool) {
+func putFrameRegs(b []byte, r *shim.UserRegs, _ *sigaction, _, addr uint64, fault bool) {
+	n := len(b)
 	put64(b[n-16:], r.X[29])
 	put64(b[n-8:], r.X[30])
 	mc := b[sfUC+ucMcontext:]

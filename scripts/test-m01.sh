@@ -12,7 +12,7 @@
 . "$ROOT/scripts/gatelib.sh"
 runs="${RUNS:-5}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$ROOT/artifacts/logs/m01-$stamp"
+out="$LOGS/m01-$stamp"
 mkdir -p "$out"
 img="$BUILD/cookie-m00.img"
 [ -f "$img" ] || { echo "no image; run scripts/build.sh" >&2; exit 1; }
@@ -70,13 +70,15 @@ if [ "$SERIAL" = 1 ]; then
   later expect tcg-single-smp4 "$out/tcg-single-smp4.log" "${OK[@]}" "[shim] CPUs online=4"
 fi
 
+if [ $ARCH = arm64 ]; then
 spawn boot el2-smp2 MACHINE=virt,gic-version=3,virtualization=on SMP=2 -- m01
 later expect el2-entry "$out/el2-smp2.log" "${OK[@]}" "[shim] boot EL=2" "[shim] CPUs online=2"
+fi
 
-spawn boot virtio-rng ACCEL="$QEMU_ACCEL" RNG=1 CPU=cortex-a72 SMP=2 -- m01
+spawn boot virtio-rng ACCEL="$QEMU_ACCEL" RNG=1 CPU=$CPU_OLD SMP=2 -- m01
 later expect virtio-rng-entropy "$out/virtio-rng.log" "${OK[@]}" "[shim] entropy: virtio-rng"
 
-spawn boot no-entropy ACCEL="$QEMU_ACCEL" RNG=0 CPU=cortex-a72 --
+spawn boot no-entropy ACCEL="$QEMU_ACCEL" RNG=0 CPU=$CPU_OLD --
 later expect no-entropy-refused "$out/no-entropy.log" "FATAL: no entropy source" "[shim] POWEROFF" '!COOKIE-M00 RESULT'
 
 printf 'cookie-rx-line\n' > "$out/console-input.txt"

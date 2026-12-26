@@ -23,14 +23,71 @@ static void h_fault(int sig, ksiginfo *si, struct kucontext *uc) {
 	uc->mc.pc += 4; /* skip the faulting instruction */
 }
 static void h_badframe(int sig, ksiginfo *si, struct kucontext *uc) {
-	(void)sig; (void)si; uc->mc.pstate = 0x3c5; /* EL1h, DAIF masked: must be refused */
+	(void)sig; (void)si;
+#ifdef __x86_64__
+	uc->mc.cs = 0x10; /* the kernel's code segment: must be refused */
+#else
+	uc->mc.pstate = 0x3c5; /* EL1h, DAIF masked: must be refused */
+#endif
 }
 static void h_noop(int sig) { (void)sig; hits++; }
 /* Faulting accesses as fixed single instructions without writeback: the
  * fault handler skips exactly this instruction (pc += 4), so the compiler
  * must not fold address arithmetic into it (e.g. "strb w, [x0, #100]!"). */
+#ifdef __x86_64__ /* (filled up to four bytes) */
+static void poke8(u64 a) { __asm__ volatile("movb $0, (%%rdi)\n nop" :: "D"(a) : "memory"); }
+static void peek64(u64 a) { __asm__ volatile("mov (%%rdi), %%rax\n nop" :: "D"(a) : "rax", "memory"); }
+static void h_xmm(int sig) { (void)sig; hits++; __asm__ volatile("pcmpeqd %%xmm7, %%xmm7" ::: "xmm7"); }
+static void h_iopl(int sig, ksiginfo *si, struct kucontext *uc) { (void)sig; (void)si; hits++; uc->mc.pstate |= 0x3000; }
+
+/* What x86-64 has of its own: exceptions, red zone, vector state, flags. */
+static void x86_tests(int me) {
+	sigact(8 /* SIGFPE */, h_fault, SA_SIGINFO, 0, 1);
+	hits = 0; __asm__ volatile("ud2\n nop\n nop");
+	check("sigill-ud2", hits == 1 && last_code == 2, "code", last_code);
+	hits = 0; __asm__ volatile("int3\n nop\n nop\n nop\n nop");
+	check("sigtrap-int3", hits == 1 && last_code == 0x80, "code", last_code);
+	hits = 0; __asm__ volatile("mov %%cr0, %%rax\n nop" ::: "rax");
+	check("sigsegv-cr0", hits == 1 && last_code == 0x80 && last_addr == 0, "code", last_code);
+	hits = 0; __asm__ volatile("hlt\n nop\n nop\n nop");
+	check("sigsegv-hlt", hits == 1 && last_code == 0x80, "code", last_code);
+	hits = 0; __asm__ volatile("inb $0x60, %%al\n nop\n nop" ::: "rax");
+	check("sigsegv-port", hits == 1 && last_code == 0x80, "code", last_code);
+	hits = 0; peek64(0x123456789abcdef0UL);
+	check("sigsegv-noncanonical", hits == 1 && last_code == 0x80 && last_addr == 0, "code", last_code);
+	hits = 0; __asm__ volatile("cltd\n idivl %%ecx\n nop\n nop" :: "a"(1), "c"(0) : "rdx");
+	check("sigfpe-divide", hits == 1 && last_code == 1, "code", last_code);
+	u32 on = 0x1f80 & ~0x200u, off = 0x1f80;
+	hits = 0; __asm__ volatile("ldmxcsr %0\n mov $0x3f800000, %%eax\n movd %%eax, %%xmm0\n xorps %%xmm1, %%xmm1\n divss %%xmm1, %%xmm0\n ldmxcsr %1" :: "m"(on), "m"(off) : "rax", "xmm0", "xmm1");
+	if (hits == 0) os("INFO sigfpe-sse-divide: not run, this CPU raises no SSE exceptions (QEMU TCG)\n");
+	else check("sigfpe-sse-divide", hits == 1 && last_code == 3, "code", last_code);
+	sigact(SIGUSR1, h_xmm, 0, 0, 1);
+	u64 a = 0, z = 0; i64 tid = gettid();
+	hits = 0;
+	__asm__ volatile("movq %4, %%xmm7\n mov %4, -8(%%rsp)\n mov %4, -128(%%rsp)\n mov $234, %%eax\n syscall\n"
+	                 " movq %%xmm7, %0\n mov -8(%%rsp), %1\n xor -128(%%rsp), %1"
+	                 : "=&r"(a), "=&r"(z) : "D"((i64)me), "S"(tid), "r"(0x1122334455667788UL), "d"((i64)SIGUSR1) : "rax", "rcx", "r11", "xmm7", "memory");
+	check("xmm-across-signal", hits == 1 && a == 0x1122334455667788UL, 0, 0);
+	check("red-zone-kept", z == 0, 0, 0);
+	sigact(SIGUSR1, h_iopl, SA_SIGINFO, 0, 1);
+	hits = 0; tgkill(me, tid, SIGUSR1);
+	u64 fl; __asm__ volatile("pushfq\n pop %0" : "=r"(fl));
+	check("sigreturn-iopl-ignored", hits == 1 && (fl & 0x3000) == 0, 0, 0);
+	i64 c = fork();
+	if (c == 0) {
+		sigact(SIGSEGV, 0, 0, 0, 0);
+		sigact(SIGUSR2, h_noop, 0, 0, 0); /* x86-64 has no other way back */
+		tgkill(getpid(), gettid(), SIGUSR2);
+		exit_group(0);
+	}
+	int st = 0;
+	wait4(c, &st, 0);
+	check("no-restorer-segv", WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV, "status", st);
+}
+#else
 static void poke8(u64 a) { __asm__ volatile("strb wzr, [%0]" :: "r"(a) : "memory"); }
 static void peek64(u64 a) { u64 v; __asm__ volatile("ldr %0, [%1]" : "=r"(v) : "r"(a) : "memory"); (void)v; }
+#endif
 
 int main(int argc, char **argv, char **envp, u64 *auxv) {
 	(void)argc; (void)argv; (void)envp; (void)auxv;
@@ -44,9 +101,13 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	hits = 0; tgkill(me, gettid(), SIGUSR1);
 	check("tgkill-handler", hits == 1 && last_code == -6 && last_pid == me, "code", last_code);
 	/* 2. without SA_RESTORER the kernel's return trampoline is used */
+#ifdef __x86_64__
+	sigact(SIGUSR2, h_noop, 0, 0, 1);
+#else
 	sigact(SIGUSR2, h_noop, 0, 0, 0);
 	hits = 0; tgkill(me, gettid(), SIGUSR2);
 	check("handler-without-restorer", hits == 1, 0, 0);
+#endif
 	/* 3. a blocked signal stays pending and arrives on unblock */
 	u64 old;
 	sigmask_set(0, SIGBIT(SIGUSR2), &old);
@@ -89,6 +150,9 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	check("sigsegv-readonly-accerr", hits == 1 && last_code == 2 && last_addr == (u64)ro + 100, "code", last_code);
 	hits = 0; peek64(KERNEL_VA);
 	check("sigsegv-kernel-va", hits == 1 && last_addr == KERNEL_VA, 0, 0);
+#ifdef __x86_64__
+	x86_tests(me);
+#else
 	hits = 0; __asm__ volatile("udf #0");
 	check("sigill-udf", hits == 1 && last_code == 1, "code", last_code);
 	hits = 0; __asm__ volatile("brk #0");
@@ -101,7 +165,8 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	check("sigill-hvc", hits == 1, 0, 0);
 	hits = 0; __asm__ volatile("smc #0");
 	check("sigill-smc", hits == 1, 0, 0);
-	/* 9. a frame that asks for EL1 is refused: SIGSEGV kills the child */
+#endif
+	/* 9. a frame that asks for the kernel's level is refused: SIGSEGV kills the child */
 	i64 c = fork();
 	if (c == 0) {
 		sigact(SIGSEGV, 0, 0, 0, 0); /* SIG_DFL: the refused frame's SIGSEGV must kill */
@@ -112,7 +177,7 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	}
 	int st = 0;
 	wait4(c, &st, 0);
-	check("sigreturn-el1-pstate-refused", WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV, "status", st);
+	check("sigreturn-kernel-level-refused", WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV, "status", st);
 	/* 10. default action terminates; ignored signal does nothing */
 	c = fork();
 	if (c == 0) { for (;;) msleep(1000); }

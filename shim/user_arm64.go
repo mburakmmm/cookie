@@ -77,6 +77,9 @@ type UserRegs struct {
 	_              uint32
 }
 
+// NewUserRegs is the context a program starts with.
+func NewUserRegs(pc, sp uint64) UserRegs { return UserRegs{PC: pc, SP: sp} }
+
 //go:nosplit
 func getRegs(ctx uintptr, r *UserRegs) {
 	for i := 0; i < 31; i++ {

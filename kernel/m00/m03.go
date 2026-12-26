@@ -39,7 +39,7 @@ func (b *lockedBuf) String() string {
 }
 
 func userImage(name string) []byte {
-	b, err := userbin.ReadFile("userbin/" + name + ".elf")
+	b, err := userbin.ReadFile(payloadDir + "/userbin/" + name + ".elf")
 	if err != nil {
 		panic(err)
 	}
@@ -82,9 +82,9 @@ func testIsolation(k *linux.Kernel, out *lockedBuf) {
 		{[]string{"evil", "physmap"}, 11},
 		{[]string{"evil", "jmpkern"}, 11},
 		{[]string{"evil", "stack"}, 11},
-		{[]string{"evil", "daif"}, 4},
-		{[]string{"evil", "ttbr"}, 4},
-		{[]string{"evil", "psci"}, 4},
+		{[]string{"evil", "daif"}, sigPrivileged},
+		{[]string{"evil", "ttbr"}, sigPrivileged},
+		{[]string{"evil", "psci"}, sigPrivileged},
 		{[]string{"evil", "sigreturn"}, 11},
 	}
 	var procs []*linux.Process

@@ -131,6 +131,12 @@ func (k *Kernel) sysPpoll(t *Thread, fds uint64, nfds uint64, tsp, sigmask, size
 	if e != 0 {
 		return e
 	}
+	return k.poll(t, fds, nfds, d, func(end time.Time) { k.writeRemaining(t, tsp, end) }, sigmask, size)
+}
+
+// poll waits for d (negative: without end); left gets the deadline to write
+// the time that remains.
+func (k *Kernel) poll(t *Thread, fds, nfds uint64, d time.Duration, left func(time.Time), sigmask, size uint64) int64 {
 	raw := make([]byte, nfds*8)
 	if k.copyInLocked(t.p, fds, raw) != nil {
 		return -EFAULT
@@ -163,7 +169,7 @@ func (k *Kernel) sysPpoll(t *Thread, fds uint64, nfds uint64, tsp, sigmask, size
 				return -EFAULT
 			}
 			if d > 0 {
-				k.writeRemaining(t, tsp, deadline)
+				left(deadline)
 			}
 			return int64(n)
 		}
@@ -171,7 +177,7 @@ func (k *Kernel) sysPpoll(t *Thread, fds uint64, nfds uint64, tsp, sigmask, size
 		if d > 0 {
 			if wait = time.Until(deadline); wait <= 0 {
 				k.copyOutLocked(t.p, fds, raw)
-				k.writeRemaining(t, tsp, deadline)
+				left(deadline)
 				return 0
 			}
 		}
@@ -181,7 +187,7 @@ func (k *Kernel) sysPpoll(t *Thread, fds uint64, nfds uint64, tsp, sigmask, size
 		}
 		if !woken {
 			if d > 0 {
-				k.writeRemaining(t, tsp, deadline)
+				left(deadline)
 			}
 			return -EINTR // ERESTARTNOHAND
 		}
@@ -189,13 +195,19 @@ func (k *Kernel) sysPpoll(t *Thread, fds uint64, nfds uint64, tsp, sigmask, size
 }
 
 func (k *Kernel) sysPselect6(t *Thread, nfds int, rfds, wfds, efds, tsp, sigdata uint64) int64 {
-	if nfds < 0 || nfds > maxFDs {
-		return -EINVAL
-	}
 	d, e := k.timeoutArg(t, tsp)
 	if e != 0 {
 		return e
 	}
+	return k.selectFDs(t, nfds, rfds, wfds, efds, d, func(end time.Time) { k.writeRemaining(t, tsp, end) }, sigdata)
+}
+
+// selectFDs: d and left as poll's.
+func (k *Kernel) selectFDs(t *Thread, nfds int, rfds, wfds, efds uint64, d time.Duration, left func(time.Time), sigdata uint64) int64 {
+	if nfds < 0 || nfds > maxFDs {
+		return -EINVAL
+	}
+	var e int64
 	words := (nfds + 63) / 64
 	read := func(va uint64) ([]uint64, int64) {
 		s := make([]uint64, words)
@@ -259,7 +271,7 @@ func (k *Kernel) sysPselect6(t *Thread, nfds int, rfds, wfds, efds, tsp, sigdata
 			if wait != 0 && (d < 0 || wait > 0) {
 				woken, to := k.blockLocked(t, k.fdChange, wait)
 				if !woken && !to {
-					k.writeRemaining(t, tsp, deadline)
+					left(deadline)
 					return -EINTR
 				}
 				if !to {
@@ -282,7 +294,7 @@ func (k *Kernel) sysPselect6(t *Thread, nfds int, rfds, wfds, efds, tsp, sigdata
 			}
 		}
 		if d > 0 {
-			k.writeRemaining(t, tsp, deadline)
+			left(deadline)
 		}
 		return int64(n)
 	}

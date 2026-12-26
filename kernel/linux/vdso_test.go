@@ -28,7 +28,7 @@ func TestUserVDSO(t *testing.T) {
 		}
 		at[n] = uintptr(le64(s[8:]))
 	}
-	if at["__kernel_rt_sigreturn"] != sr || le32(img[sr:]) != 0xd2801168 || le32(img[sr+4:]) != 0xd4000001 {
+	if !vdsoSigreturnOK(img[:], sr, at) {
 		t.Fatal("sigreturn")
 	}
 	mem, err := syscall.Mmap(-1, 0, 3*16384, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
@@ -41,7 +41,7 @@ func TestUserVDSO(t *testing.T) {
 	base := 16384 - pageSize
 	copy(mem[base:], img[:])
 	d := (*[pageSize / 8]uint64)(unsafe.Pointer(&mem[16384]))
-	freq := arch.ReadCNTFRQ()
+	freq := vdsoTestFreq()
 	boot := arch.Counter() - 5*freq
 	mono, real := int64(-2e9), int64(1797000000e9)
 	d[0], d[1], d[2], d[3], d[4] = 1<<32, boot, freq, uint64(mono), uint64(real)
@@ -56,7 +56,7 @@ func TestUserVDSO(t *testing.T) {
 	for clk, off := range map[uintptr]int64{0: real, 5: real, 1: mono, 4: mono, 6: mono, 7: mono} {
 		var ts [2]int64
 		lo := now() + off
-		if r := uvdsoCall(fn("__kernel_clock_gettime"), clk, uintptr(unsafe.Pointer(&ts))); r != 0 {
+		if r := uvdsoCall(fn(vdsoNames[0]), clk, uintptr(unsafe.Pointer(&ts))); r != 0 {
 			t.Fatal(r)
 		}
 		if got := ts[0]*1e9 + ts[1]; got < lo || got > now()+off || ts[1] >= 1e9 {
@@ -65,7 +65,7 @@ func TestUserVDSO(t *testing.T) {
 	}
 	var tv [2]int64
 	lo := (now() + real) / 1000
-	if r := uvdsoCall(fn("__kernel_gettimeofday"), uintptr(unsafe.Pointer(&tv)), 0); r != 0 || tv[0]*1e6+tv[1] < lo || tv[0]*1e6+tv[1] > (now()+real)/1000 {
+	if r := uvdsoCall(fn(vdsoNames[1]), uintptr(unsafe.Pointer(&tv)), 0); r != 0 || tv[0]*1e6+tv[1] < lo || tv[0]*1e6+tv[1] > (now()+real)/1000 {
 		t.Fatalf("gettimeofday %d %v", r, tv)
 	}
 }

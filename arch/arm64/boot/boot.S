@@ -19,7 +19,9 @@
  * Position independent: only PC-relative references (adr/adrp), so the stub
  * runs at whatever 2 MiB-aligned address QEMU loads it.
  */
-#include "bootinfo.h"
+#include "../../boot/bootinfo.h"
+
+#define PHYS_OFF       0xffff000000000000
 
 #define PAGE_SIZE      4096
 #define BLOCK_2M       0x200000

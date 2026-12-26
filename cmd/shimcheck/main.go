@@ -5,8 +5,9 @@
 //     runtime leaf assembly routines is reachable;
 //   - no function calls runtime.morestack* (all are nosplit);
 //   - no write barrier, allocation, panic or other runtime entry is reachable;
-//   - compiled Go code never dereferences the g register (R28) — g belongs to
-//     the interrupted goroutine and is only saved/restored by the entry asm;
+//   - compiled Go code never dereferences the g register (R28; R14 on amd64,
+//     where the ABI0 wrappers load it) — g belongs to the interrupted goroutine
+//     and is only saved/restored by the entry asm;
 //   - indirect calls exist only at the documented finalSwitch stack reset.
 //
 // It disassembles with the pinned toolchain's `go tool objdump`.
@@ -15,6 +16,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"debug/elf"
 	"flag"
 	"fmt"
 	"os"
@@ -34,6 +36,9 @@ var (
 		"cookie/shim.restoreCtx.abi0":     true,
 		"cookie/shim.bootEntry.abi0":      true,
 		"cookie/shim.secondaryEntry.abi0": true,
+		"cookie/shim.enterShim.abi0":      true,
+		"cookie/shim.nestedEntry.abi0":    true,
+		"cookie/shim.syscallEntry.abi0":   true,
 	}
 	// Runtime leaf assembly with no g/stack dependence (NOSPLIT|NOFRAME).
 	runtimeLeaf = map[string]bool{
@@ -47,7 +52,11 @@ var (
 	textRE   = regexp.MustCompile(`^TEXT (\S+)\(SB\)`)
 	directRE = regexp.MustCompile(`\b(CALL|JMP|B|BL)\s+([A-Za-z0-9_./∕·*()\[\]{}-]+?)(\+\d+)?\(SB\)`)
 	indirRE  = regexp.MustCompile(`\b(CALL|JMP|BLR|BR)\s+\(R\d+\)`)
-	gUseRE   = regexp.MustCompile(`\(g\)|,\s*g\b|\bg\s*,|\(g,|, g\)`)
+	// amd64
+	indirX86RE = regexp.MustCompile(`\b(CALL|JMP)\s+(\S*\([A-Z]|[A-Z]+\d*\s*$|\*)`)
+	gUseX86RE  = regexp.MustCompile(`\bR14\b`)
+	gLoadX86RE = regexp.MustCompile(`^MOVQ FS:0xfffffff8, R14\s*$`)
+	gUseRE     = regexp.MustCompile(`\(g\)|,\s*g\b|\bg\s*,|\(g,|, g\)`)
 )
 
 type fn struct {
@@ -62,6 +71,17 @@ func main() {
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: shimcheck [-go path] kernel.elf")
 		os.Exit(2)
+	}
+	f, err := elf.Open(flag.Arg(0))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "shimcheck:", err)
+		os.Exit(2)
+	}
+	amd64 := f.Machine == elf.EM_X86_64
+	f.Close()
+	if amd64 {
+		// SYSCALL's entry is reached through a system register.
+		roots = append(roots, "cookie/shim.syscallEntry.abi0")
 	}
 	cmd := exec.Command(*goBin, "tool", "objdump", "-s", `^(cookie/|runtime\.(memmove|memclrNoHeapPointers|duffzero|duffcopy)$)`, flag.Arg(0))
 	var out bytes.Buffer
@@ -127,14 +147,18 @@ func main() {
 				}
 				queue = append(queue, t)
 			}
-			if indirRE.MatchString(l) {
+			if indirRE.MatchString(l) || amd64 && indirX86RE.MatchString(instr(l)) {
 				if tgt, ok := indirectAllow[name]; ok {
 					queue = append(queue, tgt)
 				} else {
 					problems = append(problems, name+": indirect call/jump: "+strings.TrimSpace(l))
 				}
 			}
-			if !gAllow[name] && gUseRE.MatchString(instr(l)) {
+			usesG := gUseRE.MatchString(instr(l))
+			if amd64 {
+				usesG = gUseX86RE.MatchString(instr(l)) && !gLoadX86RE.MatchString(instr(l))
+			}
+			if !gAllow[name] && usesG {
 				problems = append(problems, name+": uses g register: "+strings.TrimSpace(l))
 			}
 		}

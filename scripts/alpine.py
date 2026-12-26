@@ -6,16 +6,21 @@ name and sha256 in tests/m07/packages.lock.
   alpine.py size CACHE PKG...   resolve only: package count and download size
   alpine.py fetch CACHE         download what the lock names, verify sha256
 ALPINE_LOCK selects another lock file (M07H: tests/m07h/packages.lock).
+ARCH=amd64: x86_64, locked in packages.amd64.lock beside it.
 Packages already in the minirootfs (its /lib/apk/db/installed) are left out.
 """
 import hashlib, io, os, re, sys, tarfile, urllib.request
 
 REL = "3.21"
-ARCH = "aarch64"
-MINI = ("alpine-minirootfs-3.21.10-aarch64.tar.gz",
-        "fc957a820e80660eec7c1dde2b619385f153f1c04d0eb537449eb6b6c24ba107")
+GOARCH = os.environ.get("ARCH", "arm64")
+ARCH = {"arm64": "aarch64", "amd64": "x86_64"}[GOARCH]
+MINI = (f"alpine-minirootfs-3.21.10-{ARCH}.tar.gz",
+        {"arm64": "fc957a820e80660eec7c1dde2b619385f153f1c04d0eb537449eb6b6c24ba107",
+         "amd64": "d225c786541b5ae5ba006ef541701d9ecc7e732bd16317c08adfb93212345efa"}[GOARCH])
 BASE = f"https://dl-cdn.alpinelinux.org/alpine/v{REL}"
 LOCK = os.environ.get("ALPINE_LOCK") or os.path.join(os.path.dirname(__file__), "..", "tests", "m07", "packages.lock")
+if GOARCH != "arm64":
+    LOCK = LOCK.replace("packages.lock", f"packages.{GOARCH}.lock")
 
 def get(url, path):
     if not os.path.exists(path):

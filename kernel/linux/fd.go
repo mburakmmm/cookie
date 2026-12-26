@@ -15,8 +15,7 @@ const (
 	oAccmode, oRDONLY, oWRONLY, oRDWR = 3, 0, 1, 2
 	oCreat, oExcl, oNoctty, oTrunc    = 0100, 0200, 0400, 01000
 	oAppend, oNonblock, oDsync        = 02000, 04000, 010000
-	oDirectory, oNofollow, oDirect    = 040000, 0100000, 0200000 // arm64 values
-	oLargefile, oNoatime, oCloexec    = 0400000, 01000000, 02000000
+	oNoatime, oCloexec                = 01000000, 02000000 // O_DIRECTORY and others: sysno_<arch>.go
 	oPath, oTmpfile                   = 010000000, 020000000
 )
 

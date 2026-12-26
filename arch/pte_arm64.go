@@ -8,8 +8,12 @@ const (
 	PTERuntimeRO = PTERuntimeRW | PTEAPRO
 	PTERuntimeRX = PTERuntimeRO &^ PTEPXN
 	PTEDevice    = PTEValid | PTETable | PTEAF | PTEPXN | PTEUXN // AttrIdx0
-	// Identity mapping of firmware code (PTENG: not global).
-	PTEFirmwareRX = PTERuntimeRX | PTENG
+	// The same in a root of its own (the firmware's identity mapping): not
+	// global.
+	PTELocalRW     = PTERuntimeRW | PTENG
+	PTELocalRO     = PTERuntimeRO | PTENG
+	PTELocalDevice = PTEDevice | PTENG
+	PTEFirmwareRX  = PTERuntimeRX | PTENG
 
 	pteUserRO = PTERuntimeRO | PTENG | PTEAPUser // PXN and UXN
 )

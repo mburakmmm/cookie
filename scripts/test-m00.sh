@@ -5,7 +5,7 @@
 . "$(dirname "$0")/common.sh"
 boots="${BOOTS:-10}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$ROOT/artifacts/logs/m00-$stamp"
+out="$LOGS/m00-$stamp"
 mkdir -p "$out"
 img="$BUILD/cookie-m00.img"
 [ -f "$img" ] || { echo "no image; run scripts/build.sh" >&2; exit 1; }

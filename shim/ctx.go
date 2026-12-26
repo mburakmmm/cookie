@@ -8,7 +8,7 @@ func ctxField(ctx uintptr, off uintptr) uint64 { return *(*uint64)(unsafe.Pointe
 //go:nosplit
 func ctxSetField(ctx uintptr, off uintptr, v uint64) { *(*uint64)(unsafe.Pointer(ctx + off)) = v }
 
-// Implemented in entry_arm64.s.
+// Implemented in entry_<arch>.s.
 func vectors()
 func bootEntry()
 func commonEntry()

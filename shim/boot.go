@@ -7,7 +7,7 @@ import (
 	"cookie/arch"
 )
 
-// Bootinfo layout (mirror of arch/arm64/boot/bootinfo.h; layout_test.go).
+// Bootinfo layout (mirror of arch/boot/bootinfo.h; layout_arm64_test.go).
 const (
 	biMagicValue   = 0x4942454b4f4f43
 	biVersionValue = 1
@@ -112,14 +112,9 @@ func bootInitRuntime() uintptr {
 		return 8
 	}
 
-	// Trap stack with guard page.
-	for i := uintptr(1); i <= trapStackPages; i++ {
-		pa := allocFrame()
-		if pa == 0 || !mapPage(kRoot, trapStackBase+i*arch.PageSize, pa, arch.PTERuntimeRW) {
-			return 9
-		}
+	if !bootTrapStack() {
+		return 9
 	}
-	biSet(biOutTrapSP, uint64(trapStackBase+(trapStackPages+1)*arch.PageSize))
 
 	// Main thread stack + Linux initial process stack.
 	if !vmaAdd(stackTop-stackSize, stackTop, protRead|protWrite, vmaStack) {
@@ -154,6 +149,45 @@ func bootInitRuntime() uintptr {
 
 	logHex("entering stock Go runtime at ELF entry ", uint64(elfEntry))
 	return 0
+}
+
+// bootTrapStack maps the boot CPU's trap stack, once.
+//
+//go:nosplit
+func bootTrapStack() bool {
+	if bi(biOutTrapSP) != 0 {
+		return true
+	}
+	top, ok := mapTrapStack(0)
+	biSet(biOutTrapSP, uint64(top))
+	return ok
+}
+
+// bootSegments records the runtime domain's VMAs: the ELF segments as loaded
+// by the stub.
+//
+//go:nosplit
+func bootSegments() bool {
+	nseg := int(bi(biNSeg))
+	for i := 0; i < nseg && i < biMaxSegs; i++ {
+		base := uintptr(biSegs + i*biSegSize)
+		start, end, flags := uintptr(bi(base)), uintptr(bi(base+8)), bi(base+16)
+		var prot uint32
+		if flags&4 != 0 {
+			prot |= protRead
+		}
+		if flags&2 != 0 {
+			prot |= protWrite
+		}
+		if flags&1 != 0 {
+			prot |= protExec
+		}
+		if !vmaAdd(start, end, prot, vmaImage) {
+			return false
+		}
+	}
+	elfEntry = uintptr(bi(biELFEntry))
+	return true
 }
 
 // unmapIdentity clears 2 MiB block entries in TTBR0 for [start, end).

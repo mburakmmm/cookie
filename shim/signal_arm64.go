@@ -38,6 +38,11 @@ const (
 	minSigStkSz = 5120
 )
 
+// Implemented in entry_arm64.s: the rt_sigreturn syscall, for a handler
+// without SA_RESTORER (in place of the Linux vDSO trampoline).
+func sigreturnTramp()
+func sigreturnTrampPC() uintptr
+
 // faultCode is what the exception says about its cause.
 //
 //go:nosplit

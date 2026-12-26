@@ -115,8 +115,7 @@ func (k *Kernel) Spawn(name string, image []byte, argv, envp []string, cred Cred
 		k.dropProcessLocked(p)
 		return nil, err
 	}
-	var r shim.UserRegs
-	r.PC, r.SP = entry, sp
+	r := shim.NewUserRegs(entry, sp)
 	t, err := k.newThreadLocked(p, &r)
 	if err != nil {
 		mm.free()

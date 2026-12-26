@@ -76,6 +76,7 @@ func pciVirtio(f *pci.Fn, t *virtio.Transport) bool {
 	if !t.Complete() {
 		return false
 	}
+	t.MSIX = pciMSIX(f)
 	f.Start(true)
 	return true
 }

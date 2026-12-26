@@ -45,7 +45,7 @@ func TestParseELF(t *testing.T) {
 	}
 	bad := map[string][]byte{
 		"magic":          append([]byte("\x7fELX"), good[4:]...),
-		"machine":        mkELF(62, 2, []phdr{text}, 0x2000),
+		"machine":        mkELF(3, 2, []phdr{text}, 0x2000),
 		"type":           mkELF(emNative, 1, []phdr{text}, 0x2000),
 		"interp-no-nul":  withBytes(mkELF(emNative, 2, []phdr{{ptInterp, pfR, 0x100, 0, 7, 7}, text}, 0x2000), 0x100, "/lib/ld"),
 		"interp-twice":   withBytes(mkELF(emNative, 2, []phdr{{ptInterp, pfR, 0x100, 0, 8, 8}, {ptInterp, pfR, 0x100, 0, 8, 8}, text}, 0x2000), 0x100, "/lib/ld\x00"),

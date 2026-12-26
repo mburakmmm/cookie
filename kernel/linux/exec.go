@@ -216,7 +216,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	if abs, ok := k.realpathLocked(t, path); ok {
 		p.exePath = abs
 	}
-	t.regs = shim.UserRegs{PC: entry, SP: sp}
+	t.regs = shim.NewUserRegs(entry, sp)
 	p.execTime = time.Now()
 	return 0, true
 }

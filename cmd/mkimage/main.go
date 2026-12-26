@@ -1,9 +1,9 @@
 // Command mkimage assembles the Cookie boot image:
 //
-//	[ boot stub (Linux arm64 Image header) | pad 4 KiB | stock Go ELF, byte-exact ]
+//	[ boot stub (arm64: Linux Image header; both: PE32+) | pad 4 KiB | stock Go ELF, byte-exact ]
 //
-// It validates the Go ELF (ELF64 LE, EM_AARCH64, ET_EXEC, static, stock
-// linux/arm64 CGO_ENABLED=0 build info), resolves the shim entry symbols from
+// It validates the Go ELF (ELF64 LE, the stub's machine, ET_EXEC, static,
+// stock linux CGO_ENABLED=0 build info), resolves the shim entry symbols from
 // the ELF symbol table, patches only the stub's parameter block, and writes a
 // provenance manifest (JSON) with SHA-256 of every input and the output.
 // The Go ELF bytes are never modified.
@@ -105,13 +105,23 @@ func symbol(f *elf.File, name string) (uint64, error) {
 	return 0, fmt.Errorf("symbol %q not found", name)
 }
 
-func validateKernel(path string, raw []byte, wantGo string) (*elf.File, *buildinfo.BuildInfo, error) {
+// machines are the architectures of a kernel, by the stub's ELF machine.
+var machines = map[elf.Machine]struct {
+	goarch  string
+	pe      uint16 // the PE header's machine
+	vecMask uint64 // alignment of the vectors
+}{
+	elf.EM_AARCH64: {"arm64", 0xaa64, 0x7ff},
+	elf.EM_X86_64:  {"amd64", 0x8664, 0xf},
+}
+
+func validateKernel(path string, raw []byte, wantGo string, mach elf.Machine) (*elf.File, *buildinfo.BuildInfo, error) {
 	f, err := elf.NewFile(bytes.NewReader(raw))
 	if err != nil {
 		return nil, nil, err
 	}
-	if f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB || f.Machine != elf.EM_AARCH64 || f.Type != elf.ET_EXEC {
-		return nil, nil, errors.New("kernel must be ELF64 LE EM_AARCH64 ET_EXEC")
+	if f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB || f.Machine != mach || f.Type != elf.ET_EXEC {
+		return nil, nil, errors.New("kernel must be ELF64 LE ET_EXEC of the stub's machine")
 	}
 	for _, p := range f.Progs {
 		switch p.Type {
@@ -132,7 +142,7 @@ func validateKernel(path string, raw []byte, wantGo string) (*elf.File, *buildin
 	if wantGo != "" && bi.GoVersion != wantGo {
 		return nil, nil, fmt.Errorf("built with %s, pinned toolchain is %s", bi.GoVersion, wantGo)
 	}
-	want := map[string]string{"GOOS": "linux", "GOARCH": "arm64", "CGO_ENABLED": "0"}
+	want := map[string]string{"GOOS": "linux", "GOARCH": machines[mach].goarch, "CGO_ENABLED": "0"}
 	got := map[string]string{}
 	for _, s := range bi.Settings {
 		got[s.Key] = s.Value
@@ -170,7 +180,11 @@ func main() {
 	if err != nil {
 		die("stub: %v", err)
 	}
-	if !bytes.Equal(flat[56:60], []byte("ARM\x64")) {
+	mach, ok := machines[stub.Machine]
+	if !ok {
+		die("stub: machine %v", stub.Machine)
+	}
+	if stub.Machine == elf.EM_AARCH64 && !bytes.Equal(flat[56:60], []byte("ARM\x64")) {
 		die("stub lacks the arm64 Image magic")
 	}
 	poff, err := symbol(stub, "cookie_params")
@@ -185,7 +199,7 @@ func main() {
 	if err != nil {
 		die("%v", err)
 	}
-	kf, bi, err := validateKernel(*kernelPath, kraw, *goVersion)
+	kf, bi, err := validateKernel(*kernelPath, kraw, *goVersion, stub.Machine)
 	if err != nil {
 		die("kernel: %v", err)
 	}
@@ -197,8 +211,8 @@ func main() {
 	if err != nil {
 		die("kernel: %v", err)
 	}
-	if vec&0x7ff != 0 {
-		die("vectors at %#x not 2 KiB aligned", vec)
+	if vec&mach.vecMask != 0 {
+		die("vectors at %#x not aligned", vec)
 	}
 
 	elfOff := (uint64(len(flat)) + pageSize - 1) &^ (pageSize - 1)
@@ -212,7 +226,7 @@ func main() {
 	le.PutUint64(img[poff+24:], vec)
 	le.PutUint64(img[poff+32:], entry)
 	le.PutUint64(img[16:], imgSize) // Image header image_size
-	if err := patchPE(img, imgSize); err != nil {
+	if err := patchPE(img, imgSize, mach.pe); err != nil {
 		die("stub: %v", err)
 	}
 	if !bytes.Equal(img[elfOff:elfOff+uint64(len(kraw))], kraw) {
@@ -244,16 +258,16 @@ func main() {
 	fmt.Printf("mkimage: kernel %s sha256=%s go=%s entry=%s vectors=%s\n", *kernelPath, m.KernelSHA256, bi.GoVersion, m.Entry, m.VectorsVA)
 }
 
-// patchPE fills in the sizes of the stub's PE32+ header (the Image is also
-// an EFI application, arch/arm64/boot/boot.S): one section from 0x1000 to
+// patchPE fills in the sizes of the stub's PE32+ header (the image is
+// an EFI application, arch/<arch>/boot/boot.S): one section from 0x1000 to
 // the end of the page-padded image.
-func patchPE(img []byte, size uint64) error {
+func patchPE(img []byte, size uint64, machine uint16) error {
 	le := binary.LittleEndian
 	if string(img[:2]) != "MZ" {
 		return errors.New("no MZ signature in the Image header")
 	}
 	pe := uint64(le.Uint32(img[0x3c:]))
-	if pe+24 > 0x1000 || string(img[pe:pe+4]) != "PE\x00\x00" || le.Uint16(img[pe+4:]) != 0xaa64 || le.Uint16(img[pe+6:]) != 1 {
+	if pe+24 > 0x1000 || string(img[pe:pe+4]) != "PE\x00\x00" || le.Uint16(img[pe+4:]) != machine || le.Uint16(img[pe+6:]) != 1 {
 		return errors.New("bad PE header")
 	}
 	opt := pe + 24

@@ -27,7 +27,7 @@
 #define KIND_LOWER_OTHER 10
 #define KIND_LOWER_A32   11
 
-// Bootinfo fields consumed by bootEntry (see arch/arm64/boot/bootinfo.h).
+// Bootinfo fields consumed by bootEntry (see arch/boot/bootinfo.h).
 #define BI_ELF_ENTRY    128
 #define BI_OUT_SP       384
 #define BI_OUT_TRAP_SP  392

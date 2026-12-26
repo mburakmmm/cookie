@@ -18,6 +18,8 @@ def runs(path):
             continue
         if pending:
             line, pending = pending + line, ""
+        if cur is None and "== RUN " in line:  # (the firmware leaves its last line open)
+            line = line[line.index("== RUN "):]
         if line.startswith("== RUN "):
             cur = line[7:]
             out[cur] = []

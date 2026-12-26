@@ -5,37 +5,38 @@ mkdir -p "$BUILD"
 [ "$(go env GOVERSION)" = "$GO_VERSION" ] || { echo "build: wrong Go toolchain" >&2; exit 1; }
 # M04 userland: Alpine musl sysroot + unmodified busybox-static (pinned,
 # downloaded once), static musl C programs, and the initramfs embedded into
-# the test kernel (kernel/m00/initramfs, not committed).
+# the test kernel (kernel/m00/payload, not committed).
 S=$("$ROOT/scripts/userland.sh" | tail -1)
-RT=$(find "$S" -name 'libclang_rt.builtins-aarch64.a' | head -1)
-mkdir -p "$BUILD/m04/userbin" "$ROOT/kernel/m00/initramfs"
+RT=$(find "$S" -name "libclang_rt.builtins-$MACH.a" | head -1)
+mkdir -p "$BUILD/m04/userbin" "$PAYLOAD/initramfs"
 for src in "$ROOT"/userland/*.c; do
   n=$(basename "$src" .c)
-  "$CLANG" --target=aarch64-linux-musl --sysroot="$S" -static -fuse-ld=lld -nostdlib -O2 -Wall \
+  "$CLANG" --target=$MACH-linux-musl --sysroot="$S" -static -fuse-ld=lld -nostdlib -O2 -Wall \
     "$src" "$S/usr/lib/crt1.o" "$S/usr/lib/crti.o" "$S/usr/lib/libc.a" "$RT" "$S/usr/lib/crtn.o" \
     -Wl,--build-id=none -o "$BUILD/m04/userbin/$n"
 done
-# M03 Go user program: the stock toolchain, unmodified static linux/arm64.
-( cd "$ROOT" && mkdir -p kernel/m00/userbin && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
-  go build -buildvcs=false -trimpath -ldflags=-buildid= -o "$ROOT/kernel/m00/userbin/gohello.elf" ./user/gohello )
-# M03 user test programs: freestanding static Linux/arm64 ELFs (no libc),
+# M03 Go user program: the stock toolchain, unmodified static Linux.
+( cd "$ROOT" && mkdir -p "$PAYLOAD/userbin" && GOOS=linux GOARCH=$ARCH CGO_ENABLED=0 \
+  go build -buildvcs=false -trimpath -ldflags=-buildid= -o "$PAYLOAD/userbin/gohello.elf" ./user/gohello )
+# M03 user test programs: freestanding static Linux ELFs (no libc),
 # embedded into the test kernel. The same binaries run on Linux (diff tests).
-mkdir -p "$BUILD/user" "$ROOT/kernel/m00/userbin"
+march=""; [ $ARCH = arm64 ] && march=-march=armv8-a
+mkdir -p "$BUILD/user" "$PAYLOAD/userbin"
 for src in "$ROOT"/user/*.c; do
   n=$(basename "$src" .c)
-  "$CLANG" --target=aarch64-linux-gnu -march=armv8-a -O2 -ffreestanding -fno-builtin -fno-stack-protector \
+  "$CLANG" --target=$MACH-linux-gnu $march -O2 -ffreestanding -fno-builtin -fno-stack-protector \
     -fno-pic -fno-asynchronous-unwind-tables -nostdlib -static -c "$src" -o "$BUILD/user/$n.o"
-  "$LLD" -static -e _start --build-id=none -o "$ROOT/kernel/m00/userbin/$n.elf" "$BUILD/user/$n.o"
+  "$LLD" -static -e _start --build-id=none -o "$PAYLOAD/userbin/$n.elf" "$BUILD/user/$n.o"
 done
 for src in "$ROOT"/userland/*.cpp; do
   n=$(basename "$src" .cpp)
-  "$CLANG"++ --target=aarch64-linux-musl --sysroot="$S" -static -fuse-ld=lld -nostdlib -nostdinc++ \
+  "$CLANG"++ --target=$MACH-linux-musl --sysroot="$S" -static -fuse-ld=lld -nostdlib -nostdinc++ \
     -isystem "$S/usr/include/c++/v1" -O2 -Wall "$src" "$S/usr/lib/crt1.o" "$S/usr/lib/crti.o" \
     "$S/usr/lib/libc++.a" "$S/usr/lib/libc++abi.a" "$S/usr/lib/libunwind.a" "$S/usr/lib/libc.a" "$RT" \
     "$S/usr/lib/crtn.o" -Wl,--build-id=none -o "$BUILD/m04/userbin/$n"
 done
-cp "$ROOT/kernel/m00/userbin/gohello.elf" "$BUILD/m04/userbin/gohello"
-# M05 dynamic programs (scripts/musl-cc: PIE + /lib/ld-musl-aarch64.so.1).
+cp "$PAYLOAD/userbin/gohello.elf" "$BUILD/m04/userbin/gohello"
+# M05 dynamic programs (scripts/musl-cc: PIE + /lib/ld-musl-$MACH.so.1).
 export MUSL_SYSROOT="$S"
 D="$BUILD/m05"; mkdir -p "$D/userbin" "$D/lib" "$D/stub"
 MCC="$ROOT/scripts/musl-cc"
@@ -47,7 +48,7 @@ MCC="$ROOT/scripts/musl-cc"
 "$MCC" -O2 -fPIE "$ROOT/userland/dyn/fmap.c" -o "$D/userbin/fmap"
 "$MCC" -O2 -fPIE "$ROOT/userland/dyn/needmissing.c" -L"$D/stub" -lmissing -Wl,-dynamic-linker,/lib/ld-missing.so.1 -o "$D/userbin/badinterp"
 # (-g off: clang's DWARF would name the build directory, and the kernel image embeds this file)
-( cd "$ROOT" && CGO_ENABLED=1 CGO_CFLAGS=-O2 GOOS=linux GOARCH=arm64 CC="$MCC" \
+( cd "$ROOT" && CGO_ENABLED=1 CGO_CFLAGS=-O2 GOOS=linux GOARCH=$ARCH CC="$MCC" \
   go build -buildvcs=false -trimpath -ldflags=-buildid= -o "$D/userbin/gocgo" ./user/gocgo )
 cp "$BUILD/m04/userbin/runas" "$D/userbin/runas"
 # M06 programs and rootfs (dynamic, like M05; the disk image is made per run
@@ -62,7 +63,7 @@ cp "$D/userbin/runas" "$D6/userbin/runas"
 D7="$BUILD/m07"; mkdir -p "$D7"
 "$MCC" -O2 -Wall -fPIE "$ROOT/userland/m07/locktest.c" -o "$D7/locktest"
 apks=$(python3 -I "$ROOT/scripts/alpine.py" fetch "$BUILD/alpine")
-python3 -I "$ROOT/scripts/mkalpine.py" "$D7/alpine-root.tar" "$BUILD/alpine/alpine-minirootfs-3.21.10-aarch64.tar.gz" \
+python3 -I "$ROOT/scripts/mkalpine.py" "$D7/alpine-root.tar" "$BUILD/alpine/alpine-minirootfs-3.21.10-$MACH.tar.gz" \
   "$ROOT/tests/m07/disk" gohello="$BUILD/m04/userbin/gohello" gocgo="$D/userbin/gocgo" locktest="$D7/locktest" -- $apks
 python3 -I "$ROOT/scripts/tar2ext2.py" "$D7/alpine-root.tar" "$D7/root.d" "$D7/owners.debugfs"
 # M07H: the same minirootfs with the wider package set (tests/m07h/packages.lock)
@@ -70,19 +71,19 @@ python3 -I "$ROOT/scripts/tar2ext2.py" "$D7/alpine-root.tar" "$D7/root.d" "$D7/o
 D7H="$BUILD/m07h"; mkdir -p "$D7H"
 if [ ! -f "$D7H/owners.debugfs" ] || [ -n "$(find "$ROOT/tests/m07h" "$ROOT/scripts/mkalpine.py" "$D7/locktest" -newer "$D7H/owners.debugfs" -print -quit)" ]; then
   apksh=$(ALPINE_LOCK="$ROOT/tests/m07h/packages.lock" python3 -I "$ROOT/scripts/alpine.py" fetch "$BUILD/alpine")
-  python3 -I "$ROOT/scripts/mkalpine.py" "$D7H/alpine-root.tar" "$BUILD/alpine/alpine-minirootfs-3.21.10-aarch64.tar.gz" \
+  python3 -I "$ROOT/scripts/mkalpine.py" "$D7H/alpine-root.tar" "$BUILD/alpine/alpine-minirootfs-3.21.10-$MACH.tar.gz" \
     "$ROOT/tests/m07h/disk" locktest="$D7/locktest" -- $apksh
   python3 -I "$ROOT/scripts/tar2ext2.py" "$D7H/alpine-root.tar" "$D7H/root.d" "$D7H/owners.debugfs"
 fi
 bb="$S/bin/busybox.static"
 largs=( /bin/busybox="$bb" /init="$ROOT/tests/m07/stage1/init" )
-python3 -I "$ROOT/scripts/mkcpio.py" "$ROOT/kernel/m00/initramfs/m07.cpio" "${largs[@]}"
-python3 -I "$ROOT/scripts/mkstage1.py" "$ROOT/kernel/m00/initramfs/m07.cpio"
-python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/initramfs.cpio" \
+python3 -I "$ROOT/scripts/mkcpio.py" "$PAYLOAD/initramfs/m07.cpio" "${largs[@]}"
+python3 -I "$ROOT/scripts/mkstage1.py" "$PAYLOAD/initramfs/m07.cpio"
+python3 -I "$ROOT/scripts/mkrootfs.py" "$PAYLOAD/initramfs/initramfs.cpio" \
   "$S/bin/busybox.static" "$BUILD/m04/userbin" "$ROOT/tests/m04"
-python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m05.cpio" \
-  "$S/bin/busybox" "$D/userbin" "$ROOT/tests/m05" m05 "$S/lib/ld-musl-aarch64.so.1" "$D/lib"
-python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m06.cpio" \
-  "$S/bin/busybox" "$D6/userbin" "$ROOT/tests/m06" m06 "$S/lib/ld-musl-aarch64.so.1" "$D/lib"
+python3 -I "$ROOT/scripts/mkrootfs.py" "$PAYLOAD/initramfs/m05.cpio" \
+  "$S/bin/busybox" "$D/userbin" "$ROOT/tests/m05" m05 "$S/lib/ld-musl-$MACH.so.1" "$D/lib"
+python3 -I "$ROOT/scripts/mkrootfs.py" "$PAYLOAD/initramfs/m06.cpio" \
+  "$S/bin/busybox" "$D6/userbin" "$ROOT/tests/m06" m06 "$S/lib/ld-musl-$MACH.so.1" "$D/lib"
 CLANG="$CLANG" LLD="$LLD" COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown) "$ROOT/scripts/image.sh" "$BUILD"
 "$ROOT/scripts/build-release.sh"

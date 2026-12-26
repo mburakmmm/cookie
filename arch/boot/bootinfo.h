@@ -1,7 +1,9 @@
 /*
- * Cookie boot handoff contract (stub -> shim). Shared by boot.S and
- * shim/entry_arm64.s. Go mirror: shim/bootinfo.go (checked by
- * shim/bootinfo_layout_test.go). All fields are little-endian u64.
+ * Cookie boot handoff contract (stub -> shim) of every architecture
+ * (arch/<arch>/boot/boot.S, shim/entry_<arch>.s). Go mirror: shim/boot.go
+ * (checked by shim/layout_arm64_test.go). All fields are little-endian u64.
+ * amd64 has one page table root (BI_TTBR0 = BI_TTBR1), no FDT (BI_DTB_* 0)
+ * and its UART's I/O port in BI_UART_PA.
  */
 #define BI_MAGIC_VALUE   0x4942454b4f4f43   /* "COOKEBI" */
 #define BI_VERSION_VALUE 1
@@ -43,15 +45,19 @@
 #define BI_EFI_PA         440   /* EFI stub: handoff block PA (0: not booted through UEFI) */
 #define BI_SIZE           512
 
-#define PHYS_OFF          0xffff000000000000
-
 /* EFI handoff block (efi.S -> boot.S -> shim/efirt.go), at BI_EFI_PA:
  *   [0] magic "COOKEFI1"  [8] SystemTable PA  [16] RAM lo  [24] RAM hi
  *   [32] memory descriptor size  [40] RuntimeServices PA
  *   [48] runtime descriptor count  [56] runtime descriptors PA
  *   [64] memory attributes table copy PA (0: none)  [72] its size
  *   [80] initramfs of a live system PA (0: none; after this block)  [88] its size
+ *   [96] amd64: PA of the 4 pages below 1 MiB for starting CPUs (0: none)
+ *   [104] amd64: PA of the ACPI RSDP (0: none)
+ *   [112] amd64: end of the memory the stub owns while the firmware's page
+ *        tables are still in use
  *   [EFI_HO_DESC ...] runtime descriptors, then the table copy. */
 #define EFI_HANDOFF_SIZE 16384
 #define EFI_HO_DESC      128
-
+#define EFI_HO_TRAMP     96
+#define EFI_HO_RSDP      104
+#define EFI_HO_ARENA     112

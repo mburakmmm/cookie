@@ -16,12 +16,12 @@
 . "$ROOT/scripts/gatelib.sh"
 runs="${RUNS:-3}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$ROOT/artifacts/logs/m06-$stamp"
+out="$LOGS/m06-$stamp"
 mkdir -p "$out"
 [ -f "$BUILD/cookie-m00.img" ] || { echo "no image; run scripts/build.sh" >&2; exit 1; }
 cp "$BUILD/cookie-m00.manifest.json" "$out/"
 ( cd "$BUILD" && shasum -a 256 cookie-m00.img kernel-m00.elf boot.elf ) > "$out/sha256.txt"
-shasum -a 256 "$ROOT/kernel/m00/initramfs/m06.cpio" "$BUILD"/userland/*.apk | sed "s#$ROOT/##" > "$out/userland.sha256"
+shasum -a 256 "$PAYLOAD/initramfs/m06.cpio" "$BUILD"/userland/*.apk | sed "s#$ROOT/##" > "$out/userland.sha256"
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null
 tier_note "$out/env.txt"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"

@@ -1,4 +1,4 @@
-/* Cookie M03 user test library: freestanding Linux/arm64 (no libc). The same
+/* Cookie M03 user test library: freestanding Linux, arm64 and x86-64 (no libc). The same
  * static ELFs run unmodified on Linux for differential testing. */
 #ifndef COOKIE_SYS_H
 #define COOKIE_SYS_H
@@ -7,6 +7,65 @@ typedef long i64;
 typedef unsigned int u32;
 typedef unsigned char u8;
 
+#ifdef __x86_64__
+#define MACHINE "x86_64"
+#define SYS_getcwd 79
+#define SYS_dup 32
+#define SYS_dup3 292
+#define SYS_fcntl 72
+#define SYS_ioctl 16
+#define SYS_openat 257
+#define SYS_close 3
+#define SYS_read 0
+#define SYS_write 1
+#define SYS_writev 20
+#define SYS_exit 60
+#define SYS_exit_group 231
+#define SYS_set_tid_address 218
+#define SYS_futex 202
+#define SYS_nanosleep 35
+#define SYS_clock_gettime 228
+#define SYS_sched_yield 24
+#define SYS_kill 62
+#define SYS_tkill 200
+#define SYS_tgkill 234
+#define SYS_sigaltstack 131
+#define SYS_rt_sigaction 13
+#define SYS_rt_sigprocmask 14
+#define SYS_rt_sigreturn 15
+#define SYS_setgid 106
+#define SYS_setuid 105
+#define SYS_uname 63
+#define SYS_getpid 39
+#define SYS_getppid 110
+#define SYS_getuid 102
+#define SYS_geteuid 107
+#define SYS_getgid 104
+#define SYS_getegid 108
+#define SYS_gettid 186
+#define SYS_brk 12
+#define SYS_munmap 11
+#define SYS_clone 56
+#define SYS_execve 59
+#define SYS_mmap 9
+#define SYS_mprotect 10
+#define SYS_madvise 28
+#define SYS_wait4 61
+#define SYS_getrandom 318
+#define SYS_sched_getaffinity 204
+#define SYS_reboot 169
+#define SYS_prlimit64 302
+#define SYS_arch_prctl 158
+
+static inline i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
+	register i64 r10 __asm__("r10") = d;
+	register i64 r8 __asm__("r8") = e;
+	register i64 r9 __asm__("r9") = f;
+	__asm__ volatile("syscall" : "+a"(n) : "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
+	return n;
+}
+#else
+#define MACHINE "aarch64"
 #define SYS_getcwd 17
 #define SYS_dup 23
 #define SYS_dup3 24
@@ -50,6 +109,9 @@ typedef unsigned char u8;
 #define SYS_madvise 233
 #define SYS_wait4 260
 #define SYS_getrandom 278
+#define SYS_sched_getaffinity 123
+#define SYS_reboot 142
+#define SYS_prlimit64 261
 
 static inline i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 	register i64 x8 __asm__("x8") = n;
@@ -62,6 +124,7 @@ static inline i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 	__asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory");
 	return x0;
 }
+#endif
 #define sys0(n) sys6(n, 0, 0, 0, 0, 0, 0)
 #define sys1(n, a) sys6(n, (i64)(a), 0, 0, 0, 0, 0)
 #define sys2(n, a, b) sys6(n, (i64)(a), (i64)(b), 0, 0, 0, 0)
@@ -116,7 +179,11 @@ static inline void *mset(void *d, int c, u64 n) { u8 *p = d; while (n--) *p++ = 
 int main(int argc, char **argv, char **envp, u64 *auxv);
 
 /* Entry: sp -> argc, argv..., NULL, envp..., NULL, auxv pairs. */
+#ifdef __x86_64__
+__asm__(".text\n.global _start\n_start:\n xor %ebp, %ebp\n mov %rsp, %rdi\n and $-16, %rsp\n call cstart\n");
+#else
 __asm__(".text\n.global _start\n_start:\n mov x29, #0\n mov x30, #0\n mov x0, sp\n and sp, x0, #~15\n b cstart\n");
+#endif
 __attribute__((used)) static void cstart(u64 *sp) {
 	int argc = (int)sp[0];
 	char **argv = (char **)(sp + 1);
@@ -152,10 +219,17 @@ void *memcpy(void *d, const void *s, u64 n) { u8 *a = d; const u8 *b = s; while 
 #define SA_RESTORER 0x04000000
 struct ksigaction { void *handler; u64 flags; void *restorer; u64 mask; };
 typedef struct { int si_signo, si_errno, si_code, _pad; union { void *addr; struct { int pid; u32 uid; int status; } c; } u; char _rest[96]; } ksiginfo;
+#ifdef __x86_64__
+struct kucontext { u64 flags; void *link; struct { void *sp; int flags; int _p; u64 size; } stack;
+	struct { u64 r8, r9, r10, r11, r12, r13, r14, r15, di, si, bp, bx, dx, ax, cx, sp, pc, pstate; unsigned short cs, gs, fs, ss; u64 err, trapno, oldmask, cr2; void *fpstate; u64 _res[8]; } mc; u64 sigmask; };
+extern void sig_restorer(void);
+__asm__(".text\n.global sig_restorer\nsig_restorer:\n mov $15, %eax\n syscall\n");
+#else
 struct kucontext { u64 flags; void *link; struct { void *sp; int flags; int _p; u64 size; } stack; u64 sigmask; u8 _unused[120]; u8 _align[8];
 	struct { u64 fault_address; u64 regs[31]; u64 sp, pc, pstate; } mc; };
 extern void sig_restorer(void);
 __asm__(".text\n.global sig_restorer\nsig_restorer:\n mov x8, #139\n svc #0\n");
+#endif
 static inline i64 sigact(int sig, void *h, u64 flags, u64 mask, int restorer) {
 	struct ksigaction a = { h, flags | (restorer ? SA_RESTORER : 0), restorer ? (void *)sig_restorer : 0, mask };
 	return sys4(SYS_rt_sigaction, sig, &a, 0, 8);
@@ -187,5 +261,10 @@ static inline void msleep(int ms) { struct kts t = { ms / 1000, (ms % 1000) * 10
 #define MAP_FIXED_NOREPLACE 0x100000
 static inline i64 mmap_(u64 a, u64 n, int prot, int fl, int fd, u64 off) { return sys6(SYS_mmap, a, n, prot, fl, fd, off); }
 static inline i64 anon(u64 n) { return mmap_(0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); }
+#ifdef __x86_64__
+#define KERNEL_VA 0xffffffff81000000UL /* Cookie's kernel text, and about where Linux's is */
+#define PHYSMAP_VA 0xffffc00000001000UL
+#else
 #define KERNEL_VA 0x800000011000UL /* Cookie's kernel text; unmapped user VA on Linux */
 #define PHYSMAP_VA 0xffff000000001000UL
+#endif

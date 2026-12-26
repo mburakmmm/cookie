@@ -16,6 +16,7 @@ type Transport struct {
 	notifyLen                   uintptr
 	notifyMul                   uint32
 	doorbell                    [maxQueues]uintptr // where to announce queue i
+	MSIX                        bool               // PCI: every interrupt is MSI-X vector 0
 }
 
 const (
@@ -30,10 +31,12 @@ const (
 	pciDevFeat    = 0x04
 	pciDrvFeatSel = 0x08
 	pciDrvFeat    = 0x0c
+	pciMSIXConfig = 0x10
 	pciStatus     = 0x14
 	pciConfigGen  = 0x15
 	pciQueueSel   = 0x16
 	pciQueueSize  = 0x18
+	pciQueueMSIX  = 0x1a
 	pciQueueReady = 0x1c
 	pciNotifyOff  = 0x1e
 	pciQueueDesc  = 0x20
@@ -160,6 +163,9 @@ func (t *Transport) W32(reg uintptr, v uint32) {
 		arch.MMIOWrite32(t.common+pciDrvFeat, v)
 	case regStatus:
 		arch.MMIOWrite8(t.common+pciStatus, uint8(v))
+		if t.MSIX && v != 0 { // (a reset forgets it)
+			arch.MMIOWrite16(t.common+pciMSIXConfig, 0)
+		}
 	case regQueueSel:
 		arch.MMIOWrite16(t.common+pciQueueSel, uint16(v))
 	case regQueueNum:
@@ -179,6 +185,9 @@ func (t *Transport) W32(reg uintptr, v uint32) {
 			return
 		}
 		t.doorbell[q&(maxQueues-1)] = t.notify + at
+		if t.MSIX {
+			arch.MMIOWrite16(t.common+pciQueueMSIX, 0)
+		}
 		arch.MMIOWrite16(t.common+pciQueueReady, uint16(v))
 	case regQueueNotify:
 		if a := t.doorbell[v&(maxQueues-1)]; a != 0 {

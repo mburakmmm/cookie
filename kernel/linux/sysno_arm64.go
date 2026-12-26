@@ -58,7 +58,31 @@ const (
 )
 
 const (
-	machine   = "aarch64"             // uname, AT_PLATFORM
-	emNative  = 183                   // EM_AARCH64
-	userLimit = 0x0000_8000_0000_0000 // TASK_SIZE
+	machine      = "aarch64"             // uname, AT_PLATFORM
+	emNative     = 183                   // EM_AARCH64
+	userLimit    = 0x0000_8000_0000_0000 // TASK_SIZE
+	hwcapMask    = ^uint64(1 << 11)      // AT_HWCAP without HWCAP_CPUID: MRS emulation for EL0 is not provided
+	rootTypeName = "arm64"
+	rootType     = "b921b045-1df0-41c3-af44-4c6f280d3fae" // "Root Partition (64-bit ARM/AArch64)"
+
+	oDirectory, oNofollow, oDirect, oLargefile = 040000, 0100000, 0200000, 0400000
+
+	epollEventSize, epollEventData = 16, 8
+	statSize                       = 128
 )
+
+// putStatHead writes what struct stat has before st_size.
+func putStatHead(b []byte, dev, ino, rdev uint64, mode, nlink, uid, gid uint32) {
+	put64(b[0:], dev)
+	put64(b[8:], ino)
+	put32(b[16:], mode)
+	put32(b[20:], nlink)
+	put32(b[24:], uid)
+	put32(b[28:], gid)
+	put64(b[32:], rdev)
+}
+
+// syscallArch: every system call here is one of the generic table.
+func (k *Kernel) syscallArch(t *Thread, nr *uint64, a *[6]uint64) (v int64, done bool) {
+	return 0, false
+}

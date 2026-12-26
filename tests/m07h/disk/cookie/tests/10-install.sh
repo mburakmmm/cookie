@@ -24,7 +24,7 @@ ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/id_ed25519; echo "user key status=$
 cp /root/.ssh/id_ed25519.pub /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
 # nginx: a static site with a 2 MB file (sendfile path).
 mkdir -p /srv/www && echo "hello from nginx" > /srv/www/index.html
-head -c 2000000 /cookie/repo/main/aarch64/gcc-*.apk > /srv/www/big.bin
+head -c 2000000 /cookie/repo/main/$(uname -m)/gcc-*.apk > /srv/www/big.bin
 cat > /etc/nginx/http.d/default.conf <<'C'
 server {
 	listen 80 default_server;

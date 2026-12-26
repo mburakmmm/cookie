@@ -5,9 +5,9 @@ package shim
 // called, which UEFI 2.10 §8.4 permits: the firmware then runs with
 // VA == PA).
 //
-// The EFI stub (arch/arm64/boot/efi.S) records the SystemTable, the
+// The EFI stub (arch/<arch>/boot/efi.S) records the SystemTable, the
 // runtime memory descriptors and a copy of the memory attributes table in
-// the handoff block (bootinfo.h). efiInit builds a dedicated TTBR0 root
+// the handoff block (bootinfo.h). efiInit builds a dedicated root
 // whose lower half identity-maps only
 //   - the runtime regions: code with the attributes table's permissions
 //     (RO -> read/execute, XP -> read/write, never both: SCTLR.WXN is set),
@@ -149,7 +149,7 @@ func efiInit() {
 		typ := uint32(efiRead64(d + efiMDType))
 		start := uintptr(efiRead64(d + efiMDStart))
 		pages := uintptr(efiRead64(d + efiMDPages))
-		if start&(arch.PageSize-1) != 0 || pages == 0 || start+pages<<arch.PageShift > rtVABase ||
+		if start&(arch.PageSize-1) != 0 || pages == 0 || start+pages<<arch.PageShift > userVATop ||
 			(start < memEnd && start+pages<<arch.PageShift > memBase) {
 			logHex("EFI: unusable runtime region at ", uint64(start))
 			return
@@ -159,11 +159,11 @@ func efiInit() {
 			var attr uint64
 			switch typ {
 			case efiTypeMMIO, efiTypeMMIOPt:
-				attr = arch.PTEDevice | arch.PTENG
+				attr = arch.PTELocalDevice
 			case efiTypeRTCode:
 				attr = efiCodeAttr(mat+16, matN, matSz, pa)
 			default:
-				attr = arch.PTERuntimeRW | arch.PTENG
+				attr = arch.PTELocalRW
 			}
 			if attr == 0 {
 				continue // read-protected (RP) page: left unmapped
@@ -189,7 +189,7 @@ func efiInit() {
 	}
 	for i := uintptr(0); i < efiBufPages+efiStkPages; i++ {
 		pa := first + i<<arch.PageShift
-		if !mapPage(root, pa, pa, arch.PTERuntimeRW|arch.PTENG) {
+		if !mapPage(root, pa, pa, arch.PTELocalRW) {
 			logs("EFI: cannot map the argument buffer")
 			return
 		}
@@ -226,12 +226,12 @@ func efiCodeAttr(ents uintptr, n int, sz uintptr, pa uintptr) uint64 {
 		case a&efiAttrRO != 0 && a&efiAttrXP == 0:
 			return arch.PTEFirmwareRX // read/execute
 		case a&efiAttrRO != 0:
-			return arch.PTERuntimeRO | arch.PTENG
+			return arch.PTELocalRO
 		default:
-			return arch.PTERuntimeRW | arch.PTENG // XP, or neither (no RWX under WXN)
+			return arch.PTELocalRW // XP, or neither (no RWX under WXN)
 		}
 	}
-	return arch.PTERuntimeRW | arch.PTENG // not described: data, never executed
+	return arch.PTELocalRW // not described: data, never executed
 }
 
 // efiMapped reports whether [pa, pa+n) lies inside one runtime region.

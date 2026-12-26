@@ -25,6 +25,17 @@ static char tstack2[65536] __attribute__((aligned(16)));
 /* Raw thread start: clone returns 0 on the new stack; the child runs fn and
  * exits with SYS_exit (the thread only). */
 static i64 spawn_thread(void *stack_top, volatile int *ctid, void (*fn)(void)) {
+#ifdef __x86_64__
+	i64 r = SYS_clone;
+	register i64 r10 __asm__("r10") = (i64)ctid;
+	register i64 r8 __asm__("r8") = 0x1234; /* TLS for the child */
+	register void (*r9)(void) __asm__("r9") = fn;
+	__asm__ volatile("syscall\n test %%rax, %%rax\n jnz 1f\n call *%%r9\n xor %%edi, %%edi\n mov $60, %%eax\n syscall\n 1:"
+	                 : "+a"(r) : "D"(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM |
+	                                 CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID | CLONE_SETTLS),
+	                   "S"(stack_top), "d"(&ptid), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
+	return r;
+#else
 	register i64 x8 __asm__("x8") = SYS_clone;
 	register i64 x0 __asm__("x0") = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM |
 	                                CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID | CLONE_SETTLS;
@@ -36,6 +47,7 @@ static i64 spawn_thread(void *stack_top, volatile int *ctid, void (*fn)(void)) {
 	__asm__ volatile("svc #0\n cbnz x0, 1f\n blr x5\n mov x0, #0\n mov x8, #93\n svc #0\n 1:"
 	                 : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory", "x30");
 	return x0;
+#endif
 }
 static void futex_wait_zero(volatile int *a) {
 	int v;
@@ -44,7 +56,13 @@ static void futex_wait_zero(volatile int *a) {
 static volatile u64 child_tls;
 static volatile i64 child_tid, child_pid;
 static void thread_fn(void) {
-	u64 tp; __asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp)); child_tls = tp;
+	u64 tp = 0;
+#ifdef __x86_64__
+	sys2(SYS_arch_prctl, 0x1003 /* ARCH_GET_FS */, &tp);
+#else
+	__asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp));
+#endif
+	child_tls = tp;
 	child_tid = gettid(); child_pid = getpid();
 	for (int i = 0; i < 100000; i++) __atomic_fetch_add(&counter, 1, __ATOMIC_RELAXED);
 }

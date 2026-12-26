@@ -33,16 +33,5 @@ func profTick() {
 		profUser++
 		return
 	}
-	profKernel++
-	pc := ctxField(ctx, ctxPC)
-	h := (pc >> 2) * 0x9e3779b97f4a7c15 >> 50 // 14 bits
-	for i := uint64(0); i < 16; i++ {
-		s := (h + i) & (profSlots - 1)
-		if profPC[s] == pc || profPC[s] == 0 {
-			profPC[s] = pc
-			profN[s]++
-			return
-		}
-	}
-	profLost++
+	profCount(ctxField(ctx, ctxPC), 2)
 }

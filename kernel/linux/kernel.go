@@ -154,7 +154,7 @@ func (k *Kernel) dispatch() {
 			continue
 		}
 		if n == 0 {
-			syscall.Syscall6(98 /* futex (linux/arm64) */, uintptr(unsafe.Pointer(word)), 0|128, uintptr(seen), 0, 0, 0)
+			syscall.Syscall6(nrFutex, uintptr(unsafe.Pointer(word)), 0|128, uintptr(seen), 0, 0, 0)
 			woke := time.Now()
 			n = shim.TakeUpcalls(&buf)
 			k.perf.takeNs.Add(int64(time.Since(woke)))

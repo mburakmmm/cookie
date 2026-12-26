@@ -140,11 +140,11 @@ func (k *Kernel) sysEpollCtl(t *Thread, epfd, op, fd int, evp uint64) int64 {
 	var events uint32
 	var data uint64
 	if op != epollCtlDel {
-		var b [16]byte
+		var b [epollEventSize]byte
 		if k.copyInLocked(t.p, evp, b[:]) != nil {
 			return -EFAULT
 		}
-		events, data = le32(b[:]), le64(b[8:])
+		events, data = le32(b[:]), le64(b[epollEventData:])
 	}
 	if r := set.ctl(op, fd, o.f, events, data); r != 0 {
 		return r
@@ -224,7 +224,7 @@ func (k *Kernel) sysEpollPwait(t *Thread, epfd int, evs uint64, max, timeout int
 	if e == nil {
 		return -EBADF
 	}
-	if e.f.kind != fileEpoll || max <= 0 || max > 0x7fffffff/16 {
+	if e.f.kind != fileEpoll || max <= 0 || max > 0x7fffffff/epollEventSize {
 		return -EINVAL
 	}
 	if sigmask != 0 {
@@ -245,10 +245,10 @@ func (k *Kernel) sysEpollPwait(t *Thread, epfd int, evs uint64, max, timeout int
 	}
 	for {
 		if got := e.f.ep.collect(max); len(got) > 0 {
-			b := make([]byte, 16*len(got))
+			b := make([]byte, epollEventSize*len(got))
 			for i, g := range got {
-				put32(b[i*16:], uint32(g[0]))
-				put64(b[i*16+8:], g[1])
+				put32(b[i*epollEventSize:], uint32(g[0]))
+				put64(b[i*epollEventSize+epollEventData:], g[1])
 			}
 			if k.copyOutLocked(t.p, evs, b) != nil {
 				return -EFAULT

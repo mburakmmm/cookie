@@ -36,11 +36,11 @@ import (
 )
 
 const (
-	sysRtSigprocmask = 135
-	sysRtSigaction   = 134
-	sysSigaltstack   = 132
-	sysNanosleep     = 101
-	sysTgkill        = 131
+	sysRtSigprocmask = syscall.SYS_RT_SIGPROCMASK
+	sysRtSigaction   = syscall.SYS_RT_SIGACTION
+	sysSigaltstack   = syscall.SYS_SIGALTSTACK
+	sysNanosleep     = syscall.SYS_NANOSLEEP
+	sysTgkill        = syscall.SYS_TGKILL
 	sigBlock         = 0
 	sigUnblock       = 1
 	sigRT40          = syscall.Signal(40)
@@ -51,7 +51,7 @@ func udf()
 
 func regSpinWant(seed uint64) uint64 {
 	var x uint64
-	for k := uint64(2); k <= 26; k++ {
+	for k := uint64(2); k <= regSpinLast; k++ {
 		if k != 18 {
 			x ^= seed + k
 		}
@@ -215,15 +215,14 @@ func testFaultSignals() {
 	}
 	check("sigsegv-accerr-addr", e == nil && ok, fmt.Sprintf("write to PROT_READ: %v (mmap %v)", err, e))
 
-	// Atomic access crossing a 16-byte boundary: alignment fault -> SIGBUS.
-	buf := make([]byte, 64)
-	base := (uintptr(unsafe.Pointer(&buf[0])) + 15) &^ 15
-	mis := base + 14
-	err = catch(func() { atomic.AddUint32((*uint32)(unsafe.Pointer(mis)), 1) })
-	ok = errors.As(err, &ae) && ae.Addr() == mis
-	check("sigbus-align-addr", ok, fmt.Sprintf("misaligned atomic: %v", err))
+	testArchFault(func(f func()) (uintptr, error) { // (one fault signal)
+		err := catch(f)
+		if !errors.As(err, &ae) {
+			return ^uintptr(0), err
+		}
+		return ae.Addr(), err
+	})
 	debug.SetPanicOnFault(old)
-	runtime.KeepAlive(buf)
 
 	s1 := shim.Snapshot()
 	check("fault-signal-count", s1.FaultSignals-s0.FaultSignals == 4, fmt.Sprintf("fault_signals=%d", s1.FaultSignals-s0.FaultSignals))

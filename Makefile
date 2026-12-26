@@ -36,7 +36,10 @@ test-host: build # kernel/m00 embeds the user ELFs that build compiles
 host-tests:
 	. ./scripts/common.sh && go vet -unsafeptr=false ./platform/... ./arch/... ./cmd/... \
 	  && GOOS=linux GOARCH=arm64 go vet -unsafeptr=false -framepointer=false ./shim/ ./kernel/... \
+	  && GOOS=linux GOARCH=amd64 go vet -unsafeptr=false -framepointer=false -tags nopayload ./platform/... ./arch/... ./shim/ ./kernel/... \
 	  && go test ./platform/... ./arch/... ./cmd/... ./shim/... ./kernel/linux/... ./kernel/net/...
+	@if arch -x86_64 true 2>/dev/null; then . ./scripts/common.sh && GOARCH=amd64 go test ./platform/... ./shim/... ./kernel/linux/...; \
+	  else echo "SKIP amd64 host tests: this machine does not run x86-64 programs"; fi
 
 test-m00: build
 	./scripts/test-m00.sh

@@ -12,7 +12,7 @@
 # Raw logs: artifacts/logs/m09-<stamp>/.
 . "$(dirname "$0")/common.sh"
 . "$ROOT/scripts/gatelib.sh"
-stamp="$(date -u +%Y%m%dT%H%M%SZ)"; out="$ROOT/artifacts/logs/m09-$stamp"; mkdir -p "$out"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"; out="$LOGS/m09-$stamp"; mkdir -p "$out"
 summary="$out/summary.txt"; : > "$summary"; pass=0 fail=0 skip=0
 record() { echo "$1" | tee -a "$summary"; }
 if [ ! -f "$BUILD/m09/debian.img" ] && [ ! -d "$BUILD/debian" ]; then

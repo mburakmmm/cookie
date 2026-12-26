@@ -12,6 +12,7 @@ const (
 	rtVABase    = 0x0000800000000000
 	mmapTop     = 0x0000ff0000000000
 	mmapBottom  = 0x0000900000000000
+	userVATop   = rtVABase           // processes: below
 	userVALimit = 0x0001000000000000 // end of the runtime-domain window
 	mmapMinAddr = rtVABase           // runtime mmaps never land in the process half
 

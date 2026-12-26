@@ -255,14 +255,8 @@ func ts(b []byte, tm time.Time) {
 }
 
 func statBytes(i *inode) []byte {
-	b := make([]byte, 128)
-	put64(b[0:], uint64(fsKey(i)))
-	put64(b[8:], i.ino)
-	put32(b[16:], i.mode)
-	put32(b[20:], i.nlink)
-	put32(b[24:], i.uid)
-	put32(b[28:], i.gid)
-	put64(b[32:], uint64(newEncodeDev(i.rdev)))
+	b := make([]byte, statSize)
+	putStatHead(b, uint64(fsKey(i)), i.ino, uint64(newEncodeDev(i.rdev)), i.mode, i.nlink, i.uid, i.gid)
 	size := inodeSize(i)
 	if i.isLink() {
 		size = int64(len(i.target))
@@ -374,6 +368,12 @@ func (k *Kernel) sysFaccessat(t *Thread, dirfd int, pathVA uint64, mode, flags i
 // ---------------------------------------------------------------------------
 
 func (k *Kernel) sysGetdents64(t *Thread, fd int, buf, n uint64) int64 {
+	return k.getdents(t, fd, buf, n, false)
+}
+
+// getdents: old is struct linux_dirent (amd64's first getdents), which has
+// the type in its last byte.
+func (k *Kernel) getdents(t *Thread, fd int, buf, n uint64, old bool) int64 {
 	e := t.p.fds.fd[fd]
 	if e == nil || e.f.pathOnly {
 		return -EBADF
@@ -415,7 +415,7 @@ func (k *Kernel) sysGetdents64(t *Thread, fd int, buf, n uint64) int64 {
 			f.dpos = pos(i)
 			continue
 		}
-		reclen := (19 + len(name) + 1 + 7) &^ 7
+		reclen := (19 + len(name) + 1 + 7) &^ 7 // (the same for both)
 		if uint64(len(out)+reclen) > n {
 			if len(out) == 0 {
 				return -EINVAL
@@ -426,8 +426,14 @@ func (k *Kernel) sysGetdents64(t *Thread, fd int, buf, n uint64) int64 {
 		put64(rec[0:], child.ino)
 		put64(rec[8:], uint64(pos(i)))
 		rec[16], rec[17] = byte(reclen), byte(reclen>>8)
-		rec[18] = byte((child.mode & sIFMT) >> 12) // DT_* = S_IFMT >> 12
-		copy(rec[19:], name)
+		typ := byte((child.mode & sIFMT) >> 12) // DT_* = S_IFMT >> 12
+		if old {
+			rec[reclen-1] = typ
+			copy(rec[18:], name)
+		} else {
+			rec[18] = typ
+			copy(rec[19:], name)
+		}
 		out = append(out, rec...)
 		f.dpos = pos(i)
 	}
@@ -972,6 +978,18 @@ func (k *Kernel) fdLoc(t *Thread, fd int) (*mount, *inode, int64) {
 const utimeNow, utimeOmit = 1<<30 - 1, 1<<30 - 2
 
 func (k *Kernel) sysUtimensat(t *Thread, dirfd int, pathVA, times uint64, flags int) int64 {
+	if times == 0 {
+		return k.setTimes(t, dirfd, pathVA, nil, flags)
+	}
+	var b [32]byte
+	if k.copyInLocked(t.p, times, b[:]) != nil {
+		return -EFAULT
+	}
+	return k.setTimes(t, dirfd, pathVA, b[:], flags)
+}
+
+// setTimes: b holds two struct timespec, or is nil for now.
+func (k *Kernel) setTimes(t *Thread, dirfd int, pathVA uint64, b []byte, flags int) int64 {
 	if flags&^(atSymlinkNofollow|atEmptyPath) != 0 {
 		return -EINVAL
 	}
@@ -999,11 +1017,7 @@ func (k *Kernel) sysUtimensat(t *Thread, dirfd int, pathVA, times uint64, flags 
 	now := wallNow()
 	at, mt := now, now
 	explicit := false
-	if times != 0 {
-		var b [32]byte
-		if k.copyInLocked(t.p, times, b[:]) != nil {
-			return -EFAULT
-		}
+	if b != nil {
 		pick := func(o int, cur time.Time) (time.Time, int64) {
 			sec, ns := int64(le64(b[o:])), int64(le64(b[o+8:]))
 			switch ns {

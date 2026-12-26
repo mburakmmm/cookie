@@ -23,6 +23,6 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 		os("== STATUS "); os(av[0]); if (av[1]) { oc(' '); os(av[1]); } os(" status="); od(st); oc('\n');
 	}
 	os("== END\n");
-	sys4(142, 0xfee1dead, 672274793, 0x4321fedc, 0); /* reboot(LINUX_REBOOT_CMD_POWER_OFF) */
+	sys4(SYS_reboot, 0xfee1dead, 672274793, 0x4321fedc, 0); /* reboot(LINUX_REBOOT_CMD_POWER_OFF) */
 	return 0;
 }

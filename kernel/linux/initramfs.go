@@ -240,8 +240,7 @@ func (k *Kernel) spawnInitLocked(path string, argv, envp []string, depth int) (*
 		return nil, err
 	}
 	p.execed, p.exe, p.exeMnt = true, res.ino, res.mnt
-	var r shim.UserRegs
-	r.PC, r.SP = entry, sp
+	r := shim.NewUserRegs(entry, sp)
 	t, err := k.newThreadLocked(p, &r)
 	if err != nil {
 		mm.free()

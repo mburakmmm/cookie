@@ -117,8 +117,10 @@ func handleSyscall(ctx uintptr) {
 			forceSignal(sigSEGV, siKernel, 0, why)
 		}
 	default:
-		setRet(ctx, negErrno(ENOSYS))
-		noteUnsupported(nr, ctxField(ctx, ctxPC))
+		if !sysArch(ctx, nr) {
+			setRet(ctx, negErrno(ENOSYS))
+			noteUnsupported(nr, ctxField(ctx, ctxPC))
+		}
 	}
 	if traceSyscalls {
 		puts("[trace] tid=")

@@ -56,7 +56,7 @@ together() {
 }
 
 hvf_available() {
-  [ "$HVF_PROFILE" = 1 ] && [ "$(uname -s)" = Darwin ] && sysctl -n kern.hv_support 2>/dev/null | grep -q 1
+  [ $ARCH = arm64 ] && [ "$HVF_PROFILE" = 1 ] && [ "$(uname -s)" = Darwin ] && sysctl -n kern.hv_support 2>/dev/null | grep -q 1
 }
 
 # tier_note: record the tier in the run's env file.

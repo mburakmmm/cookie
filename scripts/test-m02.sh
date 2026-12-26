@@ -15,7 +15,7 @@
 . "$(dirname "$0")/common.sh"
 . "$ROOT/scripts/gatelib.sh"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$ROOT/artifacts/logs/m02-$stamp"
+out="$LOGS/m02-$stamp"
 mkdir -p "$out"
 img="$BUILD/cookie-m00.img"
 [ -f "$img" ] || { echo "no image; run scripts/build.sh" >&2; exit 1; }
@@ -94,8 +94,9 @@ fi
 spawn boot fault SMP=2 -- fault
 later expect fault-sigsegv-panic "$out/fault.log" "panic: runtime error: invalid memory address or nil pointer dereference" \
   "[signal SIGSEGV: segmentation violation code=0x1 addr=0x10" "[shim] EXIT code=2 reason=exit_group" "[shim] POWEROFF" '!FATAL'
+fault_reg=FAR; [ $ARCH = amd64 ] && fault_reg=CR2
 spawn boot fault-dfl SMP=2 -- fault-dfl
-later expect fault-sig-dfl-killed "$out/fault-dfl.log" "[shim] KILLED signal=11" "FAR=0x0000000000000018" "[shim] EXIT code=139 reason=signal" "[shim] POWEROFF"
+later expect fault-sig-dfl-killed "$out/fault-dfl.log" "[shim] KILLED signal=11" "$fault_reg=0x0000000000000018" "[shim] EXIT code=139 reason=signal" "[shim] POWEROFF"
 spawn boot sigill SMP=2 -- sigill
 later expect sigill-crash "$out/sigill.log" "SIGILL: illegal instruction" "[shim] EXIT code=2 reason=exit_group" "[shim] POWEROFF" '!FATAL'
 spawn boot sigterm SMP=2 -- sigterm

@@ -27,13 +27,13 @@ func vdsoPage(t *testing.T, boot, freq, real uint64) uintptr {
 	return img
 }
 
-// TestVDSOClock runs the copied vDSO code on the host CPU (arm64: the
-// virtual counter is readable at EL0 on macOS and Linux) and checks it
+// TestVDSOClock runs the copied vDSO code on the host CPU (its
+// counter is readable by programs on macOS and Linux) and checks it
 // against the syscall's arithmetic (ticksToNs) at the same instants.
 func TestVDSOClock(t *testing.T) {
 	saved := [3]uint64{cntFreq, bootCount, realtimeBase}
 	defer func() { cntFreq, bootCount, realtimeBase = saved[0], saved[1], saved[2] }()
-	cntFreq = arch.ReadCNTFRQ()
+	cntFreq = testFreq()
 	bootCount = arch.Counter() - 12345*cntFreq // "booted" 12345 s ago
 	realtimeBase = 1797000000 * 1000000000
 	img := vdsoPage(t, bootCount, cntFreq, realtimeBase)
@@ -55,11 +55,12 @@ func TestVDSOClock(t *testing.T) {
 }
 
 // TestVDSOImage parses the image the way runtime/vdso_linux.go does
-// (including the LINUX_2.6.39 version lookup) and checks that
-// __kernel_clock_gettime resolves to the copied code inside PT_LOAD.
+// (including the version lookup) and checks that the clock's
+// symbol resolves to the copied code inside PT_LOAD.
 func TestVDSOImage(t *testing.T) {
-	if elfHash("LINUX_2.6.39") != 0x75fcb89 { // runtime vdsoLinuxVersion
-		t.Fatalf("elfHash = %#x", elfHash("LINUX_2.6.39"))
+	hash1 := map[string]uint32{"LINUX_2.6.39": 0x75fcb89, "LINUX_2.6": 0x3ae75f6}[vdsoVersion] // runtime vdsoLinuxVersion
+	if elfHash(vdsoVersion) != hash1 {
+		t.Fatalf("elfHash = %#x", elfHash(vdsoVersion))
 	}
 	var buf [vdsoSize / 8]uint64
 	base := uintptr(unsafe.Pointer(&buf))
@@ -68,7 +69,7 @@ func TestVDSOImage(t *testing.T) {
 	}
 	img := unsafe.Slice((*byte)(unsafe.Pointer(base)), vdsoSize)
 	le := binary.LittleEndian
-	if string(img[:4]) != "\x7fELF" || img[4] != 2 || le.Uint16(img[18:]) != 183 {
+	if string(img[:4]) != "\x7fELF" || img[4] != 2 || le.Uint16(img[18:]) != elfMachine {
 		t.Fatal("bad ELF header")
 	}
 	var load, start, end uintptr
@@ -121,7 +122,7 @@ func TestVDSOImage(t *testing.T) {
 	// vdsoFindVersion
 	version := int32(-1)
 	for def := verdef; ; def += uintptr(u32(def + 16)) {
-		if u16(def+2)&1 == 0 && u32(def+8) == 0x75fcb89 && cstr(u32(def+uintptr(u32(def+12)))) == "LINUX_2.6.39" {
+		if u16(def+2)&1 == 0 && u32(def+8) == hash1 && cstr(u32(def+uintptr(u32(def+12)))) == vdsoVersion {
 			version = int32(u16(def+4) & 0x7fff)
 		}
 		if u32(def+16) == 0 {
@@ -129,7 +130,7 @@ func TestVDSOImage(t *testing.T) {
 		}
 	}
 	if version <= 0 {
-		t.Fatal("LINUX_2.6.39 not found")
+		t.Fatal(vdsoVersion + " not found")
 	}
 	// vdsoParseSymbols (SysV hash)
 	nbucket := u32(hash)

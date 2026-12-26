@@ -11,6 +11,5 @@
 *.elf
 .DS_Store
 __pycache__/
-kernel/m00/userbin/
-kernel/m00/initramfs/
+/kernel/m00/payload/
 /dist/

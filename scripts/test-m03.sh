@@ -6,7 +6,7 @@
 #   - Linux reference differential: the same static ELFs on Linux 6.12
 #     (Debian trixie kernel, same QEMU virt profile) vs Cookie (m03diff)
 #   - serialised-vCPU profile (single-threaded TCG, 4 vCPUs)
-#   - CPU without FEAT_PAN (cortex-a72): informational, isolation evidence
+#   - CPU without PAN (cortex-a72; SMAP on amd64): informational, isolation evidence
 #     comes from the PAN profiles
 #   - HVF secondary profile (reported separately; SKIP if unavailable)
 # A boot passes only if QEMU exited by itself and the serial log has the
@@ -16,13 +16,13 @@
 . "$ROOT/scripts/gatelib.sh"
 runs="${RUNS:-5}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$ROOT/artifacts/logs/m03-$stamp"
+out="$LOGS/m03-$stamp"
 mkdir -p "$out"
 img="$BUILD/cookie-m00.img"
 [ -f "$img" ] || { echo "no image; run scripts/build.sh" >&2; exit 1; }
 cp "$BUILD/cookie-m00.manifest.json" "$out/"
 ( cd "$BUILD" && shasum -a 256 cookie-m00.img kernel-m00.elf boot.elf ) > "$out/sha256.txt"
-( cd "$ROOT/kernel/m00/userbin" && shasum -a 256 *.elf ) > "$out/userbin.sha256"
+( cd "$PAYLOAD/userbin" && shasum -a 256 *.elf ) > "$out/userbin.sha256"
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null
 tier_note "$out/env.txt"
 
@@ -83,11 +83,11 @@ else
 fi
 
 # No FEAT_PAN: runs, but the isolation claim does not rest on it.
-spawn boot no-pan-cortex-a72 ACCEL="$QEMU_ACCEL" CPU=cortex-a72 RNG=1 SMP=2 -- m03
+spawn boot no-pan ACCEL="$QEMU_ACCEL" CPU=$CPU_OLD RNG=1 SMP=2 -- m03
 settle
-if grep -qF "COOKIE-M00 RESULT: PASS" "$out/no-pan-cortex-a72.log" && grep -qF "PAN=false" "$out/no-pan-cortex-a72.log"; then
-  record "PASS no-pan-cortex-a72 (informational: PAN=false)"
-else record "FAIL no-pan-cortex-a72 (informational, not counted)"; fi
+if grep -qF "COOKIE-M00 RESULT: PASS" "$out/no-pan.log" && grep -qF "PAN=false" "$out/no-pan.log"; then
+  record "PASS no-pan (informational: PAN=false)"
+else record "FAIL no-pan (informational, not counted)"; fi
 
 if hvf_available; then
   for cpus in 2 4; do

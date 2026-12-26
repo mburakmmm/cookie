@@ -103,27 +103,9 @@ func bootInitPlatform() uintptr {
 		logs("no PL031 RTC: CLOCK_REALTIME starts at the epoch")
 	}
 
-	// Runtime-domain VMAs: ELF segments as loaded by the stub.
-	nseg := int(bi(biNSeg))
-	for i := 0; i < nseg && i < biMaxSegs; i++ {
-		base := uintptr(biSegs + i*biSegSize)
-		start, end, flags := uintptr(bi(base)), uintptr(bi(base+8)), bi(base+16)
-		var prot uint32
-		if flags&4 != 0 {
-			prot |= protRead
-		}
-		if flags&2 != 0 {
-			prot |= protWrite
-		}
-		if flags&1 != 0 {
-			prot |= protExec
-		}
-		if !vmaAdd(start, end, prot, vmaImage) {
-			return 7
-		}
+	if !bootSegments() {
+		return 7
 	}
-	elfEntry = uintptr(bi(biELFEntry))
-
 	efiInit() // before any frame is freed (contiguous buffers)
 	return 0
 }

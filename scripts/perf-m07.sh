@@ -8,7 +8,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/scripts/common.sh"
-out="$ROOT/artifacts/logs/perf-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$out"
+out="$LOGS/perf-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$out"
 export SMP="${SMP:-2}" NETFWD=",guestfwd=tcp:10.0.2.100:80-cmd:$ROOT/tests/m07/host-peer.sh"
 feed="$ROOT/tests/m07/feed.txt"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"

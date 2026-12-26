@@ -17,7 +17,7 @@
 . "$ROOT/scripts/gatelib.sh"
 runs="${RUNS:-1}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$ROOT/artifacts/logs/m07-$stamp"
+out="$LOGS/m07-$stamp"
 mkdir -p "$out"
 [ -f "$BUILD/cookie-m00.img" ] || { echo "no image; run scripts/build.sh" >&2; exit 1; }
 cp "$BUILD/cookie-m00.manifest.json" "$out/"

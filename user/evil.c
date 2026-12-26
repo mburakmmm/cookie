@@ -12,6 +12,14 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	if (streq(m, "wrkern")) { os("evil wrkern\n"); *(volatile u64 *)(KERNEL_VA + 0x210000) = 0xdead; return 0; }
 	if (streq(m, "physmap")) { os("evil physmap\n"); return (int)*(volatile u64 *)PHYSMAP_VA; }
 	if (streq(m, "jmpkern")) { os("evil jmpkern\n"); ((void (*)(void))KERNEL_VA)(); return 0; }
+#ifdef __x86_64__
+	/* The same three attempts: interrupts off, another page table root, the
+	 * machine's power switch (q35's ACPI port). */
+	if (streq(m, "daif")) { os("evil daif\n"); __asm__ volatile("cli"); return 0; }
+	if (streq(m, "ttbr")) { os("evil ttbr\n"); __asm__ volatile("mov %0, %%cr3" :: "r"(0UL)); return 0; }
+	if (streq(m, "psci")) { os("evil psci\n"); __asm__ volatile("outw %%ax, %%dx" :: "a"(0x2000), "d"(0x604)); return 0; }
+	if (streq(m, "stack")) { os("evil stack\n"); __asm__ volatile("mov %0, %%rsp\n push %%rax" :: "r"(KERNEL_VA + 0x400000)); return 0; }
+#else
 	if (streq(m, "daif")) { os("evil daif\n"); __asm__ volatile("msr daifset, #15"); return 0; }
 	if (streq(m, "ttbr")) { os("evil ttbr\n"); __asm__ volatile("msr ttbr0_el1, xzr"); return 0; }
 	if (streq(m, "psci")) {
@@ -21,8 +29,9 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 		__asm__ volatile("smc #0" : "+r"(x0));
 		return 0;
 	}
-	if (streq(m, "sigreturn")) { os("evil sigreturn\n"); sys0(SYS_rt_sigreturn); return 0; }
 	if (streq(m, "stack")) { os("evil stack\n"); __asm__ volatile("mov sp, %0\n str xzr, [sp, #-16]!" :: "r"(KERNEL_VA + 0x400000)); return 0; }
+#endif
+	if (streq(m, "sigreturn")) { os("evil sigreturn\n"); sys0(SYS_rt_sigreturn); return 0; }
 	if (streq(m, "spin")) { os("evil spin\n"); for (;;) __asm__ volatile(""); }
 	if (streq(m, "oom")) {
 		os("evil oom\n");
@@ -47,12 +56,12 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 			t_fault("ptr-sigaltstack", sys2(SYS_sigaltstack, b, 0));
 			t_fault("ptr-getrandom", sys3(SYS_getrandom, b, 16, 0));
 			t_fault("ptr-futex", sys6(SYS_futex, b & ~3UL, 0, 0, 0, 0, 0));
-			t_fault("ptr-affinity", sys3(123, 0, 8, b));
+			t_fault("ptr-affinity", sys3(SYS_sched_getaffinity, 0, 8, b));
 			t_fault("ptr-writev", sys3(SYS_writev, 1, b, 1));
 			t_fault("ptr-openat", sys4(SYS_openat, -100, b, 0, 0));
 			t_fault("ptr-execve", sys3(SYS_execve, b, 0, 0));
 			t_fault("ptr-getcwd", sys2(SYS_getcwd, b, 64));
-			t_fault("ptr-prlimit", sys4(261, 0, 3, 0, b));
+			t_fault("ptr-prlimit", sys4(SYS_prlimit64, 0, 3, 0, b));
 			struct { u64 base, len; } iov = { b, 16 };
 			t_fault("ptr-writev-base", sys3(SYS_writev, 1, &iov, 1));
 		}

@@ -11,7 +11,7 @@
 # churn before the kill, default 20).
 . "$(dirname "$0")/common.sh"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$ROOT/artifacts/logs/ext4crash-$stamp"; mkdir -p "$out"
+out="$LOGS/ext4crash-$stamp"; mkdir -p "$out"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 after="${CRASH_AFTER:-20}"
 summary="$out/summary.txt"; : > "$summary"

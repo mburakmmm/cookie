@@ -30,6 +30,7 @@ const (
 // release it while they wait.
 func (k *Kernel) syscall(t *Thread) {
 	nr, a := t.regs.Syscall()
+	v, done := k.syscallArch(t, &nr, &a)
 	if k.nrCount != nil {
 		k.nrCount[nr]++
 	}
@@ -70,6 +71,10 @@ func (k *Kernel) syscall(t *Thread) {
 			t.p.undumpable = true // commit_creds: suid_dumpable = 0
 		}
 	}()
+	if done { // served there (sysno_<arch>.go)
+		set(v)
+		return
+	}
 	switch nr {
 	case nrWrite:
 		set(k.sysWrite(t, int(int32(a[0])), a[1], a[2]))

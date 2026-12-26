@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M04 userland inputs: official Alpine 3.21 aarch64 packages, sha256-pinned,
+# M04 userland inputs: official Alpine 3.21 packages, sha256-pinned,
 # downloaded once into build/userland/ (never committed: BusyBox is GPLv2).
 #   musl-dev 1.2.5   static libc, crt files, headers (MIT)
 #   compiler-rt 19.1 builtins for long double / 128-bit helpers (Apache-2.0 WITH LLVM-exception)
@@ -8,7 +8,7 @@
 #   libc++ / libc++abi / libunwind 19.1.4  C++ runtime (Apache-2.0 WITH LLVM-exception)
 . "$(dirname "$0")/common.sh"
 U="$BUILD/userland"; mkdir -p "$U"
-base=https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64
+base=https://dl-cdn.alpinelinux.org/alpine/v3.21/main/$MACH
 pkgs=(
   "musl-1.2.5-r12 f37e73d41880bbc653b771c7d8962c8739bff773503f5155c14fab1bd7c4d52f"
   "musl-dev-1.2.5-r12 638945ad611696b7be27f46c4839a3f487ccd1479b648dfe5e2bc87c4710d587"
@@ -19,6 +19,17 @@ pkgs=(
   "libc++-static-19.1.4-r1 3cb6dd7b4765c9fd46104e4be87cf3b3b36f3d100c06c2a10229f45719b5b8c0"
   "llvm-libunwind-dev-19.1.4-r1 4cb8f0f5f649c9ed0b8107b7c9461b4ae368f1ceb359106ff424bcd7de46f382"
   "llvm-libunwind-static-19.1.4-r1 472f47d99b2fff39b10b6404491fdb155ce9a8d52bb0e7201a6abbd68b1303e7"
+)
+[ $ARCH = amd64 ] && pkgs=(
+  "busybox-1.37.0-r15 67e1e173513bb4d066b8961c3c3c445822567a744d5ed3b3a2c1eb384077cd5c"
+  "busybox-static-1.37.0-r15 70b3e33622ef605102f3d0d589ff8bc3aa7f7b10438348f7e78b867225f5f92c"
+  "compiler-rt-19.1.4-r1 c099604eb4395ad225ed500e7c21ef5f0c724e0b7d74b1107f826c8137407a43"
+  "libc++-dev-19.1.4-r1 abeba1b33ac193fa2e6c8843c40b92117b138d27753a68093312cf69340c3cdb"
+  "libc++-static-19.1.4-r1 cb6ff29a8c1d1b9aa91cc7b915d83861786a3d8fb3f3c9d563dde3af2baacbf1"
+  "llvm-libunwind-dev-19.1.4-r1 6c0a9fb759bb3b7911903e976a8ad3cea775f9269370ee290022a7c8cf3cb67a"
+  "llvm-libunwind-static-19.1.4-r1 3a08a01665ed1dca97b8d4101f7d8a99fc360b397be89db1c9bb70e1ce04398c"
+  "musl-1.2.5-r12 abfcfe822d37bb6fa621d7d682e26eba95152c642dc5619b768b4e4a9789133e"
+  "musl-dev-1.2.5-r12 0b0357736d51253ddf82a4338378848cfbbe6d695aba60cf7790423670d61b2a"
 )
 for e in "${pkgs[@]}"; do
   set -- $e

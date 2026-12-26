@@ -307,7 +307,7 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 		sp = t.alt.sp + t.alt.size
 		switched = true
 	}
-	frame, end := framePlace(sp, fault)
+	frame, end := framePlace(sp, fault, switched)
 	if frame > sp {
 		return false
 	}
@@ -335,7 +335,7 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 		mask, t.savedMask = *t.savedMask, nil
 	}
 	put64(uc[ucSigmask:], mask)
-	putFrameRegs(b, r, end-frame, addr, fault)
+	putFrameRegs(b, r, a, frame, addr, fault)
 	if !frameHandler(a) || k.copyOutLocked(t.p, frame, b) != nil {
 		return false
 	}
@@ -581,10 +581,10 @@ func (k *Kernel) fault(t *Thread) {
 	switch {
 	case !ok:
 		k.trap(t)
-	case present:
-		k.forceSignalLocked(t, sigSEGV, segvAccerr, addr, "permission fault")
 	case addr >= userLimit:
 		k.forceSignalLocked(t, sigSEGV, segvKernel, addr, "access to kernel address")
+	case present:
+		k.forceSignalLocked(t, sigSEGV, segvAccerr, addr, "permission fault")
 	default:
 		k.prefetchFaultLocked(t.p.mm, uintptr(addr)) // file pages: the disk read without k.mu (pageio.go)
 		sig, code := k.faultInLocked(t.p.mm, uintptr(addr), write, exec)

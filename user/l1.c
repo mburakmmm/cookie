@@ -30,7 +30,7 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	check("getppid-positive", sys0(SYS_getppid) > 0, 0, 0);
 	check("set-tid-address", sys1(SYS_set_tid_address, 0) == gettid(), 0, 0);
 	struct { char s[65], n[65], r[65], v[65], m[65], d[65]; } u;
-	check("uname", sys1(SYS_uname, &u) == 0 && streq(u.s, "Linux") && streq(u.m, "aarch64"), 0, 0);
+	check("uname", sys1(SYS_uname, &u) == 0 && streq(u.s, "Linux") && streq(u.m, MACHINE), 0, 0);
 	check("uname-efault", sys1(SYS_uname, KERNEL_VA) == -EFAULT, 0, 0);
 	check("enosys", sys0(999) == -ENOSYS, 0, 0);
 	/* time */
@@ -51,8 +51,8 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	check("getrandom", sys3(SYS_getrandom, rnd, 32, 0) == 32, 0, 0);
 	check("getrandom-flags-einval", sys3(SYS_getrandom, rnd, 32, 6) == -EINVAL, 0, 0);
 	u64 cpus[2];
-	check("affinity-small-einval", sys3(123, 0, 4, cpus) == -EINVAL, 0, 0);
-	check("affinity", sys3(123, 0, 16, cpus) == 8 && cpus[0] != 0, 0, 0);
+	check("affinity-small-einval", sys3(SYS_sched_getaffinity, 0, 4, cpus) == -EINVAL, 0, 0);
+	check("affinity", sys3(SYS_sched_getaffinity, 0, 16, cpus) == 8 && cpus[0] != 0, 0, 0);
 	/* memory: mmap / munmap / mprotect / madvise / brk */
 	i64 m = anon(8192);
 	u8 *p = (u8 *)m;
@@ -95,7 +95,7 @@ int main(int argc, char **argv, char **envp, u64 *auxv) {
 	check("tgkill-esrch", tgkill(getpid(), 999999, 0) == -ESRCH, 0, 0);
 	check("sched-yield", sys0(SYS_sched_yield) == 0, 0, 0);
 	struct { u64 cur, max; } rl;
-	check("prlimit-stack-8m", sys4(261, 0, 3, 0, &rl) == 0 && rl.cur == 8 << 20, 0, 0);
+	check("prlimit-stack-8m", sys4(SYS_prlimit64, 0, 3, 0, &rl) == 0 && rl.cur == 8 << 20, 0, 0);
 	os("L1 DONE fails="); od(fails); oc('\n');
 	return fails ? 1 : 0;
 }

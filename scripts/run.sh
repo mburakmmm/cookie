@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boot the M00 image on QEMU virt (TCG). Extra args are passed as kernel bootargs.
+# Boot the M00 image on QEMU virt, with ARCH=amd64 on q35 (TCG). Extra args are passed as kernel bootargs.
 # Env: TIMEOUT (seconds, default 120), LOG (raw serial log path), SMP, ACCEL,
 #      MACHINE (-M override), CPU (-cpu override), RNG=1 (virtio-rng device), QEMU_ARGS,
 #      MEM (guest RAM), INPUT (file fed to the serial console after INPUT_DELAY s),
@@ -23,7 +23,8 @@ img="${IMG:-$BUILD/cookie-m00.img}"
 timeout_s="${TIMEOUT:-120}"
 log="${LOG:-$BUILD/last-run.log}"
 machine="${MACHINE:-$QEMU_MACHINE}"
-[ "${EFI:-0}" = 1 ] && machine="$machine,acpi=off"
+if [ $ARCH = amd64 ]; then EFI=1 BUS=pci # there is no other way to boot, and no other bus
+elif [ "${EFI:-0}" = 1 ]; then machine="$machine,acpi=off"; fi
 # (a suite on HVF, make dev: what asks for TCG still gets TCG's CPU)
 case "${ACCEL:-$QEMU_ACCEL}" in tcg*) [ "${CPU:-}" = host ] && CPU=$QEMU_CPU ;; esac
 args=( -M "$machine" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-$QEMU_ACCEL}" -m "${MEM:-$QEMU_MEM}" -smp "${SMP:-$QEMU_SMP}"
@@ -31,9 +32,11 @@ args=( -M "$machine" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-$QEMU_ACCEL}" -m 
 [ "${REBOOT:-0}" = 1 ] || args+=( -no-reboot )
 [ "${EFI_NOKERNEL:-0}" = 1 ] || args+=( -kernel "$img" )
 if [ "${EFI:-0}" = 1 ]; then
-  edk2="${EDK2_CODE:-$(dirname "$(command -v "$QEMU")")/../share/qemu/edk2-aarch64-code.fd}"
+  edk2="$(edk2_code)"
   if [ -n "${EFI_VARS:-}" ]; then
     args+=( -drive "if=pflash,format=raw,readonly=on,file=$edk2" -drive "if=pflash,format=raw,file=$EFI_VARS" )
+  elif [ $ARCH = amd64 ]; then
+    args+=( -drive "if=pflash,format=raw,readonly=on,file=$edk2" )
   else
     args+=( -bios "$edk2" )
   fi
@@ -42,10 +45,12 @@ fi
 [ "${RNG:-0}" = 1 ] && args+=( -device virtio-rng-device )
 [ -n "${DISK:-}" ] && args+=( -drive "file=$DISK,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-device,drive=d0 )
 [ "${NET:-0}" = 1 ] && args+=( -netdev "user,id=n0,net=10.0.2.0/24,restrict=on${NETFWD:-}" -device virtio-net-device,netdev=n0,mac=52:54:00:12:34:56 )
-args+=( -global virtio-mmio.force-legacy=false ) # modern (v2) transport for every virtio device
+[ $ARCH = amd64 ] || args+=( -global virtio-mmio.force-legacy=false ) # modern (v2) transport for every virtio device
 # shellcheck disable=SC2206
 [ -n "${QEMU_ARGS:-}" ] && args+=( $QEMU_ARGS )
 [ "${BUS:-mmio}" = pci ] && for i in "${!args[@]}"; do [[ ${args[i]} = virtio-*-device* ]] && args[i]=${args[i]/-device/-pci}; done
+# (an image the firmware starts without arguments is an installed system's)
+[ $ARCH = amd64 ] && [ $# = 0 ] && [ "${EFI_NOKERNEL:-0}" = 0 ] && set -- smoke
 [ $# -gt 0 ] && args+=( -append "$*" )
 if [ -n "${FREEZE:-}" ]; then # (a short path: the limit for sockets is 104 bytes)
   gdbdir=$(mktemp -d /tmp/cookie-gdb.XXXXXX); args+=( -gdb "unix:$gdbdir/s,server=on,wait=off" )

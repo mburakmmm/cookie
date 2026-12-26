@@ -73,6 +73,11 @@ const irqPrioDev = 0xb0
 //go:nosplit
 func pciIRQ(f *pci.Fn) (intid uint32, level, ok bool) { return pciHost.IRQ(*f) }
 
+// pciMSIX: devices signal through their INTx lines here.
+//
+//go:nosplit
+func pciMSIX(f *pci.Fn) bool { return false }
+
 // devIRQOn routes the device's interrupt to the boot CPU.
 //
 //go:nosplit
