@@ -117,7 +117,7 @@ Kernel, yalnızca kaynaktan derlenen musl 1.2.6, BusyBox 1.38.0 ve copkg'den olu
 - **Kanıt:** `tests/m08/futexprobe`, Cookie ve Linux 6.12'de aynı 150 satırı verir (`scripts/fsdiff.sh`, dördüncü önyükleme). WAKE_OP'un atomikliği sekiz iş parçacığıyla sınanır.
 - **Sınırlar:** PI futex, `futex_waitv`, robust list ve `/proc/<pid>/task` yok. Varsayılan tmpfs boyutu Linux'taki gibi RAM'in yarısı değil, toplam 256 MiB.
 
-## 8. Ek: Cookie Base'in bulduğu üç sorun (0.1.3'ten sonra, yayımlanmadı)
+## 8. Ek: Cookie Base'in bulduğu üç sorun (0.1.4)
 
 | Sorun | Çözüm | Kanıt |
 |---|---|---|

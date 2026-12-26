@@ -15,7 +15,7 @@ disk_guid=6b6f6f63-6965-4d30-3800-000000000000
 root_guid=6b6f6f63-6965-4d30-3800-000000000003
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; }
-new_v=$(cat "$ROOT/VERSION"); old_v=0.1.1
+new_v=$(cat "$ROOT/VERSION"); old_v=$(sed -n "s/^version=\([^ ]*\) .*/\1/p" "$ROOT/scripts/old-release.sh")
 from=$("$ROOT/scripts/old-release.sh" "$ab/old.efi" 2> "$ab/old-release.txt"); echo "$from" >> "$ab/old-release.txt"
 cmp -s "$ab/old.efi" "$BUILD/release/cookie-m00.img" && bad "release-ab: the two releases are the same image"
 # The NEW package, signed with an ephemeral key outside the repository.

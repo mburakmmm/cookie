@@ -49,7 +49,7 @@ Açık not: aynı denemenin Linux 6.12 referans koşusu, Linux tarafında `apk` 
 - Ek olarak: `/proc/partitions` ve `/proc/filesystems` (artık ext3/ext2/ext4).
 - Bölüm G/Ç'si bölüm sınırı dışına çıkamıyor. Bir bölüm bağlıyken onunla çakışan bir aygıt (ör. bütün disk) `EBUSY` döndürüyor.
 - Boot argümanları Linux'takiyle aynı: `root=PARTUUID=<guid>` veya `root=vdaN`, `rootfstype=`, `ro`/`rw`, `init=`.
-- UEFI argüman vermezse (`\EFI\BOOT\BOOTAA64.EFI`) kök, arm64 kök türündeki tek GPT bölümüdür (0.1.3 sonrası).
+- UEFI argüman vermezse (`\EFI\BOOT\BOOTAA64.EFI`) kök, arm64 kök türündeki tek GPT bölümüdür (0.1.4).
 - Kernel kökü kendisi bağlıyor ve kökte `/dev` varsa devtmpfs'i oraya bağlıyor (CONFIG_DEVTMPFS_MOUNT gibi). init, bağlanan kökte başlıyor.
 - Kanıt, bağımsız araçlarla:
   - `TestGPT`: macOS `hdiutil`'in yazdığı bir GPT okunuyor (UUID, tür ve sınırlar `hdiutil imageinfo` ile aynı); bozuk başlık ve bozuk dizi yedeğe düşüyor; ikisi de bozuksa bölüm yok.

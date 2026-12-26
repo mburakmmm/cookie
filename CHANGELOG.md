@@ -4,7 +4,10 @@ Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
-## Unreleased
+## 0.1.4
+
+Update from 0.1.3: its image writes debug reports to the console, and it
+contains test programs under other licences (below).
 
 - **New:** the kernel boots without arguments. Firmware that starts
   \EFI\BOOT\BOOTAA64.EFI gives none; the kernel then runs in boot mode and
@@ -14,9 +17,11 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 - **New:** block devices (/dev/vda, /dev/vda1) can be opened for reading:
   read, pread, lseek and the BLK size ioctls. Every open was ENXIO before,
   and opening for writing still is.
-- **Changed:** the release image no longer contains the test programs
-  (BusyBox and musl binaries, 20 MB): it is 5.6 MB, not 26 MB. The boot modes
-  m03 to m07 need the test image.
+- **Changed:** the release image no longer contains the test programs, which
+  were in every earlier one, against what NOTICE said: BusyBox (GPL-2.0),
+  musl and LLVM runtime binaries of Alpine 3.21. It is 5.6 MB, not 26 MB.
+  The boot modes m03 to m07 need the test image. The release has the licence
+  text of the Go runtime and library (LICENSE.go).
 - **Fix:** a release kernel wrote a report of all its goroutines to the
   console 60, 180, 420 and 900 s after it started. That belongs to the test
   images; a release does it only with the boot argument cookie.hangdump=1.
@@ -25,6 +30,9 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
   the error queue, packet information and timestamps.
 - **New:** /sys/class/net with lo and eth0 (read-only).
 - **Fix:** /proc/net/dev showed 0 bytes for eth0 and no traffic at all for lo.
+- **Fix:** a spin lock waited with WFE only. Where one host thread runs all
+  CPUs in turn (QEMU `-accel tcg,thread=single`) every contended lock cost
+  a whole time slice, and a busy system all but stood still.
 - **Fix:** recvmsg on netlink and packet sockets did not report a truncated
   message (MSG_TRUNC). A ping to 255.255.255.255 is no longer answered.
 

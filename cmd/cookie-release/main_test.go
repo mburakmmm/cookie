@@ -36,6 +36,7 @@ func fixture(t *testing.T) (build, root string) {
 	os.WriteFile(filepath.Join(build, "cookie-m00.img"), img, 0o644)
 	os.WriteFile(filepath.Join(build, "kernel-m00.elf"), elf, 0o644)
 	os.WriteFile(filepath.Join(build, "cookie-m00.manifest.json"), prov, 0o644)
+	os.WriteFile(filepath.Join(build, "LICENSE.go"), []byte("the Go licence"), 0o644)
 	os.WriteFile(filepath.Join(root, "toolchain.lock"), []byte("GO_VERSION=go1.27.5\nGO_ARCHIVE_SHA256=ab\nGOOS=linux\nGOARCH=arm64\nCGO_ENABLED=0\n"), 0o644)
 	os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte("# Changelog\n\n## 0.1.0\n\n- first\n"), 0o644)
 	os.WriteFile(filepath.Join(root, "LICENSE"), []byte("BSD-3-Clause"), 0o644)
@@ -179,7 +180,7 @@ func TestPackVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if m.Version != "0.1.0" || m.Commit != testCommit || len(m.Files) != 9 {
+	if m.Version != "0.1.0" || m.Commit != testCommit || len(m.Files) != 10 {
 		t.Fatalf("manifest: %+v", m)
 	}
 	tarFiles, err := load(filepath.Join(filepath.Dir(dir), "cookie-kernel-0.1.0-arm64.tar"))
@@ -436,5 +437,22 @@ func TestKeyNeverInTree(t *testing.T) {
 	}
 	if _, err := sshSigner(filepath.Join(wd, "id"), "nightly"); err == nil || !strings.Contains(err.Error(), "inside the source tree") {
 		t.Fatalf("a key in the source tree accepted: %v", err)
+	}
+}
+
+// TestPackNeedsLicences: a release without one of the texts is not made.
+func TestPackNeedsLicences(t *testing.T) {
+	for _, n := range []string{"LICENSE", "NOTICE", "LICENSE.go"} {
+		build, root := fixture(t)
+		p := filepath.Join(root, n)
+		if n == "LICENSE.go" {
+			p = filepath.Join(build, n)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := pack(build, root, "0.1.0", "nightly", testCommit, false, 1); err == nil {
+			t.Fatalf("packed without %s", n)
+		}
 	}
 }

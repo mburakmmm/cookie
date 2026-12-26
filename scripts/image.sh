@@ -19,3 +19,4 @@ GOOS=$GOOS GOARCH=$GOARCH GOARM64=$GOARM64 CGO_ENABLED=$CGO_ENABLED go build -bu
 for c in mkimage shimcheck; do GOOS= GOARCH= CGO_ENABLED=0 go build -buildvcs=false -o "$out/$c" ./cmd/$c; done
 "$out/shimcheck" -go "$(go env GOROOT)/bin/go" "$out/kernel-m00.elf"
 "$out/mkimage" -stub "$out/boot.elf" -kernel "$out/kernel-m00.elf" -o "$out/cookie-m00.img" -manifest "$out/cookie-m00.manifest.json" -go-version "$GO_VERSION"
+cp "$(go env GOROOT)/LICENSE" "$out/LICENSE.go"; chmod 644 "$out/LICENSE.go"

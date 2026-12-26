@@ -385,6 +385,12 @@ func pack(build, root, version, channel, commit string, dirty bool, date int64) 
 		fmt.Fprintf(&cfg, "%s=%s\n", k, tc[k])
 	}
 	fmt.Fprintf(&cfg, "COMMIT=%s\nDIRTY=%v\n", commit, dirty)
+	license, err1 := read(root, "LICENSE")
+	notice, err2 := read(root, "NOTICE")
+	goLicense, err3 := read(build, "LICENSE.go") // of the runtime and library in the image
+	if err := errors.Join(err1, err2, err3); err != nil {
+		return nil, nil, err
+	}
 	files := []payload{
 		{"Image", img},
 		{"kernel.elf", elf},
@@ -392,8 +398,9 @@ func pack(build, root, version, channel, commit string, dirty bool, date int64) 
 		{"config.txt", cfg.Bytes()},
 		{"abi.json", append(abi, '\n')},
 		{"CHANGELOG.md", cl},
-		{"LICENSE", mustRead(root, "LICENSE")},
-		{"NOTICE", mustRead(root, "NOTICE")},
+		{"LICENSE", license},
+		{"LICENSE.go", goLicense},
+		{"NOTICE", notice},
 	}
 	m := &Manifest{
 		Format: format, Name: "cookie-kernel", Version: version, Channel: channel, Arch: "arm64",
@@ -409,14 +416,6 @@ func pack(build, root, version, channel, commit string, dirty bool, date int64) 
 	files = append(files, payload{"SHA256SUMS", sums.Bytes()})
 	m.Files = append(m.Files, File{Name: "SHA256SUMS", Size: int64(sums.Len()), SHA256: hexSum(sums.Bytes())})
 	return m, files, nil
-}
-
-func mustRead(dir, name string) []byte {
-	b, err := os.ReadFile(filepath.Join(dir, name))
-	if err != nil {
-		return nil
-	}
-	return b
 }
 
 func hexSum(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }

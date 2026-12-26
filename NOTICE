@@ -32,7 +32,7 @@ committed (scripts/userland.sh, scripts/linux-ref.sh):
 
 The release image (build/release, the tag nopayload) contains none of these
 components, only Cookie and the Go runtime and standard library
-(BSD-3-Clause, https://go.dev/LICENSE). The images of the releases up to
+(BSD-3-Clause, LICENSE.go in the release). The images of the releases up to
 0.1.3 were the test image: they contain the BusyBox, musl and LLVM runtime
 binaries above, whose sources are those of the Alpine 3.21 packages.
 Anyone distributing such an artifact must meet the licences above (for

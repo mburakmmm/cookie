@@ -6,7 +6,7 @@
 # build/old-<version> (kept for the next run; OLD_FROM_SOURCE=1 forces it).
 . "$(dirname "$0")/common.sh"
 out="${1:?usage: old-release.sh OUT}"
-version=0.1.1 commit=8fc046eadc5ff60d6f36913ed80eb8e46cbf14b9
+version=0.1.3 commit=04e7923ecf73510a1ebf714bddbf62ae8e4239bb
 tar="$ROOT/dist/cookie-kernel-$version-arm64.tar"
 if [ -f "$tar" ] && [ "${OLD_FROM_SOURCE:-0}" != 1 ]; then
   ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go run ./cmd/cookie-release verify -pub keys/cookie-release.pub "$tar" ) >&2
