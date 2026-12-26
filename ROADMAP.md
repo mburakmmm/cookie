@@ -158,7 +158,7 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 
 ## M10.5 — Yayın deposu, Cookie App Store ve kurulum
 
-> **Proje sahibi kararı (2026-12-26):** "herşeyin kendi içinde sürümlü ve güncellenebilir olması" gerçek kullanıma açılır. Depo sunucusu Mac mini'de çalışır (veriler bağlı SSD'de). copkg'nin grafik mağazası **Cookie App Store** adıyla sisteme girer. Kurulum için ISO/IMG ve basit bir kurulum sihirbazı eklenir.
+> **Proje sahibi kararı (2026-12-26):** "herşeyin kendi içinde sürümlü ve güncellenebilir olması" gerçek kullanıma açılır. Depo sunucusu Mac mini'de çalışır (veriler şimdilik kendi diskinde; harici SSD'nin kutusu güvenilir değil). copkg'nin grafik mağazası **Cookie App Store** adıyla sisteme girer. Kurulum için ISO/IMG ve basit bir kurulum sihirbazı eklenir.
 
 - **Depo:** Mac mini'deki `cookie-registry` sürekli çalışır; `testing` kanalı donanım anahtarıyla imzalanır. Kurulu sistem depoyu hazır tanır. Nightly, testing ve stable arasında geçiş sınanır.
 - **Bağımsız sürümler:** çekirdek, copkg, Base, masaüstü ve her uygulama ayrı pakettir; biri diğerini yükseltmeden güncellenir.
