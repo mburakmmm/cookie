@@ -45,9 +45,9 @@ const (
 
 	queueSize   = 4
 	descWrite   = 2
-	offAvail    = 64  // after 4 descriptors (16 B each)
-	offUsed     = 128 // avail ring: 4 + 2*queueSize (+2 used_event)
-	pollLimit   = 1 << 26
+	offAvail    = 64      // after 4 descriptors (16 B each)
+	offUsed     = 128     // avail ring: 4 + 2*queueSize (+2 used_event)
+	pollLimit   = 1 << 16 // of one Fill; the caller comes back for a slower device
 	BufferBytes = 64
 )
 
@@ -69,6 +69,7 @@ type RNG struct {
 	qVA, qPA         uintptr // one zeroed 4 KiB frame: desc | avail | used
 	bufVA, bufPA     uintptr // BufferBytes of device-writable memory
 	availIdx, usedIx uint16
+	posted           bool // a request the device has not answered yet
 	Ready            bool
 }
 
@@ -127,30 +128,37 @@ func (r *RNG) Init(base, qVA, qPA, bufVA, bufPA uintptr) bool {
 }
 
 // Fill requests up to BufferBytes of entropy and returns the device-written
-// buffer VA and length (0 on device failure or timeout).
+// buffer VA and length. 0 means no answer yet (or a failed device): the
+// request stays with the device and the next Fill waits for the same one. A
+// second request for the same buffer would let a late answer pass for a new
+// one, with a buffer that was already used.
 //
 //go:nosplit
 func (r *RNG) Fill() (uintptr, int) {
 	if !r.Ready {
 		return 0, 0
 	}
-	d := r.qVA // descriptor 0: {addr u64, len u32, flags u16, next u16}
-	*(*uint64)(unsafe.Pointer(d)) = uint64(r.bufPA)
-	w32(d+8, BufferBytes)
-	w16(d+12, descWrite)
-	w16(d+14, 0)
-	w16(r.qVA+offAvail+4+uintptr(r.availIdx%queueSize)*2, 0) // ring entry -> desc 0
-	arm64.DSBSY()
-	r.availIdx++
-	w16(r.qVA+offAvail+2, r.availIdx)
-	arm64.DSBSY()
-	w32(r.base+regQueueNotify, 0)
+	if !r.posted {
+		d := r.qVA // descriptor 0: {addr u64, len u32, flags u16, next u16}
+		*(*uint64)(unsafe.Pointer(d)) = uint64(r.bufPA)
+		w32(d+8, BufferBytes)
+		w16(d+12, descWrite)
+		w16(d+14, 0)
+		w16(r.qVA+offAvail+4+uintptr(r.availIdx%queueSize)*2, 0) // ring entry -> desc 0
+		arm64.DSBSY()
+		r.availIdx++
+		w16(r.qVA+offAvail+2, r.availIdx)
+		arm64.DSBSY()
+		w32(r.base+regQueueNotify, 0)
+		r.posted = true
+	}
 	for i := 0; i < pollLimit; i++ {
 		if r16(r.qVA+offUsed+2) != r.usedIx {
 			arm64.DSBSY()
 			e := r.qVA + offUsed + 4 + uintptr(r.usedIx%queueSize)*8
 			n := int(r32(e + 4))
 			r.usedIx++
+			r.posted = false
 			if n > BufferBytes {
 				n = BufferBytes
 			}

@@ -59,6 +59,9 @@ type thread struct {
 
 	allowed uint64 // CPUs it may run on (0: all), SetTaskSched
 	slice   uint64 // its time slice in ticks (0: sliceTicks)
+
+	// getrandom that waits for the source: its buffer and how much is filled.
+	rngBuf, rngLen, rngDone uintptr
 }
 
 var (

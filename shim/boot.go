@@ -489,8 +489,12 @@ func buildInitialStack() (uintptr, bool) {
 	random := stackCursor
 	for k := uintptr(0); k < 16; k += 8 {
 		v, ok := rndr()
+		for !ok && !rngGone(false) {
+			v, ok = rndr()
+		}
+		rngGone(ok)
 		if !ok {
-			logs("FATAL: RNDR failed for AT_RANDOM")
+			logs("FATAL: no entropy for AT_RANDOM")
 			return 0, false
 		}
 		*(*uint64)(unsafe.Pointer(random + k)) = v

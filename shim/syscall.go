@@ -733,7 +733,15 @@ func sysGetrandomImpl(ctx uintptr) {
 		setRet(ctx, negErrno(EFAULT))
 		return
 	}
+	// A call that waited goes on where it was. Only for the same buffer: a
+	// different one must never count bytes as filled that are not.
+	t := th(cur)
 	var i uintptr
+	if t.rngDone != 0 && t.rngBuf == buf && t.rngLen == n {
+		i = t.rngDone
+	}
+	t.rngDone = 0
+	from := i
 	for i < n {
 		v, ok := rndr()
 		if !ok {
@@ -744,12 +752,25 @@ func sysGetrandomImpl(ctx uintptr) {
 			i++
 		}
 	}
-	rngBytes += uint64(i)
-	if i == 0 && n > 0 {
+	rngBytes += uint64(i - from)
+	gone := rngGone(i > from || i == n)
+	if i == n || flags&grndNonblock != 0 && i > 0 {
+		setRet(ctx, uint64(i))
+		return
+	}
+	if gone {
+		fatalMsg("the entropy source stopped answering; seconds waited", rngPatience)
+	}
+	if flags&grndNonblock != 0 {
 		setRet(ctx, negErrno(EAGAIN))
 		return
 	}
-	setRet(ctx, uint64(i))
+	// Without GRND_NONBLOCK the call waits until it has everything (Go ends
+	// the program if it fails): the thread gives up its turn and issues the
+	// SVC again.
+	t.rngBuf, t.rngLen, t.rngDone = buf, n, i
+	ctxSetField(ctx, ctxELR, ctxField(ctx, ctxELR)-4)
+	t.state = tsRunnable
 }
 
 // rndr: see entropy.go.

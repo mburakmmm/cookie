@@ -101,3 +101,23 @@ func rndr() (uint64, bool) {
 }
 
 var rngFailures uint64
+
+var rngWaiting uint64 // CNTVCT when the source was first found empty, 0: it is not
+
+const rngPatience = 30 // seconds
+
+// rngGone notes that the source had nothing (ok false) or something, and
+// reports whether it has been silent for so long that it counts as dead.
+//
+//go:nosplit
+func rngGone(ok bool) bool {
+	if ok {
+		rngWaiting = 0
+		return false
+	}
+	now := monoTicks()
+	if rngWaiting == 0 {
+		rngWaiting = now | 1
+	}
+	return now-rngWaiting > rngPatience*cntFreq && now > rngWaiting
+}
