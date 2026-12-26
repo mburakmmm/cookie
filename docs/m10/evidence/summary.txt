@@ -1,0 +1,7 @@
+PASS ABI against Linux, TCG, 1 vCPUs: DIFF-LINUX compared_lines=192 screens=3 differences=0
+PASS ABI against Linux, TCG, 2 vCPUs: DIFF-LINUX compared_lines=192 screens=3 differences=0
+PASS ABI against Linux, TCG, 4 vCPUs: DIFF-LINUX compared_lines=192 screens=3 differences=0
+PASS desktop, HVF only (not TCG): DESKTOP checks=48 failed=0 pictures=22 accel=hvf seconds=62
+PASS Debian's Wayland programs, HVF only (not TCG): DESKTOP checks=20 failed=0 pictures=5 accel=hvf seconds=21
+PASS desktop, TCG, 2 vCPUs: DESKTOP checks=48 failed=0 pictures=22 accel=tcg seconds=237
+TOTAL pass=6 fail=0 skip=0 logs=artifacts/logs/m10-20261226T152749Z

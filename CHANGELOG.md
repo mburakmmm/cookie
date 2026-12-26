@@ -16,7 +16,23 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 - **New:** nice and CPU affinity have an effect; RLIMIT_AS and RLIMIT_DATA
   are enforced; writing to a running program is ETXTBSY.
 - **New:** a vDSO for processes: reading the clock is no system call.
+- **New:** display and input: virtio-gpu and virtio-input drivers,
+  /dev/dri/card0 (legacy KMS with dumb buffers, page flips, DIRTYFB) and
+  /dev/input/eventN (evdev with grab and revoke). Compared with Linux 6.12;
+  docs/m10/REPORT.md lists what is missing (atomic KMS, GPU acceleration,
+  sysfs classes).
 - **Changed:** execve reads a program's pages as they are touched.
+- **New:** /proc/sys/vm/dirty_writeback_centisecs sets how often dirty data
+  is written back.
+- **Changed:** every mount of devtmpfs shows the same file system.
+- **Fix:** /proc/PID/exe was missing after fork, and is now a link to the
+  file itself, also when that was deleted.
+- **Fix:** a power cut in the middle of a rename on the EFI system partition
+  could leave the new kernel image under two names. Repeating the update
+  then stopped the volume with an I/O error, every time. The slot that was
+  not being written stayed intact. 0.1.1 to 0.1.4 are affected.
+- **Fix:** wait4 and waitid with __WCLONE refused valid flags or left
+  zombies.
 - **Fix:** a process was killed for lack of memory once it had touched
   256 MiB in total, even if it had given most of it back.
 - **Fix:** large ext4 directories (hash index) were read as empty on file

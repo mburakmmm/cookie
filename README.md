@@ -2,7 +2,7 @@
 
 **Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux/arm64 binaries run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
 
-> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes), **M04** (static musl/BusyBox userland) and **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) have **passed**; **M06** (persistent I/O and networking), **M07** (Alpine ARM64 base system), **M07.5** (performance: 4.6× → 2.85× of Linux 6.12 on the same TCG profile) and **M07H** (Alpine hardening: its own init, real workloads, no leaks) pass their gates and await their CI full runs. Next is **M08** (Cookie OS/Base and the kernel release). An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
+> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes), **M04** (static musl/BusyBox userland) and **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) have **passed**; **M06** (persistent I/O and networking), **M07** (Alpine ARM64 base system), **M07.5** (performance: 4.6× → 2.85× of Linux 6.12 on the same TCG profile) and **M07H** (Alpine hardening: its own init, real workloads, no leaks) pass their gates and await their CI full runs. **M08** (Cookie OS/Base, copkg and the kernel release) works locally and awaits its CI full run. **M09** (unmodified glibc programs from Debian 13) and **M10** (display, input and a Wayland desktop written in Go) have passed their local gates; CI does not run those two. An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
 
 [![m00](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml/badge.svg)](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml)
 
@@ -25,6 +25,11 @@
 - **M06:** virtio-mmio drivers in Go (virtio-blk, virtio-net) over small shim device primitives; ext2 with a page cache, MAP_SHARED and `mount -t ext2`; an IPv4 stack (ARP, ICMP, UDP, TCP with retransmission) and Linux sockets (AF_INET, AF_UNIX). A disk image survives reboots (`e2fsck` clean after every boot), TCP survives 1-in-7 segment loss, and the same image and network setup on Linux 6.12 give identical output over three boots. See [`docs/m06/`](docs/m06/REPORT.md).
 - **M07:** the official Alpine 3.21 aarch64 minirootfs boots from a virtio disk (initramfs, `switch_root`); `apk` installs bash, python3, curl, openssl and OpenRC from a local copy of the signed repository; bash (interactive, job control), python3, curl with TLS 1.3, Go and accounts work; Alpine's own BusyBox init + OpenRC boot runs; output is identical to Linux 6.12 on the same disk. New kernel features: file locks (flock, POSIX, OFD), `MS_MOVE`, `/proc/<pid>/fd` magic links, `setitimer`, fs ids. See [`docs/m07/`](docs/m07/REPORT.md).
 - **M07H:** Alpine boots with its own BusyBox init and OpenRC (syslog, DHCP networking, crond, sshd, nginx) and runs sshd/ssh/scp with ptys, nginx (epoll, sendfile, parallel clients), gcc/make, git, sqlite (WAL), tmux/vim and python multiprocessing with output identical to Linux 6.12; a 12-iteration soak shows no descriptor, pty or process growth. New kernel features: rtnetlink, AF_PACKET, Unix98 ptys, SCM_RIGHTS, rlimits, O_ASYNC, shared futexes, MAP_SHARED anonymous/tmpfs memory, mapped files outliving unlink. Remaining gaps are listed in [`docs/m07h/ABI_STATUS.md`](docs/m07h/ABI_STATUS.md). See [`docs/m07h/`](docs/m07h/REPORT.md).
+
+- **M09:** unmodified Debian 13 arm64 packages (glibc 2.41): Bash, Python, Git, curl with TLS 1.3, SQLite, GCC, Debian's own Go toolchain and cgo, with output identical to Linux 6.12 on the same disk. New kernel features: robust and PI futexes, `/proc/<pid>/task`, signalfd, timerfd, POSIX timers, sealed memfds, pidfds, a vDSO, enforced `RLIMIT_AS`. See [`docs/m09/`](docs/m09/REPORT.md).
+- **M10:** virtio-gpu and virtio-input drivers, `/dev/dri/card0` (legacy KMS, dumb buffers) and `/dev/input/eventN`, equal to Linux 6.12 line by line and pixel by pixel. On them runs Cookie Desktop, a Wayland compositor and applications in Go: graphical login, launcher, windows, terminal, file manager, settings, text editor. Debian's unmodified `weston-terminal` and other Wayland clients run on it too. If the compositor crashes, the login screen returns and the kernel runs on. Software rendering, QEMU only. See [`docs/m10/`](docs/m10/REPORT.md).
+
+![Cookie Desktop: files and a terminal](docs/m10/evidence/09-files-copy.png)
 
 ## Quick start (macOS, Apple Silicon)
 
@@ -52,10 +57,10 @@ Three tiers (`scripts/tier.sh`); each builds first and runs the host tests.
 
 | Tier | When | What | Time (M4 Mac) |
 |---|---|---|---|
-| `make dev` | every edit | the suites of `quick` on the Mac's own CPU (HVF); the A/B test updates from this source under another version, not from the last release. For feedback, not evidence: emulation (TCG) is the reference | ~70 s |
-| `make quick` | before a commit | host tests, each milestone suite once on 2 vCPUs, Linux 6.12 differentials (M03 to M08), 30 s stress; with 8 or more CPUs the long suites run beside each other | ~3 min |
+| `make dev` | every edit | the suites of `quick` on the Mac's own CPU (HVF); the A/B test updates from this source under another version, not from the last release. For feedback, not evidence: emulation (TCG) is the reference | ~90 s |
+| `make quick` | before a commit | host tests, each milestone suite once on 2 vCPUs, Linux 6.12 differentials (M03 to M10), 30 s stress; with 8 or more CPUs the long suites run beside each other | ~6 min |
 | `make gate` | before a push | 1/2/4 vCPUs × 2 runs, 60 s stress, parallel; full depth only for what changed since `origin/main` (shim/arch/boot changes deepen every milestone, kernel/userland changes deepen M03/M04) | ~2–5 min |
-| `make full` | milestone close | the milestone gates as reported: 5 runs per profile, serialised TCG, HVF secondary, 3 × 600 s stress, sequential boots | ~1.5–2 h |
+| `make full` | milestone close | the milestone gates as reported: 5 runs per profile, serialised TCG, HVF secondary, 3 × 600 s stress, sequential boots | ~1 h |
 
 CI runs `quick` on every push and `full` nightly, on `m*-pass` tags and on manual dispatch (`gh workflow run m00.yml -f tier=full`). A milestone is closed only on a green `full` run. Single gates stay available as `make test-m00` … `make test-m04`; their knobs are in `scripts/gatelib.sh`.
 
@@ -97,9 +102,9 @@ Written in Turkish. These are the binding specifications:
 | M07 | Alpine ARM64 userland | ✅ passed (gate; CI full pending) |
 | M07.5 | Performance (measured; I/O and upcall paths) | gate passed |
 | M07H | Alpine hardening: own init, real workloads, measured gaps | gate passed |
-| M08 | Cookie OS/Base, copkg, kernel release | next |
+| M08 | Cookie OS/Base, copkg, kernel release | works locally; CI full pending |
 | M09 | glibc: Debian 13 programs (Bash, Python, Git, curl, SQLite, GCC, native Go, cgo) | ✅ passed locally ([report](docs/m09/REPORT.md)) |
-| M10 | Cookie Desktop (VirtIO GPU, DRM/KMS, evdev, Wayland) | in progress |
+| M10 | Cookie Desktop (VirtIO GPU, DRM/KMS, evdev, Wayland) | ✅ passed locally ([report](docs/m10/REPORT.md)) |
 | M11+ | Arch Linux ARM, x86-64 | planned |
 
 See [ROADMAP.md](ROADMAP.md) for each milestone's exit criteria.

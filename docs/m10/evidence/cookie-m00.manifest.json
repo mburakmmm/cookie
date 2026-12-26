@@ -1,0 +1,68 @@
+{
+  "image": "cookie-m00.img",
+  "image_sha256": "1e35f8d4090c624a6ded957369eb9e6e0933c811fb1456193f1ae8f89487df9e",
+  "image_size": 26329088,
+  "stub": "boot.elf",
+  "stub_elf_sha256": "a84944b2c489d3e3ef0c3a3cd0cdcdbcfdfe01e6bd243bf1bb5000ee1a904892",
+  "stub_flat_size": 34430,
+  "kernel": "kernel-m00.elf",
+  "kernel_elf_sha256": "cc85daaccb43110edff8450f048d4a4b05f75a5fde845b6da41101a261014500",
+  "kernel_elf_size": 26290109,
+  "elf_offset": 36864,
+  "entry": "0x800000096e00",
+  "vectors_va": "0x8000000e9000",
+  "boot_entry_va": "0x8000000e9c70",
+  "go_version": "go1.27.5",
+  "build_settings": {
+    "-buildmode": "exe",
+    "-compiler": "gc",
+    "-trimpath": "true",
+    "CGO_ENABLED": "0",
+    "GOARCH": "arm64",
+    "GOARM64": "v8.0",
+    "GOOS": "linux"
+  },
+  "segments": [
+    {
+      "type": "PT_PHDR",
+      "flags": "PF_R",
+      "offset": 64,
+      "vaddr": 140737488420928,
+      "filesz": 280,
+      "memsz": 280
+    },
+    {
+      "type": "PT_LOAD",
+      "flags": "PF_X+PF_R",
+      "offset": 0,
+      "vaddr": 140737488420864,
+      "filesz": 1803060,
+      "memsz": 1803060
+    },
+    {
+      "type": "PT_LOAD",
+      "flags": "PF_R",
+      "offset": 1835008,
+      "vaddr": 140737490255872,
+      "filesz": 4441656,
+      "memsz": 4441656
+    },
+    {
+      "type": "PT_LOAD",
+      "flags": "PF_W+PF_R",
+      "offset": 6291456,
+      "vaddr": 140737494712320,
+      "filesz": 18036128,
+      "memsz": 52849560
+    },
+    {
+      "type": "PT_GNU_STACK",
+      "flags": "PF_W+PF_R",
+      "offset": 0,
+      "vaddr": 0,
+      "filesz": 0,
+      "memsz": 0
+    }
+  ],
+  "go_elf_bytes_unmodified": true
+}

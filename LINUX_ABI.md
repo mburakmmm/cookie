@@ -14,6 +14,7 @@ Cookie'nin public application ABI'si Linux/arm64'tür; ikinci port Linux/amd64. 
 - **Network/IPC:** Linux socket ABI, Unix sockets, TCP/UDP/IP, select/poll/epoll, options, ancillary data, nonblocking, timeouts, signal interruptions; gerekli netlink ve `ioctl` subset'leri. Eventfd/timerfd/signalfd gibi fd primitives.
 - **Timing/signals:** clock_gettime, timers, sleep, monotonic time, signal action/mask/altstack, tgkill/kill, rt_sigreturn, EINTR/restart semantics; exact frame ve return context.
 - **System interfaces:** /proc, /sys, /dev, uname, sysinfo, getrandom, getauxval through auxv, identity and capabilities. Uname compatibility mode belgeli olacak; Linux release string feature desteğinin kanıtı değildir. Hostname, kernel identity ve Cookie version ayrı diagnostics ile görünür tutulur.
+- **Display/input (M10):** `/dev/dri/card0` DRM/KMS'in eski (atomic olmayan) arayüzü ve dumb buffer; `/dev/input/eventN` evdev. Karşılaştırma: `tests/m10/abi`, 6.12 ile satır satır ve piksel piksel. Eksikler: [docs/m10/REPORT.md](docs/m10/REPORT.md), bölüm 6.
 
 ## 3. Uygulama stratejisi
 
@@ -40,6 +41,8 @@ Unsupported syscall → `-ENOSYS` (raw ABI). Unsupported flags/features için re
 | L5 | Arch Linux ARM (sonra native AMD64 Arch) | glibc/pacman, geniş UAPI, mount, service manager/systemd gereksinimleri (ayrı test) |
 | L6 | Container workload subset | namespaces/cgroups, access control/seccomp, mount/netlink, OCI integration |
 | L7 | İleri Linux yüzeyi | io_uring, advanced device ioctls, BPF, tracing, ileri isolation — ayrı kapsam/onay |
+
+**Durum (2026-12-26):** L4 satırındaki adlandırılmış uygulamalar, yerel Go araç zinciri ve cgo dahil, Debian 13 paketleriyle `verified`; `rseq` yok (ENOSYS, glibc onsuz çalışır). Kanıt ve sınırlar: [docs/m09/REPORT.md](docs/m09/REPORT.md).
 
 Tiers strict öncelik rehberidir; bir sonraki tier için gerekli syscall önceden eklenebilir ancak tier tamamlandı diye etiketlenmez. Linux 6.12 referansındaki her syscall uygulanana kadar 100% sayı kullanılmaz; tam uygulama davranışı bile Linux iç kernel modules ABI'si anlamına gelmez.
 

@@ -1,3 +1,4 @@
-hvf-go wall 82s
-tcg-2-a wall 187s
-tcg-2-b wall 296s
+tcg-1 wall 278s
+tcg-2 wall 215s
+tcg-4 wall 795s
+hvf-go wall 32s

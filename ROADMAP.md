@@ -153,6 +153,8 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - Wayland protocol uyumluluğu aşamalı hedef, GPU acceleration ve mevcut GUI apps ayrı kapsam. İlk milestone minimal compositor + native clients; desktop standard Linux ABI kullanır.
 - **Exit:** Session login + display/input, en az terminal/launcher/window interaction, test edilmiş clients, clean logout; kernel unstressed/isolated. Bu yetenek tam Wayland/GPU compatibility değildir.
 
+**Durum (2026-12-26):** yerel PASS. Oturum açma, masaüstü, uygulamalar, çökme ve oturum kapatma denetimleri geçti; Debian'ın Wayland istemcileri de compositor'da çalışıyor. Ayrıntı ve sınırlar: [docs/m10/REPORT.md](docs/m10/REPORT.md).
+
 ## M11 — Arch Linux ARM
 
 - Arch Linux ARM aarch64 rootfs, glibc/pacman, service manager gereksinimleri ve pseudo-filesystem coverage. Minimal rootfs vs standard init/systemd boot açık ayrı baseline.

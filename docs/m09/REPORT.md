@@ -29,8 +29,8 @@ Her satır iki çekirdekte aynı diskte koştu ve çıktısı birebir aynı çı
 | GCC 14, ld, make | derleme, LTO, statik/dinamik, `dlopen` | verified | TCG, HVF |
 | `threads.c` | robust ve PI mutex, `/proc/self/task`, POSIX zamanlayıcı, TLS | verified | TCG, HVF |
 | `abi.c` | bu fazda eklenen çağrıların tek tek denetimi | verified | TCG, HVF |
-| **Yerel Go araç zinciri** (Debian go1.24) | `go build`, `vet`, `test`, `run` | verified | **HVF**; TCG yalnızca tam takımda |
-| **cgo** | pthread, geri çağrı, glibc `getpwnam` | verified | **HVF**; TCG yalnızca tam takımda |
+| **Yerel Go araç zinciri** (Debian go1.24) | `go build`, `vet`, `test`, `run` | verified | TCG (4 CPU), HVF |
+| **cgo** | pthread, geri çağrı, glibc `getpwnam` | verified | TCG (4 CPU), HVF |
 
 musl tarafı değişmedi: M03–M08 takımları aynı imajla geçiyor.
 
@@ -65,7 +65,13 @@ musl tarafı değişmedi: M03–M08 takımları aynı imajla geçiyor.
 
 vDSO ve dokunuldukça yüklenen `execve` sistem çağrısı sayısını 5,0 milyondan 1,2 milyona indirdi. Kalan farkın ana kaynağı, her sistem çağrısı ve sayfa hatasının ayrı bir goroutine'e el değiştirmesi ve `fork`'un sayfaları kopyalaması.
 
-Faz sonu koşusu: `make quick` 10 takım, 303 s, hepsi PASS (2026-12-26). M09 takımı bunun içinde: TCG 2 CPU'da 9 senaryo, HVF'te yerel Go ve cgo. `make full` M10 ile birlikte en sonda koşar; o zamana kadar 1 ve 4 CPU'lu TCG koşusu yapılmadı.
+Kapanış koşusu, M10 ile birlikte (2026-12-26, `1590c5d`): `make dev`, `make quick` ve `make full` yeşil. Tam takımın M09 bölümü (1322 s):
+
+| Profil | Senaryo | Sonuç |
+|---|---|---|
+| TCG, 1 ve 2 CPU | 9 | 422 satır, 0 fark |
+| TCG, 4 CPU | 10 (yerel Go ve cgo dahil) | 437 satır, 0 fark |
+| HVF | yerel Go ve cgo | 15 satır, 0 fark |
 
 ## 5. Sınırlar
 

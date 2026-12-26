@@ -1,0 +1,50 @@
+PASS copkg installs the desktop from a repository
+PASS the login screen runs without rights
+PASS a bad user name is refused
+PASS the account is made and its desktop starts
+PASS the password is kept as a SHA-512 hash only
+PASS the launcher opens
+PASS the terminal starts from the launcher
+PASS a command runs in the terminal as the user
+PASS a window moves by its title bar
+PASS a window is resized by its corner
+PASS its program learns the new size
+PASS the button maximizes it
+PASS Super+Down restores it
+PASS Super+Left puts it on the left half
+PASS the file manager starts
+PASS it makes a folder
+PASS it renames a file
+PASS it copies a file
+PASS it deletes a file after asking
+PASS a double click or Enter opens a text file
+PASS the editor saves
+PASS the task bar brings a window to the front
+PASS text goes from one program to another
+PASS Alt+Tab goes to another window
+PASS Settings starts
+PASS dark colours are kept
+PASS the Turkish keyboard is chosen
+PASS Alt+F4 closes a window
+PASS a second editor window
+PASS Turkish letters arrive
+PASS the display takes another size
+PASS and goes back
+PASS Settings is still open
+PASS the button in its title bar closes it
+PASS a program that crashes leaves its window only
+PASS a program that hangs is noticed
+PASS closing it ends it
+PASS the compositor crashes: back to the login screen
+PASS nothing of the session is left
+PASS the kernel runs on
+PASS a wrong password does not log in
+PASS the right one does
+PASS logging out waits for a text that is not saved
+PASS then it ends the session
+PASS and all its programs
+PASS its runtime directory is gone
+PASS the manager says so
+PASS Shut down turns the machine off
+DESKTOP checks=48 failed=0 pictures=22 accel=tcg seconds=237
+PASS the file system is clean after the shutdown
