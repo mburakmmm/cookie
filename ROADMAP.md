@@ -167,6 +167,8 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - **Kurulum:** UEFI ile açılan ISO ve IMG; diski seçen, onay almadan hiçbir şey silmeyen, hesap, dil/klavye ve makine adını soran sihirbaz. Kök bölümü diske göre boyutlanır; her kurulumun disk kimlikleri kendine özgüdür.
 - **Exit:** ISO'dan sihirbazla boş diske kurulum, yeniden açılış, oturum açma; App Store'dan gerçek depodan uygulama kurma, güncelleme, geri alma ve kaldırma; çekirdek güncellemesi; kesinti, bozuk paket ve yetkisiz kullanıcı denemeleri. Hepsi ekran görüntüsü ve test çıktısıyla.
 
+**Durum (2026-12-26):** yerel PASS. Depo yayında (`testing`), App Store gerçek depodan kurma, güncelleme, geri alma ve kaldırmayı geçti; ISO'dan kurulum QEMU'da ve UTM'de çalışıyor. `stable` boş, yedek imza anahtarı üretilmedi, `make full` bu fazda koşmadı. Ayrıntı: [docs/m10.5/REPORT.md](docs/m10.5/REPORT.md).
+
 ## M11 — Arch Linux ARM
 
 - Arch Linux ARM aarch64 rootfs, glibc/pacman, service manager gereksinimleri ve pseudo-filesystem coverage. Minimal rootfs vs standard init/systemd boot açık ayrı baseline.

@@ -7,7 +7,7 @@ Toolchain:        go1.27.5 resmi arşiv, GOROOT byte-identical; runtime fork/pat
 Cookie OS:        cookie-os deposu, yalnızca yerelde; Go standart kütüphanesi, dış bağımlılık yok
 QEMU / profiles:  virt; virtio-mmio ve virtio-pci; masaüstü, mağaza ve kurulum yalnızca HVF
 Linux reference:  6.12
-Exit condition:   AÇIK. Kod ve yerel testler tamam; gerçek depodan kurulum ilk imzalı yayından sonra denenecek (bölüm 5).
+Exit condition:   yerel PASS (bölüm 4). Masaüstü, mağaza ve kurulum yalnızca HVF; açık kalanlar bölüm 5.
 ```
 
 ## 1. Ne yapıldı
@@ -37,7 +37,7 @@ Exit condition:   AÇIK. Kod ve yerel testler tamam; gerçek depodan kurulum ilk
 |---|---|---|
 | ISO'dan sihirbazla boş diske kurulum, yeniden açılış, giriş | geçti | [disk seçimi](evidence/install-04-disk.png), [onay](evidence/install-06-confirm.png), [bitiş](evidence/install-08-installed.png), [kurulu sistem](evidence/install-10-desktop.png) |
 | App Store: kurma, güncelleme, geri alma, kaldırma | geçti, **yerel test deposuyla** | [liste](evidence/store-01-discover.png), [güncellemeler](evidence/store-09-updates.png), [geri alma](evidence/store-13-go-back.png) |
-| Aynısı gerçek depodan | **yapılmadı** | ilk imzalı yayını bekliyor |
+| Aynısı gerçek depodan (`copkg.2mtechnology.org`, `testing`) | geçti | [güncellemeler](evidence/published-02-updates.png), [kurulan oyun](evidence/published-04-installed.png), [geri alma](evidence/published-05-back.png) |
 | Çekirdek güncellemesi | geçti | 0.1.5'ten 0.1.6 paketine; App Store'dan [çekirdek](evidence/store-16-kernel.png) |
 | Kesinti | geçti | çekirdek yazılırken ve onaylanırken güç kesintileri; paket güncellemesi ortasında kesinti |
 | Bozuk paket | geçti | değiştirilmiş, sahte, eski ve yarım veri reddedilir |
@@ -59,6 +59,7 @@ Hepsi 2026-12-26'da:
 | Masaüstü | HVF | 48/48 |
 | App Store (yerel test deposu) | HVF | 23/23 |
 | ISO'dan kurulum, CD olarak PCI üzerinde | HVF | 20/20 |
+| App Store gerçek depoyla: 8 paket ve çekirdek 0.1.5 → 0.1.6, kurma, kaldırma, geri alma | HVF | 16/16 |
 | Gerçek sunucuya HTTPS; sertifikasız ret | HVF | 4/4 |
 | UTM 5.0.9: canlı açılış, kurulum, diskten açılış, ağ | HVF, elle | çalıştı |
 
@@ -66,7 +67,8 @@ Hepsi 2026-12-26'da:
 
 ## 5. Açık kalanlar
 
-- **İlk imzalı yayın:** `testing` kanalı donanım anahtarı ister. Ondan sonra gerçek depodan kurulum denenip bu rapor güncellenecek.
+- **İkinci yayın:** gerçek depo denemesi bir kusur buldu: mağaza, kendi güncellemesinden sonra servis yeniden başlarken hata gösteriyordu. Düzeltmesi (`cookie-store` 0.1.1) derlendi, yayını imza bekliyor. Yayımlanmış 0.1.0'da "Try again" sorunu geçiriyor.
+- **Eski paketler testte üretildi:** depoda her paketin tek sürümü var. Güncelleme denemesinde sistem, bugünkü kaynaktan 0.0.9 numarasıyla paketlenmiş programlarla başladı; çekirdek ise gerçek 0.1.5'ti.
 - **Yedek imza anahtarı:** yazılımı hazır, anahtar üretilmedi. Şu an tek anahtar kaybolursa kurulu sistemler yeni yayın alamaz.
 - **CI:** masaüstü, mağaza ve kurulum CI'da koşmaz (cookie-os orada yok, SKIP yazar).
 

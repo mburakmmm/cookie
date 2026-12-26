@@ -105,6 +105,7 @@ Written in Turkish. These are the binding specifications:
 | M08 | Cookie OS/Base, copkg, kernel release | works locally; CI full pending |
 | M09 | glibc: Debian 13 programs (Bash, Python, Git, curl, SQLite, GCC, native Go, cgo) | ✅ passed locally ([report](docs/m09/REPORT.md)) |
 | M10 | Cookie Desktop (VirtIO GPU, DRM/KMS, evdev, Wayland) | ✅ passed locally ([report](docs/m10/REPORT.md)) |
+| M10.5 | Public package repository, Cookie App Store, live medium and installation | ✅ passed locally ([report](docs/m10.5/REPORT.md)) |
 | M11+ | Arch Linux ARM, x86-64 | planned |
 
 See [ROADMAP.md](ROADMAP.md) for each milestone's exit criteria.
