@@ -67,6 +67,7 @@ type Stack struct {
 	listen  map[uint16][]*TCPConn
 	nextEph uint16
 	loopq   [][]byte
+	quiet   bool          // (mu) the call found nothing to do: unlock announces nothing
 	packet  []*PacketConn // AF_PACKET sockets (packet.go)
 	raw     []*RawConn    // SOCK_RAW sockets (raw.go)
 	changed chan struct{}
@@ -225,8 +226,13 @@ func (s *Stack) Input(frame []byte) {
 	}
 }
 
-// unlock delivers queued loopback packets, then releases the lock.
+// unlock delivers queued loopback packets, then releases the lock and
+// announces the change, unless the holder found nothing to do (quiet): a
+// blocked reader calls Read again at every announcement, so announcing its
+// own empty Read would wake it for ever.
 func (s *Stack) unlock() {
+	quiet := s.quiet && len(s.loopq) == 0
+	s.quiet = false
 	for len(s.loopq) > 0 {
 		p := s.loopq[0]
 		s.loopq = s.loopq[1:]
@@ -239,7 +245,9 @@ func (s *Stack) unlock() {
 		}
 	}
 	s.mu.Unlock()
-	s.notify()
+	if !quiet {
+		s.notify()
+	}
 }
 
 func isBroadcast(m []byte) bool {

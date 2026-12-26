@@ -325,6 +325,7 @@ func (c *TCPConn) Write(b []byte) (int, error) {
 	switch c.state {
 	case stEstablished, stCloseWait:
 	case stSynSent, stSynRcvd:
+		s.quiet = true
 		return 0, ErrWouldBlock
 	default: // never connected or closed: EPIPE (sk_stream_wait_connect)
 		return 0, ErrPipe
@@ -334,6 +335,7 @@ func (c *TCPConn) Write(b []byte) (int, error) {
 	}
 	room := tcpBuf - len(c.sbuf)
 	if room <= 0 {
+		s.quiet = true
 		return 0, ErrWouldBlock
 	}
 	n := min(room, len(b))
@@ -357,9 +359,8 @@ func (c *TCPConn) Read(b []byte) (int, error) {
 			return 0, nil
 		}
 		switch c.state {
-		case stEstablished, stFinWait1, stFinWait2:
-			return 0, ErrWouldBlock
-		case stSynSent, stSynRcvd:
+		case stEstablished, stFinWait1, stFinWait2, stSynSent, stSynRcvd:
+			s.quiet = true
 			return 0, ErrWouldBlock
 		}
 		if c.remote.Port == 0 {

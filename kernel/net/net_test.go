@@ -386,3 +386,70 @@ func TestRaw(t *testing.T) {
 		t.Fatal("sockets left:", n)
 	}
 }
+
+// A Read or Write that would block announces no change: a blocked caller
+// tries again at every announcement and would otherwise wake itself for ever.
+func TestWouldBlockIsQuiet(t *testing.T) {
+	s := New(nil, [6]byte{})
+	s.SetLoopback(true)
+	l := s.NewTCP()
+	at := Addr{IP: V4(127, 0, 0, 1), Port: 7000}
+	if err := l.Bind(at, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Listen(1); err != nil {
+		t.Fatal(err)
+	}
+	c := s.NewTCP()
+	if err := c.Connect(at); err != nil && !errors.Is(err, ErrInProgress) {
+		t.Fatal(err)
+	}
+	p, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The stack's timer announces every 50 ms as well, so count: of many
+	// calls at most a few may see one.
+	announced := func(f func()) (n int) {
+		for i := 0; i < 1000; i++ {
+			select {
+			case <-s.Changed():
+			default:
+			}
+			f()
+			select {
+			case <-s.Changed():
+				n++
+			default:
+			}
+		}
+		return n
+	}
+	b := make([]byte, 4096)
+	if n := announced(func() {
+		if _, err := p.Read(b); !errors.Is(err, ErrWouldBlock) {
+			t.Fatalf("empty read: %v", err)
+		}
+	}); n > 100 {
+		t.Fatalf("%d of 1000 empty reads announced a change", n)
+	}
+	if n := announced(func() {
+		if _, err := c.Write([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Read(b); err != nil {
+			t.Fatal(err)
+		}
+	}); n != 1000 {
+		t.Fatalf("only %d of 1000 transfers announced a change", n)
+	}
+	for err = nil; err == nil; _, err = c.Write(b) {
+	}
+	if n := announced(func() {
+		if _, err := c.Write(b); !errors.Is(err, ErrWouldBlock) {
+			t.Fatalf("write to a full buffer: %v", err)
+		}
+	}); n > 100 {
+		t.Fatalf("%d of 1000 blocked writes announced a change", n)
+	}
+}
