@@ -500,7 +500,10 @@ TEXT ·ReadCNTPCT(SB),NOSPLIT|NOFRAME,$0-8
 // identity root, ASID 0: its lower half maps only firmware runtime memory,
 // the argument buffer and the stack; its upper half is the runtime
 // domain's, so this code stays mapped) and SP = stack (the 16-byte
-// aligned top of an identity-mapped stack). The firmware preserves
+// aligned top of an identity-mapped stack). The runtime root has ASID 0 too,
+// and tables (without entries) for the low addresses of the boot stub: a CPU
+// may hold those in its walk cache, so they are dropped before the first
+// access through the EFI root. (QEMU's TCG has no such cache.) The firmware preserves
 // x19-x29 (g is x28) and SP. On return TTBR0, SP and DAIF are restored and
 // this CPU's ASID-0 TLB entries dropped (the runtime root maps nothing
 // non-global, so only the EFI root's entries go). Returns the EFI_STATUS.
@@ -517,6 +520,10 @@ TEXT ·EFICall(SB),NOSPLIT|NOFRAME,$0-72
 	MSR	$15, DAIFSet
 	MRS	TTBR0_EL1, R12
 	MSR	R8, TTBR0_EL1 // first: the stack is mapped only by the EFI root
+	ISB	$15
+	MOVD	ZR, R5
+	TLBI	ASIDE1, R5 // no table of the runtime root is walked for it
+	DSB	$0x7
 	ISB	$15
 	MOVD	RSP, R13
 	SUB	$64, R9, R9

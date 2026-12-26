@@ -6,6 +6,11 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
 ## Unreleased
 
+- **Fix:** on a real CPU (seen with Hypervisor.framework on Apple Silicon)
+  the first access to a UEFI variable stopped the kernel: "exception in a
+  UEFI runtime service". The CPU still held a page table of the boot stub in
+  its walk cache. QEMU's emulated CPU has no such cache, so no test showed
+  it. 0.1.1 to 0.1.4 are affected wherever efivarfs is used: kernel updates.
 - **Fix:** the kernel lock executed WFE and YIELD even when it was free. In
   QEMU with one thread for all CPUs both leave the translated code, at every
   system call and interrupt: four CPUs on one thread were almost three times

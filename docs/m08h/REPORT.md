@@ -149,3 +149,16 @@ Kilitlenme değil yavaşlama: gerçek donanımda ve çok thread'li QEMU'da `WFE`
 | CI: M07 `smp1` 900 s'de bitmedi (iki koşuda da) | **neden kesin değil.** Aynı commit'ten beri düşüyor, ama yeni kilit yerelde süreyi değiştirmedi (146 -> 145 s) | CI koşusu gerekiyor |
 
 FAT'te günlük yok: kötü bir anda kesilen yazma yine en çok bir imajlık (5,6 MB) sahipsiz küme bırakabilir; ESP'de yaklaşık 146 MiB boş. Onarım aracı yok.
+
+## 11. Ek: geliştirme takımı ve gerçek işlemcide bulunan UEFI hatası
+
+`make dev`, `make quick`'in takımlarını QEMU'nun öykünmesi yerine Mac'in işlemcisinde (HVF) koşar: **70 s** (quick: 193 s). M07'nin ilk açılışı 42 s -> 7,7 s. Referans ve kanıt öykünmedir (TCG); `dev` yalnızca hızlı geri bildirimdir.
+
+| Bulgu | Neden | Çözüm | Kanıt |
+|---|---|---|---|
+| İlk UEFI değişken erişimi çekirdeği durduruyor (`ESR=0x96000046`, düzey 2 çeviri hatası, EFI yığınına ilk yazma) | EFI kökü ile çalışma kökü aynı ASID'i (0) kullanıyor. Açılış eşlemesi kaldırılırken boş ara tablolar kalıyor; işlemci bunları walk cache'te tutup yeni kökte de izliyor. TCG'de bu önbellek yok | `EFICall` kök değişiminden sonra da ASID 0'ı temizliyor (dönüşte zaten temizliyordu) | HVF'de efivarfs Linux 6.12 ile aynı (476 satır); A/B güncelleme takımı HVF'de geçti. Düzeltme geri alınınca `make dev` 53 s'de kırmızı |
+| `fsdiff.sh` bazen 4,5 dakika sürüyor | macOS `cp`, seyrek 256 MB imajda işlemciyi tüketiyor | APFS klonu (`clone`, `scripts/common.sh`) | 288 s -> A/B dahil bütün M08 64 s |
+
+- **Etkilenen sürümler:** `EFICall`'ı içeren 0.1.1-0.1.4, HVF'de. 0.1.3 ile görüldü; diğerleri koddan çıkarım. Fiziksel makinede denenmedi.
+- **`dev`'in farkı:** A/B testinin eski sürümü aynı kaynağın 0.0.1 olarak derlenmişidir. Gerçek 0.1.3'ten güncelleme `quick` ve `full`'da, öykünmede sınanır (0.1.3 HVF'de bu hatayla durur).
+- **Saniyeyle zamanlanan güç kesintileri** HVF'de yazma bittikten sonraya düşebilir; onların kanıtı TCG koşusudur.
