@@ -7,7 +7,6 @@ package main
 
 import (
 	"cookie/kernel/virtio"
-	_ "embed"
 	"fmt"
 	"os"
 	"runtime"
@@ -18,14 +17,6 @@ import (
 	"cookie/kernel/linux"
 	"cookie/shim"
 )
-
-//go:embed initramfs/initramfs.cpio
-var initramfs []byte
-
-// m05.cpio: the dynamic userland with BusyBox init as PID 1 (M05).
-//
-//go:embed initramfs/m05.cpio
-var initramfsM05 []byte
 
 func runM04() { runRootfs("M04", initramfs, "/init") }
 

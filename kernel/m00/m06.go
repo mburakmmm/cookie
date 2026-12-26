@@ -6,7 +6,6 @@ package main
 //	m06blk verify SEED  read it back after a reboot (persistence)
 
 import (
-	_ "embed"
 	"fmt"
 	"os"
 	"time"
@@ -87,12 +86,6 @@ func devFeatures(b *virtio.Blk) uint64 {
 	}
 	return b.Features()
 }
-
-//go:embed initramfs/m06.cpio
-var initramfsM06 []byte
-
-//go:embed initramfs/m07.cpio
-var initramfsM07 []byte
 
 // runM06 attaches the virtio disks and boots the M06 rootfs (BusyBox init).
 func runM06() { runVirtio("M06", initramfsM06, "/sbin/init") }

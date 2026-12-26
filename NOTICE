@@ -8,7 +8,7 @@ committed (scripts/userland.sh, scripts/linux-ref.sh):
 
   Alpine Linux 3.21 aarch64 packages (https://alpinelinux.org)
     busybox-static, busybox 1.37.0-r15  GPL-2.0-only (unmodified binaries; end up only
-                                                     in the locally built initramfs)
+                                                     in the test image, build/cookie-m00.img)
     musl, musl-dev 1.2.5-r12         MIT
     compiler-rt, libc++, libc++abi,
     llvm-libunwind 19.1.4-r1         Apache-2.0 WITH LLVM-exception
@@ -30,6 +30,10 @@ committed (scripts/userland.sh, scripts/linux-ref.sh):
                                      GPL-2.0-only   (the Linux reference kernel for
                                                      differential tests; run, not shipped)
 
-Cookie does not distribute build artifacts that contain these components.
+The release image (build/release, the tag nopayload) contains none of these
+components, only Cookie and the Go runtime and standard library
+(BSD-3-Clause, https://go.dev/LICENSE). The images of the releases up to
+0.1.3 were the test image: they contain the BusyBox, musl and LLVM runtime
+binaries above, whose sources are those of the Alpine 3.21 packages.
 Anyone distributing such an artifact must meet the licences above (for
 BusyBox and Linux: provide the corresponding source).

@@ -7,7 +7,6 @@ package main
 
 import (
 	"bytes"
-	"embed"
 	"fmt"
 	"os"
 	"runtime"
@@ -19,9 +18,6 @@ import (
 	"cookie/kernel/linux"
 	"cookie/shim"
 )
-
-//go:embed userbin/*.elf
-var userbin embed.FS
 
 // lockedBuf collects console output (and forwards it to the serial port).
 type lockedBuf struct {

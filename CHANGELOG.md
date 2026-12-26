@@ -14,6 +14,9 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 - **New:** block devices (/dev/vda, /dev/vda1) can be opened for reading:
   read, pread, lseek and the BLK size ioctls. Every open was ENXIO before,
   and opening for writing still is.
+- **Changed:** the release image no longer contains the test programs
+  (BusyBox and musl binaries, 20 MB): it is 5.6 MB, not 26 MB. The boot modes
+  m03 to m07 need the test image.
 - **Fix:** a release kernel wrote a report of all its goroutines to the
   console 60, 180, 420 and 900 s after it started. That belongs to the test
   images; a release does it only with the boot argument cookie.hangdump=1.

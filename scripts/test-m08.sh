@@ -103,7 +103,7 @@ trap 'rm -rf "$key"' EXIT
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/cookie-release" ./cmd/cookie-release )
 ssh-keygen -q -t ed25519 -N "" -C cookie-m08-test -f "$key/id"
 rel="$key/rel"
-if "$BUILD/cookie-release" pack -build "$BUILD" -root "$ROOT" -version "$(cat "$ROOT/VERSION")" -channel nightly \
+if "$BUILD/cookie-release" pack -build "$BUILD/release" -root "$ROOT" -version "$(cat "$ROOT/VERSION")" -channel nightly \
      -commit "$(git -C "$ROOT" rev-parse HEAD)" -source-date "$(git -C "$ROOT" log -1 --format=%ct)" \
      $( [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] && echo -dirty ) -key "$key/id" -out "$rel/r" > "$out/pack.txt" 2>&1 &&
    "$BUILD/cookie-release" verify -pub "$key/id.pub" "$rel"/cookie-kernel-*.tar > "$out/verify.txt" 2>&1 &&

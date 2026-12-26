@@ -290,6 +290,13 @@ func main() {
 		st.Syscalls, st.Clones, st.FramesUsed, st.FramesTotal, st.HWCAP, st.CNTFreq)
 
 	switch mode {
+	case "m03", "m04", "m05", "m06", "m07":
+		if !hasPayload {
+			check("payload", false, "this kernel was built without the test programs that mode "+mode+" needs")
+			finish()
+		}
+	}
+	switch mode {
 	case "panic":
 		fmt.Println("COOKIE-M00 deliberately panicking")
 		panic("cookie m00 deliberate panic")

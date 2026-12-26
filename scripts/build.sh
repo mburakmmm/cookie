@@ -3,9 +3,6 @@
 . "$(dirname "$0")/common.sh"
 mkdir -p "$BUILD"
 [ "$(go env GOVERSION)" = "$GO_VERSION" ] || { echo "build: wrong Go toolchain" >&2; exit 1; }
-"$CLANG" --target=aarch64-none-elf -march=armv8-a -ffreestanding -c \
-  "$ROOT/arch/arm64/boot/boot.S" -o "$BUILD/boot.o"
-"$LLD" -T "$ROOT/arch/arm64/boot/link.ld" --build-id=none -o "$BUILD/boot.elf" "$BUILD/boot.o"
 # M04 userland: Alpine musl sysroot + unmodified busybox-static (pinned,
 # downloaded once), static musl C programs, and the initramfs embedded into
 # the test kernel (kernel/m00/initramfs, not committed).
@@ -87,10 +84,6 @@ python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m05.cpio" \
   "$S/bin/busybox" "$D/userbin" "$ROOT/tests/m05" m05 "$S/lib/ld-musl-aarch64.so.1" "$D/lib"
 python3 -I "$ROOT/scripts/mkrootfs.py" "$ROOT/kernel/m00/initramfs/m06.cpio" \
   "$S/bin/busybox" "$D6/userbin" "$ROOT/tests/m06" m06 "$S/lib/ld-musl-aarch64.so.1" "$D/lib"
-( cd "$ROOT" && GOOS=$GOOS GOARCH=$GOARCH GOARM64=$GOARM64 CGO_ENABLED=$CGO_ENABLED \
-  go build -buildvcs=false -ldflags="-buildid= -T 0x800000011000 -X cookie/kernel/linux.Version=$(cat "$ROOT/VERSION") -X cookie/kernel/linux.Commit=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)" -o "$BUILD/kernel-m00.elf" ./kernel/m00 )
-( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/mkimage" ./cmd/mkimage \
-  && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/shimcheck" ./cmd/shimcheck )
-"$BUILD/shimcheck" -go "$GOROOT/bin/go" "$BUILD/kernel-m00.elf"
-"$BUILD/mkimage" -stub "$BUILD/boot.elf" -kernel "$BUILD/kernel-m00.elf" \
-  -o "$BUILD/cookie-m00.img" -manifest "$BUILD/cookie-m00.manifest.json" -go-version "$GO_VERSION"
+CLANG="$CLANG" LLD="$LLD" COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown) "$ROOT/scripts/image.sh" "$BUILD"
+# What is given to others: the same kernel without the test programs.
+mkdir -p "$BUILD/release"; CLANG="$CLANG" LLD="$LLD" TAGS=nopayload COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown) "$ROOT/scripts/image.sh" "$BUILD/release"

@@ -17,7 +17,7 @@ ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; }
 new_v=$(cat "$ROOT/VERSION"); old_v=0.1.1
 from=$("$ROOT/scripts/old-release.sh" "$ab/old.efi" 2> "$ab/old-release.txt"); echo "$from" >> "$ab/old-release.txt"
-cmp -s "$ab/old.efi" "$BUILD/cookie-m00.img" && bad "release-ab: the two releases are the same image"
+cmp -s "$ab/old.efi" "$BUILD/release/cookie-m00.img" && bad "release-ab: the two releases are the same image"
 # The NEW package, signed with an ephemeral key outside the repository.
 key=$(mktemp -d "${TMPDIR:-/tmp}/cookie-abkey.XXXXXX")
 trap 'rm -rf "${key:?}"' EXIT
@@ -25,7 +25,7 @@ ssh-keygen -q -t ed25519 -N "" -C cookie-ab-test -f "$key/id"
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$key/cookie-release" ./cmd/cookie-release
   GOOS= GOARCH= CGO_ENABLED=0 go build -o "$key/mkgpt" ./cmd/mkgpt
   GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$key/cookie-release.arm64" ./cmd/cookie-release )
-"$key/cookie-release" pack -build "$BUILD" -root "$ROOT" -version "$new_v" -channel nightly \
+"$key/cookie-release" pack -build "$BUILD/release" -root "$ROOT" -version "$new_v" -channel nightly \
   -commit "$(git -C "$ROOT" rev-parse HEAD)" -source-date "$(git -C "$ROOT" log -1 --format=%ct)" \
   $( [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] && echo -dirty ) -key "$key/id" -out "$key/rel/r" > "$ab/pack.txt" 2>&1
 cp "$(edk2_vars)" "$ab/efivars.fd"
