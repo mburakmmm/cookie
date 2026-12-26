@@ -23,6 +23,7 @@
 | M08H | Release hardening: 0.1.2 (proje sahibi kararı, 2026-12-24) | M08 dilim 3 |
 | M09 | glibc ve ilk geniş application MVP | M07 PASS, M08 release altyapısı |
 | M10 | Go-native Cookie Desktop / graphics | M08–M09 |
+| M10.5 | Yayın deposu, Cookie App Store, kurulum (proje sahibi kararı, 2026-12-26) | M10 PASS |
 | M11 | Arch Linux ARM rootfs | M09 PASS |
 | M12 | x86-64/QEMU q35 port + standard Arch | ARM64 stable core; M07+ |
 | M13+ | Gelişmiş compatibility ve gerçek donanım | Sadece ayrı onaylanan kapsam |
@@ -154,6 +155,17 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - **Exit:** Session login + display/input, en az terminal/launcher/window interaction, test edilmiş clients, clean logout; kernel unstressed/isolated. Bu yetenek tam Wayland/GPU compatibility değildir.
 
 **Durum (2026-12-26):** yerel PASS. Oturum açma, masaüstü, uygulamalar, çökme ve oturum kapatma denetimleri geçti; Debian'ın Wayland istemcileri de compositor'da çalışıyor. Ayrıntı ve sınırlar: [docs/m10/REPORT.md](docs/m10/REPORT.md).
+
+## M10.5 — Yayın deposu, Cookie App Store ve kurulum
+
+> **Proje sahibi kararı (2026-12-26):** "herşeyin kendi içinde sürümlü ve güncellenebilir olması" gerçek kullanıma açılır. Depo sunucusu Mac mini'de çalışır (veriler bağlı SSD'de). copkg'nin grafik mağazası **Cookie App Store** adıyla sisteme girer. Kurulum için ISO/IMG ve basit bir kurulum sihirbazı eklenir.
+
+- **Depo:** Mac mini'deki `cookie-registry` sürekli çalışır; `testing` kanalı donanım anahtarıyla imzalanır. Kurulu sistem depoyu hazır tanır. Nightly, testing ve stable arasında geçiş sınanır.
+- **Bağımsız sürümler:** çekirdek, copkg, Base, masaüstü ve her uygulama ayrı pakettir; biri diğerini yükseltmeden güncellenir.
+- **İmza anahtarı:** yedek anahtar ve anahtar değişimi (rotasyon) istemcide ve sunucuda.
+- **Cookie App Store:** arama, ayrıntı, kurma, kaldırma, güncelleme (çekirdek dahil), geri alma, ilerleme ve hata gösterimi. Masaüstü kullanıcısı root değildir: işlemi yetkili ve dar arayüzlü bir servis yapar, yönetici parolası ister.
+- **Kurulum:** UEFI ile açılan ISO ve IMG; diski seçen, onay almadan hiçbir şey silmeyen, hesap, dil/klavye ve makine adını soran sihirbaz. Kök bölümü diske göre boyutlanır; her kurulumun disk kimlikleri kendine özgüdür.
+- **Exit:** ISO'dan sihirbazla boş diske kurulum, yeniden açılış, oturum açma; App Store'dan gerçek depodan uygulama kurma, güncelleme, geri alma ve kaldırma; çekirdek güncellemesi; kesinti, bozuk paket ve yetkisiz kullanıcı denemeleri. Hepsi ekran görüntüsü ve test çıktısıyla.
 
 ## M11 — Arch Linux ARM
 

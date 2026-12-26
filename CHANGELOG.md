@@ -4,6 +4,21 @@ Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
+## Unreleased
+
+- **Fix:** a program waiting in a TCP receive, or in a send with a full
+  buffer, kept the kernel busy: the attempt that found nothing announced a
+  change, which woke the same program again, without end. It cost one CPU for
+  as long as the program waited. With a single CPU everything else all but
+  stopped: a TLS handshake over loopback took 15 s, now 0.2 s. All releases
+  up to 0.1.5 are affected.
+- **Fix:** where the CPU has no random number instruction (Apple Silicon with
+  Hypervisor.framework) the kernel takes entropy from virtio-rng, and it
+  stopped with "crypto/rand: failed to read random data" when the device was
+  slow to answer, as on a loaded host. It now waits, for up to 30 s. After
+  such a delay a buffer that was already used, and zeroed, could also have
+  been taken for new random bytes; one request is now answered once.
+
 ## 0.1.5
 
 Update from every earlier release: updating the kernel through UEFI is only

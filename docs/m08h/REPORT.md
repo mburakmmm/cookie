@@ -146,7 +146,7 @@ Kilitlenme değil yavaşlama: gerçek donanımda ve çok thread'li QEMU'da `WFE`
 | Release derlemesi Alpine'e bağlı | derleme sırası öyleydi, içerik değil. `make kernel` ayrıldı | temiz klon, ağ kapalı: imzalı 0.1.4 imajıyla bayt bayt aynı |
 | ESP tekrarlanan kesintilerde dolar | yeniden üretilemedi. Yazma sırasına yayılan 30 kesintide kayıp küme yok; boş alan denetimi, çalışan yuvayı koruma ve yarım dosyayı silme zaten vardı | cookie-os `tests/kernel/upgrade.sh`, `again` |
 | CI: M02 `tcg-single-smp4` 600 s'de bitmedi (iki koşuda da) | §9'daki düzeltmenin yan etkisi: `YIELD` boş kilitte de çalışıyordu | yerelde (QEMU 11.2.0) 14 s -> 5 s. CI'ın sürümü 11.1.4; orada **henüz doğrulanmadı** |
-| CI: M07 `smp1` 900 s'de bitmedi (iki koşuda da) | **neden kesin değil.** Aynı commit'ten beri düşüyor, ama yeni kilit yerelde süreyi değiştirmedi (146 -> 145 s) | CI koşusu gerekiyor |
+| CI: M07 `smp1` 900 s'de bitmedi (iki koşuda da) | **çekirdek hatası, bulundu (§12).** `recv`'de bekleyen program çekirdeği boşa döndürüyordu | tek CPU'lu açılış yerelde 153 -> 52 s; CI'da **henüz doğrulanmadı** |
 
 FAT'te günlük yok: kötü bir anda kesilen yazma yine en çok bir imajlık (5,6 MB) sahipsiz küme bırakabilir; ESP'de yaklaşık 146 MiB boş. Onarım aracı yok.
 
@@ -162,3 +162,28 @@ FAT'te günlük yok: kötü bir anda kesilen yazma yine en çok bir imajlık (5,
 - **Etkilenen sürümler:** `EFICall`'ı içeren 0.1.1-0.1.4, HVF'de. 0.1.3 ile görüldü; diğerleri koddan çıkarım. Fiziksel makinede denenmedi.
 - **`dev`'in farkı:** A/B testinin eski sürümü aynı kaynağın 0.0.1 olarak derlenmişidir. Gerçek 0.1.3'ten güncelleme `quick` ve `full`'da, öykünmede sınanır (0.1.3 HVF'de bu hatayla durur).
 - **Saniyeyle zamanlanan güç kesintileri** HVF'de yazma bittikten sonraya düşebilir; onların kanıtı TCG koşusudur.
+
+## 12. Ek: M07 `smp1` zaman aşımının nedeni (run 51942222618)
+
+- **Belirti:** `50-curl-tls` tek CPU'da 109 s, iki CPU'da 7 s sürüyordu. Bir TLS el sıkışması 15-19 s'ydi (iki CPU'da 0,2 s).
+- **Neden:** `TCPConn.Read` veri bulamayınca da "hazır olma durumu değişti" bildirimi gönderiyordu. Bildirim aynı `Read`'i uyandırıyor, o da yenisini gönderiyordu. Dolu arabelleğe yazan `Write` da aynıydı. İki goroutine birbirini durmadan uyandırdığından, tek P'de sistem çağrılarını dağıtan goroutine'e sıra gelmiyordu. Çok CPU'da bedeli, bekleme boyunca boşa giden bir CPU'ydu.
+- **Nasıl bulundu:** QEMU'dan 1800 PC ve yığın örneği; %74'ü Go'nun `findRunnable`'ında.
+- **Çözüm:** yapacak iş bulamayan çağrı bildirim göndermez (`Stack.quiet`, `kernel/net/stack.go`).
+- **Kanıt:** `TestWouldBlockIsQuiet` (düzeltme olmadan 1000 boş okumanın 1000'i bildirim gönderiyor). El sıkışması 16,9 -> 0,2 s. M07 tek CPU: 153 -> 52 s ve 135 -> 38 s, Linux ile 327 satırda 0 fark.
+- **Aynı sınıf:** TCP, UDP, raw, packet, Unix soketi, pipe, `poll`, `select` ve `epoll` ile bekleyen bir program, tek CPU'da başka bir programı ölçülebilir biçimde yavaşlatmıyor (%97-103). pty bu ölçümde açılamadı, denenmedi.
+- **Neden geç görüldü:** `dev` ve `quick` 2 CPU ile koşar; tek CPU yalnızca `gate` ve `full`'da var ve yerelde süre sınırına takılmıyordu.
+- **Etkilenen sürümler:** 0.1.5 dahil hepsi.
+
+## 13. Ek: yavaş yanıt veren virtio-rng çekirdeği durduruyordu
+
+- **Belirti:** §12'nin `make dev` koşusunda M09, HVF'de `crypto/rand: failed to read random data` ile durdu. Ağ düzeltmesiyle ilgisi yok.
+- **Neden:** `FEAT_RNG` olmayan işlemcide entropi virtio-rng'den gelir. Aygıt sınırlı yoklama süresinde yanıt vermezse `getrandom` `EAGAIN` dönüyordu; Go bunu ölümcül sayar.
+- **İkinci hata (koddan görüldü, sahada görülmedi):** gecikmeden sonra ikinci bir istek gönderiliyordu. Geç gelen yanıt yeni sanılabilir, kullanılıp sıfırlanmış tampon rastgele diye verilebilirdi.
+- **Çözüm:** aynı anda tek istek; `getrandom` (`GRND_NONBLOCK` yoksa) sırayı bırakıp bekler; aygıt 30 s susarsa açık bir mesajla durur. Sahte veri veya yedek kaynak yok.
+- **Kanıt:** `TestFillLateAnswer` (eski kodla kırmızı). Her 4 KiB'ta 0,8 s geciken aygıtla: 0.1.5 açılışta duruyor, düzeltilmiş çekirdek TLS senaryosunu bitiriyor. 30 s sınırının kendisi denenmedi.
+- **Etkilenen sürümler:** 0.1.5 dahil hepsi, yalnızca `FEAT_RNG` olmayan işlemcide.
+- **İlk düzeltme eksikti:** beklemeden sonra kısa sonuç dönüyordu; M01'in `getrandom` testi yakaladı. Şimdiki kod istenen baytların hepsini verir.
+
+## 14. Ek: test makinesinin kendi kilitlenmesi
+
+`make dev` bir kez 16 dakika takıldı. Çekirdek değil, QEMU kilitlenmişti: HVF'de hata ayıklayıcı bağlanırken ana iş parçacığı, hipervizörde uyuyan CPU'yu bekliyordu ve `SIGTERM`'e de yanıt vermiyordu. `run.sh` artık süre dolunca 10 s sonra `SIGKILL` gönderir. `freeze.py` yanıt alamazsa QEMU'yu kapatır; bekçi testi o açılışı bir kez yineler ve bunu `NOTE` satırıyla yazar. A/B testinde yineleme yoktur, orada kırmızı olur.
