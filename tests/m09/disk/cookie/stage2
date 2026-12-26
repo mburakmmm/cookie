@@ -22,7 +22,13 @@ for t in /cookie/tests/[0-9][0-9]-*.sh; do
 	read -r t1 _ < /proc/uptime
 	echo "== TIME $n start=$t0 end=$t1"
 done
-sync
-mount -o remount,ro / || echo "== REMOUNT RO FAILED"
+# As every init: end what the scenarios left running (it may hold deleted
+# files open), then stop writing. The end of a process takes a moment.
+kill -TERM -1 2>/dev/null; sleep 0.5; kill -KILL -1 2>/dev/null
+sync; i=0
+until mount -o remount,ro / 2>/dev/null; do
+	i=$((i + 1)); [ $i -lt 20 ] || { echo "== REMOUNT RO FAILED"; break; }
+	sleep 0.5
+done
 echo "== END"
 /cookie/bin/busybox poweroff -f
