@@ -149,6 +149,38 @@ func nicPath() [2]string {
 	return [2]string{}
 }
 
+// attachDesktop gives the kernel its display and input devices, if any. One
+// that does not work is left out: the system runs without it.
+func attachDesktop(k *linux.Kernel) {
+	for _, d := range virtio.Find(virtio.DeviceGPU) {
+		g, err := virtio.OpenGPU(d)
+		if err == nil {
+			err = k.AttachDisplay(g)
+		}
+		if err == nil {
+			break // one display
+		}
+		fmt.Printf("[virtio] gpu %#x: %v\n", d.PA, err)
+	}
+	for n, d := range shim.Devices() {
+		if d.DeviceID != virtio.DeviceInput {
+			continue
+		}
+		in, err := virtio.OpenInput(d)
+		if err == nil {
+			abs := map[int][5]int32{}
+			for a, v := range in.Abs {
+				abs[a] = [5]int32{v.Min, v.Max, v.Fuzz, v.Flat, v.Res}
+			}
+			err = in.Start(k.AddInput(linux.InputDevice{Name: in.Name, Phys: fmt.Sprintf("virtio%d/input0", n), Uniq: in.Serial,
+				ID: in.ID, Props: in.Props, Bits: in.Bits, Abs: abs, Status: in.Status}))
+		}
+		if err != nil {
+			fmt.Printf("[virtio] input %#x: %v\n", d.PA, err)
+		}
+	}
+}
+
 func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.Kernel)) {
 	disks := virtio.Find(virtio.DeviceBlock)
 	var blks []*virtio.Blk
@@ -190,6 +222,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 			k.AttachNet(st)
 			k.NetDevice = nicPath()
 		}
+		attachDesktop(k)
 		if after != nil {
 			after(k)
 		}

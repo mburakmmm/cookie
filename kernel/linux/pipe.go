@@ -24,7 +24,7 @@ type pipe struct {
 // have no inode here: the textual target is used (sockets, anon inodes).
 func (k *Kernel) magicTarget(f *openFile) *inode {
 	switch f.kind {
-	case fileInode:
+	case fileInode, fileDevice: // (nil: the console that init starts with)
 		return f.ino
 	case filePipe:
 		if f.ino != nil { // a named pipe: its own inode

@@ -1,0 +1,131 @@
+"""m10abi.py OUT [cookie|linux]...: the display and input ABI test
+(tests/m10/abi) on Cookie and on Linux 6.12 with a screen, keyboard, mouse
+and tablet; sends the input it asks for, takes the screen shots, compares
+lines and pixels. Env: ACCEL, CPU, SMP, QEMU, BUILD. Exit 1 on a difference."""
+import hashlib, os, re, shutil, subprocess, sys, tempfile, threading, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # (not run with -I: qmp.py is beside it)
+import qmp
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BUILD = os.environ.get("BUILD") or os.path.join(ROOT, "build")
+QEMU = os.environ.get("QEMU", "qemu-system-aarch64")
+E2 = os.environ.get("E2FSPROGS", "/opt/homebrew/opt/e2fsprogs/sbin")
+DEB = "https://deb.debian.org/debian/pool/main/l/linux/linux-image-6.12.107+deb13-arm64-unsigned_6.12.107-1_arm64.deb"
+SHA = "2f986ade1a1336423adf2316ea89c3525dd4c05a646b2141626490ca2f388339"
+MODS = ["virtio/virtio_mmio", "virtio/virtio_dma_buf", "gpu/drm/drm", "gpu/drm/drm_kms_helper", "gpu/drm/drm_shmem_helper",
+        "gpu/drm/virtio/virtio-gpu", "virtio/virtio_input", "input/evdev"]
+DEVICES = ["-device", "virtio-rng-device", "-device", "virtio-gpu-device,xres=1280,yres=800", "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device", "-device", "virtio-tablet-device"]
+
+
+def reference():
+    ref = os.path.join(BUILD, "linux-ref-full")
+    os.makedirs(ref + "/mods", exist_ok=True)
+    if not os.path.exists(ref + "/Image") or len(os.listdir(ref + "/mods")) < len(MODS):
+        if not os.path.exists(ref + "/k.deb"):
+            subprocess.run(["curl", "-sSfL", "-o", ref + "/k.part", DEB], check=True)
+            os.rename(ref + "/k.part", ref + "/k.deb")
+        if hashlib.sha256(open(ref + "/k.deb", "rb").read()).hexdigest() != SHA:
+            sys.exit("m10abi: the kernel package has the wrong hash")
+        subprocess.run(["ar", "x", "k.deb", "data.tar.xz"], cwd=ref, check=True)
+        want = ["./usr/lib/modules/6.12.107+deb13-arm64/kernel/drivers/%s.ko.xz" % m for m in MODS]
+        subprocess.run(["tar", "-xf", "data.tar.xz", "./boot/vmlinuz-6.12.107+deb13-arm64"] + want, cwd=ref, check=True)
+        shutil.move(ref + "/boot/vmlinuz-6.12.107+deb13-arm64", ref + "/Image")
+        for m, p in zip(MODS, want):
+            with open("%s/mods/%s.ko" % (ref, os.path.basename(m)), "wb") as f:
+                subprocess.run(["xz", "-dc", os.path.join(ref, p)], stdout=f, check=True)
+        os.unlink(ref + "/data.tar.xz")
+    return ref
+
+
+def boot(kind, out, prog):
+    sock = tempfile.mkdtemp(prefix="ck", dir="/tmp") + "/q"
+    accel = os.environ.get("ACCEL", "tcg")
+    args = [QEMU, "-M", "virt,gic-version=3", "-cpu", os.environ.get("CPU", "cortex-a72"), "-accel", accel, "-m", "1G", "-smp", os.environ.get("SMP", "2"),
+            "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-global", "virtio-mmio.force-legacy=false", "-qmp", "unix:%s,server=on,wait=off" % sock]
+    if kind == "linux":
+        ref = reference()
+        order = os.path.join(out, "order")
+        open(order, "w").write("\n".join(os.path.basename(m) + ".ko" for m in MODS))
+        cpio = os.path.join(out, "linux.cpio")
+        subprocess.run([sys.executable, "-I", ROOT + "/scripts/mkcpio.py", cpio, "/init=" + prog, "/mods/order=" + order] +
+                       ["/mods/%s.ko=%s/mods/%s.ko" % (n, ref, n) for n in map(os.path.basename, MODS)], check=True)
+        args += ["-kernel", ref + "/Image", "-initrd", cpio, "-append", "console=ttyAMA0 rdinit=/init quiet"]
+    else:
+        with tempfile.TemporaryDirectory() as d:
+            for n in ("dev", "proc", "sbin"):
+                os.mkdir(d + "/" + n)
+            shutil.copy(prog, d + "/sbin/init")
+            disk = os.path.join(out, "cookie.img")
+            subprocess.run([E2 + "/mke2fs", "-q", "-F", "-t", "ext4", "-E", "root_owner=0:0", "-d", d, disk, "32M"], check=True)
+        args += ["-kernel", BUILD + "/cookie-m00.img", "-append", "boot root=/dev/vda rootfstype=ext4 rw",
+                 "-drive", "file=%s,if=none,format=raw,id=d0" % disk, "-device", "virtio-blk-device,drive=d0"]
+    log = open(os.path.join(out, kind + ".log"), "w")
+    p = subprocess.Popen(args + DEVICES, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    timer = threading.Timer(float(os.environ.get("TIMEOUT", "180")), p.kill)
+    timer.start()
+    q = qmp.QMP(sock)
+    for line in iter(p.stdout.readline, b""):
+        line = line.decode(errors="replace").replace("\r", "")
+        log.write(line)
+        log.flush()
+        try:
+            if m := re.match(r"SCREEN (\w+)", line):
+                time.sleep(0.3)
+                q.shot("%s/%s-%s.png" % (out, kind, m[1]))
+            elif m := re.match(r"(INPUT|GRABBED) .*(Keyboard|Mouse|Tablet)", line):
+                time.sleep(0.2)
+                if m[2] == "Keyboard":
+                    q.key("a")
+                    if m[1] == "INPUT":
+                        q.key("shift", "b", hold=0.9)
+                        q.key("ret")
+                elif m[2] == "Mouse":
+                    q.events({"type": "rel", "data": {"axis": "x", "value": 5}}, {"type": "rel", "data": {"axis": "y", "value": -7}})
+                else:
+                    q.move(400, 300, 1280, 800)
+                    q.move(640, 300, 1280, 800)
+                    q.move(640, 301, 1280, 800)
+        except (OSError, EOFError, RuntimeError) as e:
+            log.write("qmp: %s\n" % e)
+    p.wait()
+    timer.cancel()
+    shutil.rmtree(os.path.dirname(sock))
+    if kind == "cookie":
+        os.unlink(disk)
+
+
+def section(path):
+    t = open(path).read()
+    if "== START" not in t or "== END" not in t:
+        return None
+    return [l for l in t[t.index("== START"):t.index("== END")].split("\n") if not re.match(r"^\[(shim|linux|virtio)\]|^\[ *\d+\.\d+\]|^qmp:|^COOKIE", l)]
+
+
+def main():
+    out = os.path.abspath(sys.argv[1])
+    kinds = sys.argv[2:] or ["cookie", "linux"]
+    os.makedirs(out, exist_ok=True)
+    prog = os.path.join(out, "abi")
+    subprocess.run(["go", "build", "-trimpath", "-o", prog, "./tests/m10/abi"], cwd=ROOT, check=True, env=dict(os.environ, GOOS="linux", GOARCH="arm64", CGO_ENABLED="0"))
+    ts = [threading.Thread(target=boot, args=(k, out, prog)) for k in kinds]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    logs = {k: section("%s/%s.log" % (out, k)) for k in ("cookie", "linux") if os.path.exists("%s/%s.log" % (out, k))}
+    if None in logs.values() or len(logs) < 2:
+        sys.exit("m10abi: a run is missing or did not finish")
+    import difflib
+    diff = [l for l in difflib.unified_diff(logs["linux"], logs["cookie"], "linux", "cookie", lineterm="", n=0) if not l.startswith("@@")]
+    shots = 0
+    for s in ("gradient", "plain", "box"):
+        a, b = (qmp.png("%s/%s-%s.png" % (out, k, s)) for k in ("cookie", "linux"))
+        shots += a == b
+        if a != b:
+            diff.append("screen shot %s differs" % s)
+    open(out + "/diff.txt", "w").write("\n".join(diff) + "\n")
+    print("\n".join(diff[:60]))
+    print("DIFF-LINUX compared_lines=%d screens=%d differences=%d" % (len(logs["linux"]), shots, len([d for d in diff if not d.startswith(("---", "+++"))])))
+    sys.exit(bool(diff))
+
+
+if __name__ == "__main__":
+    main()

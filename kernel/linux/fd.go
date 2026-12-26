@@ -155,6 +155,8 @@ func (f *openFile) release() {
 			}
 		case *watchdogDev:
 			d.close(f.k)
+		case interface{ closeFile(*Kernel) }: // state of this open (card0, eventN)
+			d.closeFile(f.k)
 		}
 	}
 	if f.kind == fileSocket {
@@ -687,7 +689,7 @@ func (d memDev) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uint64)
 func (d memDev) seekable() bool { return true }
 
 // openDevice binds a character-device inode to its driver.
-func (k *Kernel) openDevice(t *Thread, ino *inode) (chardev, int64) {
+func (k *Kernel) openDevice(t *Thread, f *openFile, ino *inode) (chardev, int64) {
 	major, minor := ino.rdev>>8, ino.rdev&0xff
 	switch {
 	case major == 1 && (minor == 3 || minor == 5 || minor == 7 || minor == 8 || minor == 9):
@@ -702,6 +704,10 @@ func (k *Kernel) openDevice(t *Thread, ino *inode) (chardev, int64) {
 		return openRTC()
 	case major == 10 && minor == 130, major == watchdogMajor && minor == 0:
 		return k.openWatchdog()
+	case major == drmMajor && minor == 0 && k.drm != nil:
+		return k.drm.open(f)
+	case major == inputMajor && minor >= 64 && int(minor-64) < len(k.inputs):
+		return k.inputs[minor-64].open(f)
 	case major == 5 && minor == 0: // /dev/tty: the controlling terminal
 		if t.p.ctty == nil {
 			return nil, -ENXIO

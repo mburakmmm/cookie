@@ -466,6 +466,14 @@ TEXT ·MMIOWrite16(SB),NOSPLIT|NOFRAME,$0-10
 	MOVH	R1, (R0)
 	RET
 
+// func MMIORead8(va uintptr) uint8
+TEXT ·MMIORead8(SB),NOSPLIT|NOFRAME,$0-9
+	MOVD	va+0(FP), R0
+	MOVBU	(R0), R1
+	DMB	$0x9	// ld
+	MOVB	R1, ret+8(FP)
+	RET
+
 // func MMIOWrite8(va uintptr, v uint8)
 TEXT ·MMIOWrite8(SB),NOSPLIT|NOFRAME,$0-9
 	MOVD	va+0(FP), R0

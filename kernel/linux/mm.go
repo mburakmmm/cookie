@@ -442,18 +442,32 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		return -ENOMEM
 	}
 	var file *inode
+	var devMem *shmObj // a display buffer (drm.go)
 	if flags&mapAnonymous == 0 {
 		e := t.p.fds.fd[int(fd)]
 		if e == nil || e.f.pathOnly {
 			return -EBADF
 		}
-		if e.f.kind != fileInode || !e.f.ino.isReg() {
+		if df, ok := e.f.dev.(*drmFile); ok && e.f.kind == fileDevice {
+			if !e.f.readable() || !e.f.writable() && prot&shim.ProtWrite != 0 {
+				return -EACCES
+			}
+			if flags&mapShared == 0 || prot&shim.ProtExec != 0 {
+				return -EINVAL
+			}
+			var r int64
+			if devMem, r = df.mapFor(off, uint64(n)); r != 0 {
+				return r
+			}
+		} else if e.f.kind != fileInode || !e.f.ino.isReg() {
 			return -ENODEV // pipes, devices, directories: no mmap
 		}
 		if !e.f.readable() {
 			return -EACCES
 		}
-		file = e.f.ino
+		if devMem == nil {
+			file = e.f.ino
+		}
 	}
 	shared, mayWrite := false, false
 	switch flags & mapSharedValidate {
@@ -535,6 +549,8 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		nv.mnt = e.f.mnt
 	}
 	switch {
+	case devMem != nil:
+		nv.shm, nv.off, nv.shared, nv.mayWrite = devMem, 0, false, t.p.fds.fd[int(fd)].f.writable()
 	case shared && file == nil:
 		nv.shm, nv.off, nv.shared, nv.mayWrite = newShm(uint64(n)), 0, false, true
 	case shared && file.x == nil:

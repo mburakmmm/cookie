@@ -57,7 +57,7 @@ const (
 	descNext, descWrite = 1, 2
 
 	// Device ids.
-	DeviceNet, DeviceBlock, DeviceRNG = 1, 2, 4
+	DeviceNet, DeviceBlock, DeviceRNG, DeviceGPU, DeviceInput = 1, 2, 4, 16, 18
 )
 
 var (
@@ -94,9 +94,9 @@ func (d *Device) Config64(off uintptr) uint64 {
 	}
 }
 
-// Config8 reads one byte of config space (32-bit access, little endian).
+// Config8 reads one byte of config space.
 func (d *Device) Config8(off uintptr) byte {
-	return byte(d.Config32(off&^3) >> (8 * (off & 3)))
+	return shim.MMIORead8(d.Info.VA + regConfig + off)
 }
 
 // Open resets the device and negotiates features: VERSION_1 is required,

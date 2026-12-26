@@ -158,6 +158,7 @@ func MMIOWrite32(va uintptr, v uint32)
 func MMIORead16(va uintptr) uint16
 func MMIOWrite16(va uintptr, v uint16)
 func MMIOWrite8(va uintptr, v uint8)
+func MMIORead8(va uintptr) uint8
 func TLBIASID(asid uint64)
 func TLBIVAASID(va, asid uint64)
 func ReadIDAA64MMFR1() uint64

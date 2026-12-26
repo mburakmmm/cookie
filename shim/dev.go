@@ -166,6 +166,14 @@ func MMIORead32(va uintptr) uint32 { return arm64.MMIORead32(va) }
 //go:nosplit
 func MMIOWrite32(va uintptr, v uint32) { arm64.MMIOWrite32(va, v) }
 
+// MMIORead8 and MMIOWrite8 are for device configuration fields of one byte.
+//
+//go:nosplit
+func MMIORead8(va uintptr) uint8 { return arm64.MMIORead8(va) }
+
+//go:nosplit
+func MMIOWrite8(va uintptr, v uint8) { arm64.MMIOWrite8(va, v) }
+
 // Barrier orders normal-memory writes (descriptor rings, buffers) before
 // a following MMIO write (queue notify), and the reverse.
 //

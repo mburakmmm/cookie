@@ -60,6 +60,8 @@ type Kernel struct {
 	inAsync     bool
 	devpts      []*devpts    // mounted devpts instances
 	watchdog    *watchdogDev // /dev/watchdog; nil until it is first opened
+	drm         *drmDev      // /dev/dri/card0 (drm.go)
+	inputs      []*inputDev  // /dev/input/eventN (evdev.go)
 	enosys      map[uint64]bool
 
 	rtQueued int // queued real-time signal instances (all processes)

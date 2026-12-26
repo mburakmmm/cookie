@@ -149,7 +149,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	}
 	switch ino.mode & sIFMT {
 	case sIFCHR:
-		d, e := k.openDevice(t, ino)
+		d, e := k.openDevice(t, f, ino)
 		if e != 0 {
 			return e
 		}

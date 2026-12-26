@@ -577,6 +577,16 @@ func (k *Kernel) mountsText(p *Process) string {
 	return b.String()
 }
 
+// devDir is the directory name in the devtmpfs d.
+func (k *Kernel) devDir(d *inode, name string) *inode {
+	if e := d.ents[name]; e != nil {
+		return e
+	}
+	e := k.fs.newInode(sIFDIR|0755, 0, 0)
+	k.fs.link(d, name, e)
+	return e
+}
+
 // populateDev creates the device nodes of a devtmpfs.
 func (k *Kernel) populateDev(d *inode) {
 	for _, n := range []struct {
@@ -595,6 +605,16 @@ func (k *Kernel) populateDev(d *inode) {
 			i.rdev = rdev
 			k.fs.link(d, []string{"watchdog", "watchdog0"}[n], i)
 		}
+	}
+	if k.drm != nil {
+		i := k.fs.newInode(sIFCHR|0600, 0, 0)
+		i.rdev = drmMajor << 8
+		k.fs.link(k.devDir(d, "dri"), "card0", i)
+	}
+	for _, in := range k.inputs {
+		i := k.fs.newInode(sIFCHR|0600, 0, 0)
+		i.rdev = inputMajor<<8 | uint32(64+in.n)
+		k.fs.link(k.devDir(d, "input"), fmt.Sprintf("event%d", in.n), i)
 	}
 	for _, b := range k.blocks { // virtio-blk: vda, vda1..., vdb... (major 254, 16 minors each)
 		i := k.fs.newInode(sIFBLK|0600, 0, 0) // as devtmpfs on Linux: brw------- root root
