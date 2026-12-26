@@ -1,20 +1,20 @@
-// Package arm64 holds the narrow AArch64 primitives (system registers,
-// barriers, TLB maintenance, stage-1 descriptor encoding) used by the Cookie
-// shim. Everything here is trap-context safe: leaf assembly or nosplit Go
+// Package arch holds the narrow primitives of the CPU architecture (system
+// registers, barriers, TLB maintenance, page descriptors) used by the Cookie
+// shim: arch_<arch>.{go,s}, pte_<arch>.go. Everything here is trap-context safe: leaf assembly or nosplit Go
 // without allocation, runtime calls or write barriers.
-package arm64
+package arch
 
-// Implemented in cpu_arm64.s.
-func ReadCNTVCT() uint64
+// Implemented in arch_arm64.s.
+func Counter() uint64
 func ReadCNTFRQ() uint64
 func ReadIDAA64ISAR0() uint64
 func ReadIDAA64ISAR1() uint64
 func ReadIDAA64PFR0() uint64
 func ReadMIDR() uint64
-func ReadTTBR0() uint64
+func Root() uint64
 func RNDR() (v uint64, ok bool)
-func SetTPIDREL1(v uint64)
-func ReadTPIDREL1() uint64
+func SetThread(v uint64)
+func Thread() uint64
 func TLBIVA(va uint64)
 func TLBIAll()
 func PTEStoreBarrier()
@@ -126,7 +126,7 @@ func f(r uint64, shift uint) uint64 { return (r >> shift) & 0xf }
 //go:nosplit
 func HasRNDR(isar0 uint64) bool { return (isar0>>60)&0xf >= 1 }
 
-// GICv3 CPU interface and EL1 virtual timer (cpu_arm64.s). Trap-context safe.
+// GICv3 CPU interface and EL1 virtual timer (arch_arm64.s). Trap-context safe.
 func ReadICCSRE() uint64
 func WriteICCSRE(v uint64)
 func GICCPUIfEnable()
@@ -142,17 +142,17 @@ func PTimerArm(cval uint64)
 func ReadCNTPCT() uint64
 func WFI()
 func ReadMPIDR() uint64
-func DSBSY()
+func Barrier()
 
 // GICSpurious is the INTID ICC_IAR1_EL1 returns when nothing is pending.
 const GICSpurious = 1023
 
-// SMP primitives (cpu_arm64.s).
+// SMP primitives (arch_arm64.s).
 func SpinLock(p *uint32) uint64
 
-// M03: address spaces, PAN, user copies (cpu_arm64.s).
-func SetTTBR0(v uint64)
-func ICacheInvalidateAll()
+// M03: address spaces, PAN, user copies (arch_arm64.s).
+func SetRoot(v uint64)
+func SyncCode()
 func MMIORead32(va uintptr) uint32
 func MMIOWrite32(va uintptr, v uint32)
 func MMIORead16(va uintptr) uint16
@@ -189,4 +189,4 @@ func IRQRestore(daif uint64)
 func SpinUnlock(p *uint32)
 func SendSGI1R(v uint64)
 func ReadMMUConfig() (tcr, mair, sctlr, ttbr1 uint64)
-func DCCleanRange(va, size uint64)
+func CleanCode(va, size uint64)

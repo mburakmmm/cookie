@@ -3,7 +3,7 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 // ---------------------------------------------------------------------------
@@ -45,7 +45,7 @@ type thread struct {
 	cpu      int    // CPU index while tsRunning
 	// Signals (signal.go)
 	sigPending   uint64 // thread-directed pending set, bit sig-1
-	sysX0        uint64 // x0 at syscall entry (restart after a handler)
+	sysArg0      uint64 // x0 at syscall entry (restart after a handler)
 	savedMask    uint64 // mask to restore after epoll_pwait's temporary one
 	hasSavedMask bool
 	// EL0 tasks (user.go)
@@ -142,8 +142,8 @@ func switchTo(i int) {
 	if s := th(i).slice; s != 0 {
 		sliceEnd = runStart + s
 	}
-	arm64.SetTPIDREL1(uint64(uintptr(unsafe.Pointer(th(i)))))
-	arm64.SetTTBR0(threadTTBR(th(i))) // process address space or the runtime root
+	arch.SetThread(uint64(uintptr(unsafe.Pointer(th(i)))))
+	arch.SetRoot(threadRoot(th(i))) // process address space or the runtime root
 }
 
 // ---------------------------------------------------------------------------
@@ -158,23 +158,23 @@ var (
 
 //go:nosplit
 func ticksToNs(t uint64) uint64 {
-	s := arm64.UDiv(t, cntFreq)
+	s := arch.UDiv(t, cntFreq)
 	r := t - s*cntFreq
-	return s*1000000000 + arm64.UDiv(r*1000000000, cntFreq)
+	return s*1000000000 + arch.UDiv(r*1000000000, cntFreq)
 }
 
 //go:nosplit
 func nsToTicks(ns uint64) uint64 {
 	s := ns / 1000000000
 	r := ns % 1000000000
-	return s*cntFreq + arm64.UDiv(r*cntFreq, 1000000000)
+	return s*cntFreq + arch.UDiv(r*cntFreq, 1000000000)
 }
 
 //go:nosplit
-func monoTicks() uint64 { return arm64.ReadCNTVCT() }
+func monoTicks() uint64 { return arch.Counter() }
 
 //go:nosplit
-func monoNs() uint64 { return ticksToNs(arm64.ReadCNTVCT() - bootCount) }
+func monoNs() uint64 { return ticksToNs(arch.Counter() - bootCount) }
 
 // ---------------------------------------------------------------------------
 // Scheduler
@@ -245,7 +245,7 @@ func expireDeadlines(now uint64) {
 		if (t.state == tsFutex || t.state == tsSleep || t.state == tsEpollWait) && t.deadline != 0 && now >= t.deadline {
 			if t.state == tsFutex {
 				futexTimeouts++
-				ctxSetReg(uintptr(unsafe.Pointer(t)), 0, negErrno(ETIMEDOUT))
+				setRet(uintptr(unsafe.Pointer(t)), negErrno(ETIMEDOUT))
 			}
 			// nanosleep / epoll_pwait: x0 already holds 0.
 			t.state = tsRunnable
@@ -319,7 +319,7 @@ func idle() {
 	// Leave the last task's address space: once that task exits, its root
 	// table is freed and reused, and every IRQ taken while idle would walk
 	// kernel VAs through it (M05 finding: HVF stage-2 aborts on kernel text).
-	arm64.SetTTBR0(uint64(ttbr0Root))
+	arch.SetRoot(rootValue(0))
 	idleEntries++
 	for {
 		earliest := earliestDeadline()
@@ -328,16 +328,16 @@ func idle() {
 			fatalMsg("all runtime-domain threads blocked with no wakeup source (deadlock)", uint64(liveThreads))
 		}
 		if earliest != 0 {
-			arm64.TimerArm(earliest)
+			timerArm(earliest)
 		} else {
-			arm64.TimerDisarm()
+			timerDisarm()
 		}
 		consoleIRQ(console)
 		rx := console && consoleRxReady()
-		if !rx && (earliest == 0 || monoTicks() < earliest) && (!console || uartINTID != 0) {
+		if !rx && (earliest == 0 || monoTicks() < earliest) && (!console || uartHasIRQ()) {
 			cpuAt(thisCPU).idle = true
 			unlockShim()
-			arm64.WFI()
+			arch.WFI()
 			lockShim()
 			cpuAt(thisCPU).idle = false
 			idleWFIs++
@@ -384,10 +384,10 @@ var futexWaits, futexWakes, futexTimeouts uint64
 
 //go:nosplit
 func sysFutex(ctx uintptr) {
-	addr := uintptr(ctxReg(ctx, 0))
-	op := uint32(ctxReg(ctx, 1))
-	val := uint32(ctxReg(ctx, 2))
-	tsp := uintptr(ctxReg(ctx, 3))
+	addr := uintptr(arg(ctx, 0))
+	op := uint32(arg(ctx, 1))
+	val := uint32(arg(ctx, 2))
+	tsp := uintptr(arg(ctx, 3))
 	cmd := op &^ (futexPrivateFlag | futexClockRealtime)
 	if addr&3 != 0 {
 		setRet(ctx, negErrno(EINVAL))
@@ -414,7 +414,7 @@ func sysFutex(ctx uintptr) {
 				setRet(ctx, negErrno(EINVAL))
 				return
 			}
-			deadline = arm64.ReadCNTVCT() + nsToTicks(uint64(sec)*1000000000+uint64(nsec))
+			deadline = arch.Counter() + nsToTicks(uint64(sec)*1000000000+uint64(nsec))
 			if deadline == 0 {
 				deadline = 1
 			}
@@ -452,7 +452,7 @@ func sysFutex(ctx uintptr) {
 		setRet(ctx, uint64(woken))
 	default:
 		setRet(ctx, negErrno(ENOSYS))
-		noteUnsupported(98, uint64(op))
+		noteUnsupported(sysFutexNR, uint64(op))
 	}
 }
 
@@ -480,20 +480,18 @@ const (
 var clones uint64
 
 // sysClone implements thread creation within the runtime domain:
-// clone(flags, newsp, parent_tid, tls, child_tid) (arm64 argument order).
+// clone(flags, newsp, parent_tid, ...); the order of child_tid and tls is
+// the architecture's.
 //
 //go:nosplit
 func sysClone(ctx uintptr) {
-	flags := ctxReg(ctx, 0)
-	newsp := ctxReg(ctx, 1)
-	ptid := uintptr(ctxReg(ctx, 2))
-	tls := ctxReg(ctx, 3)
-	ctid := uintptr(ctxReg(ctx, 4))
+	flags, newsp := arg(ctx, 0), arg(ctx, 1)
+	ptid, ctid, tls := uintptr(arg(ctx, 2)), uintptr(arg(ctx, cloneArgCTID)), arg(ctx, cloneArgTLS)
 	if flags&^cloneSupported != 0 || flags&cloneRequired != cloneRequired {
 		// The runtime domain is one thread group; process creation is not a
 		// shim service (Linux processes live in EL0 from M03 on).
 		setRet(ctx, negErrno(EINVAL))
-		noteUnsupported(220, flags)
+		noteUnsupported(sysCloneNR, flags)
 		return
 	}
 	if newsp&15 != 0 {
@@ -522,14 +520,14 @@ func sysClone(ctx uintptr) {
 	slotTaken(slot)
 	parent := th(cur)
 	child := th(slot)
-	child.ctx = parent.ctx // full register/FP/TPIDR_EL0 state at the SVC
+	ctxCopy(child, parent) // the full register, FP and TLS state at the syscall
 	childCtx := uintptr(unsafe.Pointer(child))
-	ctxSetReg(childCtx, 0, 0)
+	setRet(childCtx, 0)
 	if newsp != 0 {
 		ctxSetField(childCtx, ctxSP, newsp)
 	}
 	if flags&cloneSettls != 0 {
-		ctxSetField(childCtx, ctxTPIDR0, tls)
+		ctxSetField(childCtx, ctxTLS, tls)
 	}
 	tid := nextTID
 	nextTID++
@@ -581,7 +579,7 @@ func sysExitThread(ctx uintptr) {
 	deadCPUTicks += t.cpuTicks
 	liveThreads--
 	if liveThreads == 0 {
-		shutdown(int(int32(ctxReg(ctx, 0))), "last thread exited")
+		shutdown(int(int32(arg(ctx, 0))), "last thread exited")
 	}
 	t.state = tsFree
 	t.tid = 0

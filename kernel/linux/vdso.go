@@ -8,8 +8,7 @@ import (
 	"cookie/shim"
 )
 
-// The vDSO of Linux processes: __kernel_clock_gettime, gettimeofday,
-// clock_getres and rt_sigreturn (LINUX_2.6.39), one ELF page of code
+// The vDSO of Linux processes (vdsoNames), one ELF page of code
 // ([vdso]) and one data page ([vvar]) after it, both the kernel's own
 // frames, mapped read-only in every process.
 //
@@ -22,17 +21,12 @@ func uvdsoText()
 func uvdsoTextPC() uintptr
 func uvdsoCall(fn, a0, a1 uintptr) int64
 
-const (
-	vdsoCode = 0x400
-	vdsoMark = 0xd4224680
-)
-
-var vdsoNames = []string{"__kernel_clock_gettime", "__kernel_gettimeofday", "__kernel_clock_getres", "__kernel_rt_sigreturn"}
+const vdsoCode = 0x400
 
 var vdso struct {
 	code, data uintptr // frames
 	page       *[pageSize / 8]uint64
-	sigreturn  uintptr // offset of __kernel_rt_sigreturn in the code page
+	sigreturn  uintptr // offset of the last function in the code page: arm64's rt_sigreturn
 }
 
 // monoBase is the shim's clock when bootTime was taken. Both read one
@@ -78,7 +72,7 @@ func vdsoImage() (img [pageSize]byte, sigreturn uintptr) {
 	}
 	copy(img[:], "\x7fELF\x02\x01\x01")
 	p16(16, 3) // ET_DYN
-	p16(18, emAArch64)
+	p16(18, emNative)
 	p32(20, 1)
 	p64(32, 64)
 	p16(52, 64)
@@ -103,16 +97,16 @@ func vdsoImage() (img [pageSize]byte, sigreturn uintptr) {
 	p32(hash, 1) // one bucket: 1 -> 2 -> ... -> 0
 	p32(hash+4, n+1)
 	p32(hash+8, 1)
-	src := unsafe.Slice((*uint32)(unsafe.Pointer(uvdsoTextPC())), (pageSize-vdsoCode)/4)
+	src := unsafe.Slice((*byte)(unsafe.Pointer(uvdsoTextPC())), pageSize-vdsoCode)
 	at := 0
 	for i, name := range vdsoNames {
 		start := at
-		for ; src[at] != vdsoMark; at++ {
-			p32(vdsoCode+at*4, src[at])
+		for ; [vdsoStep]byte(src[at:]) != vdsoMark; at += vdsoStep {
+			copy(img[vdsoCode+at:], src[at:at+vdsoStep])
 		}
-		p32(vdsoCode+at*4, vdsoMark)
-		at++
-		sigreturn = uintptr(vdsoCode + start*4)
+		copy(img[vdsoCode+at:], vdsoMark[:])
+		at += vdsoStep
+		sigreturn = uintptr(vdsoCode + start)
 		if i+1 < len(vdsoNames) {
 			p32(hash+12+(i+1)*4, uint32(i+2))
 		}
@@ -121,16 +115,16 @@ func vdsoImage() (img [pageSize]byte, sigreturn uintptr) {
 		img[s+4] = 1<<4 | 2 // GLOBAL FUNC
 		p16(s+6, 1)
 		p64(s+8, uint64(sigreturn))
-		p64(s+16, uint64(at-1-start)*4)
+		p64(s+16, uint64(at-vdsoStep-start))
 		p16(versym+(i+1)*2, 2)
 	}
-	so, ver := str("linux-vdso.so.1"), str("LINUX_2.6.39")
+	so, ver := str("linux-vdso.so.1"), str(vdsoVersion)
 	for i, v := range []struct {
 		flags, ndx uint16
 		name       uint32
 		s          string
 		next       uint32
-	}{{1, 1, so, "linux-vdso.so.1", 28}, {0, 2, ver, "LINUX_2.6.39", 0}} {
+	}{{1, 1, so, "linux-vdso.so.1", 28}, {0, 2, ver, vdsoVersion, 0}} {
 		o := verdef + i*28
 		p16(o, 1)
 		p16(o+2, v.flags)

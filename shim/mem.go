@@ -3,7 +3,7 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 // ---------------------------------------------------------------------------
@@ -34,13 +34,13 @@ func allocFrame() uintptr {
 		pa = freeHead
 		freeHead = *(*uintptr)(unsafe.Pointer(p2v(pa)))
 		freeCount--
-	} else if bumpNext+arm64.PageSize <= memEnd {
+	} else if bumpNext+arch.PageSize <= memEnd {
 		pa = bumpNext
-		bumpNext += arm64.PageSize
+		bumpNext += arch.PageSize
 	} else {
 		return 0
 	}
-	arm64.ZeroPage(p2v(pa))
+	arch.ZeroPage(p2v(pa))
 	framesUsed++
 	if framesUsed > framesPeak {
 		framesPeak = framesUsed
@@ -50,7 +50,7 @@ func allocFrame() uintptr {
 
 //go:nosplit
 func freeFrame(pa uintptr) {
-	if pa < memBase || pa >= memEnd || pa&(arm64.PageSize-1) != 0 {
+	if pa < memBase || pa >= memEnd || pa&(arch.PageSize-1) != 0 {
 		fatalMsg("freeFrame: bad PA", uint64(pa))
 	}
 	*(*uintptr)(unsafe.Pointer(p2v(pa))) = freeHead
@@ -60,17 +60,11 @@ func freeFrame(pa uintptr) {
 }
 
 // ---------------------------------------------------------------------------
-// Stage-1 page tables (4 KiB granule, 4 levels, 48-bit VA).
+// Page tables: 4 KiB pages, 4 levels, 48-bit VA on both architectures.
 // ---------------------------------------------------------------------------
 
-var ttbr0Root uintptr // PA
-var ttbr1Root uintptr // PA
-
-const (
-	attrNormalRW = arm64.PTEValid | arm64.PTETable | arm64.PTEAttrIdx1 | arm64.PTESHInner | arm64.PTEAF | arm64.PTEPXN | arm64.PTEUXN
-	attrNormalRO = attrNormalRW | arm64.PTEAPRO
-	attrDevice   = arm64.PTEValid | arm64.PTETable | arm64.PTEAF | arm64.PTEPXN | arm64.PTEUXN // AttrIdx0
-)
+var rtRoot uintptr // PA
+var kRoot uintptr  // PA
 
 //go:nosplit
 func pteAt(table uintptr, idx uintptr) *uint64 {
@@ -88,7 +82,7 @@ func walk(root, va uintptr, alloc bool) (slot *uint64, ok bool, block bool) {
 		shift := 39 - 9*level
 		e := pteAt(table, va>>shift)
 		d := *e
-		if d&arm64.PTEValid == 0 {
+		if d&arch.PTEValid == 0 {
 			if !alloc {
 				return nil, false, false
 			}
@@ -97,16 +91,16 @@ func walk(root, va uintptr, alloc bool) (slot *uint64, ok bool, block bool) {
 				return nil, false, false
 			}
 			ptFrames++
-			*e = uint64(pa) | arm64.PTEValid | arm64.PTETable
-			arm64.PTEStoreBarrier()
+			*e = arch.TablePTE(pa)
+			arch.PTEStoreBarrier()
 			d = *e
-			if level == 0 && root == ttbr0Root {
+			if level == 0 && root == rtRoot {
 				propagateKernelL0((va>>39)&511, d) // upper half shared by every process root
 			}
-		} else if d&arm64.PTETable == 0 {
+		} else if arch.PTEBlock(d) {
 			return nil, false, true
 		}
-		table = uintptr(d & arm64.PTEAddrMask)
+		table = uintptr(d & arch.PTEAddrMask)
 	}
 	return pteAt(table, va>>12), true, false
 }
@@ -116,11 +110,11 @@ func walk(root, va uintptr, alloc bool) (slot *uint64, ok bool, block bool) {
 //go:nosplit
 func mapPage(root, va, pa uintptr, attr uint64) bool {
 	slot, ok, _ := walk(root, va, true)
-	if !ok || *slot&arm64.PTEValid != 0 {
+	if !ok || *slot&arch.PTEValid != 0 {
 		return false
 	}
 	*slot = uint64(pa) | attr
-	arm64.PTEStoreBarrier()
+	arch.PTEStoreBarrier()
 	return true
 }
 
@@ -129,12 +123,13 @@ func mapPage(root, va, pa uintptr, attr uint64) bool {
 //go:nosplit
 func unmapPage(root, va uintptr) uintptr {
 	slot, ok, _ := walk(root, va, false)
-	if !ok || *slot&arm64.PTEValid == 0 {
+	if !ok || *slot&arch.PTEValid == 0 {
 		return 0
 	}
-	pa := uintptr(*slot & arm64.PTEAddrMask)
+	pa := uintptr(*slot & arch.PTEAddrMask)
 	*slot = 0
-	arm64.TLBIVA(uint64(va))
+	flushVA(va)
+	flushDone()
 	return pa
 }
 
@@ -143,10 +138,10 @@ func unmapPage(root, va uintptr) uintptr {
 //go:nosplit
 func translate(root, va uintptr) uintptr {
 	slot, ok, _ := walk(root, va, false)
-	if !ok || *slot&arm64.PTEValid == 0 {
+	if !ok || *slot&arch.PTEValid == 0 {
 		return 0
 	}
-	return uintptr(*slot&arm64.PTEAddrMask) | va&(arm64.PageSize-1)
+	return uintptr(*slot&arch.PTEAddrMask) | va&(arch.PageSize-1)
 }
 
 // releaseRange unmaps and frees every present 4 KiB page in [start, end),
@@ -159,14 +154,14 @@ func releaseRange(start, end uintptr) uint64 {
 	va := start
 	for va < end {
 		// Find the deepest present table covering va.
-		table := ttbr0Root
+		table := rtRoot
 		skip := uintptr(0)
 		var slot *uint64
 		for level := uintptr(0); level <= 3; level++ {
 			shift := 39 - 9*level
 			e := pteAt(table, va>>shift)
 			d := *e
-			if d&arm64.PTEValid == 0 {
+			if d&arch.PTEValid == 0 {
 				skip = uintptr(1) << shift
 				break
 			}
@@ -174,13 +169,13 @@ func releaseRange(start, end uintptr) uint64 {
 				slot = e
 				break
 			}
-			if d&arm64.PTETable == 0 {
+			if arch.PTEBlock(d) {
 				fatalMsg("releaseRange: block mapping in runtime domain", uint64(va))
 			}
-			table = uintptr(d & arm64.PTEAddrMask)
+			table = uintptr(d & arch.PTEAddrMask)
 		}
 		if slot != nil {
-			relPA[relN&(relBatch-1)] = uintptr(*slot & arm64.PTEAddrMask)
+			relPA[relN&(relBatch-1)] = uintptr(*slot & arch.PTEAddrMask)
 			relVA[relN&(relBatch-1)] = va
 			relN++
 			*slot = 0
@@ -188,7 +183,7 @@ func releaseRange(start, end uintptr) uint64 {
 				releaseFlush()
 			}
 			n++
-			va += arm64.PageSize
+			va += arch.PageSize
 			continue
 		}
 		next := (va + skip) &^ (skip - 1)
@@ -219,6 +214,26 @@ var (
 	tlbiAlls, tlbiVAs uint64
 )
 
+// freeAfterFlush frees a frame whose mapping was just removed (flushVA or
+// flushMMVA) once no CPU can still reach it: at the latest in freeFlushed.
+//
+//go:nosplit
+func freeAfterFlush(pa uintptr) {
+	relPA[relN&(relBatch-1)] = pa
+	if relN++; relN == relBatch {
+		freeFlushed()
+	}
+}
+
+//go:nosplit
+func freeFlushed() {
+	flushDone()
+	for i := 0; i < relN; i++ {
+		freeFrame(relPA[i&(relBatch-1)])
+	}
+	relN = 0
+}
+
 //go:nosplit
 func releaseFlush() {
 	if relN == 0 {
@@ -226,17 +241,14 @@ func releaseFlush() {
 	}
 	if relN <= relPerVAMax {
 		for i := 0; i < relN; i++ {
-			arm64.TLBIVA(uint64(relVA[i&(relBatch-1)]))
+			flushVA(relVA[i&(relBatch-1)])
 		}
 		tlbiVAs += uint64(relN)
 	} else {
-		arm64.TLBIAll()
+		flushAll()
 		tlbiAlls++
 	}
-	for i := 0; i < relN; i++ {
-		freeFrame(relPA[i&(relBatch-1)])
-	}
-	relN = 0
+	freeFlushed()
 }
 
 // ---------------------------------------------------------------------------
@@ -253,16 +265,6 @@ const (
 	vmaStack = 2
 
 	maxVMA = 1024
-
-	// Placement window for non-fixed mmap (top-down below mmapTop).
-	// M03 VA split of TTBR0 (48-bit): the runtime domain (kernel ELF, Go
-	// heap, its mmaps and stack) owns the upper half, EL1-only and global;
-	// Linux processes own the lower half (ADR-0004).
-	rtVABase    = 0x0000800000000000
-	mmapTop     = 0x0000ff0000000000
-	mmapBottom  = 0x0000900000000000
-	userVALimit = 0x0001000000000000 // end of the runtime-domain window
-	mmapMinAddr = rtVABase           // runtime mmaps never land in the process half
 )
 
 type vma struct {
@@ -441,9 +443,9 @@ func findFree(n uintptr) uintptr {
 //go:nosplit
 func attrForProt(prot uint32) uint64 {
 	if prot&protWrite != 0 {
-		return attrNormalRW
+		return arch.PTERuntimeRW
 	}
-	return attrNormalRO
+	return arch.PTERuntimeRO
 }
 
 // faultIn makes the page containing va present according to its VMA.
@@ -460,15 +462,15 @@ func faultIn(va uintptr, write bool) (ok bool, oom bool) {
 	if v.prot&(protRead|protWrite) == 0 || (write && v.prot&protWrite == 0) {
 		return false, false
 	}
-	page := va &^ (arm64.PageSize - 1)
-	if translate(ttbr0Root, page) != 0 {
+	page := va &^ (arch.PageSize - 1)
+	if translate(rtRoot, page) != 0 {
 		return true, false // already present (e.g. raced by an earlier touch)
 	}
 	pa := allocFrame()
 	if pa == 0 {
 		return false, true
 	}
-	if !mapPage(ttbr0Root, page, pa, attrForProt(v.prot)) {
+	if !mapPage(rtRoot, page, pa, attrForProt(v.prot)) {
 		freeFrame(pa)
 		return false, true
 	}
@@ -488,7 +490,7 @@ func accessOK(va, n uintptr, write bool) bool {
 	if va < rtVABase || end < va || end > userVALimit {
 		return false
 	}
-	for p := va &^ (arm64.PageSize - 1); p < end; p += arm64.PageSize {
+	for p := va &^ (arch.PageSize - 1); p < end; p += arch.PageSize {
 		if ok, _ := faultIn(p, write); !ok {
 			return false
 		}
@@ -526,7 +528,8 @@ func pruneFlush() {
 	if pruneN == 0 {
 		return
 	}
-	arm64.TLBIAll()
+	flushAll()
+	flushDone()
 	for i := 0; i < pruneN; i++ {
 		freeFrame(pruneBuf[i&31])
 		ptFrames--
@@ -543,25 +546,25 @@ func pruneLevel(start, end, level uintptr) {
 	span := uintptr(1) << (39 - 9*level)
 	va := start &^ (span - 1)
 	for va < end {
-		table := ttbr0Root
+		table := rtRoot
 		skip := span
 		var e *uint64
 		for l := uintptr(0); l <= level; l++ {
 			shift := 39 - 9*l
 			e = pteAt(table, va>>shift)
 			d := *e
-			if d&arm64.PTEValid == 0 || (l < level && d&arm64.PTETable == 0) {
+			if d&arch.PTEValid == 0 || (l < level && arch.PTEBlock(d)) {
 				e = nil
 				skip = uintptr(1) << shift
 				break
 			}
-			table = uintptr(d & arm64.PTEAddrMask)
+			table = uintptr(d & arch.PTEAddrMask)
 		}
-		if e != nil && *e&arm64.PTETable != 0 {
-			child := uintptr(*e & arm64.PTEAddrMask)
+		if e != nil && !arch.PTEBlock(*e) {
+			child := uintptr(*e & arch.PTEAddrMask)
 			if tableEmpty(child) {
 				*e = 0
-				arm64.PTEStoreBarrier()
+				arch.PTEStoreBarrier()
 				if pruneN == len(pruneBuf) {
 					pruneFlush()
 				}

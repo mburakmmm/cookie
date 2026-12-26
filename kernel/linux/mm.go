@@ -10,11 +10,11 @@ import (
 	"cookie/shim"
 )
 
-// Process address-space layout (ADR-0004: the lower 47 bits of TTBR0).
+// Process address-space layout (ADR-0004: the lower 47 bits; userLimit is
+// the architecture's TASK_SIZE).
 const (
 	pageSize   = 4096
-	userLimit  = 0x0000_8000_0000_0000 // TASK_SIZE
-	minAddr    = 0x10000               // vm.mmap_min_addr
+	minAddr    = 0x10000 // vm.mmap_min_addr
 	stackTop   = 0x0000_7fff_ffff_0000
 	stackSize  = 8 << 20 // RLIMIT_STACK; the whole range is a lazily backed VMA
 	stackGuard = 1 << 20

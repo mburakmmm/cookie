@@ -154,7 +154,6 @@ func (k *Kernel) futexWait(t *Thread, uaddr uint64, shared bool, val, bitset uin
 	}
 	w := &futexWaiter{wake: make(chan struct{}), key: key, bitset: bitset, queued: true, realtime: realtime && timeout >= 0}
 	k.futex[key] = append(k.futex[key], w)
-	orig := t.regs.X[0]
 	for {
 		left := timeout
 		if abs && timeout >= 0 {
@@ -183,7 +182,7 @@ func (k *Kernel) futexWait(t *Thread, uaddr uint64, shared bool, val, bitset uin
 			return -ETIMEDOUT
 		}
 		// ERESTARTSYS without a timeout, ERESTART_RESTARTBLOCK with one.
-		return k.restartOrEINTR(t, timeout < 0, orig)
+		return k.restartOrEINTR(t, timeout < 0)
 	}
 }
 

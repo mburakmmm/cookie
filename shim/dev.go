@@ -3,16 +3,14 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
-	"cookie/platform/fdt"
-	"cookie/platform/qemuvirt"
+	"cookie/arch"
 	"cookie/platform/virtio"
 )
 
 // ---------------------------------------------------------------------------
 // Device primitives for kernel drivers (M06, ADR-0007). The drivers
 // themselves are normal Go (kernel/virtio); the shim only:
-//   - lists the virtio devices, on virtio-mmio (from the FDT) and on PCI
+//   - lists the virtio devices, on virtio-mmio (from the device tree) and on PCI
 //     (pci.go), and maps their registers Device-nGnRnE, EL1-only, in the
 //     physmap; the registers' accessors are platform/virtio's Transport;
 //   - hands out DMA frames (zeroed, outside the Go heap, explicit lifetime);
@@ -23,8 +21,7 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	maxDevs    = 32
-	irqPrioDev = 0xb0
+	maxDevs = 32
 )
 
 // Dev describes one virtio device. PA names it: its virtio-mmio window or
@@ -49,44 +46,6 @@ var (
 //go:nosplit
 func devAt(i int) *Dev { return &devs[i&(maxDevs-1)] }
 
-// devInit records every virtio-mmio node (the shim's own virtio-rng, if it
-// uses one, is listed too but never handed to a driver: see Devices).
-//
-//go:nosplit
-func devInit(blob fdt.Blob) {
-	for i := 0; i < 64 && nDevs < maxDevs; i++ {
-		n, ok := blob.NthCompatible("virtio,mmio", i)
-		if !ok {
-			break
-		}
-		p, ok := blob.Prop(n, "reg")
-		if !ok {
-			continue
-		}
-		pa, size, ok := fdt.Reg(p, 0)
-		if !ok {
-			continue
-		}
-		intid, level, ok := fdtIRQ(blob, n, 0)
-		if !ok {
-			continue
-		}
-		va, ok := mapDevice(uintptr(pa), uintptr(size))
-		if !ok {
-			continue
-		}
-		d := devAt(nDevs)
-		if !d.OpenMMIO(va) {
-			continue // empty slot (QEMU lists 32 transports)
-		}
-		d.PA, d.INTID, d.level = uintptr(pa), intid, level
-		nDevs++
-	}
-	if nDevs > 0 {
-		logDec("virtio-mmio devices: ", uint64(nDevs))
-	}
-}
-
 // devInitPCI adds the virtio devices on PCI (apart from devInit: the boot
 // stack's limit).
 //
@@ -96,7 +55,7 @@ func devInitPCI() {
 	for i := 0; i < nPCI && nDevs < maxDevs; i++ {
 		f, d := pciAt(i), devAt(nDevs)
 		var ok bool
-		if d.INTID, d.level, ok = pciHost.IRQ(*f); !ok || !pciVirtio(f, &d.Transport) {
+		if d.INTID, d.level, ok = pciIRQ(f); !ok || !pciVirtio(f, &d.Transport) {
 			continue
 		}
 		d.PA, d.pci = pciPA(f), i+1
@@ -141,11 +100,8 @@ func EnableDevIRQ(pa uintptr) *uint32 {
 	}
 	d := apiLock()
 	dv := devAt(i)
-	ok := dv.enabled || gic.EnableSPI(dv.INTID, irqPrioDev, dv.level, bootMPIDR)
+	ok := dv.enabled || devIRQOn(dv)
 	dv.enabled = ok
-	if ok && dv.pci != 0 {
-		pciAt(dv.pci - 1).INTx(true)
-	}
 	apiUnlock(d)
 	if !ok {
 		return nil
@@ -164,7 +120,7 @@ func devIRQ(intid uint32) (found bool) {
 			continue
 		}
 		found = true
-		if d.AckIRQ() == 0 && d.pci != 0 {
+		if !irqAck(d) {
 			continue // another device on the same line
 		}
 		d.events++
@@ -195,7 +151,7 @@ func (d *Dev) PCISlot() (dev, fn int, ok bool) {
 // a following MMIO write (queue notify), and the reverse.
 //
 //go:nosplit
-func Barrier() { arm64.DSBSY() }
+func Barrier() { arch.Barrier() }
 
 // DMAAlloc returns a zeroed 4 KiB frame for device DMA: its PA and its
 // kernel VA (physmap). 0 when memory is short (the kernel reserve is not
@@ -259,7 +215,7 @@ func DMAFree(pa uintptr) {
 func DMAPages() uint64 { return dmaPages }
 
 // PageSize is the DMA frame size.
-const PageSize = arm64.PageSize
+const PageSize = arch.PageSize
 
 // DevIRQs returns how many interrupts the device at pa raised.
 func DevIRQs(pa uintptr) uint64 {
@@ -267,28 +223,6 @@ func DevIRQs(pa uintptr) uint64 {
 		return devAt(i).irqs
 	}
 	return 0
-}
-
-// RTC: the PL031 the shim found in the device tree, for the kernel's
-// /dev/rtc0. RTCRead returns the counter (seconds since the epoch) and
-// false when the machine has no RTC; RTCWrite loads the counter. Neither
-// touches the runtime's own clock (realtimeBase is fixed at boot).
-//
-//go:nosplit
-func RTCRead() (uint32, bool) {
-	if rtcVA == 0 {
-		return 0, false
-	}
-	return qemuvirt.RTCSeconds(rtcVA), true
-}
-
-//go:nosplit
-func RTCWrite(sec uint32) bool {
-	if rtcVA == 0 {
-		return false
-	}
-	qemuvirt.RTCSet(rtcVA, sec)
-	return true
 }
 
 // FreeFrames is the number of free physical frames (page-cache reclaim

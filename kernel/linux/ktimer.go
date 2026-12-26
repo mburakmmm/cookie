@@ -8,9 +8,6 @@ import "time"
 // refused with EINVAL.
 
 const (
-	nrTimerfdCreate, nrTimerfdSettime, nrTimerfdGettime                             = 85, 86, 87
-	nrTimerCreate, nrTimerGettime, nrTimerGetoverrun, nrTimerSettime, nrTimerDelete = 107, 108, 109, 110, 111
-
 	timerAbstime, tfdCancelOnSet          = 1, 2
 	sigevSignal, sigevNone, sigevThreadID = 0, 1, 4
 	siTimer, siQueue                      = -2, -1
@@ -210,13 +207,13 @@ func (k *Kernel) timerfdRead(t *Thread, f *openFile, buf, n uint64) int64 {
 	if n < 8 {
 		return -EINVAL
 	}
-	d, orig := f.tfd, t.regs.X[0]
+	d := f.tfd
 	for d.ticks == 0 && !d.canceled {
 		if f.flags&oNonblock != 0 {
 			return -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 	}
 	if d.canceled {

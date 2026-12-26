@@ -7,13 +7,6 @@ package linux
 // with EOPNOTSUPP. The path or fd is still resolved first, so missing
 // files and bad descriptors give their own errors.
 
-const (
-	nrSetxattr, nrLsetxattr, nrFsetxattr          = 5, 6, 7
-	nrGetxattr, nrLgetxattr, nrFgetxattr          = 8, 9, 10
-	nrListxattr, nrLlistxattr, nrFlistxattr       = 11, 12, 13
-	nrRemovexattr, nrLremovexattr, nrFremovexattr = 14, 15, 16
-)
-
 func (k *Kernel) sysXattr(t *Thread, nr uint64, a0 uint64) int64 {
 	op := (nr - nrSetxattr) % 3 // 0 path, 1 lpath, 2 fd
 	if op == 2 {

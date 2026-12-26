@@ -100,14 +100,13 @@ func (k *Kernel) sysSyslog(t *Thread, typ int, ubuf uint64, n int) int64 {
 	if n == 0 {
 		return 0
 	}
-	orig := t.regs.X[0]
 	l.mu.Lock()
 	if typ == syslogRead {
 		for l.unread == 0 { // blocks until there is something to read (signals: EINTR/restart)
 			w := l.wake
 			l.mu.Unlock()
 			if woken, _ := k.blockLocked(t, w, -1); !woken {
-				return k.restartOrEINTR(t, true, orig)
+				return k.restartOrEINTR(t, true)
 			}
 			l.mu.Lock()
 		}

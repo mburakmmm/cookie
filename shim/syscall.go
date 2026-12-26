@@ -3,7 +3,7 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 // Linux errno values (asm-generic/errno-base.h, errno.h).
@@ -26,45 +26,7 @@ const (
 //go:nosplit
 func negErrno(e int) uint64 { return uint64(-int64(e)) }
 
-//go:nosplit
-func setRet(ctx uintptr, v uint64) { ctxSetReg(ctx, 0, v) }
-
-// Linux/arm64 syscall numbers (asm-generic/unistd.h) serviced by the shim.
-const (
-	sysEventfd2         = 19
-	sysEpollCreate1     = 20
-	sysEpollCtl         = 21
-	sysEpollPwait       = 22
-	sysFcntl            = 25
-	sysOpenat           = 56
-	sysClose            = 57
-	sysRead             = 63
-	sysWrite            = 64
-	sysExit             = 93
-	sysExitGroup        = 94
-	sysFutexNR          = 98
-	sysNanosleep        = 101
-	sysClockGettime     = 113
-	sysSchedGetaffinity = 123
-	sysSchedYield       = 124
-	sysKill             = 129
-	sysTgkill           = 131
-	sysSigaltstack      = 132
-	sysRtSigaction      = 134
-	sysRtSigprocmask    = 135
-	sysRtSigreturn      = 139
-	sysPrctl            = 167
-	sysGetpid           = 172
-	sysGettid           = 178
-	sysMunmap           = 215
-	sysCloneNR          = 220
-	sysMmap             = 222
-	sysMprotect         = 226
-	sysMadvise          = 233
-	sysGetrandom        = 278
-
-	maxSyscall = 512
-)
+const maxSyscall = 512
 
 var (
 	syscallCount  [maxSyscall]uint64
@@ -77,17 +39,17 @@ var (
 //
 //go:nosplit
 func handleSyscall(ctx uintptr) {
-	nr := ctxReg(ctx, 8)
+	nr := sysNr(ctx)
 	totalSyscalls++
 	if nr < maxSyscall {
 		syscallCount[nr&(maxSyscall-1)]++
 	}
 	var a0, a1, a2 uint64
 	if traceSyscalls {
-		a0, a1, a2 = ctxReg(ctx, 0), ctxReg(ctx, 1), ctxReg(ctx, 2)
+		a0, a1, a2 = arg(ctx, 0), arg(ctx, 1), arg(ctx, 2)
 	}
 	tid := th(cur).tid
-	th(cur).sysX0 = ctxReg(ctx, 0)
+	th(cur).sysArg0 = sysSave(ctx)
 	switch nr {
 	case sysWrite:
 		sysWriteImpl(ctx)
@@ -112,7 +74,7 @@ func handleSyscall(ctx uintptr) {
 	case sysExit:
 		sysExitThread(ctx)
 	case sysExitGroup:
-		shutdown(int(int32(ctxReg(ctx, 0))), "exit_group")
+		shutdown(int(int32(arg(ctx, 0))), "exit_group")
 	case sysFutexNR:
 		sysFutex(ctx)
 	case sysNanosleep:
@@ -156,7 +118,7 @@ func handleSyscall(ctx uintptr) {
 		}
 	default:
 		setRet(ctx, negErrno(ENOSYS))
-		noteUnsupported(nr, ctxField(ctx, ctxELR))
+		noteUnsupported(nr, ctxField(ctx, ctxPC))
 	}
 	if traceSyscalls {
 		puts("[trace] tid=")
@@ -170,8 +132,8 @@ func handleSyscall(ctx uintptr) {
 		puts(", ")
 		putHex(a2)
 		puts(") = ")
-		// The issuing thread may have blocked; its x0 is final once it runs again.
-		putInt(int64(ctxReg(ctx, 0)))
+		// The issuing thread may have blocked; its result is final once it runs again.
+		putInt(int64(getRet(ctx)))
 		putc('\n')
 	}
 }
@@ -196,7 +158,7 @@ func noteUnsupported(nr uint64, detail uint64) {
 //
 //go:nosplit
 func sysOpenatImpl(ctx uintptr) {
-	path := uintptr(ctxReg(ctx, 1))
+	path := uintptr(arg(ctx, 1))
 	var n uintptr
 	for {
 		if n >= 4096 {
@@ -251,17 +213,17 @@ var mmaps, munmaps, madvises uint64
 
 //go:nosplit
 func pageAlignUp(n uintptr) (uintptr, bool) {
-	r := (n + arm64.PageSize - 1) &^ (arm64.PageSize - 1)
+	r := (n + arch.PageSize - 1) &^ (arch.PageSize - 1)
 	return r, r >= n
 }
 
 //go:nosplit
 func sysMmapImpl(ctx uintptr) {
-	addr := uintptr(ctxReg(ctx, 0))
-	length := uintptr(ctxReg(ctx, 1))
-	prot := uint32(ctxReg(ctx, 2))
-	flags := uint32(ctxReg(ctx, 3))
-	fd := int32(ctxReg(ctx, 4))
+	addr := uintptr(arg(ctx, 0))
+	length := uintptr(arg(ctx, 1))
+	prot := uint32(arg(ctx, 2))
+	flags := uint32(arg(ctx, 3))
+	fd := int32(arg(ctx, 4))
 	mmaps++
 	if length == 0 {
 		setRet(ctx, negErrno(EINVAL))
@@ -299,7 +261,7 @@ func sysMmapImpl(ctx uintptr) {
 	fixed := flags&mapFixed != 0
 	noReplace := flags&mapFixedNoReplace != 0
 	if fixed || noReplace {
-		if addr&(arm64.PageSize-1) != 0 {
+		if addr&(arch.PageSize-1) != 0 {
 			setRet(ctx, negErrno(EINVAL))
 			return
 		}
@@ -316,7 +278,7 @@ func sysMmapImpl(ctx uintptr) {
 			return
 		}
 	} else {
-		hint := addr &^ (arm64.PageSize - 1)
+		hint := addr &^ (arch.PageSize - 1)
 		if hint != 0 && rangeFree(hint, hint+n) {
 			addr = hint
 		} else {
@@ -337,11 +299,11 @@ func sysMmapImpl(ctx uintptr) {
 
 //go:nosplit
 func sysMunmapImpl(ctx uintptr) {
-	addr := uintptr(ctxReg(ctx, 0))
-	length := uintptr(ctxReg(ctx, 1))
+	addr := uintptr(arg(ctx, 0))
+	length := uintptr(arg(ctx, 1))
 	munmaps++
 	n, ok := pageAlignUp(length)
-	if addr&(arm64.PageSize-1) != 0 || length == 0 || !ok || addr+n < addr || addr+n > userVALimit {
+	if addr&(arch.PageSize-1) != 0 || length == 0 || !ok || addr+n < addr || addr+n > userVALimit {
 		setRet(ctx, negErrno(EINVAL))
 		return
 	}
@@ -354,12 +316,12 @@ func sysMunmapImpl(ctx uintptr) {
 
 //go:nosplit
 func sysMadviseImpl(ctx uintptr) {
-	addr := uintptr(ctxReg(ctx, 0))
-	length := uintptr(ctxReg(ctx, 1))
-	advice := ctxReg(ctx, 2)
+	addr := uintptr(arg(ctx, 0))
+	length := uintptr(arg(ctx, 1))
+	advice := arg(ctx, 2)
 	madvises++
 	n, ok := pageAlignUp(length)
-	if addr&(arm64.PageSize-1) != 0 || !ok || addr+n < addr {
+	if addr&(arch.PageSize-1) != 0 || !ok || addr+n < addr {
 		setRet(ctx, negErrno(EINVAL))
 		return
 	}
@@ -395,11 +357,11 @@ func sysMadviseImpl(ctx uintptr) {
 
 //go:nosplit
 func sysMprotectImpl(ctx uintptr) {
-	addr := uintptr(ctxReg(ctx, 0))
-	length := uintptr(ctxReg(ctx, 1))
-	prot := uint32(ctxReg(ctx, 2))
+	addr := uintptr(arg(ctx, 0))
+	length := uintptr(arg(ctx, 1))
+	prot := uint32(arg(ctx, 2))
 	n, ok := pageAlignUp(length)
-	if addr&(arm64.PageSize-1) != 0 || !ok || addr+n < addr || prot&^(protRead|protWrite|protExec) != 0 {
+	if addr&(arch.PageSize-1) != 0 || !ok || addr+n < addr || prot&^(protRead|protWrite|protExec) != 0 {
 		setRet(ctx, negErrno(EINVAL))
 		return
 	}
@@ -422,8 +384,8 @@ func readTimespec(p uintptr) (sec, nsec int64, ok bool) {
 
 //go:nosplit
 func sysClockGettimeImpl(ctx uintptr) {
-	id := int64(ctxReg(ctx, 0))
-	tsp := uintptr(ctxReg(ctx, 1))
+	id := int64(arg(ctx, 0))
+	tsp := uintptr(arg(ctx, 1))
 	var ns uint64
 	switch id {
 	case 0, 5: // CLOCK_REALTIME, CLOCK_REALTIME_COARSE
@@ -462,7 +424,7 @@ var sleeps uint64
 
 //go:nosplit
 func sysNanosleepImpl(ctx uintptr) {
-	sec, nsec, ok := readTimespec(uintptr(ctxReg(ctx, 0)))
+	sec, nsec, ok := readTimespec(uintptr(arg(ctx, 0)))
 	if !ok {
 		setRet(ctx, negErrno(EFAULT))
 		return
@@ -472,7 +434,7 @@ func sysNanosleepImpl(ctx uintptr) {
 		return
 	}
 	sleeps++
-	d := arm64.ReadCNTVCT() + nsToTicks(uint64(sec)*1000000000+uint64(nsec))
+	d := arch.Counter() + nsToTicks(uint64(sec)*1000000000+uint64(nsec))
 	if d == 0 {
 		d = 1
 	}
@@ -510,9 +472,9 @@ func tidExists(tid int64) bool {
 
 //go:nosplit
 func sysSchedGetaffinityImpl(ctx uintptr) {
-	pid := int64(int32(ctxReg(ctx, 0)))
-	size := uintptr(ctxReg(ctx, 1))
-	mask := uintptr(ctxReg(ctx, 2))
+	pid := int64(int32(arg(ctx, 0)))
+	size := uintptr(arg(ctx, 1))
+	mask := uintptr(arg(ctx, 2))
 	if pid != 0 && !tidExists(pid) {
 		setRet(ctx, negErrno(ESRCH))
 		return
@@ -546,10 +508,10 @@ const unblockable = 1<<(9-1) | 1<<(19-1) // SIGKILL, SIGSTOP
 
 //go:nosplit
 func sysRtSigactionImpl(ctx uintptr) {
-	sig := int64(int32(ctxReg(ctx, 0)))
-	act := uintptr(ctxReg(ctx, 1))
-	oact := uintptr(ctxReg(ctx, 2))
-	size := ctxReg(ctx, 3)
+	sig := int64(int32(arg(ctx, 0)))
+	act := uintptr(arg(ctx, 1))
+	oact := uintptr(arg(ctx, 2))
+	size := arg(ctx, 3)
 	if size != 8 || sig < 1 || sig > 64 {
 		setRet(ctx, negErrno(EINVAL))
 		return
@@ -584,10 +546,10 @@ func sysRtSigactionImpl(ctx uintptr) {
 
 //go:nosplit
 func sysRtSigprocmaskImpl(ctx uintptr) {
-	how := ctxReg(ctx, 0)
-	set := uintptr(ctxReg(ctx, 1))
-	oset := uintptr(ctxReg(ctx, 2))
-	if ctxReg(ctx, 3) != 8 {
+	how := arg(ctx, 0)
+	set := uintptr(arg(ctx, 1))
+	oset := uintptr(arg(ctx, 2))
+	if arg(ctx, 3) != 8 {
 		setRet(ctx, negErrno(EINVAL))
 		return
 	}
@@ -620,8 +582,8 @@ func sysRtSigprocmaskImpl(ctx uintptr) {
 
 //go:nosplit
 func sysSigaltstackImpl(ctx uintptr) {
-	ss := uintptr(ctxReg(ctx, 0))
-	oss := uintptr(ctxReg(ctx, 1))
+	ss := uintptr(arg(ctx, 0))
+	oss := uintptr(arg(ctx, 1))
 	if ss != 0 && !accessOK(ss, 24, false) || oss != 0 && !accessOK(oss, 24, true) {
 		setRet(ctx, negErrno(EFAULT))
 		return
@@ -644,7 +606,7 @@ func sysSigaltstackImpl(ctx uintptr) {
 		if flags&ssDisable != 0 {
 			t.altSP, t.altSize, t.altFlags = 0, 0, ssDisable
 		} else {
-			if size < 5120 { // MINSIGSTKSZ (arm64)
+			if size < minSigStkSz {
 				setRet(ctx, negErrno(ENOMEM))
 				return
 			}
@@ -668,9 +630,9 @@ func sysSigaltstackImpl(ctx uintptr) {
 
 //go:nosplit
 func sysTgkillImpl(ctx uintptr) {
-	tgid := int64(int32(ctxReg(ctx, 0)))
-	tid := int64(int32(ctxReg(ctx, 1)))
-	sig := int64(int32(ctxReg(ctx, 2)))
+	tgid := int64(int32(arg(ctx, 0)))
+	tid := int64(int32(arg(ctx, 1)))
+	sig := int64(int32(arg(ctx, 2)))
 	if tgid <= 0 || tid <= 0 || sig < 0 || sig > 64 {
 		setRet(ctx, negErrno(EINVAL))
 		return
@@ -693,8 +655,8 @@ func sysTgkillImpl(ctx uintptr) {
 //
 //go:nosplit
 func sysKillImpl(ctx uintptr) {
-	pid := int64(int32(ctxReg(ctx, 0)))
-	sig := int64(int32(ctxReg(ctx, 1)))
+	pid := int64(int32(arg(ctx, 0)))
+	sig := int64(int32(arg(ctx, 1)))
 	if sig < 0 || sig > 64 {
 		setRet(ctx, negErrno(EINVAL))
 		return
@@ -718,9 +680,9 @@ var rngBytes uint64
 
 //go:nosplit
 func sysGetrandomImpl(ctx uintptr) {
-	buf := uintptr(ctxReg(ctx, 0))
-	n := uintptr(ctxReg(ctx, 1))
-	flags := ctxReg(ctx, 2)
+	buf := uintptr(arg(ctx, 0))
+	n := uintptr(arg(ctx, 1))
+	flags := arg(ctx, 2)
 	const grndNonblock, grndRandom, grndInsecure = 1, 2, 4
 	if flags&^(grndNonblock|grndRandom|grndInsecure) != 0 || flags&(grndRandom|grndInsecure) == grndRandom|grndInsecure {
 		setRet(ctx, negErrno(EINVAL))
@@ -769,7 +731,7 @@ func sysGetrandomImpl(ctx uintptr) {
 	// the program if it fails): the thread gives up its turn and issues the
 	// SVC again.
 	t.rngBuf, t.rngLen, t.rngDone = buf, n, i
-	ctxSetField(ctx, ctxELR, ctxField(ctx, ctxELR)-4)
+	restartSyscall(t)
 	t.state = tsRunnable
 }
 
@@ -777,7 +739,7 @@ func sysGetrandomImpl(ctx uintptr) {
 
 //go:nosplit
 func sysPrctlImpl(ctx uintptr) {
-	option := ctxReg(ctx, 0)
+	option := arg(ctx, 0)
 	const prSetVMA = 0x53564d41
 	if option == prSetVMA {
 		// Equivalent to CONFIG_ANON_VMA_NAME=n: the runtime disables naming on EINVAL.

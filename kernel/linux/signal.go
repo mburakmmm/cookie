@@ -1,10 +1,10 @@
 package linux
 
-// Linux/arm64 signals for EL0 processes: generation with permission checks,
+// Linux signals for processes: generation with permission checks,
 // thread/process pending sets, default actions (terminate, core, ignore,
 // stop, continue), handlers with the Linux rt_sigframe, rt_sigreturn,
-// sigaltstack and forced fault signals. The frame layout is the one
-// ADR-0003 documents for the runtime domain (same uapi).
+// sigaltstack and forced fault signals. The frame's layout and registers
+// are the architecture's (signal_<arch>.go).
 
 const (
 	sigHUP, sigINT, sigQUIT, sigILL, sigTRAP, sigABRT, sigBUS, sigFPE, sigKILL = 1, 2, 3, 4, 5, 6, 7, 8, 9
@@ -20,7 +20,6 @@ const (
 	saSiginfo, saRestorer, saOnstack, saRestart, saNodefer, saResethand = 0x4, 0x04000000, 0x08000000, 0x10000000, 0x40000000, 0x80000000
 
 	ssOnstack, ssDisable, ssAutodisarm = 1, 2, 1 << 31
-	minSigStkSz                        = 5120
 
 	siUser, siKernel, siTkill                                 = 0, 0x80, -6
 	cldExited, cldKilled, cldDumped, cldStopped, cldContinued = 1, 2, 3, 5, 6
@@ -32,15 +31,6 @@ const (
 
 	unblockable = 1<<(sigKILL-1) | 1<<(sigSTOP-1)
 	kernelOnly  = unblockable
-
-	// rt_sigframe layout (uapi asm/sigcontext.h, arch/arm64/kernel/signal.c)
-	sfUC, ucStack, ucSigmask, ucMcontext = 128, 16, 40, 176
-	mcRegs, mcSP, mcPC, mcPstate, mcRes  = 8, 256, 264, 272, 288
-	sfReserved                           = sfUC + ucMcontext + mcRes // 592
-	fpsimdMagic, fpsimdSize              = 0x46508001, 528
-	esrMagic, esrSize, termSize          = 0x45535201, 16, 16
-	reservedLen                          = 4096
-	pstateUser                           = 0xf0000000 // NZCV
 )
 
 // sigInfo is what a pending standard signal carries into its siginfo.
@@ -317,25 +307,18 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 		sp = t.alt.sp + t.alt.size
 		switched = true
 	}
-	size := uint64(sfReserved + fpsimdSize + termSize)
-	if fault {
-		size += esrSize
-	}
-	size = (size + 15) &^ 15
-	frec := (sp - 16) &^ 15
-	frame := frec - size
+	frame, end := framePlace(sp, fault)
 	if frame > sp {
 		return false
 	}
-	b := make([]byte, frec+16-frame)
-	put64(b[frec-frame:], r.X[29])
-	put64(b[frec-frame+8:], r.X[30])
+	b := make([]byte, end-frame)
+	si := b[sfInfo:]
 	if fault {
-		put32(b[0:], uint32(sig))
-		put32(b[8:], uint32(int32(info.code)))
-		put64(b[16:], addr) // si_addr
+		put32(si[0:], uint32(sig))
+		put32(si[8:], uint32(int32(info.code)))
+		put64(si[16:], addr) // si_addr
 	} else {
-		info.encode(b, sig)
+		info.encode(si, sig)
 	}
 	uc := b[sfUC:]
 	put64(uc[ucStack:], t.alt.sp)
@@ -352,40 +335,11 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 		mask, t.savedMask = *t.savedMask, nil
 	}
 	put64(uc[ucSigmask:], mask)
-	mc := uc[ucMcontext:]
-	if fault {
-		put64(mc, addr)
-	}
-	for i := 0; i < 31; i++ {
-		put64(mc[mcRegs+i*8:], r.X[i])
-	}
-	put64(mc[mcSP:], r.SP)
-	put64(mc[mcPC:], r.PC)
-	put64(mc[mcPstate:], r.PSTATE)
-	rec := mc[mcRes:]
-	put32(rec, fpsimdMagic)
-	put32(rec[4:], fpsimdSize)
-	put32(rec[8:], uint32(r.FPSR))
-	put32(rec[12:], uint32(r.FPCR))
-	for q := 0; q < 64; q++ {
-		put64(rec[16+q*8:], r.V[q])
-	}
-	rec = rec[fpsimdSize:]
-	if fault {
-		put32(rec, esrMagic)
-		put32(rec[4:], esrSize)
-		put64(rec[8:], r.ESR)
-	}
-	if k.copyOutLocked(t.p, frame, b) != nil {
+	putFrameRegs(b, r, end-frame, addr, fault)
+	if !frameHandler(a) || k.copyOutLocked(t.p, frame, b) != nil {
 		return false
 	}
-	r.X[0], r.X[1], r.X[2] = uint64(sig), frame, frame+sfUC
-	r.X[29] = frec
-	r.X[30] = a.restorer
-	if a.flags&saRestorer == 0 {
-		r.X[30] = uint64(t.p.mm.lay.sigTramp + vdso.sigreturn)
-	}
-	r.SP, r.PC = frame, a.handler
+	enterHandler(t, a, sig, frame, end)
 	t.mask |= a.mask
 	if a.flags&saNodefer == 0 {
 		t.mask |= bit(sig)
@@ -401,76 +355,12 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 	return true
 }
 
-// sysRtSigreturn restores the context saved by setupFrameLocked. PSTATE is
-// reduced to NZCV (the shim enforces EL0t with interrupts unmasked too).
+// sysRtSigreturn restores the context saved by setupFrameLocked.
 func (k *Kernel) sysRtSigreturn(t *Thread) {
-	r := &t.regs
-	frame := r.SP
-	bad := func() { k.forceSignalLocked(t, sigSEGV, siKernel, 0, "rt_sigreturn: bad frame") }
-	if frame&15 != 0 {
-		bad()
+	frame, uc, ok := k.restoreFrame(t)
+	if !ok {
+		k.forceSignalLocked(t, sigSEGV, siKernel, 0, "rt_sigreturn: bad frame")
 		return
-	}
-	b := make([]byte, sfReserved)
-	if k.copyInLocked(t.p, frame, b) != nil {
-		bad()
-		return
-	}
-	uc := b[sfUC:]
-	mc := uc[ucMcontext:]
-	var fp []byte
-	recVA := frame + sfReserved
-	for off := uint64(0); off+8 <= reservedLen; {
-		var h [8]byte
-		if k.copyInLocked(t.p, recVA+off, h[:]) != nil {
-			bad()
-			return
-		}
-		magic, sz := le32(h[:]), uint64(le32(h[4:]))
-		if magic == 0 && sz == 0 {
-			break
-		}
-		if sz < 8 || sz&15 != 0 || off+sz > reservedLen {
-			bad()
-			return
-		}
-		switch magic {
-		case fpsimdMagic:
-			if sz != fpsimdSize || fp != nil {
-				bad()
-				return
-			}
-			fp = make([]byte, fpsimdSize)
-			if k.copyInLocked(t.p, recVA+off, fp) != nil {
-				bad()
-				return
-			}
-		case esrMagic:
-		default:
-			bad()
-			return
-		}
-		off += sz
-	}
-	if fp == nil {
-		bad()
-		return
-	}
-	pst := le64(mc[mcPstate:])
-	if pst&0x1f != 0 || pst&0x3c0 != 0 {
-		// Not EL0t AArch64 with D/A/I/F clear: Linux valid_user_regs fails
-		// and restore_sigframe takes the badframe path.
-		bad()
-		return
-	}
-	for i := 0; i < 31; i++ {
-		r.X[i] = le64(mc[mcRegs+i*8:])
-	}
-	r.SP, r.PC = le64(mc[mcSP:]), le64(mc[mcPC:])
-	r.PSTATE = pst & pstateUser
-	r.FPSR, r.FPCR = uint64(le32(fp[8:])), uint64(le32(fp[12:]))
-	for q := 0; q < 64; q++ {
-		r.V[q] = le64(fp[16+q*8:])
 	}
 	t.mask = le64(uc[ucSigmask:]) &^ unblockable
 	if !t.onAltStack(frame) {
@@ -685,49 +575,26 @@ func (k *Kernel) sysTgkill(t *Thread, tgid, tid, sig int) int64 {
 	return 0
 }
 
-// fault turns an EL0 synchronous exception into demand paging or a signal
-// (arch/arm64/mm/fault.c, kernel/traps.c).
+// fault turns a user mode exception into demand paging or a signal.
 func (k *Kernel) fault(t *Thread) {
-	r := &t.regs
-	ec := (r.ESR >> 26) & 0x3f
-	far := r.FAR
-	switch ec {
-	case 0x24, 0x20: // data / instruction abort from EL0
-		fsc := r.ESR & 0x3f
-		exec := ec == 0x20
-		write := !exec && r.ESR&(1<<6) != 0 && r.ESR&(1<<8) == 0
-		switch {
-		case fsc >= 0x04 && fsc <= 0x07: // translation fault
-			if far >= userLimit {
-				k.forceSignalLocked(t, sigSEGV, segvAccerr, far, "access to kernel address")
-				return
-			}
-			k.prefetchFaultLocked(t.p.mm, uintptr(far)) // file pages: the disk read without k.mu (pageio.go)
-			sig, code := k.faultInLocked(t.p.mm, uintptr(far), write, exec)
-			switch sig {
-			case 0:
-				return // retry the instruction
-			case sigKILL:
-				k.terminateLocked(t.p, sigKILL, "out of memory")
-			default:
-				k.forceSignalLocked(t, sig, code, far, "invalid memory access")
-			}
-		case fsc >= 0x0c && fsc <= 0x0f:
-			k.forceSignalLocked(t, sigSEGV, segvAccerr, far, "permission fault")
-		case fsc == 0x21:
-			k.forceSignalLocked(t, sigBUS, busAdraln, far, "alignment fault")
+	addr, write, exec, present, ok := t.regs.PageFault()
+	switch {
+	case !ok:
+		k.trap(t)
+	case present:
+		k.forceSignalLocked(t, sigSEGV, segvAccerr, addr, "permission fault")
+	case addr >= userLimit:
+		k.forceSignalLocked(t, sigSEGV, segvKernel, addr, "access to kernel address")
+	default:
+		k.prefetchFaultLocked(t.p.mm, uintptr(addr)) // file pages: the disk read without k.mu (pageio.go)
+		sig, code := k.faultInLocked(t.p.mm, uintptr(addr), write, exec)
+		switch sig {
+		case 0:
+			return // retry the instruction
+		case sigKILL:
+			k.terminateLocked(t.p, sigKILL, "out of memory")
 		default:
-			k.forceSignalLocked(t, sigSEGV, segvMaperr, far, "unhandled abort")
+			k.forceSignalLocked(t, sig, code, addr, "invalid memory access")
 		}
-	case 0x22:
-		k.forceSignalLocked(t, sigBUS, busAdraln, r.PC, "PC alignment fault")
-	case 0x26:
-		k.forceSignalLocked(t, sigBUS, busAdraln, r.SP, "SP alignment fault")
-	case 0x3c:
-		k.forceSignalLocked(t, sigTRAP, trapBrkpt, r.PC, "BRK")
-	case 0x18: // trapped MSR/MRS/system instruction
-		k.forceSignalLocked(t, sigILL, illPrvopc, r.PC, "privileged system register access")
-	default: // 0x00: undefined instruction (incl. HVC/SMC/privileged ops at EL0)
-		k.forceSignalLocked(t, sigILL, illIllopc, r.PC, "undefined instruction")
 	}
 }

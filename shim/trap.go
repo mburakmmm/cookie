@@ -3,8 +3,7 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
-	"cookie/platform/qemuvirt"
+	"cookie/arch"
 )
 
 var trapsTaken, inFatal uint64
@@ -15,10 +14,10 @@ var trapsTaken, inFatal uint64
 //
 //go:nosplit
 func trapDispatch(kind, ctx uintptr) {
-	if kind >= kindSPXSync && kind < kindLowerSync || kind == kindLowerA32 {
+	if kind >= kindNested && kind < kindUserSync || kind == kindBad {
 		// Nested fault inside the shim (this CPU may hold bigLock), or an
 		// AArch32 EL0 exception that cannot exist: fatal without the lock.
-		if kind == kindLowerA32 {
+		if kind == kindBad {
 			fatalCtx("AArch32 exception from EL0 (AArch32 is never entered)", ctx)
 		}
 		fatalCtx("nested exception inside the shim (SPx vector)", ctx)
@@ -29,7 +28,7 @@ func trapDispatch(kind, ctx uintptr) {
 		// goroutine stack page touched for the first time) is serviced
 		// here without taking the lock again: the faulting code already
 		// holds it. Anything else would wait for the lock forever: fatal.
-		if kind == kindSP0Sync && lockedDemandFault(ctx) {
+		if kind == kindSync && lockedDemandFault(ctx) {
 			return
 		}
 		fatalCtx("exception while this CPU holds the shim lock", ctx)
@@ -37,24 +36,24 @@ func trapDispatch(kind, ctx uintptr) {
 	lockShim()
 	trapsTaken++
 	switch kind {
-	case kindSP0FIQ:
+	case kindFIQ:
 		fatalCtx("FIQ (unexpected)", ctx)
-	case kindSP0SError:
+	case kindSError:
 		fatalCtx("SError from runtime domain", ctx)
 	}
 	if ctx != curCtx() {
 		fatalCtx("trap context does not match current thread (TPIDR_EL1 corrupt)", ctx)
 	}
 	switch kind {
-	case kindSP0IRQ, kindLowerIRQ:
+	case kindIRQ, kindUserIRQ:
 		profCtx = ctx
 		handleIRQ()
 		profCtx = 0
-	case kindSP0Sync:
+	case kindSync:
 		handleSync(ctx)
-	case kindLowerSync:
+	case kindUserSync:
 		userTrap(ctx, false)
-	case kindLowerOther:
+	case kindUserOther:
 		userTrap(ctx, true)
 	}
 	if wakePending {
@@ -84,51 +83,6 @@ func resumeNext() {
 		break
 	}
 	deliverPending() // signals become visible on return to the runtime domain
-}
-
-//go:nosplit
-func handleSync(ctx uintptr) {
-	esr := ctxField(ctx, ctxESR)
-	switch (esr >> 26) & 0x3f {
-	case arm64.ECSVC64:
-		handleSyscall(ctx)
-	case arm64.ECDAbortCur:
-		handleDataAbort(ctx, esr)
-	case arm64.ECIAbortCur:
-		if fsc := esr & 0x3f; fsc >= 0x04 && fsc <= 0x07 {
-			if ok, oom := faultIn(uintptr(ctxField(ctx, ctxFAR)), false); ok {
-				return
-			} else if oom {
-				fatalCtx("out of physical memory while demand-paging the runtime domain", ctx)
-			}
-		}
-		faultSignal(ctx, esr)
-	default:
-		faultSignal(ctx, esr) // SIGBUS / SIGTRAP / SIGILL or fatal (signal.go)
-	}
-}
-
-//go:nosplit
-func handleDataAbort(ctx uintptr, esr uint64) {
-	if copyFaultFixup(ctx) {
-		return // CopyIn/CopyOut hit a bad or absent user address: EFAULT path
-	}
-	far := uintptr(ctxField(ctx, ctxFAR))
-	dfsc := esr & 0x3f
-	write := esr&(1<<6) != 0
-	if esr&(1<<10) != 0 { // FnV: FAR not valid
-		fatalCtx("data abort with invalid FAR", ctx)
-	}
-	if dfsc >= 0x04 && dfsc <= 0x07 { // translation fault, level 0..3
-		ok, oom := faultIn(far, write)
-		if ok {
-			return
-		}
-		if oom {
-			fatalCtx("out of physical memory while demand-paging the runtime domain", ctx)
-		}
-	}
-	faultSignal(ctx, esr) // SIGSEGV / SIGBUS (signal.go)
 }
 
 // ---------------------------------------------------------------------------
@@ -164,7 +118,7 @@ func setWhy(s string) {
 func fatalMsg(msg string, v uint64) {
 	inFatal++
 	if inFatal > 1 {
-		arm64.Halt()
+		arch.Halt()
 	}
 	finalIsFatal, finalHasVal, finalValue, finalCtx, finalCode = true, true, v, 0, 255
 	setWhy(msg)
@@ -175,7 +129,7 @@ func fatalMsg(msg string, v uint64) {
 func fatalCtx(msg string, ctx uintptr) {
 	inFatal++
 	if inFatal > 1 {
-		arm64.Halt()
+		arch.Halt()
 	}
 	finalIsFatal, finalHasVal, finalCtx, finalCode = true, false, ctx, 255
 	setWhy(msg)
@@ -190,7 +144,7 @@ var shutdownRequested uint64
 func shutdown(code int, why string) {
 	shutdownRequested++
 	if shutdownRequested > 1 {
-		arm64.Halt()
+		arch.Halt()
 	}
 	finalIsFatal, finalCode = false, int64(code)
 	setWhy(why)
@@ -203,8 +157,6 @@ func putWhy() {
 		putc(*(*byte)(unsafe.Pointer(finalWhyPtr + uintptr(i))))
 	}
 }
-
-var psciSMC bool
 
 // panicTimeout is the panic= boot argument, with Linux's meaning: a kernel
 // that ends abnormally (a Go panic or throw, a fatal signal, a shim fatal
@@ -263,34 +215,6 @@ func finalMain() {
 	report()
 	panicReset()
 	powerOff()
-}
-
-//go:nosplit
-func dumpCtx(ctx uintptr) {
-	puts("[shim]   tid=")
-	putDec(uint64(th(cur).tid))
-	puts(" ESR=")
-	putHex(ctxField(ctx, ctxESR))
-	puts(" ELR=")
-	putHex(ctxField(ctx, ctxELR))
-	puts(" FAR=")
-	putHex(ctxField(ctx, ctxFAR))
-	puts("\n[shim]   SPSR=")
-	putHex(ctxField(ctx, ctxSPSR))
-	puts(" SP_EL0=")
-	putHex(ctxField(ctx, ctxSP))
-	puts(" TPIDR_EL0=")
-	putHex(ctxField(ctx, ctxTPIDR0))
-	for r := 0; r < 31; r++ {
-		if r%4 == 0 {
-			puts("\n[shim]  ")
-		}
-		puts(" x")
-		putDec(uint64(r))
-		putc('=')
-		putHex(ctxReg(ctx, r))
-	}
-	putc('\n')
 }
 
 // report prints the machine-readable shim statistics.
@@ -430,37 +354,5 @@ var resetRequested bool
 
 // RequestReset makes the coming shutdown a system reset.
 func RequestReset() { resetRequested = true }
-
-//go:nosplit
-func powerOff() {
-	if resetRequested {
-		puts("[shim] RESET\n")
-		qemuvirt.PSCISystemReset(psciSMC)
-		arm64.Halt()
-	}
-	puts("[shim] POWEROFF\n")
-	qemuvirt.PSCISystemOff(psciSMC)
-	arm64.Halt()
-}
-
-// lockedDemandFault services a runtime-domain translation fault taken with
-// bigLock held by this CPU (M06: shim APIs touching an untouched goroutine
-// stack page). False if it is anything else.
-//
-//go:nosplit
-func lockedDemandFault(ctx uintptr) bool {
-	esr := ctxField(ctx, ctxESR)
-	if (esr>>26)&0x3f != arm64.ECDAbortCur || esr&(1<<10) != 0 {
-		return false
-	}
-	if dfsc := esr & 0x3f; dfsc < 0x04 || dfsc > 0x07 {
-		return false
-	}
-	ok, _ := faultIn(uintptr(ctxField(ctx, ctxFAR)), esr&(1<<6) != 0)
-	if ok {
-		lockedFaults++
-	}
-	return ok
-}
 
 var lockedFaults uint64

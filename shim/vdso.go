@@ -3,14 +3,14 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 // ---------------------------------------------------------------------------
 // The runtime domain's vDSO (M07.5).
 //
 // Linux gives every process a vDSO; the stock Go runtime finds it through
-// AT_SYSINFO_EHDR and calls __kernel_clock_gettime instead of trapping for
+// AT_SYSINFO_EHDR and calls its clock_gettime instead of trapping for
 // every nanotime/walltime (M07.5 profile: 2.2 M clock_gettime traps in one
 // Alpine boot, ~23 % of all CPU samples). SHIM.md lists the vDSO as an
 // optional runtime feature: offered only when it is real.
@@ -18,7 +18,7 @@ import (
 // One self-contained page, like Linux's: a minimal ELF shared object that
 // the runtime's parser (runtime/vdso_linux.go) accepts (ELF header,
 // PT_LOAD + PT_DYNAMIC, SysV hash, dynsym, dynstr, versym and verdef with
-// LINUX_2.6.39), a data block, and the code of vdsoText (entry_arm64.s,
+// the version the runtime asks for), a data block, and the code of vdsoText (entry_<arch>.s,
 // position independent) copied in. The symbol lies inside the PT_LOAD
 // segment, so the runtime's inVDSOPage sees a PC there as vDSO code. The
 // page is mapped read-only and executable for EL1 only, at vdsoVA in the
@@ -32,7 +32,6 @@ import (
 func vdsoText()
 func vdsoTextPC() uintptr
 func vdsoCallAt(fn uintptr, id int64, ts *[2]int64) int64
-func vdsoSyncCode(va, n uintptr)
 
 const (
 	vdsoVA      = 0xfffff00100000000 // above the per-CPU trap stacks
@@ -46,16 +45,14 @@ const (
 	vdsoDataOff = 0x500
 	vdsoCodeOff = 0x600 // vdsoText: data block is 0x100 before
 	vdsoCodeMax = 0x200
-	vdsoEndMark = 0xd4224680 // brk #0x1234 after vdsoText's last RET
 )
 
-const vdsoStrings = "\x00__kernel_clock_gettime\x00linux-vdso.so.1\x00LINUX_2.6.39\x00"
+const vdsoStrings = "\x00" + vdsoSymName + "\x00linux-vdso.so.1\x00" + vdsoVersion + "\x00"
 
 const (
-	vdsoStrSym          = 1
-	vdsoStrSo   uintptr = vdsoStrSym + uintptr(len("__kernel_clock_gettime")) + 1
-	vdsoStrVer  uintptr = vdsoStrSo + uintptr(len("linux-vdso.so.1")) + 1
-	vdsoSymName         = "__kernel_clock_gettime"
+	vdsoStrSym         = 1
+	vdsoStrSo  uintptr = vdsoStrSym + uintptr(len(vdsoSymName)) + 1
+	vdsoStrVer uintptr = vdsoStrSo + uintptr(len("linux-vdso.so.1")) + 1
 )
 
 //go:nosplit
@@ -113,8 +110,8 @@ func vdsoFill(img uintptr, boot, freq, realBase uint64) bool {
 	vdsoPut(img, 5, 1, 1)          // ELFDATA2LSB
 	vdsoPut(img, 6, 1, 1)          // EV_CURRENT
 	vdsoPut(img, 16, 3, 2)         // ET_DYN
-	vdsoPut(img, 18, 183, 2)       // EM_AARCH64
-	vdsoPut(img, 20, 1, 4)         // e_version
+	vdsoPut(img, 18, elfMachine, 2)
+	vdsoPut(img, 20, 1, 4) // e_version
 	vdsoPut(img, 24, vdsoCodeOff, 8)
 	vdsoPut(img, 32, 64, 8) // e_phoff
 	vdsoPut(img, 52, 64, 2) // e_ehsize
@@ -153,7 +150,7 @@ func vdsoFill(img uintptr, boot, freq, realBase uint64) bool {
 	vdsoPut(img, vdsoHash+8, 1, 4)  // bucket[0]
 	vdsoPut(img, vdsoHash+12, 0, 4) // chain[0]
 	vdsoPut(img, vdsoHash+16, 0, 4) // chain[1]
-	// .gnu.version: symbol 1 has version index 2 (LINUX_2.6.39)
+	// .gnu.version: symbol 1 has version index 2 (vdsoVersion)
 	vdsoPut(img, vdsoVersym+2, 2, 2)
 	// .dynstr
 	for i := 0; i < len(vdsoStrings); i++ {
@@ -165,23 +162,14 @@ func vdsoFill(img uintptr, boot, freq, realBase uint64) bool {
 	vdsoPut(img, sym+4, 1<<4|2, 1) // STB_GLOBAL, STT_FUNC
 	vdsoPut(img, sym+6, 1, 2)
 	vdsoPut(img, sym+8, vdsoCodeOff, 8)
-	// .gnu.version_d: the base (soname) and LINUX_2.6.39
+	// .gnu.version_d: the base (soname) and vdsoVersion
 	vdsoVerdefEnt(img, 0, 1, 1, vdsoStrSo, elfHash("linux-vdso.so.1"), 28)
-	vdsoVerdefEnt(img, 1, 0, 2, vdsoStrVer, elfHash("LINUX_2.6.39"), 0)
+	vdsoVerdefEnt(img, 1, 0, 2, vdsoStrVer, elfHash(vdsoVersion), 0)
 	// data block
 	vdsoPut(img, vdsoDataOff, boot, 8)
 	vdsoPut(img, vdsoDataOff+8, freq, 8)
 	vdsoPut(img, vdsoDataOff+16, realBase, 8)
-	// code: vdsoText up to and including its end marker
-	src := vdsoTextPC()
-	for off := uintptr(0); off < vdsoCodeMax; off += 4 {
-		w := *(*uint32)(unsafe.Pointer(src + off))
-		*(*uint32)(unsafe.Pointer(img + vdsoCodeOff + off)) = w
-		if w == vdsoEndMark {
-			return true
-		}
-	}
-	return false
+	return vdsoCopyCode(img + vdsoCodeOff)
 }
 
 // vdsoSetup builds the vDSO page and maps it; returns its address for
@@ -198,11 +186,11 @@ func vdsoSetup() uintptr {
 		logs("vDSO: code larger than its slot; not offered")
 		return 0
 	}
-	vdsoSyncCode(p2v(pa), vdsoSize)
-	if !mapPage(ttbr1Root, vdsoVA, pa, attrNormalRO&^arm64.PTEPXN) {
+	arch.CleanCode(uint64(p2v(pa)), vdsoSize)
+	if !mapPage(kRoot, vdsoVA, pa, arch.PTERuntimeRX) {
 		return 0
 	}
-	arm64.ICacheInvalidateAll()
+	arch.SyncCode()
 	return vdsoVA
 }
 

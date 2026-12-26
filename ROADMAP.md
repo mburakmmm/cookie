@@ -25,7 +25,7 @@
 | M10 | Go-native Cookie Desktop / graphics | M08–M09 |
 | M10.5 | Yayın deposu, Cookie App Store, kurulum (proje sahibi kararı, 2026-12-26) | M10 PASS |
 | M11 | Arch Linux ARM rootfs | M09 PASS |
-| M12 | x86-64/QEMU q35 port + standard Arch | ARM64 stable core; M07+ |
+| M12 | x86-64/QEMU q35 port, Cookie OS iki mimaride | ARM64 stable core; M07+; **M11'den önce** |
 | M13+ | Gelişmiş compatibility ve gerçek donanım | Sadece ayrı onaylanan kapsam |
 
 ## Depo, CI ve yayın kuralı (v0.2 eki)
@@ -171,15 +171,18 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 
 ## M11 — Arch Linux ARM
 
+**Sıra kararı (2026-12-26, proje sahibi):** M12, M11'den önce yapılır. Kullanıcı arayüzü ve programlar Go ile yazıldığı için iki mimaride aynıdır; çekirdek iki mimaride tam çalışır hale gelmeden dağıtım kapsamı genişletilmez. Arch Linux'un iki mimarideki testi M11'de birlikte ele alınır.
+
 - Arch Linux ARM aarch64 rootfs, glibc/pacman, service manager gereksinimleri ve pseudo-filesystem coverage. Minimal rootfs vs standard init/systemd boot açık ayrı baseline.
-- **Exit:** Exact Arch Linux ARM profile, shell/pacman operations ve servis hedefleriyle ölçülen compatibility. Bazı systemd features eksikse full Arch success yazma. Standart Arch Linux x86-64 ayrı M12 testidir.
+- **Exit:** Exact Arch Linux ARM profile, shell/pacman operations ve servis hedefleriyle ölçülen compatibility. Bazı systemd features eksikse full Arch success yazma. Standart Arch Linux x86-64 aynı ölçütle burada (M12 sonrasında) test edilir.
 
 ## M12 — x86-64 port
 
 - arch/amd64 ve QEMU q35 platformu: boot/UEFI, paging, APIC/timing, syscall entry (Ring0 runtime vs Ring3 user discrimination, stack/GS/context; x86 architecture-specific), separate ABI tables/signal frame/TLS. User developer Windows WSL2; TCG baseline, acceleration optional.
 - Stock `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` shim variant; M00–M02 suite tekrar, Linux ABI differential AMD64; VirtIO drivers reuse transport/common logic. Keep ARM64 regressions.
-- Arch x86-64 official rootfs test, glibc, Alpine x86-64 ve application MVP architecture-matched. Port M07 sonrasında başlaması mümkün, ancak ARM64 runtime acceptance ve tek core ABI tasarımı sabit olmalı; kapsam kullanıcı onaylı.
-- **Exit:** Dual-arch release artifacts, independent runtime proof, same app matrix verified per arch, honest distro coverage and WSL2/QEMU boot evidence.
+- Alpine x86_64 ve Debian 13 amd64 programları (değiştirilmemiş paketler, yalnızca test girdisi) Linux 6.12 amd64 ile karşılaştırılır. Cookie OS'nin bütün paketleri amd64 için de derlenir; masaüstü, App Store, canlı ISO ve kurulum sihirbazı orada da çalışır; depo iki mimariyi taşır. Standart Arch Linux M11'e geçti.
+- **Adımlar:** (1) fizibilite: stok Go runtime ring 0'da, M00–M02'nin x86 karşılığı; geçmeden (2) başlamaz. (2) Çekirdek: ring 3, syscall, sinyal, FPU, vDSO, VirtIO PCI, ext4, ağ, SMP, efivarfs, A/B. (3) Linux, Alpine ve Debian karşılaştırması. (4) Cookie OS.
+- **Exit:** x86-64 ve ARM64 tam takımı aynı kodla PASS; Linux 6.12 amd64 karşılaştırmasında açıklanmamış fark yok; ISO'dan kurulum, App Store ve çekirdek güncellemesi ekran görüntüleriyle. TCG kanıttır, KVM geri bildirim.
 
 ## M13+ — Seçilebilir ileri kapsam
 

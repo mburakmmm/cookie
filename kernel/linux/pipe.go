@@ -100,7 +100,6 @@ func (k *Kernel) pipeRead(t *Thread, p *pipe, f *openFile, buf, n uint64) int64 
 	if n == 0 {
 		return 0
 	}
-	orig := t.regs.X[0]
 	for len(p.buf) == 0 || p.taken {
 		if p.writers == 0 && !p.taken {
 			return 0
@@ -109,7 +108,7 @@ func (k *Kernel) pipeRead(t *Thread, p *pipe, f *openFile, buf, n uint64) int64 
 			return -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 	}
 	m := min(int(n), len(p.buf))
@@ -125,7 +124,6 @@ func (k *Kernel) pipeWrite(t *Thread, p *pipe, f *openFile, buf, n uint64) int64
 	if n == 0 {
 		return 0
 	}
-	orig := t.regs.X[0]
 	var done uint64
 	for done < n {
 		if p.readers == 0 {
@@ -152,7 +150,7 @@ func (k *Kernel) pipeWrite(t *Thread, p *pipe, f *openFile, buf, n uint64) int64
 				if done > 0 {
 					return int64(done)
 				}
-				return k.restartOrEINTR(t, true, orig)
+				return k.restartOrEINTR(t, true)
 			}
 			continue
 		}

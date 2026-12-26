@@ -69,13 +69,12 @@ func (k *Kernel) eventfdRead(t *Thread, f *openFile, buf, n uint64) int64 {
 	if n < 8 {
 		return -EINVAL
 	}
-	orig := t.regs.X[0]
 	for f.ev.count == 0 {
 		if f.flags&oNonblock != 0 {
 			return -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 	}
 	v := f.ev.count
@@ -104,13 +103,12 @@ func (k *Kernel) eventfdWrite(t *Thread, f *openFile, buf, n uint64) int64 {
 	if v == ^uint64(0) {
 		return -EINVAL
 	}
-	orig := t.regs.X[0]
 	for f.ev.count+v < f.ev.count || f.ev.count+v > 0xfffffffffffffffe {
 		if f.flags&oNonblock != 0 {
 			return -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 	}
 	f.ev.count += v

@@ -256,7 +256,6 @@ func (c *evdevFile) read(k *Kernel, t *Thread, f *openFile, buf, n uint64) int64
 	if n != 0 && n < inputEventSize {
 		return -EINVAL
 	}
-	orig := t.regs.X[0]
 	for {
 		if c.revoked {
 			return -ENODEV
@@ -268,7 +267,7 @@ func (c *evdevFile) read(k *Kernel, t *Thread, f *openFile, buf, n uint64) int64
 			return -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 	}
 	m := min(int(min(n, 1<<20)/inputEventSize), len(c.q))

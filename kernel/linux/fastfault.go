@@ -50,23 +50,17 @@ func mmLocked(t *Thread, f func() int64) int64 {
 // fastFault services t's fault upcall if it is a translation fault on a
 // private anonymous page it may access; false leaves it to k.fault.
 func (k *Kernel) fastFault(t *Thread) bool {
-	r := &t.regs
-	ec := (r.ESR >> 26) & 0x3f
-	if ec != 0x24 && ec != 0x20 { // data / instruction abort from EL0
+	addr, write, exec, present, ok := t.regs.PageFault()
+	if !ok || present || addr >= userLimit {
 		return false
 	}
-	if fsc := r.ESR & 0x3f; fsc < 0x04 || fsc > 0x07 || r.FAR >= userLimit {
-		return false
-	}
-	exec := ec == 0x20
-	write := !exec && r.ESR&(1<<6) != 0 && r.ESR&(1<<8) == 0
 	m := t.p.mmFast.Load()
 	if m == nil {
 		return false
 	}
 	t0 := time.Now()
 	m.mu.Lock()
-	ok := !m.freed && m.faultAnon(uintptr(r.FAR), write, exec)
+	ok = !m.freed && m.faultAnon(uintptr(addr), write, exec)
 	m.mu.Unlock()
 	if ok {
 		fastFaults.Add(1)

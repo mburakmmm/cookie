@@ -19,7 +19,8 @@ const (
 		cloneSettls | cloneParentSettid | cloneChildCleartid | cloneChildSettid | cloneDetached
 )
 
-// sysClone(flags, newsp, parent_tid, tls, child_tid): arm64 argument order.
+// sysClone(flags, newsp, parent_tid, tls, child_tid); the last two are the
+// other way round on amd64 (sysno_amd64.go).
 func (k *Kernel) sysClone(t *Thread, flags, newsp, ptid, tls, ctid uint64) int64 {
 	if flags&clonePidfd != 0 && flags&cloneParentSettid != 0 {
 		return -EINVAL // both would use parent_tid
@@ -56,12 +57,12 @@ func (k *Kernel) clone(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, c
 func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) int64 {
 	p := t.p
 	r := t.regs
-	r.X[0] = 0
+	r.SetResult(0)
 	if newsp != 0 {
 		r.SP = newsp
 	}
 	if flags&cloneSettls != 0 {
-		r.TPIDR = tls
+		r.SetTLS(tls)
 	}
 	if k.nprocOver(p) {
 		return -EAGAIN // RLIMIT_NPROC
@@ -142,12 +143,12 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 	c.exitSig, c.exe, c.exeMnt = exitSig, p.exe, p.exeMnt
 	c.argv, c.envp, c.exePath = p.argv, p.envp, p.exePath // (/proc shows its parent's until it execs)
 	r := t.regs
-	r.X[0] = 0
+	r.SetResult(0)
 	if newsp != 0 {
 		r.SP = newsp
 	}
 	if flags&cloneSettls != 0 {
-		r.TPIDR = tls
+		r.SetTLS(tls)
 	}
 	ct, err := k.newThreadLocked(c, &r)
 	if err != nil {

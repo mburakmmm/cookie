@@ -10,7 +10,7 @@ package virtio
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 const (
@@ -145,16 +145,16 @@ func (r *RNG) Fill() (uintptr, int) {
 		w16(d+12, descWrite)
 		w16(d+14, 0)
 		w16(r.qVA+offAvail+4+uintptr(r.availIdx%queueSize)*2, 0) // ring entry -> desc 0
-		arm64.DSBSY()
+		arch.Barrier()
 		r.availIdx++
 		w16(r.qVA+offAvail+2, r.availIdx)
-		arm64.DSBSY()
+		arch.Barrier()
 		r.t.W32(regQueueNotify, 0)
 		r.posted = true
 	}
 	for i := 0; i < pollLimit; i++ {
 		if r16(r.qVA+offUsed+2) != r.usedIx {
-			arm64.DSBSY()
+			arch.Barrier()
 			e := r.qVA + offUsed + 4 + uintptr(r.usedIx%queueSize)*8
 			n := int(r32(e + 4))
 			r.usedIx++

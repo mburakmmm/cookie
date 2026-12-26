@@ -42,7 +42,7 @@ var (
 		"runtime.duffzero":             true,
 		"runtime.duffcopy":             true,
 	}
-	allowedPkg = []string{"cookie/shim.", "cookie/arch/arm64.", "cookie/platform/"}
+	allowedPkg = []string{"cookie/shim.", "cookie/arch.", "cookie/platform/"}
 
 	textRE   = regexp.MustCompile(`^TEXT (\S+)\(SB\)`)
 	directRE = regexp.MustCompile(`\b(CALL|JMP|B|BL)\s+([A-Za-z0-9_./∕·*()\[\]{}-]+?)(\+\d+)?\(SB\)`)

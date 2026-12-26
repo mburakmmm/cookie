@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 // The image as glibc and musl read it, and its code run on this CPU.
@@ -41,8 +41,8 @@ func TestUserVDSO(t *testing.T) {
 	base := 16384 - pageSize
 	copy(mem[base:], img[:])
 	d := (*[pageSize / 8]uint64)(unsafe.Pointer(&mem[16384]))
-	freq := arm64.ReadCNTFRQ()
-	boot := arm64.ReadCNTVCT() - 5*freq
+	freq := arch.ReadCNTFRQ()
+	boot := arch.Counter() - 5*freq
 	mono, real := int64(-2e9), int64(1797000000e9)
 	d[0], d[1], d[2], d[3], d[4] = 1<<32, boot, freq, uint64(mono), uint64(real)
 	if err := syscall.Mprotect(mem[:16384], syscall.PROT_READ|syscall.PROT_EXEC); err != nil {
@@ -50,7 +50,7 @@ func TestUserVDSO(t *testing.T) {
 	}
 	fn := func(n string) uintptr { return uintptr(unsafe.Pointer(&mem[base])) + at[n] }
 	now := func() int64 {
-		c := arm64.ReadCNTVCT() - boot
+		c := arch.Counter() - boot
 		return int64(c/freq*1e9 + c%freq*1e9/freq)
 	}
 	for clk, off := range map[uintptr]int64{0: real, 5: real, 1: mono, 4: mono, 6: mono, 7: mono} {

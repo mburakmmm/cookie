@@ -3,7 +3,7 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 // The initramfs of a live system, which the EFI stub loaded beside the
@@ -40,10 +40,10 @@ func ReleaseInitrd() uint64 {
 		return 0
 	}
 	*(*uint64)(unsafe.Pointer(p2v(uintptr(bi(biEFIPA)) + efiHoLive))) = 0
-	first := (pa + arm64.PageSize - 1) &^ (arm64.PageSize - 1)
+	first := (pa + arch.PageSize - 1) &^ (arch.PageSize - 1)
 	frames := uint64(0)
 	d := apiLock()
-	for f := first; f+arm64.PageSize <= pa+n; f += arm64.PageSize {
+	for f := first; f+arch.PageSize <= pa+n; f += arch.PageSize {
 		framesTotal++
 		framesUsed++
 		freeFrame(f)

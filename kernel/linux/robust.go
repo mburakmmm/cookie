@@ -22,8 +22,6 @@ import (
 // (ENOSYS); neither glibc nor musl uses them.
 
 const (
-	nrSetRobustList, nrGetRobustList = 99, 100
-
 	futexWaiters, futexOwnerDied, futexTIDMask = 0x80000000, 0x40000000, 0x3fffffff
 	robustHeadSize, robustLimit                = 24, 2048
 
@@ -237,7 +235,6 @@ func (k *Kernel) futexLockPI(t *Thread, uaddr uint64, shared, try bool, deadline
 	}
 	w := &piWaiter{t: t, uaddr: uaddr, wake: make(chan struct{})}
 	st.ws = append(st.ws, w)
-	orig := t.regs.X[0]
 	for {
 		left := time.Duration(-1)
 		wake := (<-chan struct{})(w.wake)
@@ -268,8 +265,7 @@ func (k *Kernel) futexLockPI(t *Thread, uaddr uint64, shared, try bool, deadline
 		if timedOut {
 			return -ETIMEDOUT
 		}
-		t.regs.PC -= 4 // ERESTARTNOINTR: tried again after the handler
-		return int64(orig)
+		return -ERESTARTSYS // (ERESTARTNOINTR: whatever the handler asks for)
 	}
 }
 

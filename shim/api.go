@@ -3,7 +3,7 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 // Stats is a snapshot of shim counters for the kernel's normal Go code.
@@ -34,8 +34,8 @@ func Snapshot() Stats {
 	for i := range b {
 		b[i] = 0
 	}
-	daif := arm64.IRQSave()
-	arm64.SpinLock(&bigLock)
+	daif := arch.IRQSave()
+	spinLock()
 	for i := range s.CPUBusyNs {
 		s.CPUBusyNs[i] = ticksToNs(cpuBusy[i&(maxCPUs-1)])
 	}
@@ -48,7 +48,7 @@ func Snapshot() Stats {
 	s.HWCAP, s.CNTFreq = hwcap, cntFreq
 	s.IRQs, s.TimerIRQs, s.Preemptions = irqsTaken, timerIRQs, preemptions
 	s.PTFrames, s.TablesFreed, s.CPUs = ptFrames, tablesFreed, onlineCPUs
-	arm64.SpinUnlock(&bigLock)
-	arm64.IRQRestore(daif)
+	arch.SpinUnlock(&bigLock)
+	arch.IRQRestore(daif)
 	return s
 }

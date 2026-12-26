@@ -1,8 +1,7 @@
 package shim
 
 import (
-	"cookie/arch/arm64"
-	"cookie/platform/fdt"
+	"cookie/arch"
 	"cookie/platform/pci"
 	"cookie/platform/virtio"
 )
@@ -27,18 +26,14 @@ func pciAt(i int) *pci.Fn { return &pciFns[i&(maxPCI-1)] }
 //go:nosplit
 func pciPA(f *pci.Fn) uintptr { return f.Cfg - physOff }
 
-// pciInit lists the functions of bus 0. None may raise an interrupt until
+// pciInit lists the functions of bus 0 of pciHost. None may raise an interrupt until
 // it has a driver: the lines are shared.
 //
 //go:nosplit
-func pciInit(blob fdt.Blob) {
-	if !pciHost.Open(blob) {
-		return
-	}
-	pciHost.Assign = bi(biEFIPA) == 0
+func pciInit() {
 	for dev := uint32(0); dev < 32; dev++ {
 		for fn := uint32(0); fn < 8 && nPCI < maxPCI; fn++ {
-			cfg, ok := mapDevice(uintptr(pciHost.ECAM)+uintptr(dev<<15|fn<<12), arm64.PageSize)
+			cfg, ok := mapDevice(uintptr(pciHost.ECAM)+uintptr(dev<<15|fn<<12), arch.PageSize)
 			if !ok {
 				return
 			}

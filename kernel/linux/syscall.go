@@ -26,56 +26,19 @@ const (
 	ERESTARTSYS                                                               = 512 // internal: restart or EINTR
 )
 
-// Linux/arm64 syscall numbers (asm-generic/unistd.h).
-const (
-	nrGetcwd, nrDup, nrDup3, nrFcntl, nrIoctl, nrOpenat, nrClose               = 17, 23, 24, 25, 29, 56, 57
-	nrCloseRange, nrSyslog                                                     = 436, 116
-	nrFlock                                                                    = 32
-	nrSetfsuid, nrSetfsgid                                                     = 151, 152
-	nrRead, nrWrite, nrReadv, nrWritev, nrExit, nrExitGroup, nrSetTIDAddr      = 63, 64, 65, 66, 93, 94, 96
-	nrFutex, nrNanosleep, nrClockGettime, nrClockGetres                        = 98, 101, 113, 114
-	nrSchedGetaffinity, nrSchedYield, nrKill, nrTkill, nrTgkill                = 123, 124, 129, 130, 131
-	nrSigaltstack, nrRtSigaction, nrRtSigprocmask, nrRtSigreturn               = 132, 134, 135, 139
-	nrSetgid, nrSetuid, nrUname, nrGetrlimit                                   = 144, 146, 160, 163
-	nrGetpid, nrGetppid, nrGetuid, nrGeteuid, nrGetgid, nrGetegid              = 172, 173, 174, 175, 176, 177
-	nrGettid, nrBrk, nrMunmap, nrClone, nrExecve, nrMmap, nrMprotect           = 178, 214, 215, 220, 221, 222, 226
-	nrMadvise, nrWait4, nrPrlimit64, nrGetrandom                               = 233, 260, 261, 278
-	nrSetrlimit                                                                = 164
-	nrGetpgid, nrSetpgid                                                       = 155, 154
-	nrPrctl                                                                    = 167
-	nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait                       = 19, 20, 21, 22
-	nrPread64, nrPwrite64, nrLseek, nrGetdents64, nrNewfstatat, nrFstat        = 67, 68, 62, 61, 79, 80
-	nrStatx, nrFaccessat, nrFaccessat2, nrMkdirat, nrMknodat, nrUnlinkat       = 291, 48, 439, 34, 33, 35
-	nrSymlinkat, nrLinkat, nrRenameat, nrRenameat2, nrReadlinkat               = 36, 37, 38, 276, 78
-	nrFchmod, nrFchmodat, nrFchownat, nrFchown, nrUtimensat, nrFchmodat2       = 52, 53, 54, 55, 88, 452
-	nrTruncate, nrFtruncate, nrFsync, nrFdatasync, nrSync, nrSyncfs            = 45, 46, 82, 83, 81, 267
-	nrChdir, nrFchdir, nrChroot, nrUmask, nrStatfs, nrFstatfs, nrSendfile      = 49, 50, 51, 166, 43, 44, 71
-	nrPipe2, nrPpoll, nrPselect6, nrSetsid, nrGetsid                           = 59, 73, 72, 157, 156
-	nrSetresuid, nrSetresgid, nrGetresuid, nrGetresgid                         = 147, 149, 148, 150
-	nrSetreuid, nrSetregid, nrGetgroups, nrSetgroups                           = 145, 143, 158, 159
-	nrSysinfo, nrTimes, nrGetrusage, nrReboot, nrMremap                        = 179, 153, 165, 142, 216
-	nrClockNanosleep, nrRtSigsuspend, nrRtSigpending                           = 115, 133, 136
-	nrMount, nrUmount2, nrSethostname                                          = 40, 39, 161
-	nrPersonality, nrMembarrier                                                = 92, 283
-	nrGettimeofday, nrSettimeofday, nrAdjtimex, nrClockSettime, nrClockAdjtime = 169, 170, 171, 112, 266
-	nrRtSigtimedwait                                                           = 137
-	nrMsync                                                                    = 227
-	nrSocket, nrSocketpair, nrBind, nrListen, nrAccept, nrConnect              = 198, 199, 200, 201, 202, 203
-	nrGetsockname, nrGetpeername, nrSendto, nrRecvfrom                         = 204, 205, 206, 207
-	nrSetsockopt, nrGetsockopt, nrShutdown, nrSendmsg, nrRecvmsg, nrAccept4    = 208, 209, 210, 211, 212, 242
-)
-
-// syscall services one SVC from EL0. k.mu is held; blocking handlers
+// syscall services one system call. k.mu is held; blocking handlers
 // release it while they wait.
 func (k *Kernel) syscall(t *Thread) {
-	r := &t.regs
-	nr := r.X[8]
+	nr, a := t.regs.Syscall()
 	if k.nrCount != nil {
 		k.nrCount[nr]++
 	}
-	a := r.X
 	set := func(v int64) {
-		r.X[0] = uint64(v)
+		if v == -ERESTARTSYS {
+			t.regs.Restart()
+			return
+		}
+		t.regs.SetResult(uint64(v))
 		if v < 0 && v >= -4095 {
 			k.abiGap(t, nr, int(-v), a)
 		}
@@ -329,7 +292,7 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrRtSigprocmask:
 		set(k.sysRtSigprocmask(t, int(int32(a[0])), a[1], a[2], a[3]))
 	case nrRtSigreturn:
-		k.sysRtSigreturn(t) // restores every register, x0 included
+		k.sysRtSigreturn(t) // restores every register, the result included
 	case nrSetuid:
 		set(k.sysSetuid(t, uint32(a[0])))
 	case nrSetgid:
@@ -545,7 +508,7 @@ func errno(err error) int64 {
 
 func (k *Kernel) sysUname(t *Thread, buf uint64) int64 {
 	var u [6 * 65]byte
-	for i, s := range []string{"Linux", k.hostname, unameRelease, "#1 SMP PREEMPT Cookie", "aarch64", "(none)"} {
+	for i, s := range []string{"Linux", k.hostname, unameRelease, "#1 SMP PREEMPT Cookie", machine, "(none)"} {
 		copy(u[i*65:], s)
 	}
 	if k.copyOutLocked(t.p, buf, u[:]) != nil {
@@ -614,9 +577,10 @@ func (k *Kernel) signalPendingLocked(t *Thread) bool {
 	return false
 }
 
-// restartOrEINTR sets the result of a syscall a signal interrupted: with an
-// SA_RESTART handler the SVC is re-executed (ERESTARTSYS), else -EINTR.
-func (k *Kernel) restartOrEINTR(t *Thread, restartable bool, origX0 uint64) int64 {
+// restartOrEINTR is the result of a syscall a signal interrupted: with an
+// SA_RESTART handler -ERESTARTSYS, for which syscall has the instruction
+// executed again, else -EINTR.
+func (k *Kernel) restartOrEINTR(t *Thread, restartable bool) int64 {
 	if restartable {
 		avail := (t.pending | t.p.pending) &^ t.mask
 		sig := 1
@@ -625,8 +589,7 @@ func (k *Kernel) restartOrEINTR(t *Thread, restartable bool, origX0 uint64) int6
 			sig++
 		}
 		if sig <= nsig && t.p.sig.act[sig].handler > sigIGN && t.p.sig.act[sig].flags&saRestart != 0 {
-			t.regs.PC -= 4
-			return int64(origX0)
+			return -ERESTARTSYS
 		}
 	}
 	return -EINTR

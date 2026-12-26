@@ -2,8 +2,6 @@ package shim
 
 import (
 	"unsafe"
-
-	"cookie/platform/qemuvirt"
 )
 
 // ---------------------------------------------------------------------------
@@ -169,7 +167,7 @@ var (
 //go:nosplit
 func consoleRxReady() bool {
 	if !rxHave {
-		c, ok := qemuvirt.UARTGetc(uartVA)
+		c, ok := uartGetc()
 		if ok {
 			rxHave, rxByte = true, c
 		}
@@ -223,7 +221,7 @@ func wakeWaiters() bool {
 			}
 		case tsEpollWait:
 			if n := epollCollect(t.waitFD, t.readBuf, int(t.readLen)); n > 0 {
-				ctxSetReg(uintptr(unsafe.Pointer(t)), 0, uint64(n))
+				setRet(uintptr(unsafe.Pointer(t)), uint64(n))
 				t.state = tsRunnable
 				t.deadline = 0
 				woke = true
@@ -270,7 +268,7 @@ func completeConsoleRead(t *thread) {
 		*(*byte)(unsafe.Pointer(t.readBuf + n)) = c
 		n++
 	}
-	ctxSetReg(uintptr(unsafe.Pointer(t)), 0, uint64(n))
+	setRet(uintptr(unsafe.Pointer(t)), uint64(n))
 	t.state = tsRunnable
 }
 
@@ -280,7 +278,7 @@ func completeConsoleRead(t *thread) {
 
 //go:nosplit
 func sysWriteImpl(ctx uintptr) {
-	fd, buf, n := ctxReg(ctx, 0), uintptr(ctxReg(ctx, 1)), uintptr(ctxReg(ctx, 2))
+	fd, buf, n := arg(ctx, 0), uintptr(arg(ctx, 1)), uintptr(arg(ctx, 2))
 	f := lookupFD(fd)
 	if f == nil {
 		setRet(ctx, negErrno(EBADF))
@@ -331,7 +329,7 @@ func sysWriteImpl(ctx uintptr) {
 
 //go:nosplit
 func sysReadImpl(ctx uintptr) {
-	fd, buf, n := ctxReg(ctx, 0), uintptr(ctxReg(ctx, 1)), uintptr(ctxReg(ctx, 2))
+	fd, buf, n := arg(ctx, 0), uintptr(arg(ctx, 1)), uintptr(arg(ctx, 2))
 	f := lookupFD(fd)
 	if f == nil {
 		setRet(ctx, negErrno(EBADF))
@@ -409,7 +407,7 @@ func eventfdTryRead(ctx uintptr, fd int, buf uintptr) bool {
 
 //go:nosplit
 func sysCloseImpl(ctx uintptr) {
-	fd := ctxReg(ctx, 0)
+	fd := arg(ctx, 0)
 	f := lookupFD(fd)
 	if f == nil {
 		setRet(ctx, negErrno(EBADF))
@@ -434,7 +432,7 @@ func sysCloseImpl(ctx uintptr) {
 
 //go:nosplit
 func sysFcntlImpl(ctx uintptr) {
-	fd, cmd, arg := ctxReg(ctx, 0), ctxReg(ctx, 1), ctxReg(ctx, 2)
+	fd, cmd, arg := arg(ctx, 0), arg(ctx, 1), arg(ctx, 2)
 	f := lookupFD(fd)
 	if f == nil {
 		setRet(ctx, negErrno(EBADF))
@@ -463,8 +461,8 @@ func sysFcntlImpl(ctx uintptr) {
 
 //go:nosplit
 func sysEventfd2Impl(ctx uintptr) {
-	initval := uint32(ctxReg(ctx, 0))
-	flags := ctxReg(ctx, 1)
+	initval := uint32(arg(ctx, 0))
+	flags := arg(ctx, 1)
 	const efdSemaphore = 1
 	if flags&^(oCLOEXEC|oNONBLOCK|efdSemaphore) != 0 {
 		setRet(ctx, negErrno(EINVAL))
@@ -493,7 +491,7 @@ func sysEventfd2Impl(ctx uintptr) {
 
 //go:nosplit
 func sysEpollCreate1Impl(ctx uintptr) {
-	flags := ctxReg(ctx, 0)
+	flags := arg(ctx, 0)
 	if flags&^oCLOEXEC != 0 {
 		setRet(ctx, negErrno(EINVAL))
 		return
@@ -544,8 +542,8 @@ func epollRemove(ep *epollObj, fd int32) bool {
 
 //go:nosplit
 func sysEpollCtlImpl(ctx uintptr) {
-	epfd, op, fd := ctxReg(ctx, 0), ctxReg(ctx, 1), ctxReg(ctx, 2)
-	evp := uintptr(ctxReg(ctx, 3))
+	epfd, op, fd := arg(ctx, 0), arg(ctx, 1), arg(ctx, 2)
+	evp := uintptr(arg(ctx, 3))
 	ef, tf := lookupFD(epfd), lookupFD(fd)
 	if ef == nil || tf == nil {
 		setRet(ctx, negErrno(EBADF))
@@ -564,12 +562,12 @@ func sysEpollCtlImpl(ctx uintptr) {
 	var events uint32
 	var data uint64
 	if op == 1 || op == 3 {
-		if !accessOK(evp, 16, false) {
+		if !accessOK(evp, epollEventSize, false) {
 			setRet(ctx, negErrno(EFAULT))
 			return
 		}
 		events = *(*uint32)(unsafe.Pointer(evp))
-		data = *(*uint64)(unsafe.Pointer(evp + 8))
+		data = *(*uint64)(unsafe.Pointer(evp + epollEventData))
 		if events&^epollValid != 0 {
 			setRet(ctx, negErrno(EINVAL))
 			return
@@ -642,12 +640,15 @@ func epollCollect(epfd int, out uintptr, max int) int {
 			}
 			it.pending = false
 		}
-		if !accessOK(out+uintptr(n)*16, 16, true) {
+		ev := out + uintptr(n)*epollEventSize
+		if !accessOK(ev, epollEventSize, true) {
 			return n
 		}
-		*(*uint32)(unsafe.Pointer(out + uintptr(n)*16)) = ready
-		*(*uint32)(unsafe.Pointer(out + uintptr(n)*16 + 4)) = 0
-		*(*uint64)(unsafe.Pointer(out + uintptr(n)*16 + 8)) = it.data
+		if epollEventData == 8 {
+			*(*uint32)(unsafe.Pointer(ev + 4)) = 0 // padding
+		}
+		*(*uint32)(unsafe.Pointer(ev)) = ready
+		*(*uint64)(unsafe.Pointer(ev + epollEventData)) = it.data
 		if it.events&epollOneshot != 0 {
 			it.events &= epollET | epollOneshot // disarm until EPOLL_CTL_MOD
 		}
@@ -660,25 +661,25 @@ var epollWaits uint64
 
 //go:nosplit
 func sysEpollPwaitImpl(ctx uintptr) {
-	epfd := ctxReg(ctx, 0)
-	out := uintptr(ctxReg(ctx, 1))
-	maxev := int64(int32(ctxReg(ctx, 2)))
-	timeout := int64(int32(ctxReg(ctx, 3)))
-	sigmask := uintptr(ctxReg(ctx, 4))
+	epfd := arg(ctx, 0)
+	out := uintptr(arg(ctx, 1))
+	maxev := int64(int32(arg(ctx, 2)))
+	timeout := int64(int32(arg(ctx, 3)))
+	sigmask := uintptr(arg(ctx, 4))
 	f := lookupFD(epfd)
 	if f == nil {
 		setRet(ctx, negErrno(EBADF))
 		return
 	}
-	if f.kind != fdEpoll || maxev <= 0 || maxev > 0x7fffffff/16 {
+	if f.kind != fdEpoll || maxev <= 0 || maxev > 0x7fffffff/epollEventSize {
 		setRet(ctx, negErrno(EINVAL))
 		return
 	}
-	if sigmask != 0 && ctxReg(ctx, 5) != 8 {
+	if sigmask != 0 && arg(ctx, 5) != 8 {
 		setRet(ctx, negErrno(EINVAL))
 		return
 	}
-	if !accessOK(out, uintptr(maxev)*16, true) || sigmask != 0 && !accessOK(sigmask, 8, false) {
+	if !accessOK(out, uintptr(maxev)*epollEventSize, true) || sigmask != 0 && !accessOK(sigmask, 8, false) {
 		setRet(ctx, negErrno(EFAULT))
 		return
 	}

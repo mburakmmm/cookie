@@ -371,7 +371,7 @@ func (k *Kernel) waitSock(t *Thread, f *openFile, nonblock bool, timeout time.Du
 			continue
 		}
 		if !woken {
-			return false, k.restartOrEINTR(t, timeout == 0, t.regs.X[0])
+			return false, k.restartOrEINTR(t, timeout == 0)
 		}
 	}
 	return true, 0

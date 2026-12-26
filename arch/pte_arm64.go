@@ -1,0 +1,49 @@
+package arch
+
+// Stage-1 descriptors as the shim uses them; the names are the same on
+// every architecture (pte_amd64.go).
+const (
+	// The runtime domain's pages and the kernel's own: EL1 only, global.
+	PTERuntimeRW = PTEValid | PTETable | PTEAttrIdx1 | PTESHInner | PTEAF | PTEPXN | PTEUXN
+	PTERuntimeRO = PTERuntimeRW | PTEAPRO
+	PTERuntimeRX = PTERuntimeRO &^ PTEPXN
+	PTEDevice    = PTEValid | PTETable | PTEAF | PTEPXN | PTEUXN // AttrIdx0
+	// Identity mapping of firmware code (PTENG: not global).
+	PTEFirmwareRX = PTERuntimeRX | PTENG
+
+	pteUserRO = PTERuntimeRO | PTENG | PTEAPUser // PXN and UXN
+)
+
+// PTEUser is the attributes of a user page. The kernel never executes it.
+//
+//go:nosplit
+func PTEUser(write, exec bool) uint64 {
+	a := uint64(pteUserRO)
+	if write {
+		a &^= PTEAPRO
+	}
+	if exec {
+		a &^= PTEUXN
+	}
+	return a
+}
+
+// TablePTE points to the next level's table at pa.
+//
+//go:nosplit
+func TablePTE(pa uintptr) uint64 { return uint64(pa) | PTEValid | PTETable }
+
+// PTEBlock: a valid descriptor above the last level maps memory itself.
+//
+//go:nosplit
+func PTEBlock(d uint64) bool { return d&PTETable == 0 }
+
+//go:nosplit
+func PTEWritable(d uint64) bool { return d&PTEAPRO == 0 }
+
+// PTEUserWritable: present, for user mode, and writable.
+//
+//go:nosplit
+func PTEUserWritable(d uint64) bool {
+	return d&(PTEValid|PTEAPUser|PTEAPRO) == PTEValid|PTEAPUser
+}

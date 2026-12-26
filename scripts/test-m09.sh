@@ -26,8 +26,8 @@ all=$(cd "$ROOT/tests/m09/disk/cookie/tests" && ls [0-9]*.sh | cut -c1-2 | tr '\
 base=${all/80 /}
 
 scen() { # NAME "SCENARIOS" [ENV...]
-  local n=$1 s=$2 t0=$SECONDS; shift 2
-  env ONLY="$s" "$@" "$ROOT/scripts/m09run.sh" "$out/$n" > "$out/$n.txt" 2>&1; echo $? > "$out/$n.rc"
+  local n=$1 s=$2 t0=$SECONDS rc=0; shift 2
+  env ONLY="$s" "$@" "$ROOT/scripts/m09run.sh" "$out/$n" > "$out/$n.txt" 2>&1 || rc=$?; echo $rc > "$out/$n.rc"
   echo "$n wall $((SECONDS - t0))s" >> "$out/timing.txt"
 }
 result() { # NAME "SCENARIOS" LABEL

@@ -50,7 +50,7 @@ type abiSeen struct {
 }
 
 // abiGap records a syscall that failed with errno (k.mu held).
-func (k *Kernel) abiGap(t *Thread, nr uint64, errno int, a [31]uint64) {
+func (k *Kernel) abiGap(t *Thread, nr uint64, errno int, a [6]uint64) {
 	if _, ok := abiGapErrnos[errno]; !ok {
 		return
 	}

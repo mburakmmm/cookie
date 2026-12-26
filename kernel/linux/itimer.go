@@ -12,7 +12,6 @@ import "time"
 
 const (
 	itimerReal, itimerVirtual, itimerProf = 0, 1, 2
-	nrGetitimer, nrSetitimer              = 102, 103
 )
 
 type itimer struct {

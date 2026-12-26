@@ -92,7 +92,6 @@ func (k *Kernel) sysFlock(t *Thread, fd int, op int) int64 {
 		delete(l.flocks, f) // conversion: not atomic (Linux drops it first)
 		k.anyChangedLocked()
 	}
-	orig := t.regs.X[0]
 	for {
 		busy := false
 		for o, oex := range l.flocks {
@@ -111,7 +110,7 @@ func (k *Kernel) sysFlock(t *Thread, fd int, op int) int64 {
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
 			k.dropLocksIfEmpty(f.ino)
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 		l = k.locksOf(f.ino)
 	}
@@ -255,7 +254,6 @@ func (k *Kernel) sysFcntlLock(t *Thread, fd, cmd int, arg uint64) int64 {
 	default:
 		return -EINVAL
 	}
-	orig := t.regs.X[0]
 	for {
 		l := k.locksOf(f.ino)
 		c := l.conflict(want)
@@ -280,7 +278,7 @@ func (k *Kernel) sysFcntlLock(t *Thread, fd, cmd int, arg uint64) int64 {
 		t.lockWait = nil
 		if !woken {
 			k.dropLocksIfEmpty(f.ino)
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 	}
 }

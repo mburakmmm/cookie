@@ -4,7 +4,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 // UserAtomic operations (FUTEX_WAKE_OP's encoding).
@@ -31,8 +31,8 @@ func UserAtomic(id int, va uintptr, op int, arg uint32) (old uint32, ok bool) {
 	d := apiLock()
 	if m := mmAt(id); m.used {
 		slot, found, _ := walk(m.root, va, false)
-		if found && *slot&(arm64.PTEValid|arm64.PTEAPUser|arm64.PTEAPRO) == arm64.PTEValid|arm64.PTEAPUser {
-			p := (*uint32)(unsafe.Pointer(p2v(uintptr(*slot&arm64.PTEAddrMask)) + va&(arm64.PageSize-1)))
+		if found && arch.PTEUserWritable(*slot) {
+			p := (*uint32)(unsafe.Pointer(p2v(uintptr(*slot&arch.PTEAddrMask)) + va&(arch.PageSize-1)))
 			for !ok {
 				old = atomic.LoadUint32(p)
 				ok = atomic.CompareAndSwapUint32(p, old, userOp(op, old, arg))
@@ -70,8 +70,8 @@ func UserCompareAndSwap(id int, va uintptr, old, new uint32) (was uint32, ok boo
 	d := apiLock()
 	if m := mmAt(id); m.used {
 		slot, found, _ := walk(m.root, va, false)
-		if found && *slot&(arm64.PTEValid|arm64.PTEAPUser|arm64.PTEAPRO) == arm64.PTEValid|arm64.PTEAPUser {
-			p := (*uint32)(unsafe.Pointer(p2v(uintptr(*slot&arm64.PTEAddrMask)) + va&(arm64.PageSize-1)))
+		if found && arch.PTEUserWritable(*slot) {
+			p := (*uint32)(unsafe.Pointer(p2v(uintptr(*slot&arch.PTEAddrMask)) + va&(arch.PageSize-1)))
 			for {
 				if was = atomic.LoadUint32(p); was != old || atomic.CompareAndSwapUint32(p, old, new) {
 					break

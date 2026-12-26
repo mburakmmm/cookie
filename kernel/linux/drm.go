@@ -285,13 +285,12 @@ func (df *drmFile) ready() uint32 {
 func (df *drmFile) write(k *Kernel, t *Thread, f *openFile, buf, n uint64) int64 { return -EINVAL }
 
 func (df *drmFile) read(k *Kernel, t *Thread, f *openFile, buf, n uint64) int64 {
-	orig := t.regs.X[0]
 	for len(df.events) == 0 {
 		if f.flags&oNonblock != 0 {
 			return -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 	}
 	done := uint64(0)

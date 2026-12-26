@@ -21,7 +21,6 @@ const (
 	pfX        = 1
 	pfW        = 2
 	pfR        = 4
-	emAArch64  = 183
 )
 
 type elfSeg struct {
@@ -64,7 +63,7 @@ func parseELFHead(b []byte, size uint64) (*elfImage, error) {
 	}
 	typ := uint16(b[16]) | uint16(b[17])<<8
 	mach := uint16(b[18]) | uint16(b[19])<<8
-	if mach != emAArch64 {
+	if mach != emNative {
 		return bad("e_machine is not EM_AARCH64")
 	}
 	if typ != 2 && typ != 3 {
@@ -335,7 +334,7 @@ func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias,
 	if err != nil {
 		return 0, err
 	}
-	plat, _ := str("aarch64")
+	plat, _ := str(machine)
 	var rnd [16]byte
 	rand.Read(rnd[:])
 	rndVA, _ := push(rnd[:])

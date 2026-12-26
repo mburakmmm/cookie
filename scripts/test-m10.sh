@@ -22,7 +22,7 @@ hvf=0; [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n kern.hv_support 2>/dev/null)
 
 one() { # NAME COMMAND...
   local n=$1 t0=$SECONDS; shift
-  "$@" > "$out/$n.txt" 2>&1; echo $? > "$out/$n.rc"; echo "$n wall $((SECONDS - t0))s" >> "$out/timing.txt"
+  local rc=0; "$@" > "$out/$n.txt" 2>&1 || rc=$?; echo $rc > "$out/$n.rc"; echo "$n wall $((SECONDS - t0))s" >> "$out/timing.txt"
 }
 jobs=()
 add() { jobs+=("$1|$2|$3"); local n=$1; shift 3; spawn one "$n" "$@"; }
@@ -55,9 +55,9 @@ else skip=$((skip+1)); record "SKIP desktop: no cookie-os beside this repository
 settle
 for j in ${jobs[@]+"${jobs[@]}"}; do
   IFS='|' read -r n want label <<<"$j"
-  l=$(grep -E "$want" "$out/$n.txt" | tail -1)
+  l=$(grep -E "$want" "$out/$n.txt" | tail -1 || true)
   if [ "$(cat "$out/$n.rc" 2>/dev/null)" = 0 ] && [ -n "$l" ]; then pass=$((pass+1)); record "PASS $label: $l"
-  else fail=$((fail+1)); record "FAIL $label: $(grep -E '^FAIL|^m10abi:' "$out/$n.txt" | head -3 | tr '\n' ';')$(tail -1 "$out/$n.txt")"; fi
+  else fail=$((fail+1)); record "FAIL $label: $(grep -E '^FAIL|^m10abi:' "$out/$n.txt" | head -3 | tr '\n' ';' || true)$(tail -1 "$out/$n.txt")"; fi
 done
 echo "TOTAL pass=$pass fail=$fail skip=$skip logs=$out" | tee -a "$summary"
 [ "$fail" = 0 ]

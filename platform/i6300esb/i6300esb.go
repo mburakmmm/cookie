@@ -11,7 +11,7 @@
 // unlock sequence must not be interleaved).
 package i6300esb
 
-import "cookie/arch/arm64"
+import "cookie/arch"
 
 const (
 	ID = 0x25ab8086 // device id << 16 | vendor id
@@ -46,8 +46,8 @@ func preload(sec uint32) uint32 { return sec << 9 }
 //
 //go:nosplit
 func (d Dev) unlock() {
-	arm64.MMIOWrite16(d.Reg+regReload, 0x80)
-	arm64.MMIOWrite16(d.Reg+regReload, 0x86)
+	arch.MMIOWrite16(d.Reg+regReload, 0x80)
+	arch.MMIOWrite16(d.Reg+regReload, 0x86)
 }
 
 // Init stops the timer and selects its mode. It returns whether the last
@@ -56,10 +56,10 @@ func (d Dev) unlock() {
 //go:nosplit
 func (d Dev) Init() (expired bool) {
 	d.Stop()
-	arm64.MMIOWrite16(d.Cfg+cfgConfig, configNoInt)
-	expired = arm64.MMIORead16(d.Reg+regReload)&timedOut != 0
+	arch.MMIOWrite16(d.Cfg+cfgConfig, configNoInt)
+	expired = arch.MMIORead16(d.Reg+regReload)&timedOut != 0
 	d.unlock()
-	arm64.MMIOWrite16(d.Reg+regReload, timedOut)
+	arch.MMIOWrite16(d.Reg+regReload, timedOut)
 	return expired
 }
 
@@ -69,11 +69,11 @@ func (d Dev) Init() (expired bool) {
 //go:nosplit
 func (d Dev) Start(sec uint32) {
 	d.unlock()
-	arm64.MMIOWrite32(d.Reg+regTimer1, preload(sec))
+	arch.MMIOWrite32(d.Reg+regTimer1, preload(sec))
 	d.unlock()
-	arm64.MMIOWrite32(d.Reg+regTimer2, preload(sec))
+	arch.MMIOWrite32(d.Reg+regTimer2, preload(sec))
 	d.Ping()
-	arm64.MMIOWrite8(d.Cfg+cfgLock, lockEnable)
+	arch.MMIOWrite8(d.Cfg+cfgLock, lockEnable)
 }
 
 // Ping starts the running timer from the beginning.
@@ -81,10 +81,10 @@ func (d Dev) Start(sec uint32) {
 //go:nosplit
 func (d Dev) Ping() {
 	d.unlock()
-	arm64.MMIOWrite16(d.Reg+regReload, reloadTimer)
+	arch.MMIOWrite16(d.Reg+regReload, reloadTimer)
 }
 
 // Stop disables the timer.
 //
 //go:nosplit
-func (d Dev) Stop() { arm64.MMIOWrite8(d.Cfg+cfgLock, 0) }
+func (d Dev) Stop() { arch.MMIOWrite8(d.Cfg+cfgLock, 0) }

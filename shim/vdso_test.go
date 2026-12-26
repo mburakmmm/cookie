@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 // vdsoPage builds the image in executable memory, as the shim maps it.
@@ -33,17 +33,17 @@ func vdsoPage(t *testing.T, boot, freq, real uint64) uintptr {
 func TestVDSOClock(t *testing.T) {
 	saved := [3]uint64{cntFreq, bootCount, realtimeBase}
 	defer func() { cntFreq, bootCount, realtimeBase = saved[0], saved[1], saved[2] }()
-	cntFreq = arm64.ReadCNTFRQ()
-	bootCount = arm64.ReadCNTVCT() - 12345*cntFreq // "booted" 12345 s ago
+	cntFreq = arch.ReadCNTFRQ()
+	bootCount = arch.Counter() - 12345*cntFreq // "booted" 12345 s ago
 	realtimeBase = 1797000000 * 1000000000
 	img := vdsoPage(t, bootCount, cntFreq, realtimeBase)
 	for _, id := range []int64{0, 1, 4, 5, 6, 7} {
 		var ts [2]int64
-		lo := ticksToNs(arm64.ReadCNTVCT() - bootCount)
+		lo := ticksToNs(arch.Counter() - bootCount)
 		if r := vdsoCallAt(img+vdsoCodeOff, id, &ts); r != 0 {
 			t.Fatalf("clock %d: result %d", id, r)
 		}
-		hi := ticksToNs(arm64.ReadCNTVCT() - bootCount)
+		hi := ticksToNs(arch.Counter() - bootCount)
 		if id == 0 || id == 5 {
 			lo, hi = lo+realtimeBase, hi+realtimeBase
 		}

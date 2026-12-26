@@ -12,13 +12,6 @@ import (
 // deadline, batch and idle ones are refused (EPERM for the realtime ones,
 // as for a process without the right to them).
 
-const (
-	nrSchedSetparam, nrSchedSetscheduler, nrSchedGetscheduler, nrSchedGetparam      = 118, 119, 120, 121
-	nrSchedSetaffinity, nrSchedPrioMax, nrSchedPrioMin, nrSchedRRInterval, nrGetcpu = 122, 125, 126, 127, 168
-	nrSetpriority, nrGetpriority, nrCapget, nrCapset                                = 140, 141, 90, 91
-	nrMlock, nrMunlock, nrMlockall, nrMunlockall, nrFadvise64, nrReadahead          = 228, 229, 230, 231, 223, 213
-)
-
 // slicePermille: 1000 * 1.25^-nice, held between 1/20 and 8 slices.
 func slicePermille(nice int) uint32 {
 	w := 1000.0

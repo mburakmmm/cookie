@@ -14,8 +14,6 @@ import "math"
 // write"; vmsplice is not provided.
 
 const (
-	nrSplice, nrTee = 76, 77
-
 	spliceNonblock = 2
 	spliceAll      = 1 | spliceNonblock | 4 | 8 // MOVE, MORE, GIFT are hints
 )
@@ -79,7 +77,6 @@ func (k *Kernel) sysSplice(t *Thread, infd int, inOff uint64, outfd int, outOff 
 // pipeWait waits until ready says so: 1, 0 for "nothing will come" (end of
 // file) or an error.
 func (k *Kernel) pipeWait(t *Thread, nonblock bool, ready func() int64) int64 {
-	orig := t.regs.X[0]
 	for {
 		if r := ready(); r != -EAGAIN {
 			return r
@@ -88,7 +85,7 @@ func (k *Kernel) pipeWait(t *Thread, nonblock bool, ready func() int64) int64 {
 			return -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 	}
 }

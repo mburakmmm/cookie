@@ -10,10 +10,6 @@ const (
 	fileSignalfd = 32
 	filePidfd    = 33
 
-	nrSignalfd4, nrWaitid                    = 74, 95
-	nrRtSigqueueinfo, nrRtTgsigqueueinfo     = 138, 240
-	nrPidfdSendSignal, nrPidfdOpen, nrClone3 = 424, 434, 435
-
 	cloneClearSighand = 1 << 32
 
 	wStopped, wExited, wNowait = 2, 4, 0x01000000
@@ -100,7 +96,7 @@ func (k *Kernel) signalfdRead(t *Thread, f *openFile, buf, n uint64) int64 {
 	if n < 128 {
 		return -EINVAL
 	}
-	orig, done := t.regs.X[0], uint64(0)
+	done := uint64(0)
 	for {
 		for done+128 <= n && (t.pending|t.p.pending)&f.sfd.mask != 0 {
 			sig, info := k.takeSignalLocked(t, f.sfd.mask)
@@ -131,7 +127,7 @@ func (k *Kernel) signalfdRead(t *Thread, f *openFile, buf, n uint64) int64 {
 			return -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
-			return k.restartOrEINTR(t, true, orig)
+			return k.restartOrEINTR(t, true)
 		}
 	}
 }
@@ -337,12 +333,12 @@ func (k *Kernel) sysWait4(t *Thread, pid int, status uint64, options int, rusage
 	if options&^(wNohang|wUntraced|wContinued|wNothread|wAll|wClone) != 0 {
 		return -EINVAL
 	}
-	p, orig := t.p, t.regs.X[0]
+	p := t.p
 	r, e := k.waitFor(t, func(c *Process) bool {
 		return !(pid > 0 && c.pid != pid || pid == 0 && c.pgid != p.pgid || pid < -1 && c.pgid != -pid)
 	}, options|wExited)
 	if e == -EINTR {
-		return k.restartOrEINTR(t, true, orig)
+		return k.restartOrEINTR(t, true)
 	}
 	if e != 0 || r.pid == 0 {
 		return e
@@ -367,7 +363,7 @@ func (k *Kernel) sysWaitid(t *Thread, which, id int, infoVA uint64, options int,
 	if options&^(wNohang|wNowait|wExited|wStopped|wContinued|wNothread|wAll|wClone) != 0 || options&(wExited|wStopped|wContinued) == 0 {
 		return -EINVAL
 	}
-	p, orig := t.p, t.regs.X[0]
+	p := t.p
 	var match func(c *Process) bool
 	nonblock := false
 	switch which {
@@ -401,7 +397,7 @@ func (k *Kernel) sysWaitid(t *Thread, which, id int, infoVA uint64, options int,
 	}
 	r, e := k.waitFor(t, match, options)
 	if e == -EINTR {
-		return k.restartOrEINTR(t, true, orig)
+		return k.restartOrEINTR(t, true)
 	}
 	if e != 0 {
 		return e

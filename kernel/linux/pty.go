@@ -277,13 +277,12 @@ func (m *ptyMaster) write(k *Kernel, t *Thread, f *openFile, buf, n uint64) int6
 // waitDev blocks until ready (O_NONBLOCK: EAGAIN), restarting or failing
 // with EINTR on a signal.
 func (k *Kernel) waitDev(t *Thread, f *openFile, ready func() bool) (bool, int64) {
-	orig := t.regs.X[0]
 	for !ready() {
 		if f.flags&oNonblock != 0 {
 			return false, -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, time.Duration(-1)); !woken {
-			return false, k.restartOrEINTR(t, true, orig)
+			return false, k.restartOrEINTR(t, true)
 		}
 	}
 	return true, 0

@@ -3,8 +3,8 @@
 
 #include "textflag.h"
 
-// func ReadCNTVCT() uint64
-TEXT ·ReadCNTVCT(SB),NOSPLIT|NOFRAME,$0-8
+// func Counter() uint64
+TEXT ·Counter(SB),NOSPLIT|NOFRAME,$0-8
 	ISB	$15
 	MRS	CNTVCT_EL0, R0
 	MOVD	R0, ret+0(FP)
@@ -40,8 +40,8 @@ TEXT ·ReadMIDR(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	R0, ret+0(FP)
 	RET
 
-// func ReadTTBR0() uint64
-TEXT ·ReadTTBR0(SB),NOSPLIT|NOFRAME,$0-8
+// func Root() uint64
+TEXT ·Root(SB),NOSPLIT|NOFRAME,$0-8
 	MRS	TTBR0_EL1, R0
 	MOVD	R0, ret+0(FP)
 	RET
@@ -55,14 +55,14 @@ TEXT ·RNDR(SB),NOSPLIT|NOFRAME,$0-9
 	MOVB	R1, ok+8(FP)
 	RET
 
-// func SetTPIDREL1(v uint64)
-TEXT ·SetTPIDREL1(SB),NOSPLIT|NOFRAME,$0-8
+// func SetThread(v uint64)
+TEXT ·SetThread(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	v+0(FP), R0
 	MSR	R0, TPIDR_EL1
 	RET
 
-// func ReadTPIDREL1() uint64
-TEXT ·ReadTPIDREL1(SB),NOSPLIT|NOFRAME,$0-8
+// func Thread() uint64
+TEXT ·Thread(SB),NOSPLIT|NOFRAME,$0-8
 	MRS	TPIDR_EL1, R0
 	MOVD	R0, ret+0(FP)
 	RET
@@ -213,8 +213,8 @@ TEXT ·ReadMPIDR(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	R0, ret+0(FP)
 	RET
 
-// func DSBSY()
-TEXT ·DSBSY(SB),NOSPLIT|NOFRAME,$0-0
+// func Barrier()
+TEXT ·Barrier(SB),NOSPLIT|NOFRAME,$0-0
 	DSB	$15
 	RET
 
@@ -270,8 +270,8 @@ TEXT ·ReadMMUConfig(SB),NOSPLIT|NOFRAME,$0-32
 	MOVD	R3, ttbr1+24(FP)
 	RET
 
-// func DCCleanRange(va, size uint64)  -- clean to PoC (for MMU-off readers)
-TEXT ·DCCleanRange(SB),NOSPLIT|NOFRAME,$0-16
+// func CleanCode(va, size uint64)  -- clean to PoC (for MMU-off readers)
+TEXT ·CleanCode(SB),NOSPLIT|NOFRAME,$0-16
 	MOVD	va+0(FP), R0
 	MOVD	size+8(FP), R1
 	ADD	R0, R1, R1
@@ -309,8 +309,8 @@ TEXT ·IRQRestore(SB),NOSPLIT|NOFRAME,$0-8
 // M03: address spaces, PAN and user copies.
 // ---------------------------------------------------------------------------
 
-// func SetTTBR0(v uint64)  -- v = table PA | ASID<<48
-TEXT ·SetTTBR0(SB),NOSPLIT|NOFRAME,$0-8
+// func SetRoot(v uint64)  -- v = table PA | ASID<<48
+TEXT ·SetRoot(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	v+0(FP), R0
 	MSR	R0, TTBR0_EL1
 	ISB	$15
@@ -408,8 +408,8 @@ TEXT ·CopyUserPCs(SB),NOSPLIT|NOFRAME,$0-24
 	MOVD	R0, fault+16(FP)
 	RET
 
-// func ICacheInvalidateAll()  -- IC IALLUIS after new code was written.
-TEXT ·ICacheInvalidateAll(SB),NOSPLIT|NOFRAME,$0-0
+// func SyncCode()  -- IC IALLUIS after new code was written.
+TEXT ·SyncCode(SB),NOSPLIT|NOFRAME,$0-0
 	DSB	$0xb
 	WORD	$0xd508711f	// ic ialluis
 	DSB	$0xb

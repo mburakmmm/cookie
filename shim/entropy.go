@@ -3,13 +3,12 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
-	"cookie/platform/fdt"
+	"cookie/arch"
 	"cookie/platform/virtio"
 )
 
-// Entropy for AT_RANDOM and getrandom(2): FEAT_RNG (RNDR) when the CPU has
-// it, otherwise a virtio-rng device (M01; needed for QEMU HVF on Apple
+// Entropy for AT_RANDOM and getrandom(2): the CPU's generator (FEAT_RNG,
+// RDRAND) when it has one, otherwise a virtio-rng device (M01; needed for QEMU HVF on Apple
 // Silicon). There is deliberately no fallback: without a real source the
 // shim refuses to boot rather than hand the runtime predictable "random"
 // bytes.
@@ -22,41 +21,16 @@ var (
 	vpoolLen  int
 	vpoolOff  int
 	vrngPA    uintptr // the virtio-rng device the shim owns (as Dev.PA)
-	rngSource int     // 1 = FEAT_RNG, 2 = virtio-rng (an int: no pointer stores in trap code)
+	rngSource int     // 1 = the CPU, 2 = virtio-rng (an int: no pointer stores in trap code)
 )
 
+// entropyNone: neither the CPU nor the platform's own devices have a source.
+const entropyNone = 1
+
+// entropyPCI looks for a virtio-rng on PCI, the last source to try.
+//
 //go:nosplit
-func entropyInit(blob fdt.Blob) uintptr {
-	if arm64.HasRNDR(arm64.ReadIDAA64ISAR0()) {
-		haveRNDR = true
-		rngSource = 1
-		logs("entropy: FEAT_RNG (RNDR)")
-		return 0
-	}
-	for i := 0; i < 64; i++ {
-		n, ok := blob.NthCompatible("virtio,mmio", i)
-		if !ok {
-			break
-		}
-		p, ok := blob.Prop(n, "reg")
-		if !ok {
-			continue
-		}
-		pa, size, ok := fdt.Reg(p, 0)
-		if !ok {
-			continue
-		}
-		va, ok := mapDevice(uintptr(pa), uintptr(size))
-		if !ok {
-			return 40
-		}
-		if !vrngBus.OpenMMIO(va) || vrngBus.ID != virtio.DeviceRNG {
-			continue
-		}
-		if rc := vrngInit(uintptr(pa)); rc != 1 {
-			return rc
-		}
-	}
+func entropyPCI() uintptr {
 	for i := 0; i < nPCI; i++ {
 		f := pciAt(i)
 		if virtio.PCIDevice(*f) != virtio.DeviceRNG {
@@ -71,7 +45,7 @@ func entropyInit(blob fdt.Blob) uintptr {
 			return rc
 		}
 	}
-	logs("FATAL: no entropy source: CPU lacks FEAT_RNG and no virtio-rng device")
+	logs("FATAL: no entropy source: the CPU has no generator (FEAT_RNG, RDRAND) and there is no virtio-rng device")
 	logs("       (QEMU: -cpu max on TCG, or -device virtio-rng-pci, or -device virtio-rng-device -global virtio-mmio.force-legacy=false)")
 	return 2
 }
@@ -101,7 +75,7 @@ func vrngInit(pa uintptr) uintptr {
 func rndr() (uint64, bool) {
 	if haveRNDR {
 		for try := 0; try < 64; try++ {
-			if v, ok := arm64.RNDR(); ok {
+			if v, ok := arch.RNDR(); ok {
 				return v, true
 			}
 		}

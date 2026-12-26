@@ -38,7 +38,7 @@ func mkELF(machine uint16, typ uint16, ph []phdr, size int) []byte {
 func TestParseELF(t *testing.T) {
 	text := phdr{ptLoad, pfR | pfX, 0, 0x400000, 0x1000, 0x1000}
 	data := phdr{ptLoad, pfR | pfW, 0x1000, 0x411000, 0x100, 0x2000}
-	good := mkELF(emAArch64, 2, []phdr{text, data}, 0x2000)
+	good := mkELF(emNative, 2, []phdr{text, data}, 0x2000)
 	im, err := parseELF(good)
 	if err != nil || len(im.segs) != 2 || im.dyn || im.entry != 0x400100 {
 		t.Fatalf("valid ELF: %v %+v", err, im)
@@ -46,30 +46,30 @@ func TestParseELF(t *testing.T) {
 	bad := map[string][]byte{
 		"magic":          append([]byte("\x7fELX"), good[4:]...),
 		"machine":        mkELF(62, 2, []phdr{text}, 0x2000),
-		"type":           mkELF(emAArch64, 1, []phdr{text}, 0x2000),
-		"interp-no-nul":  withBytes(mkELF(emAArch64, 2, []phdr{{ptInterp, pfR, 0x100, 0, 7, 7}, text}, 0x2000), 0x100, "/lib/ld"),
-		"interp-twice":   withBytes(mkELF(emAArch64, 2, []phdr{{ptInterp, pfR, 0x100, 0, 8, 8}, {ptInterp, pfR, 0x100, 0, 8, 8}, text}, 0x2000), 0x100, "/lib/ld\x00"),
-		"interp-outside": mkELF(emAArch64, 2, []phdr{{ptInterp, pfR, 0x1ffc, 0, 8, 8}, text}, 0x2000),
-		"wx":             mkELF(emAArch64, 2, []phdr{{ptLoad, pfR | pfW | pfX, 0, 0x400000, 0x100, 0x100}}, 0x2000),
-		"filesz>mem":     mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0, 0x400000, 0x200, 0x100}}, 0x2000),
-		"outside":        mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0x1800, 0x401800, 0x1000, 0x1000}}, 0x2000),
-		"congruence":     mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0x10, 0x400000, 0x100, 0x100}}, 0x2000),
-		"kernel-half":    mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0, 0x800000000000, 0x100, 0x100}}, 0x2000),
-		"wrap":           mkELF(emAArch64, 2, []phdr{{ptLoad, pfR, 0, 0xfffffffffffff000, 0x100, 0x2000}}, 0x2000),
-		"overlap":        mkELF(emAArch64, 2, []phdr{text, {ptLoad, pfR, 0x1000, 0x400800, 0x100, 0x100}}, 0x2000),
-		"no-load":        mkELF(emAArch64, 2, []phdr{{ptGNUStack, pfR | pfW, 0, 0, 0, 0}}, 0x2000),
+		"type":           mkELF(emNative, 1, []phdr{text}, 0x2000),
+		"interp-no-nul":  withBytes(mkELF(emNative, 2, []phdr{{ptInterp, pfR, 0x100, 0, 7, 7}, text}, 0x2000), 0x100, "/lib/ld"),
+		"interp-twice":   withBytes(mkELF(emNative, 2, []phdr{{ptInterp, pfR, 0x100, 0, 8, 8}, {ptInterp, pfR, 0x100, 0, 8, 8}, text}, 0x2000), 0x100, "/lib/ld\x00"),
+		"interp-outside": mkELF(emNative, 2, []phdr{{ptInterp, pfR, 0x1ffc, 0, 8, 8}, text}, 0x2000),
+		"wx":             mkELF(emNative, 2, []phdr{{ptLoad, pfR | pfW | pfX, 0, 0x400000, 0x100, 0x100}}, 0x2000),
+		"filesz>mem":     mkELF(emNative, 2, []phdr{{ptLoad, pfR, 0, 0x400000, 0x200, 0x100}}, 0x2000),
+		"outside":        mkELF(emNative, 2, []phdr{{ptLoad, pfR, 0x1800, 0x401800, 0x1000, 0x1000}}, 0x2000),
+		"congruence":     mkELF(emNative, 2, []phdr{{ptLoad, pfR, 0x10, 0x400000, 0x100, 0x100}}, 0x2000),
+		"kernel-half":    mkELF(emNative, 2, []phdr{{ptLoad, pfR, 0, 0x800000000000, 0x100, 0x100}}, 0x2000),
+		"wrap":           mkELF(emNative, 2, []phdr{{ptLoad, pfR, 0, 0xfffffffffffff000, 0x100, 0x2000}}, 0x2000),
+		"overlap":        mkELF(emNative, 2, []phdr{text, {ptLoad, pfR, 0x1000, 0x400800, 0x100, 0x100}}, 0x2000),
+		"no-load":        mkELF(emNative, 2, []phdr{{ptGNUStack, pfR | pfW, 0, 0, 0, 0}}, 0x2000),
 		"short":          good[:40],
-		"phnum":          mkELF(emAArch64, 2, nil, 0x2000),
+		"phnum":          mkELF(emNative, 2, nil, 0x2000),
 	}
 	for name, b := range bad {
 		if _, err := parseELF(b); !errors.Is(err, ErrNoExec) {
 			t.Errorf("%s: want ENOEXEC, got %v", name, err)
 		}
 	}
-	if im, err := parseELF(mkELF(emAArch64, 3, []phdr{text}, 0x2000)); err != nil || !im.dyn {
+	if im, err := parseELF(mkELF(emNative, 3, []phdr{text}, 0x2000)); err != nil || !im.dyn {
 		t.Errorf("static-pie ET_DYN: %v", err)
 	}
-	dyn := withBytes(mkELF(emAArch64, 3, []phdr{{ptInterp, pfR, 0x100, 0, 8, 8}, text}, 0x2000), 0x100, "/lib/ld\x00")
+	dyn := withBytes(mkELF(emNative, 3, []phdr{{ptInterp, pfR, 0x100, 0, 8, 8}, text}, 0x2000), 0x100, "/lib/ld\x00")
 	if im, err := parseELF(dyn); err != nil || im.interp != "/lib/ld" {
 		t.Errorf("PT_INTERP path: %v %+v", err, im)
 	}

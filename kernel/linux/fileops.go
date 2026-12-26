@@ -6,9 +6,6 @@ import "time"
 // I/O and the multi-message socket calls.
 
 const (
-	nrFallocate, nrPreadv, nrPwritev, nrRecvmmsg, nrSendmmsg = 47, 69, 70, 243, 269
-	nrMemfdCreate, nrCopyFileRange, nrPreadv2, nrPwritev2    = 279, 285, 286, 287
-
 	fAddSeals, fGetSeals                                          = 1033, 1034
 	sealSeal, sealShrink, sealGrow, sealWrite, sealFuture, sealEx = 1, 2, 4, 8, 16, 32
 )

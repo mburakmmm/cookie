@@ -7,7 +7,7 @@ import (
 
 // Host tests for the VMA manager and mmap/munmap/madvise argument semantics.
 // A zeroed host buffer stands in for the TTBR0 root table (physOff = buffer,
-// ttbr0Root = PA 0), so no page is ever present and no TLB maintenance runs.
+// rtRoot = PA 0), so no page is ever present and no TLB maintenance runs.
 var fakeRoot [4096]byte
 
 func resetVM(t *testing.T) {
@@ -16,7 +16,7 @@ func resetVM(t *testing.T) {
 		fakeRoot[i] = 0
 	}
 	physOff = uintptr(unsafe.Pointer(&fakeRoot[0]))
-	ttbr0Root = 0
+	rtRoot = 0
 	nvma = 0
 }
 

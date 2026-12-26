@@ -3,12 +3,11 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
-	"cookie/platform/gicv3"
+	"cookie/arch"
 )
 
 // ---------------------------------------------------------------------------
-// Signals (M02): Linux/arm64 signal generation, delivery and rt_sigreturn for
+// Signals (M02): Linux signal generation, delivery and rt_sigreturn for
 // the runtime domain. The Go runtime uses them for async goroutine preemption
 // (SIGURG via tgkill), for turning memory faults into panics (SIGSEGV/SIGBUS)
 // and for its own exit paths (raise of SIGTERM/SIGABRT after SIG_DFL).
@@ -62,39 +61,12 @@ const (
 	siKernel = 0x80
 	siTkill  = -6
 
-	segvMaperr  = 1
-	segvAccerr  = 2
-	busAdraln   = 1
-	illIllopc   = 1
-	trapBrkpt   = 1
-	sigRTMin    = 32
-	fpsimdMagic = 0x46508001
-	esrMagic    = 0x45535201
-
-	// struct rt_sigframe layout (arch/arm64/kernel/signal.c, uapi sigcontext.h)
-	sfInfo      = 0
-	sfUC        = 128
-	ucFlags     = 0
-	ucLink      = 8
-	ucStack     = 16
-	ucSigmask   = 40
-	ucMcontext  = 176
-	mcFaultAddr = 0
-	mcRegs      = 8
-	mcSP        = 256
-	mcPC        = 264
-	mcPstate    = 272
-	mcReserved  = 288
-	reservedLen = 4096
-	fpsimdSize  = 528
-	esrSize     = 16
-	termSize    = 16
-	sfReserved  = sfUC + ucMcontext + mcReserved // 592
-
-	// PSTATE bits the runtime domain may set through rt_sigreturn: NZCV.
-	// Mode, DAIF and every other bit are forced to the runtime-domain value.
-	pstateUserMask = 0xf0000000
-	runtimeSPSR    = 0x344
+	segvMaperr = 1
+	segvAccerr = 2
+	busAdraln  = 1
+	illIllopc  = 1
+	trapBrkpt  = 1
+	sigRTMin   = 32
 )
 
 var (
@@ -217,9 +189,7 @@ func notifyTarget(t *thread, sig int64) {
 	switch t.state {
 	case tsRunning:
 		if t.cpu != thisCPU {
-			c := cpuAt(t.cpu)
-			arm64.SendSGI1R(gicv3.SGIValue(sgiWake, c.mpidr))
-			c.sgis++
+			wakeCPU(cpuAt(t.cpu))
 			sigKicks++
 		}
 	case tsFutex, tsSleep, tsRead, tsEventfdRead, tsEpollWait:
@@ -238,14 +208,13 @@ func interruptSyscall(t *thread, sig int64) {
 	ctx := uintptr(unsafe.Pointer(t))
 	restartable := t.state == tsRead || t.state == tsEventfdRead || (t.state == tsFutex && t.deadline == 0)
 	if restartable && sigAct(sig).flags&saRestart != 0 {
-		ctxSetReg(ctx, 0, t.sysX0)
-		ctxSetField(ctx, ctxELR, ctxField(ctx, ctxELR)-4)
+		restartSyscall(t)
 		sigRestarts++
 	} else {
 		if t.state == tsSleep {
 			writeRemaining(t)
 		}
-		ctxSetReg(ctx, 0, negErrno(EINTR))
+		setRet(ctx, negErrno(EINTR))
 		sigEINTR++
 	}
 	t.state = tsRunnable
@@ -258,7 +227,7 @@ func interruptSyscall(t *thread, sig int64) {
 //go:nosplit
 func writeRemaining(t *thread) {
 	ctx := uintptr(unsafe.Pointer(t))
-	rem := uintptr(ctxReg(ctx, 1))
+	rem := uintptr(arg(ctx, 1))
 	if rem == 0 || !accessOK(rem, 16, true) {
 		return
 	}
@@ -323,7 +292,7 @@ func forceSignal(sig int64, code int32, addr uint64, why string) {
 	if t.sigmask&sigBit(sig) != 0 || act.handler == sigIGN || act.handler == sigDFL {
 		killBySignal(sig, why, ctx)
 	}
-	if !setupFrame(t, sig, code, addr, ctxField(ctx, ctxESR), true) {
+	if !setupFrame(t, sig, code, addr, faultCode(ctx), true) {
 		killBySignal(sig, "signal frame for a fault could not be written", ctx)
 	}
 }
@@ -336,63 +305,44 @@ func killBySignal(sig int64, why string, ctx uintptr) {
 	killSignal = uint64(sig)
 	inFatal++
 	if inFatal > 1 {
-		arm64.Halt()
+		arch.Halt()
 	}
 	finalIsFatal, finalHasVal, finalValue, finalCtx, finalCode = true, true, uint64(sig), ctx, 128+sig
 	setWhy(why)
 	finalSwitch()
 }
 
-// onAltStack reports whether sp lies on t's alternate signal stack.
+// The rt_sigframe: what the architectures have in common (its layout and
+// the register part are in signal_<arch>.go).
+
+// sigStack returns where the frame for act goes: the interrupted stack or
+// the alternate one, and whether that is a change.
 //
 //go:nosplit
-func onAltStack(t *thread, sp uint64) bool {
-	return t.altSize != 0 && sp-t.altSP <= t.altSize && sp > t.altSP
+func sigStack(t *thread, act *kSigaction, sp uint64) (top uint64, switched bool) {
+	if act.flags&saOnstack != 0 && t.altSize != 0 && t.altFlags&ssDisable == 0 && !onAltStack(t, sp) {
+		return t.altSP + t.altSize, true
+	}
+	return sp, false
 }
 
-// setupFrame writes the rt_sigframe for sig on t's stack and redirects t to
-// the handler. fault carries esr for an esr_context record.
+// putSigInfo writes siginfo and the ucontext's stack and mask; sp is the
+// interrupted stack pointer.
 //
 //go:nosplit
-func setupFrame(t *thread, sig int64, code int32, addr, esr uint64, fault bool) bool {
-	ctx := uintptr(unsafe.Pointer(t))
-	act := sigAct(sig)
-	sp := ctxField(ctx, ctxSP)
-	onAlt := onAltStack(t, sp)
-	switched := false
-	if act.flags&saOnstack != 0 && t.altSize != 0 && t.altFlags&ssDisable == 0 && !onAlt {
-		sp = t.altSP + t.altSize
-		switched = true
-	}
-	size := uint64(sfReserved + fpsimdSize + termSize)
+func putSigInfo(t *thread, info, uc uint64, sig int64, code int32, addr, sp uint64, fault bool) {
+	put32(info, uint32(sig))
+	put32(info+8, uint32(code))
 	if fault {
-		size += esrSize
-	}
-	size = (size + 15) &^ 15
-	frec := (sp - 16) &^ 15
-	frame := frec - size
-	if frame > sp || !accessOK(uintptr(frame), uintptr(frec+16-frame), true) {
-		return false
-	}
-	// Frame record (fp, lr) above the sigframe, as Linux.
-	put64(frec, ctxReg(ctx, 29))
-	put64(frec+8, ctxReg(ctx, 30))
-	zero(frame, sfReserved)
-	// siginfo
-	put32(frame+sfInfo, uint32(sig))
-	put32(frame+sfInfo+8, uint32(code))
-	if fault {
-		put64(frame+sfInfo+16, addr) // si_addr
+		put64(info+16, addr) // si_addr
 	} else {
-		put32(frame+sfInfo+16, runtimePID) // si_pid; si_uid = 0
+		put32(info+16, runtimePID) // si_pid; si_uid = 0
 	}
-	// ucontext
-	uc := frame + sfUC
 	put64(uc+ucStack, t.altSP)
 	ssFlags := uint32(0)
 	if t.altSize == 0 || t.altFlags&ssDisable != 0 {
 		ssFlags = ssDisable
-	} else if onAlt {
+	} else if onAltStack(t, sp) {
 		ssFlags = ssOnstack
 	}
 	put32(uc+ucStack+8, ssFlags|uint32(t.altFlags&ssAutodisarm))
@@ -402,47 +352,13 @@ func setupFrame(t *thread, sig int64, code int32, addr, esr uint64, fault bool) 
 		mask, t.hasSavedMask = t.savedMask, false
 	}
 	put64(uc+ucSigmask, mask)
-	mc := uc + ucMcontext
-	if fault {
-		put64(mc+mcFaultAddr, addr)
-	}
-	for r := 0; r < 31; r++ {
-		put64(mc+mcRegs+uint64(r)*8, ctxReg(ctx, r))
-	}
-	put64(mc+mcSP, ctxField(ctx, ctxSP))
-	put64(mc+mcPC, ctxField(ctx, ctxELR))
-	put64(mc+mcPstate, ctxField(ctx, ctxSPSR))
-	rec := mc + mcReserved
-	put32(rec, fpsimdMagic)
-	put32(rec+4, fpsimdSize)
-	put32(rec+8, uint32(ctxField(ctx, ctxFPSR)))
-	put32(rec+12, uint32(ctxField(ctx, ctxFPCR)))
-	for q := uint64(0); q < 64; q++ {
-		put64(rec+16+q*8, ctxField(ctx, ctxQ0+uintptr(q)*8))
-	}
-	rec += fpsimdSize
-	if fault {
-		put32(rec, esrMagic)
-		put32(rec+4, esrSize)
-		put64(rec+8, esr)
-		rec += esrSize
-	}
-	put64(rec, 0) // terminator
-	put64(rec+8, 0)
+}
 
-	// Redirect to the handler (Linux setup_return).
-	ctxSetReg(ctx, 0, uint64(sig))
-	ctxSetReg(ctx, 1, frame+sfInfo)
-	ctxSetReg(ctx, 2, uc)
-	ctxSetReg(ctx, 29, frec)
-	ret := uint64(sigreturnTrampPC())
-	if act.flags&saRestorer != 0 {
-		ret = act.restorer
-	}
-	ctxSetReg(ctx, 30, ret)
-	ctxSetField(ctx, ctxSP, frame)
-	ctxSetField(ctx, ctxELR, act.handler)
-
+// handlerEntered updates mask, action and alternate stack once the frame is
+// in place and t is about to run the handler.
+//
+//go:nosplit
+func handlerEntered(t *thread, act *kSigaction, sig int64, switched bool) {
 	t.sigmask |= act.mask
 	if act.flags&saNodefer == 0 {
 		t.sigmask |= sigBit(sig)
@@ -456,72 +372,15 @@ func setupFrame(t *thread, sig int64, code int32, addr, esr uint64, fault bool) 
 		t.altSP, t.altSize, t.altFlags = 0, 0, ssDisable
 	}
 	signalsDeliv++
-	return true
 }
 
-// sysRtSigreturnImpl restores the context saved by setupFrame. It returns ""
-// or why the frame does not parse; the caller then forces SIGSEGV (kept out
-// of this function to bound the nosplit stack depth).
+// restoreMask is rt_sigreturn's part for the mask and the alternate stack
+// (the latter only when not running on it now).
 //
 //go:nosplit
-func sysRtSigreturnImpl(ctx uintptr) string {
-	t := th(cur)
-	frame := ctxField(ctx, ctxSP)
-	sigreturns++
-	// Only the fixed part is required up front; the __reserved records are
-	// validated one by one (Linux parse_user_sigframe). A delivered frame
-	// uses only the records it holds, so the full 4096-byte __reserved area
-	// may extend past the top of the stack it was written on.
-	if frame&15 != 0 || !accessOK(uintptr(frame), sfReserved, false) {
-		return "rt_sigreturn: unreadable signal frame"
-	}
-	uc := frame + sfUC
-	mc := uc + ucMcontext
-	// Parse the __reserved records: exactly one fpsimd_context is required.
-	rec := mc + mcReserved
-	end := rec + reservedLen
-	var fp uint64
-	for rec+8 <= end {
-		if !accessOK(uintptr(rec), 8, false) {
-			return "rt_sigreturn: unreadable context record"
-		}
-		magic, sz := get32(rec), uint64(get32(rec+4))
-		if magic == 0 && sz == 0 {
-			break
-		}
-		if sz < 8 || sz&15 != 0 || rec+sz > end || !accessOK(uintptr(rec), uintptr(sz), false) {
-			fp = 0
-			break
-		}
-		switch magic {
-		case fpsimdMagic:
-			if sz != fpsimdSize || fp != 0 {
-				return "rt_sigreturn: bad fpsimd_context"
-			}
-			fp = rec
-		case esrMagic: // informational, ignored on return (as Linux)
-		default:
-			return "rt_sigreturn: unknown context record"
-		}
-		rec += sz
-	}
-	if fp == 0 {
-		return "rt_sigreturn: missing fpsimd_context"
-	}
-	for r := 0; r < 31; r++ {
-		ctxSetReg(ctx, r, get64(mc+mcRegs+uint64(r)*8))
-	}
-	ctxSetField(ctx, ctxSP, get64(mc+mcSP))
-	ctxSetField(ctx, ctxELR, get64(mc+mcPC))
-	ctxSetField(ctx, ctxSPSR, get64(mc+mcPstate)&pstateUserMask|runtimeSPSRv)
-	ctxSetField(ctx, ctxFPSR, uint64(get32(fp+8)))
-	ctxSetField(ctx, ctxFPCR, uint64(get32(fp+12)))
-	for q := uint64(0); q < 64; q++ {
-		ctxSetField(ctx, ctxQ0+uintptr(q)*8, get64(fp+16+q*8))
-	}
+func restoreMask(t *thread, frame, uc uint64) {
 	t.sigmask = get64(uc+ucSigmask) &^ unblockable
 	t.hasSavedMask = false
-	// restore_altstack: only when not running on the alternate stack now.
 	if !onAltStack(t, frame) {
 		ssp, sfl, ssz := get64(uc+ucStack), uint64(get32(uc+ucStack+8)), get64(uc+ucStack+16)
 		if sfl&ssDisable != 0 {
@@ -530,13 +389,17 @@ func sysRtSigreturnImpl(ctx uintptr) string {
 			t.altSP, t.altSize, t.altFlags = ssp, ssz, sfl&ssAutodisarm
 		}
 	}
-	return ""
 }
 
-const minSigStkSz = 5120
+// onAltStack reports whether sp lies on t's alternate signal stack.
+//
+//go:nosplit
+func onAltStack(t *thread, sp uint64) bool {
+	return t.altSize != 0 && sp-t.altSP <= t.altSize && sp > t.altSP
+}
 
-// Implemented in entry_arm64.s: MOVD $139, R8; SVC (used when a handler has
-// no SA_RESTORER, in place of the Linux vDSO trampoline).
+// Implemented in entry_<arch>.s: the rt_sigreturn syscall, for a handler
+// without SA_RESTORER (arm64: in place of the Linux vDSO trampoline).
 func sigreturnTramp()
 func sigreturnTrampPC() uintptr
 
@@ -556,41 +419,5 @@ func get32(a uint64) uint32 { return *(*uint32)(unsafe.Pointer(uintptr(a))) }
 func zero(a, n uint64) {
 	for i := uint64(0); i < n; i += 8 {
 		put64(a+i, 0)
-	}
-}
-
-// signalSyscallFault maps a synchronous exception of the runtime domain to
-// its Linux signal (arch/arm64/mm/fault.c, traps.c).
-//
-//go:nosplit
-func faultSignal(ctx uintptr, esr uint64) {
-	if efiInCall(uintptr(ctxField(ctx, ctxSP))) {
-		fatalCtx("exception in a UEFI runtime service", ctx) // firmware state unknown: no recovery
-	}
-	ec := (esr >> 26) & 0x3f
-	far := ctxField(ctx, ctxFAR)
-	switch ec {
-	case arm64.ECDAbortCur, arm64.ECIAbortCur:
-		fsc := esr & 0x3f
-		switch {
-		case fsc == 0x21: // alignment fault
-			forceSignal(sigBUS, busAdraln, far, "SIGBUS: alignment fault in runtime domain")
-		case fsc >= 0x0c && fsc <= 0x0f: // permission fault
-			forceSignal(sigSEGV, segvAccerr, far, "SIGSEGV: permission fault in runtime domain")
-		case findVMA(uintptr(far)) >= 0: // mapped, but the access is not allowed
-			forceSignal(sigSEGV, segvAccerr, far, "SIGSEGV: access not permitted by the mapping")
-		default:
-			forceSignal(sigSEGV, segvMaperr, far, "SIGSEGV: invalid memory access in runtime domain")
-		}
-	case arm64.ECPCAlign:
-		forceSignal(sigBUS, busAdraln, ctxField(ctx, ctxELR), "SIGBUS: PC alignment fault in runtime domain")
-	case arm64.ECSPAlign:
-		forceSignal(sigBUS, busAdraln, ctxField(ctx, ctxSP), "SIGBUS: SP alignment fault in runtime domain")
-	case arm64.ECBRK:
-		forceSignal(sigTRAP, trapBrkpt, ctxField(ctx, ctxELR), "SIGTRAP: BRK in runtime domain")
-	case 0: // unknown / undefined instruction
-		forceSignal(sigILL, illIllopc, ctxField(ctx, ctxELR), "SIGILL: undefined instruction in runtime domain")
-	default:
-		fatalCtx("unhandled synchronous exception class", ctx)
 	}
 }

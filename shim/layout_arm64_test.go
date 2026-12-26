@@ -66,11 +66,11 @@ func TestBootinfoLayout(t *testing.T) {
 func TestContextLayout(t *testing.T) {
 	c := defines(t, "ctx_arm64.h")
 	want := map[string]uint64{
-		"CTX_X0": ctxX0, "CTX_X30": ctxX30, "CTX_SP": ctxSP, "CTX_ELR": ctxELR, "CTX_SPSR": ctxSPSR,
-		"CTX_TPIDR0": ctxTPIDR0, "CTX_FPSR": ctxFPSR, "CTX_FPCR": ctxFPCR, "CTX_ESR": ctxESR,
+		"CTX_X0": ctxX0, "CTX_X30": ctxX30, "CTX_SP": ctxSP, "CTX_ELR": ctxPC, "CTX_SPSR": ctxFlags,
+		"CTX_TPIDR0": ctxTLS, "CTX_FPSR": ctxFPSR, "CTX_FPCR": ctxFPCR, "CTX_ESR": ctxESR,
 		"CTX_FAR": ctxFAR, "CTX_Q0": ctxQ0, "CTX_SIZE": ctxSize,
-		"KIND_SP0_SYNC": kindSP0Sync, "KIND_SP0_IRQ": kindSP0IRQ, "KIND_SP0_FIQ": kindSP0FIQ,
-		"KIND_SP0_SERROR": kindSP0SError, "KIND_SPX_SYNC": kindSPXSync, "KIND_LOWER_SYNC": kindLowerSync, "KIND_LOWER_IRQ": kindLowerIRQ, "KIND_LOWER_OTHER": kindLowerOther, "KIND_LOWER_A32": kindLowerA32,
+		"KIND_SP0_SYNC": kindSync, "KIND_SP0_IRQ": kindIRQ, "KIND_SP0_FIQ": kindFIQ,
+		"KIND_SP0_SERROR": kindSError, "KIND_SPX_SYNC": kindNested, "KIND_LOWER_SYNC": kindUserSync, "KIND_LOWER_IRQ": kindUserIRQ, "KIND_LOWER_OTHER": kindUserOther, "KIND_LOWER_A32": kindBad,
 		"EMERG_STACK_SIZE": emergStackSize,
 	}
 	for k, v := range want {

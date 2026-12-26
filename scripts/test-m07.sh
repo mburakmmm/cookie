@@ -105,12 +105,12 @@ openrc_boot() { # img log kernel(cookie|linux)
 }
 openrc_text() { tr -d '\r' < "$1" | sed -n '/OpenRC .* is starting up/,/Requesting system poweroff/p' | sed -E 's/starting up Linux [^ ]+/starting up Linux <release>/'; }
 openrc() { # cookie|linux: the install boot, then the OpenRC boot
-  local k=$1 img l
+  local k=$1 img l rc=0
   img="$out/openrc-$k.img"; "$ROOT/scripts/mkalpinedisk.sh" "$img" >/dev/null
   if [ $k = linux ]; then l=$(FEED="$feed" DISK="$img" NET=1 "$ROOT/scripts/linux-ref.sh" m07 2>>"$out/linux-ref.err") && cp "$l" "$out/openrc-$k-install.log"
   else env TIMEOUT=900 FEED="$feed" DISK="$img" NET=1 RNG=1 SMP=2 LOG="$out/openrc-$k-install.log" "$ROOT/scripts/run.sh" m07 >/dev/null 2>&1; fi
   openrc_boot "$img" "$out/openrc-$k.log" $k
-  LC_ALL=C "$E2/e2fsck" -fn "$img" > "$out/openrc-$k.fsck" 2>&1; echo $? > "$out/openrc-$k.fsckrc"
+  LC_ALL=C "$E2/e2fsck" -fn "$img" > "$out/openrc-$k.fsck" 2>&1 || rc=$?; echo $rc > "$out/openrc-$k.fsckrc"
   rm -f "$img"
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -49,6 +50,7 @@ func splice() {
 	os.WriteFile("/splice", []byte("0123456789"), 0o644)
 	f, _ := os.OpenFile("/splice", os.O_RDWR, 0)
 	fd := f.Fd()
+	defer runtime.KeepAlive(f)
 	off := int64(3)
 
 	say("nothing", call(spl, 99, 0, 98, 0, 0, 0), call(tee, 99, 98, 0, 0))
@@ -94,6 +96,32 @@ func splice() {
 	// Waiting: for data, for the end, for space.
 	go func() { time.Sleep(100 * time.Millisecond); put(w, "late") }()
 	say("waits for data", call(spl, r, 0, w2, 0, 10, 0), get(r2))
+	// A signal with SA_RESTART (the garbage collector's) while it waits: the
+	// call starts again, with the arguments it had.
+	bad, stop := "", make(chan bool)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				close(stop)
+				return
+			default:
+				runtime.GC()
+			}
+		}
+	}()
+	for i := 0; i < 600; i++ {
+		go func() { time.Sleep(time.Duration(i%3) * time.Millisecond); put(w, "late") }()
+		if n := call(spl, r, 0, w2, 0, 10, 0); n != "4" {
+			bad = n
+			time.Sleep(10 * time.Millisecond)
+			get(r)
+		}
+		get(r2)
+	}
+	stop <- true
+	<-stop
+	say("waits, with signals", bad)
 	put(w, "all")
 	syscall.Close(int(w))
 	say("last data", call(spl, r, 0, w2, 0, 10, 0), get(r2))

@@ -1,11 +1,10 @@
 package shim
 
 import (
+	"runtime"
 	"unsafe"
 
-	"cookie/arch/arm64"
-	"cookie/platform/fdt"
-	"cookie/platform/qemuvirt"
+	"cookie/arch"
 )
 
 // Bootinfo layout (mirror of arch/arm64/boot/bootinfo.h; layout_test.go).
@@ -52,11 +51,7 @@ const (
 )
 
 const (
-	// Runtime-domain main thread stack (grows down, demand paged).
-	stackTop  = 0x0000fffffff00000
-	stackSize = 8 << 20
-
-	// Per-CPU trap stack in TTBR1 with an unmapped guard page below it.
+	// Per-CPU trap stack with an unmapped guard page below it.
 	trapStackBase  = 0xfffff00000000000
 	trapStackPages = 16
 
@@ -66,15 +61,11 @@ const (
 var (
 	bootInfo uintptr
 	hwcap    uint64
-	midr     uint64
 	bootArgv [maxBootArgs]uintptr
 	bootEnvp [maxBootArgs]uintptr
 	bootArgc int
 	bootEnvc int
-	fdtCPUs  int
 	elfEntry uintptr
-	rtcVA    uintptr
-	psciVer  uint64
 )
 
 //go:nosplit
@@ -95,8 +86,7 @@ func bootInit(info uintptr) uintptr {
 	}
 	physOff = uintptr(bi(biPhysOff))
 	uartVA = physOff + uintptr(bi(biUARTPA))
-	logs("Cookie Shim M00 (stock Go linux/arm64 runtime host)")
-	logDec("boot EL=", bi(biCurrentEL))
+	logs("Cookie Shim M00 (stock Go linux/" + runtime.GOARCH + " runtime host)")
 	if rc := bootInitPlatform(); rc != 0 {
 		fatalMsg("shim boot initialisation failed, code", uint64(rc))
 	}
@@ -111,131 +101,11 @@ func bootInit(info uintptr) uintptr {
 	return 0
 }
 
-// fdtLimit bounds the FDT by its own totalsize (recorded by the stub):
-// UEFI firmware pads the tree it hands over (EDK2: several MiB); QEMU's
-// is under 1 MiB. At most 16 MiB.
-//
-//go:nosplit
-func fdtLimit() uint32 {
-	n := uint32(min(bi(biDTBSize), 16<<20))
-	if n < 1<<20 {
-		n = 1 << 20
-	}
-	if n > 16<<20 {
-		n = 16 << 20
-	}
-	return n
-}
-
-//go:nosplit
-func bootInitPlatform() uintptr {
-	// PSCI conduit first, so every later failure can power off cleanly.
-	blob, ok := fdt.Open(physOff+uintptr(bi(biDTBPA)), fdtLimit())
-	if !ok {
-		logs("FATAL: FDT invalid")
-		return 4
-	}
-	if n, ok := blob.FindNode("/psci"); ok {
-		if p, ok := blob.Prop(n, "method"); ok && fdt.PropStringEq(p, "smc") {
-			psciSMC = true
-		}
-	} else {
-		logs("FATAL: no /psci node (controlled shutdown impossible)")
-		return 5
-	}
-	psciVer = qemuvirt.PSCIVersion(psciSMC)
-	logHex("PSCI version=", psciVer)
-
-	memBase = uintptr(bi(biMemBase))
-	memEnd = memBase + uintptr(bi(biMemSize))
-	bumpNext = uintptr(bi(biAllocNext))
-	ttbr0Root = uintptr(bi(biTTBR0))
-	ttbr1Root = uintptr(bi(biTTBR1))
-	framesTotal = uint64(memEnd-bumpNext) >> arm64.PageShift
-	logDec("free frames at handoff=", framesTotal)
-	if rc := checkReserved(blob); rc != 0 {
-		return rc
-	}
-
-	pciInit(blob)
-
-	// AT_RANDOM / getrandom need real entropy (FEAT_RNG or virtio-rng).
-	if rc := entropyInit(blob); rc != 0 {
-		return rc
-	}
-	isar0 := arm64.ReadIDAA64ISAR0()
-	hwcap = arm64.HWCAPFromID(isar0, arm64.ReadIDAA64ISAR1(), arm64.ReadIDAA64PFR0())
-	midr = arm64.ReadMIDR()
-	logHex("AT_HWCAP=", hwcap)
-	logHex("MIDR_EL1=", midr)
-
-	cntFreq = arm64.ReadCNTFRQ()
-	if cntFreq == 0 {
-		logs("FATAL: CNTFRQ_EL0 is zero")
-		return 3
-	}
-	bootCount = arm64.ReadCNTVCT()
-	logDec("CNTFRQ=", cntFreq)
-
-	// FDT: bootargs, RTC, CPU count.
-	fdtCPUs = blob.CountDeviceType("/cpus", "cpu")
-	logDec("FDT cpus=", uint64(fdtCPUs))
-	if rc := irqInit(blob); rc != 0 {
-		return rc
-	}
-	devInit(blob) // virtio devices for kernel drivers (M06)
-	devInitPCI()
-	watchdogInit()
-	if n, ok := blob.FindCompatible("arm,pl031"); ok {
-		if p, ok := blob.Prop(n, "reg"); ok {
-			if pa, _, ok := fdt.Reg(p, 0); ok {
-				va := physOff + uintptr(pa)
-				if translate(ttbr1Root, va&^(arm64.PageSize-1)) == 0 &&
-					!mapPage(ttbr1Root, va&^(arm64.PageSize-1), uintptr(pa)&^(arm64.PageSize-1), attrDevice) {
-					return 6
-				}
-				rtcVA = va
-			}
-		}
-	}
-	if rtcVA != 0 {
-		realtimeBase = uint64(qemuvirt.RTCSeconds(rtcVA)) * 1000000000
-		logDec("RTC epoch seconds=", realtimeBase/1000000000)
-	} else {
-		logs("no PL031 RTC: CLOCK_REALTIME starts at the epoch")
-	}
-
-	// Runtime-domain VMAs: ELF segments as loaded by the stub.
-	nseg := int(bi(biNSeg))
-	for i := 0; i < nseg && i < biMaxSegs; i++ {
-		base := uintptr(biSegs + i*biSegSize)
-		start, end, flags := uintptr(bi(base)), uintptr(bi(base+8)), bi(base+16)
-		var prot uint32
-		if flags&4 != 0 {
-			prot |= protRead
-		}
-		if flags&2 != 0 {
-			prot |= protWrite
-		}
-		if flags&1 != 0 {
-			prot |= protExec
-		}
-		if !vmaAdd(start, end, prot, vmaImage) {
-			return 7
-		}
-	}
-	elfEntry = uintptr(bi(biELFEntry))
-
-	efiInit() // before any frame is freed (contiguous buffers)
-	return 0
-}
-
 // bootInitRuntime finishes the runtime domain once all CPUs are up.
 //
 //go:nosplit
 func bootInitRuntime() uintptr {
-	userInit(true) // PAN + user-copy fixup PCs (M03); sets the runtime SPSR
-	blob, _ := fdt.Open(physOff+uintptr(bi(biDTBPA)), fdtLimit())
+	userInit(true) // user access control and copy fixup PCs (M03)
 	// Drop the stub's identity mapping from TTBR0 (2 MiB blocks).
 	if !unmapIdentity(uintptr(bi(biIdentStart)), uintptr(bi(biIdentEnd))) {
 		logs("FATAL: identity map removal failed")
@@ -245,17 +115,17 @@ func bootInitRuntime() uintptr {
 	// Trap stack with guard page.
 	for i := uintptr(1); i <= trapStackPages; i++ {
 		pa := allocFrame()
-		if pa == 0 || !mapPage(ttbr1Root, trapStackBase+i*arm64.PageSize, pa, attrNormalRW) {
+		if pa == 0 || !mapPage(kRoot, trapStackBase+i*arch.PageSize, pa, arch.PTERuntimeRW) {
 			return 9
 		}
 	}
-	biSet(biOutTrapSP, uint64(trapStackBase+(trapStackPages+1)*arm64.PageSize))
+	biSet(biOutTrapSP, uint64(trapStackBase+(trapStackPages+1)*arch.PageSize))
 
 	// Main thread stack + Linux initial process stack.
 	if !vmaAdd(stackTop-stackSize, stackTop, protRead|protWrite, vmaStack) {
 		return 10
 	}
-	parseBootargs(blob)
+	parseBootargs()
 	sp, ok := buildInitialStack()
 	if !ok {
 		logs("FATAL: initial stack construction failed")
@@ -274,12 +144,13 @@ func bootInitRuntime() uintptr {
 	cur = 0
 	liveThreads, maxLive = 1, 1
 	slotHi = 1
-	arm64.SetTPIDREL1(uint64(uintptr(unsafe.Pointer(t))))
+	enterRuntime(uintptr(unsafe.Pointer(t)), elfEntry, sp)
+	arch.SetThread(uint64(uintptr(unsafe.Pointer(t))))
 	now := monoTicks()
 	cpuAt(0).cur, cpuAt(0).curAcct, cpuAt(0).runStart, cpuAt(0).sliceEnd = 0, true, now, now+sliceTicks
-	arm64.DSBSY()
+	arch.Barrier()
 	*(*uint32)(unsafe.Pointer(&schedReady)) = 1
-	arm64.DSBSY()
+	arch.Barrier()
 
 	logHex("entering stock Go runtime at ELF entry ", uint64(elfEntry))
 	return 0
@@ -290,33 +161,34 @@ func bootInitRuntime() uintptr {
 //go:nosplit
 func unmapIdentity(start, end uintptr) bool {
 	for va := start; va < end; va += 2 << 20 {
-		table := ttbr0Root
+		table := rtRoot
 		for level := uintptr(0); level < 2; level++ {
 			d := *pteAt(table, va>>(39-9*level))
-			if d&arm64.PTEValid == 0 || d&arm64.PTETable == 0 {
+			if d&arch.PTEValid == 0 || arch.PTEBlock(d) {
 				return false
 			}
-			table = uintptr(d & arm64.PTEAddrMask)
+			table = uintptr(d & arch.PTEAddrMask)
 		}
 		e := pteAt(table, va>>21)
-		if *e&(arm64.PTEValid|arm64.PTETable) != arm64.PTEValid { // must be a block
+		if *e&arch.PTEValid == 0 || !arch.PTEBlock(*e) {
 			return false
 		}
 		*e = 0
 	}
-	arm64.TLBIAll()
+	flushAll()
+	flushDone()
 	return true
 }
 
 // ---------------------------------------------------------------------------
-// Initial process stack (Linux/arm64 ELF ABI): argc, argv[], NULL, envp[],
+// Initial process stack (the Linux ELF ABI): argc, argv[], NULL, envp[],
 // NULL, auxv pairs, AT_NULL; strings and AT_RANDOM bytes above.
 // ---------------------------------------------------------------------------
 
 var bootargsPtr, bootargsLen uintptr
 
 //go:nosplit
-func parseBootargs(b fdt.Blob) {
+func parseBootargs() {
 	if pa := uintptr(bi(biCmdlinePA)); pa != 0 { // UEFI load options (EFI stub)
 		bootargsPtr = physOff + pa
 		for bootargsLen < 4095 && *(*byte)(unsafe.Pointer(bootargsPtr + bootargsLen)) != 0 {
@@ -329,15 +201,9 @@ func parseBootargs(b fdt.Blob) {
 		putc('\n')
 		return
 	}
-	n, ok := b.FindNode("/chosen")
-	if !ok {
+	if bootargsPtr, bootargsLen = firmwareBootargs(); bootargsLen == 0 {
 		return
 	}
-	p, ok := b.Prop(n, "bootargs")
-	if !ok || p.Len == 0 {
-		return
-	}
-	bootargsPtr, bootargsLen = p.Ptr, uintptr(p.Len)
 	puts("[shim] bootargs: ")
 	for i := uintptr(0); i < bootargsLen; i++ {
 		c := *(*byte)(unsafe.Pointer(bootargsPtr + i))
@@ -419,13 +285,13 @@ func parseInt(p, n uintptr) int64 {
 func buildInitialStack() (uintptr, bool) {
 	// Pre-fault the top 64 KiB used for strings/vectors and the start of
 	// the runtime's g0 frames.
-	for p := uintptr(stackTop - 16*arm64.PageSize); p < stackTop; p += arm64.PageSize {
+	for p := uintptr(stackTop - 16*arch.PageSize); p < stackTop; p += arch.PageSize {
 		if ok, _ := faultIn(p, true); !ok {
 			return 0, false
 		}
 	}
 	stackCursor = stackTop - 16
-	platform := pushString("aarch64")
+	platform := pushString(platformName)
 	execfn := pushString("/cookie-kernel")
 	bootArgv[0] = execfn
 	bootArgc, bootEnvc = 1, 0
@@ -460,7 +326,7 @@ func buildInitialStack() (uintptr, bool) {
 		if hasPrefix(tok, n, "shim.") {
 			if hasPrefix(tok, n, "shim.prof=1") {
 				profOn = true
-				profStart(bootRD)
+				profStart()
 				logs("sampling profiler enabled")
 			}
 			if hasPrefix(tok, n, "shim.trace=1") {
@@ -520,7 +386,7 @@ func buildInitialStack() (uintptr, bool) {
 	auxv(3, bi(biELFPhdr))  // AT_PHDR
 	auxv(4, 56)             // AT_PHENT
 	auxv(5, bi(biELFPhnum)) // AT_PHNUM
-	auxv(6, arm64.PageSize) // AT_PAGESZ
+	auxv(6, arch.PageSize)  // AT_PAGESZ
 	auxv(7, 0)              // AT_BASE (no interpreter)
 	auxv(8, 0)              // AT_FLAGS
 	auxv(9, uint64(elfEntry))
@@ -559,52 +425,4 @@ func put(v uint64) {
 func auxv(tag, val uint64) {
 	put(tag)
 	put(val)
-}
-
-// checkReserved verifies that no firmware reservation (/memreserve/ entries,
-// /reserved-memory children) and not the DTB itself lies in the frame
-// allocator's range [bumpNext, memEnd). Carving holes out of the allocator is
-// not implemented, so an overlap is a reported boot failure, never ignored.
-//
-//go:nosplit
-func checkReserved(blob fdt.Blob) uintptr {
-	lo, hi := uint64(bumpNext), uint64(memEnd)
-	overlap := func(a, s uint64) bool { return s != 0 && a < hi && a+s > lo }
-	n := 0
-	for i := 0; i < 64; i++ {
-		a, sz, ok := blob.MemReserve(i)
-		if !ok {
-			break
-		}
-		n++
-		if overlap(a, sz) {
-			logHex("FATAL: /memreserve/ inside allocatable RAM at ", a)
-			return 12
-		}
-	}
-	for i := 0; i < 64; i++ {
-		node, ok := blob.NthChild("/reserved-memory", i)
-		if !ok {
-			break
-		}
-		p, ok := blob.Prop(node, "reg")
-		if !ok {
-			continue // dynamically placed pool: nothing allocated yet
-		}
-		a, sz, ok := fdt.Reg(p, 0)
-		if !ok {
-			continue
-		}
-		n++
-		if overlap(a, sz) {
-			logHex("FATAL: /reserved-memory region inside allocatable RAM at ", a)
-			return 12
-		}
-	}
-	if overlap(bi(biDTBPA), bi(biDTBSize)) {
-		logs("FATAL: DTB lies inside allocatable RAM")
-		return 12
-	}
-	logDec("firmware memory reservations checked: ", uint64(n))
-	return 0
 }

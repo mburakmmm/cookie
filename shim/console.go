@@ -1,14 +1,10 @@
 package shim
 
-import (
-	"cookie/platform/qemuvirt"
-)
-
 // uartVA is the physmap address of the PL011 (from the FDT via the stub).
 var uartVA uintptr
 
 //go:nosplit
-func putc(c byte) { qemuvirt.UARTPutc(uartVA, c) }
+func putc(c byte) { uartPutc(c) }
 
 //go:nosplit
 func puts(s string) {

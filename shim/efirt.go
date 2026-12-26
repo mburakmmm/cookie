@@ -14,7 +14,7 @@ package shim
 //     data read/write never-execute, MMIO as Device memory;
 //   - an argument buffer and a stack (frames from the boot allocator);
 // and whose upper half is copied from the runtime root before each call
-// (the calling code and the shim stay mapped). arm64.EFICall switches to
+// (the calling code and the shim stay mapped). arch.EFICall switches to
 // it with every exception masked. Calls are serialised by efiLock; the
 // buffers belong to the call holding it.
 //
@@ -25,7 +25,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 const (
@@ -70,10 +70,8 @@ const (
 	efiBufAux    = 2080 // UINT64 x3 (QueryVariableInfo)
 	efiBufData   = 4096
 	EFINameMax   = 1024 // CHAR16 units, NUL included
-	EFIDataMax   = efiBufPages*arm64.PageSize - efiBufData
+	EFIDataMax   = efiBufPages*arch.PageSize - efiBufData
 	efiStatusErr = 1 << 63
-
-	attrIdentRWX = arm64.PTEValid | arm64.PTETable | arm64.PTEAttrIdx1 | arm64.PTESHInner | arm64.PTEAF | arm64.PTEUXN | arm64.PTENG
 )
 
 // EFI_STATUS values the kernel interprets (UEFI 2.10 Appendix D).
@@ -151,21 +149,21 @@ func efiInit() {
 		typ := uint32(efiRead64(d + efiMDType))
 		start := uintptr(efiRead64(d + efiMDStart))
 		pages := uintptr(efiRead64(d + efiMDPages))
-		if start&(arm64.PageSize-1) != 0 || pages == 0 || start+pages<<arm64.PageShift > rtVABase ||
-			(start < memEnd && start+pages<<arm64.PageShift > memBase) {
+		if start&(arch.PageSize-1) != 0 || pages == 0 || start+pages<<arch.PageShift > rtVABase ||
+			(start < memEnd && start+pages<<arch.PageShift > memBase) {
 			logHex("EFI: unusable runtime region at ", uint64(start))
 			return
 		}
 		for pg := uintptr(0); pg < pages; pg++ {
-			pa := start + pg<<arm64.PageShift
+			pa := start + pg<<arch.PageShift
 			var attr uint64
 			switch typ {
 			case efiTypeMMIO, efiTypeMMIOPt:
-				attr = attrDevice | arm64.PTENG
+				attr = arch.PTEDevice | arch.PTENG
 			case efiTypeRTCode:
 				attr = efiCodeAttr(mat+16, matN, matSz, pa)
 			default:
-				attr = attrNormalRW | arm64.PTENG
+				attr = arch.PTERuntimeRW | arch.PTENG
 			}
 			if attr == 0 {
 				continue // read-protected (RP) page: left unmapped
@@ -183,22 +181,22 @@ func efiInit() {
 	prev := first
 	for i := 1; i < efiBufPages+efiStkPages; i++ {
 		pa := allocFrame()
-		if pa != prev+arm64.PageSize {
+		if pa != prev+arch.PageSize {
 			logs("EFI: no contiguous buffer, runtime services unavailable")
 			return
 		}
 		prev = pa
 	}
 	for i := uintptr(0); i < efiBufPages+efiStkPages; i++ {
-		pa := first + i<<arm64.PageShift
-		if !mapPage(root, pa, pa, attrNormalRW|arm64.PTENG) {
+		pa := first + i<<arch.PageShift
+		if !mapPage(root, pa, pa, arch.PTERuntimeRW|arch.PTENG) {
 			logs("EFI: cannot map the argument buffer")
 			return
 		}
 	}
 	efi.root = root
 	efi.buf = first
-	efi.stack = first + (efiBufPages+efiStkPages)<<arm64.PageShift
+	efi.stack = first + (efiBufPages+efiStkPages)<<arch.PageShift
 	// The services table must be runtime memory (EFICall reads it under
 	// the EFI root).
 	if !efiMapped(descs, dsz, nd, efi.rt, efiRTQueryVarInfo+8) {
@@ -217,7 +215,7 @@ func efiCodeAttr(ents uintptr, n int, sz uintptr, pa uintptr) uint64 {
 	for i := 0; i < n; i++ {
 		e := ents + uintptr(i)*sz
 		start := uintptr(efiRead64(e + efiMDStart))
-		end := start + uintptr(efiRead64(e+efiMDPages))<<arm64.PageShift
+		end := start + uintptr(efiRead64(e+efiMDPages))<<arch.PageShift
 		if pa < start || pa >= end {
 			continue
 		}
@@ -226,14 +224,14 @@ func efiCodeAttr(ents uintptr, n int, sz uintptr, pa uintptr) uint64 {
 		case a&efiAttrRP != 0:
 			return 0
 		case a&efiAttrRO != 0 && a&efiAttrXP == 0:
-			return attrIdentRWX | arm64.PTEAPRO // read/execute
+			return arch.PTEFirmwareRX // read/execute
 		case a&efiAttrRO != 0:
-			return attrNormalRO | arm64.PTENG
+			return arch.PTERuntimeRO | arch.PTENG
 		default:
-			return attrNormalRW | arm64.PTENG // XP, or neither (no RWX under WXN)
+			return arch.PTERuntimeRW | arch.PTENG // XP, or neither (no RWX under WXN)
 		}
 	}
-	return attrNormalRW | arm64.PTENG // not described: data, never executed
+	return arch.PTERuntimeRW | arch.PTENG // not described: data, never executed
 }
 
 // efiMapped reports whether [pa, pa+n) lies inside one runtime region.
@@ -243,7 +241,7 @@ func efiMapped(descs, dsz uintptr, nd int, pa, n uintptr) bool {
 	for i := 0; i < nd; i++ {
 		d := descs + uintptr(i)*dsz
 		start := uintptr(efiRead64(d + efiMDStart))
-		end := start + uintptr(efiRead64(d+efiMDPages))<<arm64.PageShift
+		end := start + uintptr(efiRead64(d+efiMDPages))<<arch.PageShift
 		if pa >= start && pa+n <= end {
 			return true
 		}
@@ -253,16 +251,16 @@ func efiMapped(descs, dsz uintptr, nd int, pa, n uintptr) bool {
 
 // efiCall runs the runtime service at offset off of the services table,
 // with efiMu held by the caller. The function pointer is read by
-// arm64.EFICall under the EFI root (the table is firmware memory, outside
+// arch.EFICall under the EFI root (the table is firmware memory, outside
 // the direct map).
 //
 //go:nosplit
 func efiCall(off uintptr, a0, a1, a2, a3, a4 uint64) uint64 {
 	for k := uintptr(256); k < 512; k++ {
-		*pteAt(efi.root, k) = *pteAt(ttbr0Root, k)
+		*pteAt(efi.root, k) = *pteAt(rtRoot, k)
 	}
-	arm64.PTEStoreBarrier()
-	return arm64.EFICall(uint64(efi.root), uint64(efi.stack), uint64(efi.rt+off), a0, a1, a2, a3, a4)
+	arch.PTEStoreBarrier()
+	return arch.EFICall(uint64(efi.root), uint64(efi.stack), uint64(efi.rt+off), a0, a1, a2, a3, a4)
 }
 
 // efiInCall reports whether an exception context is inside a runtime
@@ -271,7 +269,7 @@ func efiCall(off uintptr, a0, a1, a2, a3, a4 uint64) uint64 {
 //
 //go:nosplit
 func efiInCall(sp uintptr) bool {
-	return efi.root != 0 && sp > efi.stack-efiStkPages<<arm64.PageShift && sp <= efi.stack
+	return efi.root != 0 && sp > efi.stack-efiStkPages<<arch.PageShift && sp <= efi.stack
 }
 
 // EFIBooted reports whether the kernel was started by UEFI firmware.

@@ -239,7 +239,7 @@ func (k *Kernel) serve(t *Thread) {
 		case shim.UpSyscall:
 			k.syscalls.Add(1)
 			t.p.syscalls++
-			nr := t.regs.X[8]
+			nr, _ := t.regs.Syscall()
 			k.syscall(t)
 			if k.perf.nr == nil {
 				k.perf.nr = map[uint64]*perfCount{}

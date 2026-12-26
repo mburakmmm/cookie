@@ -8,7 +8,7 @@ package gicv3
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 const (
@@ -143,11 +143,11 @@ func (g *GIC) InitCPU(rd uintptr) bool {
 	}
 	w32(rd+gicrICENABLE, 0xffffffff)
 	w32(rd+gicrIGROUPR0, 0xffffffff)
-	arm64.WriteICCSRE(arm64.ReadICCSRE() | 1)
-	if arm64.ReadICCSRE()&1 == 0 {
+	arch.WriteICCSRE(arch.ReadICCSRE() | 1)
+	if arch.ReadICCSRE()&1 == 0 {
 		return false // system-register interface disabled by a higher EL
 	}
-	arm64.GICCPUIfEnable()
+	arch.GICCPUIfEnable()
 	return true
 }
 

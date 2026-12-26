@@ -3,8 +3,7 @@ package shim
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
-	"cookie/platform/gicv3"
+	"cookie/arch"
 )
 
 // ---------------------------------------------------------------------------
@@ -38,8 +37,6 @@ const (
 	UpInterrupt = 3 // the kernel asked to see the task (Kick): signals, exit
 	UpAsync     = 4 // SError/FIQ taken from EL0
 
-	userSPSR = 0 // EL0t, D/A/I/F unmasked
-
 	ProtRead  = 1
 	ProtWrite = 2
 	ProtExec  = 4
@@ -61,32 +58,32 @@ var (
 	userPages uint64
 
 	copyFromPC, copyToPC, copyFaultPC uintptr
-	panEnabled                        bool
-	runtimeSPSRv                      uint64 = runtimeSPSR
+	panEnabled                        bool // the kernel cannot touch user pages by accident
+	userCopyFaults                    uint64
 )
 
 //go:nosplit
 func mmAt(i int) *mmState { return &mms[i&(maxMMs-1)] }
 
-// mmTTBR is the TTBR0 value of address space i.
+// mmRoot is the root register value of address space i.
 //
 //go:nosplit
-func mmTTBR(i int) uint64 {
+func mmRoot(i int) uint64 {
 	if i <= 0 || i >= maxMMs {
-		return uint64(ttbr0Root)
+		return rootValue(0)
 	}
-	return uint64(mmAt(i).root) | uint64(i)<<48
+	return rootValue(i)
 }
 
-// threadTTBR: a user task runs in its process; a runtime thread in the
+// threadRoot: a user task runs in its process; a runtime thread in the
 // runtime root, or in the process it is copying from/to (copyMM).
 //
 //go:nosplit
-func threadTTBR(t *thread) uint64 {
+func threadRoot(t *thread) uint64 {
 	if t.user {
-		return mmTTBR(t.mm)
+		return mmRoot(t.mm)
 	}
-	return mmTTBR(t.copyMM)
+	return mmRoot(t.copyMM)
 }
 
 // propagateKernelL0 copies a new runtime-root L0 entry into every process
@@ -99,59 +96,7 @@ func propagateKernelL0(idx uintptr, desc uint64) {
 			*pteAt(m.root, idx) = desc
 		}
 	}
-	arm64.PTEStoreBarrier()
-}
-
-//go:nosplit
-func attrUser(prot int) uint64 {
-	a := uint64(arm64.PTEValid | arm64.PTETable | arm64.PTEAttrIdx1 | arm64.PTESHInner | arm64.PTEAF |
-		arm64.PTENG | arm64.PTEAPUser | arm64.PTEPXN)
-	if prot&ProtWrite == 0 {
-		a |= arm64.PTEAPRO
-	}
-	if prot&ProtExec == 0 {
-		a |= arm64.PTEUXN
-	}
-	return a
-}
-
-// copyFaultFixup redirects a fault of an LDTRB/STTRB inside the user-copy
-// routines to their fault exit. Called from handleDataAbort.
-//
-//go:nosplit
-func copyFaultFixup(ctx uintptr) bool {
-	elr := uintptr(ctxField(ctx, ctxELR))
-	inFrom := elr >= copyFromPC && elr < copyFromPC+64
-	inTo := elr >= copyToPC && elr < copyToPC+64
-	if copyFromPC == 0 || !inFrom && !inTo {
-		return false
-	}
-	insn := *(*uint32)(unsafe.Pointer(elr))
-	if insn&arm64.InsnLDTRBMask != arm64.InsnLDTRB && insn&arm64.InsnLDTRBMask != arm64.InsnSTTRB {
-		return false // e.g. the kernel-side store demand-faulting: normal path
-	}
-	ctxSetField(ctx, ctxELR, uint64(copyFaultPC))
-	userCopyFaults++
-	return true
-}
-
-var userCopyFaults uint64
-
-// userInit runs on each CPU once the MMU is up: PAN when available.
-//
-//go:nosplit
-func userInit(boot bool) {
-	if boot {
-		copyFromPC, copyToPC, copyFaultPC = arm64.CopyUserPCs()
-	}
-	arm64.EnableEL0Access()
-	if (arm64.ReadIDAA64MMFR1()>>20)&0xf != 0 {
-		arm64.EnablePAN()
-		if boot {
-			panEnabled = true
-			runtimeSPSRv = runtimeSPSR | 1<<22 // PSTATE.PAN in every runtime thread
-		}
-	}
+	arch.PTEStoreBarrier()
 }
 
 // userTrap handles a synchronous (or SError) exception taken from EL0.
@@ -165,7 +110,7 @@ func userTrap(ctx uintptr, async bool) {
 	kind := uint32(UpFault)
 	if async {
 		kind = UpAsync
-	} else if (ctxField(ctx, ctxESR)>>26)&0x3f == arm64.ECSVC64 {
+	} else if isSyscall(ctx) {
 		kind = UpSyscall
 	}
 	upcall(t, kind)
@@ -207,9 +152,9 @@ func threadIndex(t *thread) int {
 
 //go:nosplit
 func apiLock() uint64 {
-	d := arm64.IRQSave()
+	d := arch.IRQSave()
 	me := cpuIndex() // before the lock: nothing that can fault runs while it is held
-	arm64.SpinLock(&bigLock)
+	spinLock()
 	thisCPU = me
 	lockOwner = int32(me) + 1
 	return d
@@ -219,8 +164,8 @@ func apiLock() uint64 {
 func apiUnlock(d uint64) {
 	kickIdle()
 	lockOwner = 0
-	arm64.SpinUnlock(&bigLock)
-	arm64.IRQRestore(d)
+	arch.SpinUnlock(&bigLock)
+	arch.IRQRestore(d)
 }
 
 // lockOwner is CPU+1 of the bigLock holder, 0 if free: a demand fault
@@ -266,12 +211,13 @@ func NewMM() int {
 		} else {
 			ptFrames++
 			for k := uintptr(256); k < 512; k++ {
-				*pteAt(root, k) = *pteAt(ttbr0Root, k)
+				*pteAt(root, k) = *pteAt(rtRoot, k)
 			}
-			arm64.PTEStoreBarrier()
+			arch.PTEStoreBarrier()
 			m := mmAt(id)
 			m.root, m.used, m.pages = root, true, 0
-			arm64.TLBIASID(uint64(id)) // stale entries of a previous user of this ASID
+			flushMM(id) // stale entries of a previous user of this ASID
+			flushDone()
 		}
 	}
 	apiUnlock(d)
@@ -284,12 +230,13 @@ func NewMM() int {
 func FreeMM(id int) bool {
 	d := apiLock()
 	ok := id > 0 && id < maxMMs && mmAt(id).used && !mmInUse(id)
-	if ok && arm64.ReadTTBR0()&arm64.PTEAddrMask == uint64(mmAt(id).root) {
-		arm64.SetTTBR0(uint64(ttbr0Root)) // this CPU must not keep a root it frees
+	if ok && arch.Root()&arch.PTEAddrMask == uint64(mmAt(id).root) {
+		arch.SetRoot(rootValue(0)) // this CPU must not keep a root it frees
 	}
 	if ok {
 		m := mmAt(id)
-		arm64.TLBIASID(uint64(id)) // no CPU may walk or cache it before frames are reused
+		flushMM(id) // no CPU may walk or cache it before frames are reused
+		flushDone()
 		freeUserTables(m.root)
 		freeFrame(m.root)
 		ptFrames--
@@ -319,25 +266,25 @@ func mmInUse(id int) bool {
 func freeUserTables(root uintptr) {
 	for i0 := uintptr(0); i0 < 256; i0++ {
 		e0 := pteAt(root, i0)
-		if *e0&arm64.PTEValid == 0 {
+		if *e0&arch.PTEValid == 0 {
 			continue
 		}
-		t1 := uintptr(*e0 & arm64.PTEAddrMask)
+		t1 := uintptr(*e0 & arch.PTEAddrMask)
 		for i1 := uintptr(0); i1 < 512; i1++ {
 			e1 := pteAt(t1, i1)
-			if *e1&arm64.PTEValid == 0 {
+			if *e1&arch.PTEValid == 0 {
 				continue
 			}
-			t2 := uintptr(*e1 & arm64.PTEAddrMask)
+			t2 := uintptr(*e1 & arch.PTEAddrMask)
 			for i2 := uintptr(0); i2 < 512; i2++ {
 				e2 := pteAt(t2, i2)
-				if *e2&arm64.PTEValid == 0 {
+				if *e2&arch.PTEValid == 0 {
 					continue
 				}
-				t3 := uintptr(*e2 & arm64.PTEAddrMask)
+				t3 := uintptr(*e2 & arch.PTEAddrMask)
 				for i3 := uintptr(0); i3 < 512; i3++ {
-					if e3 := pteAt(t3, i3); *e3&arm64.PTEValid != 0 && *e3&pteShared == 0 {
-						freeFrame(uintptr(*e3 & arm64.PTEAddrMask)) // shared frames belong to the page cache
+					if e3 := pteAt(t3, i3); *e3&arch.PTEValid != 0 && *e3&pteShared == 0 {
+						freeFrame(uintptr(*e3 & arch.PTEAddrMask)) // shared frames belong to the page cache
 					}
 				}
 				freeFrame(t3)
@@ -358,7 +305,7 @@ func freeUserTables(root uintptr) {
 //
 //go:nosplit
 func Map(id int, va uintptr, prot int, src unsafe.Pointer, n uintptr) int {
-	if va&(arm64.PageSize-1) != 0 || va >= rtVABase || va < arm64.PageSize || n > arm64.PageSize || id <= 0 || id >= maxMMs {
+	if va&(arch.PageSize-1) != 0 || va >= rtVABase || va < arch.PageSize || n > arch.PageSize || id <= 0 || id >= maxMMs {
 		return 1
 	}
 	if n > 0 {
@@ -379,20 +326,20 @@ func Map(id int, va uintptr, prot int, src unsafe.Pointer, n uintptr) int {
 			memmoveBytes(p2v(pa), uintptr(src), n)
 		}
 		if prot&ProtExec != 0 {
-			arm64.DCCleanRange(uint64(p2v(pa)), arm64.PageSize)
+			arch.CleanCode(uint64(p2v(pa)), arch.PageSize)
 		}
 		slot, ok, _ := walk(m.root, va, true)
 		if !ok {
 			freeFrame(pa)
 			r = 3
-		} else if *slot&arm64.PTEValid != 0 {
+		} else if *slot&arch.PTEValid != 0 {
 			freeFrame(pa)
 			r = 2
 		} else {
-			*slot = uint64(pa) | attrUser(prot)
-			arm64.PTEStoreBarrier()
+			*slot = uint64(pa) | arch.PTEUser(prot&ProtWrite != 0, prot&ProtExec != 0)
+			arch.PTEStoreBarrier()
 			if prot&ProtExec != 0 {
-				arm64.ICacheInvalidateAll()
+				arch.SyncCode()
 			}
 			m.pages++
 			userPages++
@@ -421,26 +368,26 @@ func Unmap(id int, va, n uintptr) (freed uint64) {
 	m := mmAt(id)
 	if m.used {
 		end := va + n
-		for p := va &^ (arm64.PageSize - 1); p < end; p += arm64.PageSize {
+		for p := va &^ (arch.PageSize - 1); p < end; p += arch.PageSize {
 			slot, ok, _ := walk(m.root, p, false)
 			if !ok { // no table: nothing up to the next 2 MiB boundary
-				p = p&^(2<<20-1) + 2<<20 - arm64.PageSize
+				p = p&^(2<<20-1) + 2<<20 - arch.PageSize
 				continue
 			}
-			if *slot&arm64.PTEValid == 0 {
+			if *slot&arch.PTEValid == 0 {
 				continue
 			}
 			desc := *slot
-			pa := uintptr(desc & arm64.PTEAddrMask)
 			*slot = 0
-			arm64.TLBIVAASID(uint64(p), uint64(id))
+			flushMMVA(id, p)
 			if desc&pteShared == 0 {
-				freeFrame(pa)
+				freeAfterFlush(uintptr(desc & arch.PTEAddrMask))
 				m.pages--
 				userPages--
 				freed++
 			}
 		}
+		freeFlushed()
 	}
 	apiUnlock(d)
 	return freed
@@ -457,22 +404,22 @@ func Protect(id int, va, n uintptr, prot int) {
 	m := mmAt(id)
 	if m.used {
 		end := va + n
-		for p := va &^ (arm64.PageSize - 1); p < end; p += arm64.PageSize {
+		for p := va &^ (arch.PageSize - 1); p < end; p += arch.PageSize {
 			slot, ok, _ := walk(m.root, p, false)
-			if !ok || *slot&arm64.PTEValid == 0 {
+			if !ok || *slot&arch.PTEValid == 0 {
 				continue
 			}
-			pa := *slot & (arm64.PTEAddrMask | pteShared)
-			*slot = 0 // break-before-make
-			arm64.TLBIVAASID(uint64(p), uint64(id))
+			pa := *slot & (arch.PTEAddrMask | pteShared)
+			replacePTE(slot, id, p)
 			if prot&ProtExec != 0 {
-				arm64.DCCleanRange(uint64(p2v(uintptr(pa&arm64.PTEAddrMask))), arm64.PageSize)
+				arch.CleanCode(uint64(p2v(uintptr(pa&arch.PTEAddrMask))), arch.PageSize)
 			}
-			*slot = pa | attrUser(prot)
-			arm64.PTEStoreBarrier()
+			*slot = pa | arch.PTEUser(prot&ProtWrite != 0, prot&ProtExec != 0)
+			arch.PTEStoreBarrier()
 		}
+		flushDone()
 		if prot&ProtExec != 0 {
-			arm64.ICacheInvalidateAll()
+			arch.SyncCode()
 		}
 	}
 	apiUnlock(d)
@@ -487,8 +434,8 @@ func Present(id int, va uintptr) (present, writable bool) {
 	}
 	d := apiLock()
 	if m := mmAt(id); m.used {
-		if slot, ok, _ := walk(m.root, va, false); ok && *slot&arm64.PTEValid != 0 {
-			present, writable = true, *slot&arm64.PTEAPRO == 0
+		if slot, ok, _ := walk(m.root, va, false); ok && *slot&arch.PTEValid != 0 {
+			present, writable = true, arch.PTEWritable(*slot)
 		}
 	}
 	apiUnlock(d)
@@ -506,7 +453,7 @@ func ForkMM(dst, src int) bool {
 	}
 	d := apiLock()
 	ok := mmAt(dst).used && mmAt(src).used && forkCopy(mmAt(dst), mmAt(src).root)
-	arm64.ICacheInvalidateAll()
+	arch.SyncCode()
 	apiUnlock(d)
 	return ok
 }
@@ -518,25 +465,25 @@ func ForkMM(dst, src int) bool {
 func forkCopy(dm *mmState, root uintptr) bool {
 	for i0 := uintptr(0); i0 < 256; i0++ {
 		d0 := *pteAt(root, i0)
-		if d0&arm64.PTEValid == 0 {
+		if d0&arch.PTEValid == 0 {
 			continue
 		}
-		t1 := uintptr(d0 & arm64.PTEAddrMask)
+		t1 := uintptr(d0 & arch.PTEAddrMask)
 		for i1 := uintptr(0); i1 < 512; i1++ {
 			d1 := *pteAt(t1, i1)
-			if d1&arm64.PTEValid == 0 {
+			if d1&arch.PTEValid == 0 {
 				continue
 			}
-			t2 := uintptr(d1 & arm64.PTEAddrMask)
+			t2 := uintptr(d1 & arch.PTEAddrMask)
 			for i2 := uintptr(0); i2 < 512; i2++ {
 				d2 := *pteAt(t2, i2)
-				if d2&arm64.PTEValid == 0 {
+				if d2&arch.PTEValid == 0 {
 					continue
 				}
-				t3 := uintptr(d2 & arm64.PTEAddrMask)
+				t3 := uintptr(d2 & arch.PTEAddrMask)
 				for i3 := uintptr(0); i3 < 512; i3++ {
 					desc := *pteAt(t3, i3)
-					if desc&arm64.PTEValid == 0 {
+					if desc&arch.PTEValid == 0 {
 						continue
 					}
 					va := i0<<39 | i1<<30 | i2<<21 | i3<<12
@@ -556,33 +503,21 @@ func forkCopy(dm *mmState, root uintptr) bool {
 					if npa == 0 {
 						return false
 					}
-					arm64.CopyPage(p2v(npa), p2v(uintptr(desc&arm64.PTEAddrMask)))
+					arch.CopyPage(p2v(npa), p2v(uintptr(desc&arch.PTEAddrMask)))
 					slot, ok, _ := walk(dm.root, va, true)
 					if !ok {
 						freeFrame(npa)
 						return false
 					}
-					*slot = uint64(npa) | desc&^arm64.PTEAddrMask
+					*slot = uint64(npa) | desc&^arch.PTEAddrMask
 					dm.pages++
 					userPages++
 				}
 			}
 		}
 	}
-	arm64.PTEStoreBarrier()
+	arch.PTEStoreBarrier()
 	return true
-}
-
-// UserRegs is the saved EL0 context of a task (mirror of the shim context).
-type UserRegs struct {
-	X              [31]uint64
-	SP, PC, PSTATE uint64
-	TPIDR          uint64
-	FPSR, FPCR     uint64
-	V              [64]uint64 // Q0..Q31 as low/high doublewords
-	ESR, FAR       uint64
-	Kind           uint32 // upcall kind (read only)
-	_              uint32
 }
 
 // NewTask creates a stopped user task in mm with the given registers.
@@ -620,23 +555,6 @@ var userTasks, userOOM uint64
 const userReserveFrames = 16384 // 64 MiB
 
 //go:nosplit
-func putRegs(t *thread, r *UserRegs) {
-	ctx := uintptr(unsafe.Pointer(t))
-	for i := 0; i < 31; i++ {
-		ctxSetReg(ctx, i, r.X[i])
-	}
-	ctxSetField(ctx, ctxSP, r.SP)
-	ctxSetField(ctx, ctxELR, r.PC)
-	ctxSetField(ctx, ctxSPSR, r.PSTATE&pstateUserMask|userSPSR) // only NZCV: EL0t, unmasked
-	ctxSetField(ctx, ctxTPIDR0, r.TPIDR)
-	ctxSetField(ctx, ctxFPSR, r.FPSR)
-	ctxSetField(ctx, ctxFPCR, r.FPCR)
-	for q := 0; q < 64; q++ {
-		ctxSetField(ctx, ctxQ0+uintptr(q)*8, r.V[q])
-	}
-}
-
-//go:nosplit
 func userTask(task int, s1, s2 uint32) *thread {
 	if task < 0 || task >= maxThreads {
 		return nil
@@ -657,15 +575,8 @@ func GetRegs(task int, r *UserRegs) bool {
 	t := userTask(task, tsUpcall, tsStopped)
 	if t != nil {
 		ctx := uintptr(unsafe.Pointer(t))
-		for i := 0; i < 31; i++ {
-			r.X[i] = ctxReg(ctx, i)
-		}
-		r.SP, r.PC, r.PSTATE = ctxField(ctx, ctxSP), ctxField(ctx, ctxELR), ctxField(ctx, ctxSPSR)
-		r.TPIDR, r.FPSR, r.FPCR = ctxField(ctx, ctxTPIDR0), ctxField(ctx, ctxFPSR), ctxField(ctx, ctxFPCR)
-		for q := 0; q < 64; q++ {
-			r.V[q] = ctxField(ctx, ctxQ0+uintptr(q)*8)
-		}
-		r.ESR, r.FAR, r.Kind = ctxField(ctx, ctxESR), ctxField(ctx, ctxFAR), t.upKind
+		getRegs(ctx, r)
+		r.Kind = t.upKind
 		if t.state == tsUpcall && t.upAt != 0 && !t.upGot {
 			upPickTicks += monoTicks() - t.upAt // upcall -> the kernel reads it
 			upPicks++
@@ -690,14 +601,14 @@ func SetRegs(task int, r *UserRegs) bool {
 	return t != nil
 }
 
-// SetReturn sets x0 of a task waiting for the kernel (syscall result).
+// SetReturn sets the result register of a task waiting for the kernel (syscall result).
 //
 //go:nosplit
 func SetReturn(task int, v uint64) bool {
 	d := apiLock()
 	t := userTask(task, tsUpcall, tsStopped)
 	if t != nil {
-		ctxSetReg(uintptr(unsafe.Pointer(t)), 0, v)
+		setRet(uintptr(unsafe.Pointer(t)), v)
 	}
 	apiUnlock(d)
 	return t != nil
@@ -735,13 +646,11 @@ func SetTaskSched(task int, cpus uint64, slicePermille uint32) {
 	if task >= 0 && task < maxThreads && th(task).user {
 		t := th(task)
 		t.allowed = cpus
-		t.slice = arm64.UDiv(sliceTicks*uint64(slicePermille), 1000)
+		t.slice = arch.UDiv(sliceTicks*uint64(slicePermille), 1000)
 		if t.state == tsRunning && !mayRunOn(t, t.cpu) { // trap: it resumes where it may run
 			t.kick = true
 			if t.cpu != thisCPU {
-				c := cpuAt(t.cpu)
-				arm64.SendSGI1R(gicv3.SGIValue(sgiWake, c.mpidr))
-				c.sgis++
+				wakeCPU(cpuAt(t.cpu))
 			}
 		}
 	}
@@ -770,9 +679,7 @@ func Kick(task int) {
 	if t := userTask(task, tsRunning, tsRunnable); t != nil {
 		t.kick = true
 		if t.state == tsRunning && t.cpu != thisCPU {
-			c := cpuAt(t.cpu)
-			arm64.SendSGI1R(gicv3.SGIValue(sgiWake, c.mpidr))
-			c.sgis++
+			wakeCPU(cpuAt(t.cpu))
 		}
 	}
 	apiUnlock(d)
@@ -831,12 +738,12 @@ func CopyIn(id int, dst unsafe.Pointer, src, n uintptr) uintptr {
 	if id <= 0 || id >= maxMMs || src >= rtVABase || n > rtVABase-src {
 		return 0
 	}
-	t := (*thread)(unsafe.Pointer(uintptr(arm64.ReadTPIDREL1())))
+	t := (*thread)(unsafe.Pointer(uintptr(arch.Thread())))
 	t.copyMM = id
-	arm64.SetTTBR0(mmTTBR(id))
-	left := arm64.CopyFromUser(uintptr(dst), src, n)
+	arch.SetRoot(mmRoot(id))
+	left := arch.CopyFromUser(uintptr(dst), src, n)
 	t.copyMM = 0
-	arm64.SetTTBR0(uint64(ttbr0Root))
+	arch.SetRoot(rootValue(0))
 	return n - left
 }
 
@@ -850,12 +757,12 @@ func CopyOut(id int, dst uintptr, src unsafe.Pointer, n uintptr) uintptr {
 	if id <= 0 || id >= maxMMs || dst >= rtVABase || n > rtVABase-dst {
 		return 0
 	}
-	t := (*thread)(unsafe.Pointer(uintptr(arm64.ReadTPIDREL1())))
+	t := (*thread)(unsafe.Pointer(uintptr(arch.Thread())))
 	t.copyMM = id
-	arm64.SetTTBR0(mmTTBR(id))
-	left := arm64.CopyToUser(dst, uintptr(src), n)
+	arch.SetRoot(mmRoot(id))
+	left := arch.CopyToUser(dst, uintptr(src), n)
 	t.copyMM = 0
-	arm64.SetTTBR0(uint64(ttbr0Root))
+	arch.SetRoot(rootValue(0))
 	return n - left
 }
 
@@ -909,7 +816,7 @@ const pteShared = 1 << 55
 //
 //go:nosplit
 func MapFrame(id int, va, pa uintptr, prot int) int {
-	if va&(arm64.PageSize-1) != 0 || pa&(arm64.PageSize-1) != 0 || va >= rtVABase || va < arm64.PageSize || id <= 0 || id >= maxMMs {
+	if va&(arch.PageSize-1) != 0 || pa&(arch.PageSize-1) != 0 || va >= rtVABase || va < arch.PageSize || id <= 0 || id >= maxMMs {
 		return 1
 	}
 	if pa < memBase || pa >= memEnd {
@@ -922,16 +829,16 @@ func MapFrame(id int, va, pa uintptr, prot int) int {
 		r = 1
 	} else if slot, ok, _ := walk(m.root, va, true); !ok {
 		r = 3
-	} else if *slot&arm64.PTEValid != 0 {
+	} else if *slot&arch.PTEValid != 0 {
 		r = 2
 	} else {
 		if prot&ProtExec != 0 {
-			arm64.DCCleanRange(uint64(p2v(pa)), arm64.PageSize)
+			arch.CleanCode(uint64(p2v(pa)), arch.PageSize)
 		}
-		*slot = uint64(pa) | attrUser(prot) | pteShared
-		arm64.PTEStoreBarrier()
+		*slot = uint64(pa) | arch.PTEUser(prot&ProtWrite != 0, prot&ProtExec != 0) | pteShared
+		arch.PTEStoreBarrier()
 		if prot&ProtExec != 0 {
-			arm64.ICacheInvalidateAll()
+			arch.SyncCode()
 		}
 	}
 	apiUnlock(d)
@@ -967,8 +874,7 @@ func MembarrierStart(mm int, snap *[maxCPUs]uint64) uint32 {
 		}
 		snap[i] = c.entries
 		mask |= 1 << i
-		arm64.SendSGI1R(gicv3.SGIValue(sgiWake, c.mpidr))
-		c.sgis++
+		wakeCPU(c)
 	}
 	apiUnlock(d)
 	return mask

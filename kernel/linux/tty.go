@@ -219,14 +219,13 @@ func (t *tty) jobCheck(th *Thread, sig int) int64 {
 func (t *tty) read(k *Kernel, th *Thread, f *openFile, buf, n uint64) int64 {
 	if e := t.jobCheck(th, sigTTIN); e != 0 {
 		if e == -ERESTARTSYS {
-			return k.restartOrEINTR(th, true, th.regs.X[0])
+			return k.restartOrEINTR(th, true)
 		}
 		return e
 	}
 	if n == 0 {
 		return 0
 	}
-	orig := th.regs.X[0]
 	var deadline time.Time
 	for {
 		if t.tio.lflag&tICANON != 0 {
@@ -273,7 +272,7 @@ func (t *tty) read(k *Kernel, th *Thread, f *openFile, buf, n uint64) int64 {
 		}
 		woken, timedOut := k.blockLocked(th, k.fdChange, d)
 		if !woken && !timedOut {
-			return k.restartOrEINTR(th, true, orig)
+			return k.restartOrEINTR(th, true)
 		}
 	}
 }
@@ -281,7 +280,7 @@ func (t *tty) read(k *Kernel, th *Thread, f *openFile, buf, n uint64) int64 {
 func (t *tty) write(k *Kernel, th *Thread, f *openFile, buf, n uint64) int64 {
 	if t.tio.lflag&tTOSTOP != 0 {
 		if e := t.jobCheck(th, sigTTOU); e != 0 {
-			return k.restartOrEINTR(th, true, th.regs.X[0])
+			return k.restartOrEINTR(th, true)
 		}
 	}
 	if n > 1<<20 {
@@ -341,7 +340,7 @@ func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) 
 		return 0
 	case tcsets, tcsetsw, tcsetsf:
 		if e := t.jobCheck(th, sigTTOU); e != 0 {
-			return k.restartOrEINTR(th, true, th.regs.X[0])
+			return k.restartOrEINTR(th, true)
 		}
 		var b [36]byte
 		if k.copyInLocked(p, arg, b[:]) != nil {
@@ -414,7 +413,7 @@ func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) 
 			return -ENOTTY
 		}
 		if e := t.jobCheck(th, sigTTOU); e != 0 {
-			return k.restartOrEINTR(th, true, th.regs.X[0])
+			return k.restartOrEINTR(th, true)
 		}
 		var b [4]byte
 		if k.copyInLocked(p, arg, b[:]) != nil {

@@ -515,21 +515,3 @@ TEXT ·vdsoCallAt(SB),NOSPLIT,$16-32
 	CALL	(R10)
 	MOVD	R0, ret+24(FP)
 	RET
-
-// func vdsoSyncCode(va, n uintptr)  -- make code written through a data
-// alias visible to instruction fetch: DC CVAU per line, IC IALLUIS.
-TEXT ·vdsoSyncCode(SB),NOSPLIT|NOFRAME,$0-16
-	MOVD	va+0(FP), R0
-	MOVD	n+8(FP), R1
-	ADD	R0, R1, R1
-	BIC	$63, R0, R0
-sync:
-	WORD	$0xd50b7b20		// dc cvau, x0
-	ADD	$64, R0, R0
-	CMP	R1, R0
-	BLO	sync
-	DSB	$0xb
-	WORD	$0xd508711f		// ic ialluis
-	DSB	$0xb
-	ISB	$15
-	RET

@@ -1,7 +1,7 @@
 package virtio
 
 import (
-	"cookie/arch/arm64"
+	"cookie/arch"
 	"cookie/platform/pci"
 )
 
@@ -119,7 +119,7 @@ func (t *Transport) PCI() bool { return t.mmio == 0 }
 //go:nosplit
 func (t *Transport) R32(reg uintptr) uint32 {
 	if t.mmio != 0 {
-		return arm64.MMIORead32(t.mmio + reg)
+		return arch.MMIORead32(t.mmio + reg)
 	}
 	switch reg {
 	case regMagic:
@@ -129,18 +129,18 @@ func (t *Transport) R32(reg uintptr) uint32 {
 	case regDeviceID:
 		return t.ID
 	case regDeviceFeatures:
-		return arm64.MMIORead32(t.common + pciDevFeat)
+		return arch.MMIORead32(t.common + pciDevFeat)
 	case regQueueNumMax:
-		return uint32(arm64.MMIORead16(t.common + pciQueueSize))
+		return uint32(arch.MMIORead16(t.common + pciQueueSize))
 	case regQueueReady:
-		return uint32(arm64.MMIORead16(t.common + pciQueueReady))
+		return uint32(arch.MMIORead16(t.common + pciQueueReady))
 	case regStatus:
-		return uint32(arm64.MMIORead8(t.common + pciStatus))
+		return uint32(arch.MMIORead8(t.common + pciStatus))
 	case regConfigGen:
-		return uint32(arm64.MMIORead8(t.common + pciConfigGen))
+		return uint32(arch.MMIORead8(t.common + pciConfigGen))
 	}
 	if reg >= regConfig && t.config != 0 {
-		return arm64.MMIORead32(t.config + reg - regConfig)
+		return arch.MMIORead32(t.config + reg - regConfig)
 	}
 	return 0
 }
@@ -148,41 +148,41 @@ func (t *Transport) R32(reg uintptr) uint32 {
 //go:nosplit
 func (t *Transport) W32(reg uintptr, v uint32) {
 	if t.mmio != 0 {
-		arm64.MMIOWrite32(t.mmio+reg, v)
+		arch.MMIOWrite32(t.mmio+reg, v)
 		return
 	}
 	switch reg {
 	case regDevFeatSel:
-		arm64.MMIOWrite32(t.common+pciDevFeatSel, v)
+		arch.MMIOWrite32(t.common+pciDevFeatSel, v)
 	case regDrvFeatSel:
-		arm64.MMIOWrite32(t.common+pciDrvFeatSel, v)
+		arch.MMIOWrite32(t.common+pciDrvFeatSel, v)
 	case regDriverFeatures:
-		arm64.MMIOWrite32(t.common+pciDrvFeat, v)
+		arch.MMIOWrite32(t.common+pciDrvFeat, v)
 	case regStatus:
-		arm64.MMIOWrite8(t.common+pciStatus, uint8(v))
+		arch.MMIOWrite8(t.common+pciStatus, uint8(v))
 	case regQueueSel:
-		arm64.MMIOWrite16(t.common+pciQueueSel, uint16(v))
+		arch.MMIOWrite16(t.common+pciQueueSel, uint16(v))
 	case regQueueNum:
-		arm64.MMIOWrite16(t.common+pciQueueSize, uint16(v))
+		arch.MMIOWrite16(t.common+pciQueueSize, uint16(v))
 	case regQueueDescLo, regQueueDescHi:
-		arm64.MMIOWrite32(t.common+pciQueueDesc+reg-regQueueDescLo, v)
+		arch.MMIOWrite32(t.common+pciQueueDesc+reg-regQueueDescLo, v)
 	case regQueueDriverLo, regQueueDriverHi:
-		arm64.MMIOWrite32(t.common+pciQueueDesc+8+reg-regQueueDriverLo, v)
+		arch.MMIOWrite32(t.common+pciQueueDesc+8+reg-regQueueDriverLo, v)
 	case regQueueDeviceLo, regQueueDeviceHi:
-		arm64.MMIOWrite32(t.common+pciQueueDesc+16+reg-regQueueDeviceLo, v)
+		arch.MMIOWrite32(t.common+pciQueueDesc+16+reg-regQueueDeviceLo, v)
 	case regQueueReady:
 		// The place of the queue's doorbell: outside its structure, the
 		// queue stays disabled (and reads so).
-		q := uint32(arm64.MMIORead16(t.common + pciQueueSel))
-		at := uintptr(arm64.MMIORead16(t.common+pciNotifyOff)) * uintptr(t.notifyMul)
+		q := uint32(arch.MMIORead16(t.common + pciQueueSel))
+		at := uintptr(arch.MMIORead16(t.common+pciNotifyOff)) * uintptr(t.notifyMul)
 		if q >= maxQueues || at+2 > t.notifyLen {
 			return
 		}
 		t.doorbell[q&(maxQueues-1)] = t.notify + at
-		arm64.MMIOWrite16(t.common+pciQueueReady, uint16(v))
+		arch.MMIOWrite16(t.common+pciQueueReady, uint16(v))
 	case regQueueNotify:
 		if a := t.doorbell[v&(maxQueues-1)]; a != 0 {
-			arm64.MMIOWrite16(a, uint16(v))
+			arch.MMIOWrite16(a, uint16(v))
 		}
 	}
 }
@@ -193,9 +193,9 @@ func (t *Transport) W32(reg uintptr, v uint32) {
 func (t *Transport) Config8(off uintptr) uint8 {
 	switch {
 	case t.mmio != 0:
-		return arm64.MMIORead8(t.mmio + regConfig + off)
+		return arch.MMIORead8(t.mmio + regConfig + off)
 	case t.config != 0:
-		return arm64.MMIORead8(t.config + off)
+		return arch.MMIORead8(t.config + off)
 	}
 	return 0
 }
@@ -204,9 +204,9 @@ func (t *Transport) Config8(off uintptr) uint8 {
 func (t *Transport) SetConfig8(off uintptr, v uint8) {
 	switch {
 	case t.mmio != 0:
-		arm64.MMIOWrite8(t.mmio+regConfig+off, v)
+		arch.MMIOWrite8(t.mmio+regConfig+off, v)
 	case t.config != 0:
-		arm64.MMIOWrite8(t.config+off, v)
+		arch.MMIOWrite8(t.config+off, v)
 	}
 }
 
@@ -216,9 +216,9 @@ func (t *Transport) SetConfig8(off uintptr, v uint8) {
 //go:nosplit
 func (t *Transport) AckIRQ() uint32 {
 	if t.mmio == 0 {
-		return uint32(arm64.MMIORead8(t.isr))
+		return uint32(arch.MMIORead8(t.isr))
 	}
-	st := arm64.MMIORead32(t.mmio + regInterruptStatus)
-	arm64.MMIOWrite32(t.mmio+regInterruptACK, st)
+	st := arch.MMIORead32(t.mmio + regInterruptStatus)
+	arch.MMIOWrite32(t.mmio+regInterruptACK, st)
 	return st
 }

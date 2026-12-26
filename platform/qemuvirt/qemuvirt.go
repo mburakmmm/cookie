@@ -7,7 +7,7 @@ package qemuvirt
 import (
 	"unsafe"
 
-	"cookie/arch/arm64"
+	"cookie/arch"
 )
 
 const (
@@ -85,7 +85,7 @@ func RTCSet(base uintptr, sec uint32) { *mmio32(base + pl031LR) = sec }
 // PSCIVersion returns the PSCI version word via the given conduit.
 //
 //go:nosplit
-func PSCIVersion(smc bool) uint64 { return arm64.PSCICall(psciVersion, 0, 0, 0, smc) }
+func PSCIVersion(smc bool) uint64 { return arch.PSCICall(psciVersion, 0, 0, 0, smc) }
 
 // PSCICPUOn starts the CPU with affinity mpidr at physical address entry
 // (MMU off, at the caller's or a higher EL) with x0 = ctx. Returns the PSCI
@@ -93,16 +93,16 @@ func PSCIVersion(smc bool) uint64 { return arm64.PSCICall(psciVersion, 0, 0, 0, 
 //
 //go:nosplit
 func PSCICPUOn(smc bool, mpidr, entry, ctx uint64) uint64 {
-	return arm64.PSCICall(psciCPUOn64, mpidr, entry, ctx, smc)
+	return arch.PSCICall(psciCPUOn64, mpidr, entry, ctx, smc)
 }
 
 // PSCISystemReset resets the machine (cold reset: the firmware boots
 // again); returns only on failure.
 //
 //go:nosplit
-func PSCISystemReset(smc bool) uint64 { return arm64.PSCICall(psciSystemReset, 0, 0, 0, smc) }
+func PSCISystemReset(smc bool) uint64 { return arch.PSCICall(psciSystemReset, 0, 0, 0, smc) }
 
 // PSCISystemOff powers the machine off; returns only on failure.
 //
 //go:nosplit
-func PSCISystemOff(smc bool) uint64 { return arm64.PSCICall(psciSystemOff, 0, 0, 0, smc) }
+func PSCISystemOff(smc bool) uint64 { return arch.PSCICall(psciSystemOff, 0, 0, 0, smc) }
