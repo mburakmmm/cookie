@@ -57,6 +57,7 @@ type Process struct {
 	syscalls uint64
 	itReal   itimer          // setitimer(ITIMER_REAL), itimer.go
 	ptimers  map[int]*ptimer // timer_create, ktimer.go
+	exe      *inode          // the program file (execve): not writable meanwhile
 	exitSig  int             // sent to the parent at exit (clone; 0: none)
 }
 
@@ -107,7 +108,7 @@ func (k *Kernel) Spawn(name string, image []byte, argv, envp []string, cred Cred
 	}
 	p.setMM(mm)
 	mm.maxPages = k.MaxProcessPages
-	entry, sp, err := k.loadELF(p, image, argv, envp)
+	entry, sp, err := k.loadELF(p, elfSrc{data: image}, argv, envp)
 	if err != nil {
 		mm.free()
 		k.dropProcessLocked(p)

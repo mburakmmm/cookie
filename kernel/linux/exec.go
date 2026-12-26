@@ -87,8 +87,12 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	if !permitted(p.cred, ino, mayExec, false) {
 		return -EACCES, false
 	}
-	k.prefetchPinnedLocked(ino) // read from the disk without k.mu (pageio.go)
-	data, de := k.fileBytes(ino)
+	if k.openForWrite(ino) {
+		return -ETXTBSY, false
+	}
+	k.prefetchPinnedLocked(ino, 1<<20) // read from the disk without k.mu (pageio.go)
+	image := elfSrc{k: k, ino: ino}
+	data, de := image.head(256)
 	if de != 0 {
 		return de, false
 	}
@@ -118,7 +122,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		}
 		return k.execLocked(t, interp, nargv, envp, depth+1)
 	}
-	im, err := parseELF(data)
+	im, err := image.parse()
 	if err != nil {
 		return -ENOEXEC, false
 	}
@@ -130,13 +134,11 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		if !ir.ino.isReg() || !permitted(p.cred, ir.ino, mayExec, false) || ir.mnt != nil && ir.mnt.flags&msNoexec != 0 {
 			return -EACCES, false
 		}
-		k.prefetchPinnedLocked(ir.ino)
-		idata, _ := k.fileBytes(ir.ino)
-		if ii, err := parseELF(idata); err != nil || !ii.dyn || ii.interp != "" {
+		k.prefetchPinnedLocked(ir.ino, 1<<20)
+		if ii, err := (elfSrc{k: k, ino: ir.ino}).parse(); err != nil || !ii.dyn || ii.interp != "" {
 			return -ELIBBAD, false
 		}
 	}
-	image := append([]byte(nil), data...)
 	name := t.execName        // comm: the file named to execve, even for a #! script (Linux: bprm->filename)
 	mm, err := newAddrSpace() // before the point of no return: a failure leaves the caller intact
 	if err != nil {
@@ -204,7 +206,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	}
 	t.alt = altStack{flags: ssDisable}
 	t.savedMask = nil
-	p.name, p.execed = name, true
+	p.name, p.execed, p.exe = name, true, ino
 	t.name = [16]byte{} // comm is the new program's
 	p.exitSig = sigCHLD
 	k.stopPtimersLocked(p)
@@ -235,4 +237,34 @@ func (k *Kernel) deThreadLocked(t *Thread) {
 		t.tid = p.pid
 		p.threads[t.tid] = t
 	}
+}
+
+// ETXTBSY: a program file is not written while it runs, nor run while it
+// is open for writing.
+const ETXTBSY = 26
+
+func (k *Kernel) openForWrite(i *inode) bool {
+	if i.openCount == 0 {
+		return false
+	}
+	for _, p := range k.procs {
+		if p.zombie || p.fds == nil {
+			continue
+		}
+		for _, e := range p.fds.fd {
+			if e.f.kind == fileInode && e.f.ino == i && e.f.writable() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (k *Kernel) running(i *inode) bool {
+	for _, p := range k.procs {
+		if p.exe == i && !p.zombie {
+			return true
+		}
+	}
+	return false
 }

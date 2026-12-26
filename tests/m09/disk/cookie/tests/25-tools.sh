@@ -9,3 +9,5 @@ truncate -s 1G sparse; stat -c '%s %b' sparse; cp --sparse=always sparse s2; du 
 ln big hl; stat -c %h big; mkfifo p; (echo fifo > p &); cat p; touch -d '2001-02-03 04:05:06.789 UTC' tm; stat -c %y tm; install -m 4755 /bin/true su1; stat -c %a su1
 split -n 4 big sp.; cat sp.* | cmp - big && echo split ok; shred -u -n1 sp.aa; ls sp.*; df --output=fstype / /tmp /proc; stat -f -c %T / /tmp
 ps -o pid= -p 1 | tr -d ' '; ps -eLf >/dev/null; echo "ps=$?"; ps -o comm= -p $$; free >/dev/null; echo "free=$?"; pgrep -x bash >/dev/null; echo "pgrep=$?"; top -b -n1 >/dev/null; echo "top=$?"; uptime >/dev/null; echo "uptime=$?"
+cp /bin/sleep sl; ./sl 3 & sleep 0.2; (echo x > sl) 2>&1 | sed 's/.*: //'; truncate -s 0 sl 2>&1 | sed 's/.*: //'; kill $!; wait 2>/dev/null
+cp /bin/sleep sl2; (exec 5>>sl2; ./sl2 0) 2>&1 | sed 's/.*: //'; ./sl2 0; echo "sl2=$?"

@@ -63,6 +63,7 @@ type inode struct {
 	fdRef     *openFile // /proc/<pid>/fd/N: a magic link to this open file (M07)
 	efv       *efiVar   // efivarfs file or root (efivarfs.go, M08)
 	tm        *tmpfs    // the tmpfs instance it belongs to (tmpfs.go)
+	dev       uint32    // st_dev, on the root of a generated file system
 	released  bool      // tmpfs: no longer charged
 	sealable  bool      // memfd (fileops.go)
 	seals     uint32

@@ -148,12 +148,12 @@ func (k *Kernel) prefetchFaultLocked(m *addrSpace, va uintptr) {
 // prefetchPinnedLocked is prefetchLocked for an inode held by no open
 // file (execve's image and interpreter): it is pinned as an open would
 // for the unlocked read, so an unlink meanwhile cannot free it.
-func (k *Kernel) prefetchPinnedLocked(ino *inode) {
+func (k *Kernel) prefetchPinnedLocked(ino *inode, n int64) {
 	if ino.x == nil || !ino.isReg() {
 		return
 	}
 	ino.openCount++
-	for off := int64(0); off < ino.x.size && !ino.x.freed; off += prefetchMax * pageSize {
+	for off := int64(0); off < min(n, ino.x.size) && !ino.x.freed; off += prefetchMax * pageSize {
 		k.prefetchLocked(ino, off, prefetchMax*pageSize)
 	}
 	ino.openCount--

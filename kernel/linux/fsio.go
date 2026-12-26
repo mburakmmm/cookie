@@ -115,6 +115,14 @@ func fsKey(i *inode) uint32 {
 		return i.x.fs.devID
 	}
 	if i.synth {
+		for r := i; r != nil; r = r.parent {
+			if r.dev != 0 {
+				return r.dev
+			}
+			if r.parent == r {
+				break
+			}
+		}
 		return 0x3 // proc/sys
 	}
 	if i.tm != nil {
@@ -207,7 +215,9 @@ func (k *Kernel) reapMapOrphansLocked() {
 			continue
 		}
 		delete(k.mapOrphans, i)
-		if i.x != nil && i.unlinked && !i.x.freed {
+		if i.x == nil {
+			k.tmpfsFree(i)
+		} else if i.unlinked && !i.x.freed {
 			i.x.fs.release(i)
 		}
 	}

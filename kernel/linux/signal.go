@@ -383,7 +383,7 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 	r.X[29] = frec
 	r.X[30] = a.restorer
 	if a.flags&saRestorer == 0 {
-		r.X[30] = uint64(t.p.mm.lay.sigTramp)
+		r.X[30] = uint64(t.p.mm.lay.sigTramp + vdso.sigreturn)
 	}
 	r.SP, r.PC = frame, a.handler
 	t.mask |= a.mask

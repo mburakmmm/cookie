@@ -127,7 +127,7 @@ func TestPrefetchUnlocked(t *testing.T) {
 		h, g := coldMount(t, img)
 		defer h.f.Close()
 		gi := h.dir().ents["g"]
-		done := prefetchAsync(t, h, g, func() { h.k.prefetchPinnedLocked(gi) })
+		done := prefetchAsync(t, h, g, func() { h.k.prefetchPinnedLocked(gi, 1<<40) })
 		h.k.mu.Lock()
 		h.remove(h.root, "g")
 		if gi.x.freed {

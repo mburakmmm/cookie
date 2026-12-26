@@ -669,7 +669,7 @@ func (k *Kernel) sysClockGettime(t *Thread, clk int, ts uint64) int64 {
 	case 0, 5: // REALTIME, REALTIME_COARSE
 		ns = wallNow().UnixNano()
 	case 1, 4, 6, 7: // MONOTONIC, MONOTONIC_RAW, MONOTONIC_COARSE, BOOTTIME
-		ns = int64(time.Since(bootTime))
+		ns = int64(monoNow())
 	case 2: // PROCESS_CPUTIME_ID
 		for _, o := range t.p.threads {
 			ns += int64(shim.TaskCPUNs(o.task))

@@ -29,6 +29,7 @@ type vmaKind int
 const (
 	vmaAnon vmaKind = iota
 	vmaImage
+	vmaVDSO // the kernel's own frames (vdso.go)
 	vmaHeap
 	vmaStack
 )
@@ -591,7 +592,7 @@ func (k *Kernel) sysMprotect(t *Thread, addr, length uint64, prot int) int64 {
 		if i < 0 {
 			return -ENOMEM
 		}
-		if v := m.vmas[i]; (v.shared || v.shm != nil) && !v.mayWrite && prot&shim.ProtWrite != 0 {
+		if v := m.vmas[i]; (v.shared || v.shm != nil || v.kind == vmaVDSO) && !v.mayWrite && prot&shim.ProtWrite != 0 {
 			return -EACCES
 		}
 		p = m.vmas[i].end
@@ -682,6 +683,9 @@ func (k *Kernel) sysMadvise(t *Thread, addr, length uint64, advice int) int64 {
 			i := m.find(p)
 			if i < 0 {
 				return -ENOMEM
+			}
+			if m.vmas[i].kind == vmaVDSO {
+				return -EINVAL
 			}
 			p = m.vmas[i].end
 		}

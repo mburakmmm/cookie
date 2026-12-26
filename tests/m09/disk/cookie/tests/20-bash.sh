@@ -10,6 +10,6 @@ for i in 3 1 2; do (sleep 0.$i; exit $i) & done; wait -n; echo "first=$?"; wait
 set -o pipefail; false | true; echo "pipefail=$?"; echo "${PIPESTATUS[@]}"
 shopt -s extglob globstar
 mkdir -p d/e/f; touch d/x.c d/e/y.c d/e/f/z.h; echo **/*.@(c|h)
-timeout 0.2 sleep 5; echo "timeout=$?"; (kill -SEGV $BASHPID); echo "segv=$?"
+timeout 0.2 sleep 5; echo "timeout=$?"; { (kill -SEGV $BASHPID); echo "segv=$?"; } 2>&1 | sed -E 's/: +[0-9]+ Seg/: N Seg/'
 script -qec 'echo tty: $(tty | sed "s/[0-9]*$/N/"); stty size' /dev/null < /dev/null | tr -d '\r'
-bash -ic 'sleep 9 & jobs; kill %1; wait %1; echo $?' 2>&1 | grep -v 'no job control\|cannot set terminal' | sed 's/\[1\] [0-9]*$/[1] N/'
+bash -ic 'sleep 9 & jobs; kill %1; wait %1; echo $?' 2>&1 | grep -v 'no job control\|cannot set terminal' | sed 's/\[1\] [0-9]*$/[1] N/; s/\[[0-9]*: /[N: /'

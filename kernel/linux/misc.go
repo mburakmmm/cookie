@@ -468,6 +468,9 @@ func (k *Kernel) sysMremap(t *Thread, old, oldSize, newSize uint64, flags int, n
 		return -EFAULT
 	}
 	v := m.vmas[i]
+	if v.kind == vmaVDSO {
+		return -EINVAL
+	}
 	if flags&mremapFixed == 0 {
 		if nn <= on {
 			if nn < on {

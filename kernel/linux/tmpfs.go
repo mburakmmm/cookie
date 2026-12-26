@@ -124,7 +124,7 @@ func (k *Kernel) mountTmpfs(o tmpfsOpts) *tmpfs {
 	k.reapTmpfs()
 	tm := &tmpfs{maxPages: tmpfsLimit / pageSize, maxInodes: tmpfsInodes, inodes: 1, mode: 01777, inode32: o.inode32}
 	k.lastTmpfs++
-	tm.dev = (tmpfsDevice+k.lastTmpfs)&0xff | (tmpfsDevice+k.lastTmpfs)&^0xff<<12
+	tm.dev = anonDev(k.lastTmpfs)
 	if o.pages != nil {
 		tm.maxPages = *o.pages
 	}
@@ -238,6 +238,10 @@ func (k *Kernel) tmpfsFree(i *inode) {
 	if i.x != nil || !i.unlinked || i.openCount > 0 || i.released {
 		return
 	}
+	if k.inodeMapped(i) { // its pages are still read through a mapping
+		k.deferRelease(i)
+		return
+	}
 	i.released = true
 	if i.isReg() && !i.synth {
 		n := k.isize(i)
@@ -318,3 +322,6 @@ func (tm *tmpfs) statfs(b []byte) {
 }
 
 func ramPages() uint64 { return shim.Snapshot().FramesTotal }
+
+// anonDev is the device number of the nth file system without a device.
+func anonDev(n uint32) uint32 { n += tmpfsDevice; return n&0xff | n&^0xff<<12 }

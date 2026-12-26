@@ -139,7 +139,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		}
 	}
 	c.sig = &sh
-	c.exitSig = exitSig
+	c.exitSig, c.exe = exitSig, p.exe
 	r := t.regs
 	r.X[0] = 0
 	if newsp != 0 {

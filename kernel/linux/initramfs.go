@@ -175,7 +175,8 @@ func (k *Kernel) spawnInitLocked(path string, argv, envp []string, depth int) (*
 	if abs, ok := k.realpathLocked(tmp, path); ok {
 		p.exePath = abs // /proc/<pid>/exe names the file, not the symlink used
 	}
-	img, _ := k.fileBytes(res.ino)
+	src := elfSrc{k: k, ino: res.ino}
+	img, _ := src.head(258)
 	if len(img) > 2 && img[0] == '#' && img[1] == '!' && depth < interpDepth {
 		mm.free()
 		k.dropProcessLocked(p)
@@ -191,13 +192,13 @@ func (k *Kernel) spawnInitLocked(path string, argv, envp []string, depth int) (*
 		nargv = append(append(nargv, path), argv[1:]...)
 		return k.spawnInitLocked(interp, nargv, envp, depth+1)
 	}
-	entry, sp, err := k.loadELF(p, img, argv, envp)
+	entry, sp, err := k.loadELF(p, src, argv, envp)
 	if err != nil {
 		mm.free()
 		k.dropProcessLocked(p)
 		return nil, err
 	}
-	p.execed = true
+	p.execed, p.exe = true, res.ino
 	var r shim.UserRegs
 	r.PC, r.SP = entry, sp
 	t, err := k.newThreadLocked(p, &r)

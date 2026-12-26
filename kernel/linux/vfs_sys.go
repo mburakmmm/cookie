@@ -141,6 +141,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if mask&mayWrite != 0 && ino.isReg() && roAt(im, ino) {
 		return -EROFS
 	}
+	if mask&mayWrite != 0 && ino.isReg() && k.running(ino) {
+		return -ETXTBSY
+	}
 	if ft := ino.mode & sIFMT; (ft == sIFCHR || ft == sIFBLK) && im != nil && im.flags&msNodev != 0 {
 		return -EACCES // may_open_dev
 	}
@@ -1066,6 +1069,9 @@ func (k *Kernel) sysTruncate(t *Thread, pathVA uint64, size int64) int64 {
 	}
 	if !i.isDir() && !permitted(t.p.cred, i, mayWrite, false) {
 		return -EACCES
+	}
+	if i.isReg() && k.running(i) {
+		return -ETXTBSY
 	}
 	return k.truncateLocked(t, i, size)
 }

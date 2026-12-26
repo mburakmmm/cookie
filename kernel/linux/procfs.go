@@ -265,6 +265,10 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 	default:
 		return -ENODEV
 	}
+	if root.synth && root.dev == 0 {
+		k.lastTmpfs++
+		root.dev = anonDev(k.lastTmpfs)
+	}
 	k.attach(&mount{fstype: fstype, source: src, flags: flags &^ msRec, root: root, ext: mExt, tm: mTm}, tm, target)
 	return 0
 }
@@ -967,8 +971,6 @@ func procMaps(k *Kernel, o *Process) string {
 			name = "[stack]"
 		case v.kind == vmaHeap:
 			name = "[heap]"
-		case v.start == o.mm.lay.sigTramp:
-			name = "[vdso]"
 		}
 		ino := uint64(0)
 		if v.file != nil {

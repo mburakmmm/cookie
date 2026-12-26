@@ -88,6 +88,7 @@ func wallNow() time.Time {
 	now := time.Now()
 	wall.Lock()
 	advanceLocked(now)
+	vdsoWallLocked()
 	off := wall.off
 	wall.Unlock()
 	return now.Add(off)
@@ -104,6 +105,7 @@ func (k *Kernel) setWallLocked(t time.Time) {
 	wall.status |= staUnsync
 	wall.maxerror, wall.esterror = ntpPhaseLim, ntpPhaseLim
 	wall.maxerrAt = now
+	vdsoWallLocked()
 	wall.Unlock()
 	k.clockWasSetLocked()
 }

@@ -48,7 +48,13 @@ var ErrNoInterp = errors.New("no usable program interpreter")
 
 // parseELF validates image and returns its loadable layout. Pure function
 // (host-tested): every bound is checked before it is used.
-func parseELF(b []byte) (*elfImage, error) {
+func parseELF(b []byte) (*elfImage, error) { return parseELFHead(b, uint64(len(b))) }
+
+// errShortHead: the program headers lie past the bytes given.
+var errShortHead = fmt.Errorf("%w: headers outside the bytes read", ErrNoExec)
+
+// parseELFHead parses an image of size bytes of which b is the start.
+func parseELFHead(b []byte, size uint64) (*elfImage, error) {
 	bad := func(why string) (*elfImage, error) { return nil, fmt.Errorf("%w: %s", ErrNoExec, why) }
 	if len(b) < 64 || string(b[:4]) != "\x7fELF" {
 		return bad("no ELF magic")
@@ -71,6 +77,9 @@ func parseELF(b []byte) (*elfImage, error) {
 		return bad("bad program header table size")
 	}
 	if im.phoff > uint64(len(b)) || uint64(im.phnum)*56 > uint64(len(b))-im.phoff {
+		if uint64(len(b)) < size {
+			return nil, errShortHead
+		}
 		return bad("program headers outside the file")
 	}
 	for i := 0; i < im.phnum; i++ {
@@ -80,6 +89,9 @@ func parseELF(b []byte) (*elfImage, error) {
 		s := elfSeg{off: le64(ph[8:]), vaddr: le64(ph[16:]), filesz: le64(ph[32:]), memsz: le64(ph[40:]), flags: flags}
 		switch ptype {
 		case ptInterp:
+			if s.filesz <= pathMax && s.off <= size && s.filesz <= size-s.off && s.off+s.filesz > uint64(len(b)) {
+				return nil, errShortHead
+			}
 			if s.filesz < 2 || s.filesz > pathMax || s.off > uint64(len(b)) || s.filesz > uint64(len(b))-s.off {
 				return bad("PT_INTERP outside the file or of a bad size")
 			}
@@ -94,7 +106,7 @@ func parseELF(b []byte) (*elfImage, error) {
 		case ptPhdr:
 			im.phdrVA = s.vaddr
 		case ptLoad:
-			if s.filesz > s.memsz || s.off > uint64(len(b)) || s.filesz > uint64(len(b))-s.off {
+			if s.filesz > s.memsz || s.off > size || s.filesz > size-s.off {
 				return bad("PT_LOAD outside the file or filesz > memsz")
 			}
 			if s.memsz == 0 {
@@ -140,7 +152,7 @@ func segProt(f uint32) int {
 
 // loadELF maps image into p and builds the initial stack. Returns entry, sp.
 // mapSegments maps the PT_LOAD segments of im at bias; returns the end.
-func (k *Kernel) mapSegments(m *addrSpace, im *elfImage, image []byte, bias uint64, name string) (uintptr, error) {
+func (k *Kernel) mapSegments(m *addrSpace, im *elfImage, image elfSrc, bias uint64, name string) (uintptr, error) {
 	var end uintptr
 	for _, s := range im.segs {
 		start := pageDown(uintptr(s.vaddr + bias))
@@ -149,18 +161,36 @@ func (k *Kernel) mapSegments(m *addrSpace, im *elfImage, image []byte, bias uint
 			return 0, fmt.Errorf("%w: PT_LOAD overlaps an existing mapping", ErrNoExec)
 		}
 		prot := segProt(s.flags)
-		m.insert(vma{start: start, end: stop, prot: prot, kind: vmaImage, off: s.off &^ (pageSize - 1), name: name})
-		// Every page that holds file bytes is mapped now with its contents;
-		// pure-bss pages are backed on first touch.
 		segVA := uintptr(s.vaddr + bias)
 		fileEnd := segVA + uintptr(s.filesz)
-		for pg := start; pg < stop && pg < fileEnd; pg += pageSize {
+		v := vma{start: start, end: stop, prot: prot, kind: vmaImage, off: s.off &^ (pageSize - 1), name: name}
+		eager := start
+		if image.ino != nil {
+			// The pages that hold only file bytes are a private mapping of
+			// the file, read as they are touched. The one where bss starts
+			// is made now; the rest is backed on first touch.
+			f := v
+			f.file, f.end = image.ino, stop
+			if s.memsz > s.filesz {
+				f.end = pageDown(fileEnd)
+			}
+			if f.end > start {
+				m.insert(f)
+			}
+			v.start, eager = max(f.end, start), max(f.end, start)
+			v.off += uint64(v.start - start)
+		}
+		if v.start < v.end {
+			m.insert(v)
+		}
+		for pg := eager; pg < v.end && pg < fileEnd; pg += pageSize {
 			// The page holds the file bytes of [segVA, fileEnd) that fall
 			// in it; the rest (before the segment, bss) stays zero.
 			var page [pageSize]byte
 			lo, hi := max(pg, segVA), min(pg+pageSize, fileEnd)
-			fo := s.off + uint64(lo-segVA)
-			copy(page[lo-pg:hi-pg], image[fo:fo+uint64(hi-lo)])
+			if err := image.read(page[lo-pg:hi-pg], s.off+uint64(lo-segVA)); err != nil {
+				return 0, err
+			}
 			if r := shim.Map(m.id, pg, prot, ptr(&page[0]), pageSize); r != 0 {
 				return 0, fmt.Errorf("map segment page %#x: shim error %d", pg, r)
 			}
@@ -171,8 +201,55 @@ func (k *Kernel) mapSegments(m *addrSpace, im *elfImage, image []byte, bias uint
 	return end, nil
 }
 
-func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64, uint64, error) {
-	im, err := parseELF(image)
+// elfSrc is where a program image comes from: a file, or bytes.
+type elfSrc struct {
+	k    *Kernel
+	ino  *inode
+	data []byte
+}
+
+func (e elfSrc) read(b []byte, off uint64) error {
+	d := e.data
+	if e.ino != nil {
+		c, r := e.k.readAt(e.ino, int64(off), int64(len(b)))
+		if r != 0 {
+			return fmt.Errorf("%w: read errno %d", ErrNoExec, -r)
+		}
+		d, off = c, 0
+	}
+	if off > uint64(len(d)) || uint64(len(b)) > uint64(len(d))-off {
+		return fmt.Errorf("%w: file too short", ErrNoExec)
+	}
+	copy(b, d[off:])
+	return nil
+}
+
+// head reads the first bytes of the file: all the headers the loader looks at
+// lie there in every real program.
+func (e elfSrc) head(n int64) ([]byte, int64) {
+	c, r := e.k.readAt(e.ino, 0, min(n, e.k.isize(e.ino)))
+	return append([]byte(nil), c...), r
+}
+
+func (e elfSrc) parse() (*elfImage, error) {
+	if e.ino == nil {
+		return parseELF(e.data)
+	}
+	size := e.k.isize(e.ino)
+	for n := int64(pageSize); ; n = size {
+		b, r := e.head(n)
+		if r != 0 {
+			return nil, fmt.Errorf("%w: read errno %d", ErrNoExec, -r)
+		}
+		im, err := parseELFHead(b, uint64(size))
+		if err == nil || n >= size || !errors.Is(err, errShortHead) {
+			return im, err
+		}
+	}
+}
+
+func (k *Kernel) loadELF(p *Process, image elfSrc, argv, envp []string) (uint64, uint64, error) {
+	im, err := image.parse()
 	if err != nil {
 		return 0, 0, err
 	}
@@ -198,11 +275,8 @@ func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64,
 		if !res.ino.isReg() || !permitted(p.cred, res.ino, mayExec, false) {
 			return 0, 0, fmt.Errorf("%w: interpreter %q is not an executable file", ErrNoInterp, im.interp)
 		}
-		iimg, e := k.fileBytes(res.ino)
-		if e != 0 {
-			return 0, 0, fmt.Errorf("%w: interpreter %q: read errno %d", ErrNoInterp, im.interp, -e)
-		}
-		ii, err := parseELF(iimg)
+		iimg := elfSrc{k: k, ino: res.ino}
+		ii, err := iimg.parse()
 		if err != nil || !ii.dyn || ii.interp != "" {
 			return 0, 0, fmt.Errorf("%w: interpreter %q is not a static ET_DYN image", ErrNoExec, im.interp)
 		}
@@ -235,14 +309,8 @@ func (k *Kernel) loadELF(p *Process, image []byte, argv, envp []string) (uint64,
 		phdr += bias
 	}
 	m.insert(vma{start: m.lay.stackTop - stackSize, end: m.lay.stackTop, prot: shim.ProtRead | shim.ProtWrite, kind: vmaStack})
-	// Signal-return trampoline (the role of the vDSO's __kernel_rt_sigreturn
-	// for handlers installed without SA_RESTORER): mov x8, #139; svc #0.
-	var tramp [pageSize]byte
-	put32(tramp[0:], 0xd2801168)
-	put32(tramp[4:], 0xd4000001)
-	m.insert(vma{start: m.lay.sigTramp, end: m.lay.sigTramp + pageSize, prot: shim.ProtRead | shim.ProtExec, kind: vmaImage})
-	if r := shim.Map(m.id, m.lay.sigTramp, shim.ProtRead|shim.ProtExec, ptr(&tramp[0]), 8); r != 0 {
-		return 0, 0, fmt.Errorf("map sigreturn trampoline: shim error %d", r)
+	if r := k.mapVDSO(m); r != 0 {
+		return 0, 0, fmt.Errorf("map vDSO: shim error %d", r)
 	}
 	sp, err := k.buildStack(p, argv, envp, im, bias, phdr, base)
 	if err != nil {
@@ -293,6 +361,7 @@ func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias,
 		3, phdr, 4, 56, 5, uint64(im.phnum), 6, pageSize, 7, base, 8, 0, 9, im.entry + bias,
 		11, uint64(c.UID), 12, uint64(c.EUID), 13, uint64(c.GID), 14, uint64(c.EGID),
 		16, hw, 17, 100, 15, plat, 23, secure, 25, rndVA, 26, 0, 31, efn, 51, minSigStkSz,
+		33, uint64(p.mm.lay.sigTramp), // AT_SYSINFO_EHDR (vdso.go)
 		0, 0,
 	}
 	words := 1 + len(av) + 1 + len(ev) + 1 + len(aux)

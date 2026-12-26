@@ -205,3 +205,10 @@ func vdsoSetup() uintptr {
 	arm64.ICacheInvalidateAll()
 	return vdsoVA
 }
+
+// ClockParams are the constants of the shim's clock: nanoseconds since its
+// boot are ticksToNs(CNTVCT - boot), CLOCK_REALTIME is that plus realBase.
+func ClockParams() (boot, freq, realBase uint64) { return bootCount, cntFreq, realtimeBase }
+
+// MonoNs is the time since the shim's boot.
+func MonoNs() uint64 { return monoNs() }

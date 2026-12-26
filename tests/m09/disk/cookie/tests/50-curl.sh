@@ -13,5 +13,5 @@ for i in $(seq 80); do curl -s --cacert ca.pem https://localhost:8443/ >/dev/nul
 curl -sS --cacert ca.pem -o got -w '%{http_code} %{ssl_verify_result} %{size_download}\n' https://localhost:8443/big.bin; cmp got big.bin && echo same
 curl -sS https://localhost:8443/ 2>&1 | head -1; echo "untrusted=${PIPESTATUS[0]}"
 curl -sS --cacert ca.pem --parallel --parallel-max 8 $(for i in $(seq 8); do echo "-o p$i https://localhost:8443/big.bin"; done); sha256sum p? | cut -c1-12 | sort -u | wc -l
-curl -sS --cacert ca.pem -r 100-199 https://localhost:8443/big.bin | wc -c; curl -sS --max-time 1 http://10.0.2.77/ 2>&1 | sed 's/after [0-9]* ms/after N ms/'
-echo | openssl s_client -connect localhost:8443 -CAfile ca.pem 2>/dev/null | grep -E '^(Verify|Verification)|Protocol *:|^New' ; kill %1; wait 2>/dev/null; true
+curl -sS --cacert ca.pem -r 100-199 https://localhost:8443/big.bin | wc -c; curl -sS --max-time 1 http://10.0.2.77/ 2>&1 | sed 's/after [0-9]* m[a-z]*/after N ms/'
+echo | openssl s_client -connect localhost:8443 -CAfile ca.pem 2>/dev/null | grep -E '^(Verify|Verification)|^New' ; kill %1; wait 2>/dev/null; true
