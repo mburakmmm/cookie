@@ -31,6 +31,21 @@ func (f *openFile) readyLocked() uint32 {
 			}
 		}
 		return 0
+	case fileTimerfd:
+		if f.tfd.ticks > 0 || f.tfd.canceled {
+			return epollIn
+		}
+		return 0
+	case fileSignalfd:
+		return f.sfd.ready()
+	case filePidfd:
+		switch {
+		case f.pidfd.reaped:
+			return epollIn | epollHup
+		case f.pidfd.zombie:
+			return epollIn
+		}
+		return 0
 	case fileDevice:
 		return f.dev.ready()
 	case fileSocket:

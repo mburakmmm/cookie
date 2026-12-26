@@ -8,8 +8,8 @@ import (
 )
 
 // futex: WAIT, WAKE, their BITSET forms, REQUEUE, CMP_REQUEUE and WAKE_OP,
-// as Linux 6.12 (kernel/futex). The priority-inheritance operations and
-// futex_waitv are not provided (ENOSYS).
+// as Linux 6.12 (kernel/futex); the priority-inheritance operations are in
+// robust.go. futex_waitv is not provided (ENOSYS).
 //
 // The key is the address space and address, except for a shared (not
 // FUTEX_PRIVATE_FLAG) futex in a MAP_SHARED mapping, which is keyed by the
@@ -96,10 +96,18 @@ func (k *Kernel) sysFutex(t *Thread, uaddr uint64, op int, val uint32, ts, uaddr
 			timeout = d
 		}
 	}
-	if realtime && cmd != futexWaitBitsetOp {
+	if realtime && cmd != futexWaitBitsetOp && cmd != futexLockPI2 && cmd != futexWaitRequeuePI {
 		return -ENOSYS
 	}
 	switch cmd {
+	case futexLockPI: // always CLOCK_REALTIME
+		return k.futexLockPI(t, uaddr, shared, false, timeout, true)
+	case futexLockPI2:
+		return k.futexLockPI(t, uaddr, shared, false, timeout, realtime)
+	case futexTrylockPI:
+		return k.futexLockPI(t, uaddr, shared, true, -1, false)
+	case futexUnlockPI:
+		return k.futexUnlockPI(t, uaddr, shared)
 	case futexWaitOp:
 		return k.futexWait(t, uaddr, shared, val, futexMatchAny, timeout, false, false)
 	case futexWaitBitsetOp:
@@ -114,6 +122,9 @@ func (k *Kernel) sysFutex(t *Thread, uaddr uint64, op int, val uint32, ts, uaddr
 		key, e := k.futexKeyChecked(t.p, uaddr, shared, false)
 		if e != 0 {
 			return e
+		}
+		if k.pi[key] != nil {
+			return -EINVAL // waiters of FUTEX_LOCK_PI are released by an unlock only
 		}
 		return int64(k.futexWakeKeyLocked(key, int(int32(val)), val3))
 	case futexRequeueOp, futexCmpRequeueOp:

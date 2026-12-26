@@ -1,0 +1,28 @@
+#!/bin/sh
+# PID 1 on the Debian 13 root (after stage 1's switch_root): the virtual
+# file systems, the network, the scenarios one after the other.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=linux LANG=C.UTF-8
+mount -t proc proc /proc; mount -t sysfs sysfs /sys
+grep -q " /dev " /proc/mounts || mount -t devtmpfs devtmpfs /dev
+for l in fd:/proc/self/fd stdin:/proc/self/fd/0 stdout:/proc/self/fd/1 stderr:/proc/self/fd/2; do ln -sf "${l#*:}" "/dev/${l%%:*}"; done
+mkdir -p /dev/shm /dev/pts; mount -t tmpfs -o mode=1777 shm /dev/shm; mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+mount -t tmpfs tmpfs /tmp; mount -t tmpfs tmpfs /run
+ip link set lo up; ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; ip route add default via 10.0.2.2
+hostname cookie-debian
+only=$(cat /cookie/only 2>/dev/null)
+echo "== BOOT"
+export GCC_COLORS= DPKG_COLORS=never
+for t in /cookie/tests/[0-9][0-9]-*.sh; do
+	n=${t##*/}; case " $only " in "  " | *" ${n%%-*} "*) ;; *) continue ;; esac
+	read -r t0 _ < /proc/uptime
+	echo "== RUN $n"
+	mkdir -p /root/w; cd /root/w; timeout -k 5 ${LIMIT:-600} bash "$t" 2>&1 < /dev/null
+	echo "== STATUS $n status=$?"
+	cd /; rm -rf /root/w
+	read -r t1 _ < /proc/uptime
+	echo "== TIME $n start=$t0 end=$t1"
+done
+sync
+mount -o remount,ro / || echo "== REMOUNT RO FAILED"
+echo "== END"
+/cookie/bin/busybox poweroff -f

@@ -114,6 +114,7 @@ func (k *Kernel) clockWasSetLocked() {
 	close(k.realtimeSet)
 	k.realtimeSet = make(chan struct{})
 	k.futexClockSetLocked()
+	k.timersClockSetLocked()
 	k.anyChangedLocked()
 }
 

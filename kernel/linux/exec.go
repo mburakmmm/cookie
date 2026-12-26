@@ -144,6 +144,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	}
 
 	// Point of no return.
+	k.futexExitLocked(t) // before its TID may change
 	k.deThreadLocked(t)
 	if t.clearTID != 0 {
 		var z [4]byte
@@ -204,6 +205,9 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	t.alt = altStack{flags: ssDisable}
 	t.savedMask = nil
 	p.name, p.execed = name, true
+	t.name = [16]byte{} // comm is the new program's
+	p.exitSig = sigCHLD
+	k.stopPtimersLocked(p)
 	p.argv, p.envp = argv, envp
 	if abs, ok := k.realpathLocked(t, path); ok {
 		p.exePath = abs

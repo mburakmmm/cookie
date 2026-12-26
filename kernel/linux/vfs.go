@@ -64,6 +64,8 @@ type inode struct {
 	efv       *efiVar   // efivarfs file or root (efivarfs.go, M08)
 	tm        *tmpfs    // the tmpfs instance it belongs to (tmpfs.go)
 	released  bool      // tmpfs: no longer charged
+	sealable  bool      // memfd (fileops.go)
+	seals     uint32
 }
 
 // linkTarget is the target of symlink l as seen by p.
@@ -228,6 +230,7 @@ type lookupRes struct {
 
 func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
 	p := t.p
+	p.reader = t
 	if len(rq.path) >= pathMax {
 		return lookupRes{}, -ENAMETOOLONG
 	}

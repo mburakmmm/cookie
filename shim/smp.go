@@ -118,12 +118,21 @@ func unlockShim() {
 func kickIdle() {
 	n := 0
 	for i := 0; i < slotHi; i++ {
-		if th(i).state == tsRunnable {
+		if t := th(i); t.state == tsRunnable {
+			if t.allowed != 0 { // one of its own CPUs, not just any
+				kickIdleOf(t.allowed, 1)
+				continue
+			}
 			n++
 		}
 	}
+	kickIdleOf(^uint64(0), n)
+}
+
+//go:nosplit
+func kickIdleOf(cpus uint64, n int) {
 	for i := 0; i < onlineCPUs && n > 0; i++ {
-		if i != thisCPU && cpuAt(i).online && cpuAt(i).idle {
+		if i != thisCPU && cpus>>uint(i&63)&1 != 0 && cpuAt(i).online && cpuAt(i).idle {
 			arm64.SendSGI1R(gicv3.SGIValue(sgiWake, cpuAt(i).mpidr))
 			cpuAt(i).sgis++
 			cpuAt(i).idle = false // one kick per idle period

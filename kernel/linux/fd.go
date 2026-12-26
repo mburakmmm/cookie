@@ -47,6 +47,9 @@ type openFile struct {
 	counted    bool   // counted in ino.openCount (open): uncounted at the last close
 	path       string // resolved name at open (for /proc/<pid>/fd)
 	sock       *socket
+	tfd        *timerfd  // ktimer.go
+	sfd        *signalfd // sigfd.go
+	pidfd      *Process
 }
 
 func (f *openFile) readable() bool { return !f.pathOnly && f.flags&oAccmode != oWRONLY }
@@ -168,7 +171,12 @@ func (f *openFile) release() {
 			f.pipe.writers--
 		}
 		f.k.anyChangedLocked()
-	case fileEventfd, fileEpoll:
+	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd:
+		if f.tfd != nil {
+			f.tfd.stop()
+			delete(f.k.cancelOnSet, f)
+		}
+		delete(f.k.sigfds, f)
 		f.k.fileChangedLocked(f) // epoll sets drop it; waiters re-evaluate
 	}
 }
@@ -317,6 +325,10 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 	switch f.kind {
 	case fileEventfd:
 		return k.eventfdRead(t, f, buf, n)
+	case fileTimerfd:
+		return k.timerfdRead(t, f, buf, n)
+	case fileSignalfd:
+		return k.signalfdRead(t, f, buf, n)
 	case fileEpoll:
 		return -EINVAL
 	case fileSocket:
@@ -443,6 +455,9 @@ func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fil
 	}
 	if roAt(nil, ino) { // the volume went read-only (a read-only mount is checked at open and remount)
 		return -EROFS
+	}
+	if ino.sealedWrite(off + int64(n)) {
+		return -EPERM
 	}
 	n, e := k.fsizeCheck(t, off, n)
 	if e != 0 {

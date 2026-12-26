@@ -1,19 +1,22 @@
 package linux
 
+import "cookie/shim"
+
 // Resource limits (getrlimit/setrlimit/prlimit64). Every limit is kept per
 // process, inherited on fork and kept across execve, and a change follows
 // Linux's rules (soft <= hard; raising the hard limit needs privilege). A
 // limit is only accepted where the kernel actually holds programs to it:
 //
-//   - enforced: RLIMIT_NOFILE (descriptor allocation, dup, F_DUPFD),
+//   - enforced: RLIMIT_AS and RLIMIT_DATA (mmap, brk, mremap),
+//     RLIMIT_NOFILE (descriptor allocation, dup, F_DUPFD),
 //     RLIMIT_FSIZE (writes and truncation: SIGXFSZ and EFBIG) and
 //     RLIMIT_NPROC (fork and clone per real uid, uid 0 exempt);
 //   - any value is honoured because the kernel never uses the resource:
 //     RLIMIT_CORE (no core files are written), RLIMIT_LOCKS (unused by
 //     Linux too), RLIMIT_MSGQUEUE (no POSIX message queues), RLIMIT_RSS
-//     (ignored by Linux);
-//   - not enforced (CPU, DATA, STACK, MEMLOCK, AS, SIGPENDING, NICE,
-//     RTPRIO, RTTIME): only the current values may be set again; any other
+//     (ignored by Linux), RLIMIT_RTPRIO and RLIMIT_RTTIME (there are no
+//     realtime policies);
+//   - not enforced (CPU, STACK, MEMLOCK, SIGPENDING, NICE): only the current values may be set again; any other
 //     value is refused with EINVAL rather than accepted and ignored (report).
 
 const (
@@ -41,7 +44,7 @@ func defaultRlimits() rlimits {
 
 func rlimitHonoured(res int) bool {
 	switch res {
-	case rlimFSIZE, rlimNPROC, rlimNOFILE, rlimCORE, rlimLOCKS, rlimMSGQUEUE, rlimRSS:
+	case rlimAS, rlimDATA, rlimRTPRIO, rlimRTTIME, rlimFSIZE, rlimNPROC, rlimNOFILE, rlimCORE, rlimLOCKS, rlimMSGQUEUE, rlimRSS:
 		return true
 	}
 	return false
@@ -107,6 +110,24 @@ func (k *Kernel) sysPrlimit(t *Thread, pid, res int, newl, oldl uint64) int64 {
 // sysSetrlimit / getrlimit are prlimit64 on the caller.
 func (k *Kernel) sysSetrlimit(t *Thread, res int, va uint64) int64 {
 	return k.sysPrlimit(t, 0, res, va, 0)
+}
+
+// vmOver: would n more bytes of address space pass RLIMIT_AS, or (data:
+// private writable memory) RLIMIT_DATA?
+func (p *Process) vmOver(n uint64, data bool) bool {
+	as, dl := p.rlim[rlimAS].cur, p.rlim[rlimDATA].cur
+	if as == rlimInf && (dl == rlimInf || !data) {
+		return false
+	}
+	total, priv := n, n
+	for _, v := range p.mm.vmas {
+		s := uint64(v.end - v.start)
+		total += s
+		if v.shm == nil && !v.shared && v.kind != vmaStack && v.prot&shim.ProtWrite != 0 {
+			priv += s
+		}
+	}
+	return total > as || data && priv > dl
 }
 
 // nprocOver: would one more task for p's real uid pass RLIMIT_NPROC?

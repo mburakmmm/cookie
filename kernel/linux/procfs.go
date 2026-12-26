@@ -29,6 +29,7 @@ type mount struct {
 	under          *mount // an earlier mount on the same point
 	ext            *volume
 	tm             *tmpfs // tmpfs.go
+	id             int    // mountinfo's, given on first use
 	detached       bool   // umounted (MNT_DETACH): still usable by its users, no longer named
 }
 
@@ -608,14 +609,34 @@ func (k *Kernel) procRoot() *inode {
 		"randomize_va_space": k.sysctl(procRandomizeVA, (*Kernel).setRandomizeVA),
 		"ostype":             k.dynFile(func(*Kernel, *Process) string { return "Linux\n" }, 0444),
 		"osrelease":          k.dynFile(func(*Kernel, *Process) string { return unameRelease + "\n" }, 0444),
-		"pid_max":            k.dynFile(func(*Kernel, *Process) string { return "4194304\n" }, 0644),
+		"ngroups_max":        k.dynFile(func(*Kernel, *Process) string { return "65536\n" }, 0444),
+		"cap_last_cap":       k.dynFile(func(*Kernel, *Process) string { return "40\n" }, 0444),
+		"threads-max":        k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", shim.MaxTasks) }, 0444),
+		"random": k.staticDir(map[string]*inode{
+			"boot_id": k.dynFile(func(k *Kernel, _ *Process) string {
+				if k.bootID == "" {
+					k.bootID = newUUID()
+				}
+				return k.bootID + "\n"
+			}, 0444),
+			"uuid":          k.dynFile(func(*Kernel, *Process) string { return newUUID() + "\n" }, 0444),
+			"entropy_avail": k.dynFile(func(*Kernel, *Process) string { return "256\n" }, 0444),
+			"poolsize":      k.dynFile(func(*Kernel, *Process) string { return "256\n" }, 0444),
+		}),
+		"pid_max": k.dynFile(func(*Kernel, *Process) string { return "4194304\n" }, 0644),
 		"pty": k.staticDir(map[string]*inode{
 			"nr":  k.dynFile(func(k *Kernel, p *Process) string { return fmt.Sprintf("%d\n", k.ptysInUse()) }, 0444),
 			"max": k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", ptyMax) }, 0444),
 		}),
 	}
 	fixed := map[string]*inode{
-		"self":       k.dynLink(func(k *Kernel, p *Process) string { return strconv.Itoa(p.pid) }),
+		"self": k.dynLink(func(k *Kernel, p *Process) string { return strconv.Itoa(p.pid) }),
+		"thread-self": k.dynLink(func(k *Kernel, p *Process) string {
+			if p.reader == nil {
+				return ""
+			}
+			return fmt.Sprintf("%d/task/%d", p.pid, p.reader.tid)
+		}),
 		"meminfo":    k.dynFile(procMeminfo, 0444),
 		"cpuinfo":    k.dynFile(procCpuinfo, 0444),
 		"uptime":     k.dynFile(procUptime, 0444),
@@ -629,7 +650,13 @@ func (k *Kernel) procRoot() *inode {
 			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n"
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
-			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444)})}),
+			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444),
+				"file-max":      k.dynFile(func(*Kernel, *Process) string { return "9223372036854775807\n" }, 0444),
+				"nr_open":       k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", maxFDs) }, 0444),
+				"pipe-max-size": k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", pipeSize) }, 0444)}),
+			// 1: memory is given out on first use and never refused beforehand.
+			"vm": k.staticDir(map[string]*inode{"overcommit_memory": k.dynFile(func(*Kernel, *Process) string { return "1\n" }, 0444)}),
+		}),
 		"net": k.staticDir(map[string]*inode{"dev": k.dynFile(procNetDev, 0444), "route": k.dynFile(procNetRoute, 0444),
 			"if_inet6": k.dynFile(procIfInet6, 0444)}),
 	}
@@ -664,6 +691,11 @@ func (k *Kernel) procRoot() *inode {
 				return nil
 			}
 			o := k.procs[pid]
+			if o == nil { // a thread's number: found by name, not listed (as on Linux)
+				if t := k.threadByTID(pid); t != nil {
+					return k.ownedDir(t.p, k.pidFiles(t.p, t))
+				}
+			}
 			if o == nil || o.reaped {
 				return nil
 			}
@@ -676,35 +708,41 @@ func (k *Kernel) procRoot() *inode {
 
 // pidDir builds /proc/<pid> for o (owned by its effective ids, as Linux).
 func (k *Kernel) pidDir(o *Process) *inode {
+	return k.ownedDir(o, k.pidFiles(o, nil))
+}
+
+// pidFiles are the entries for a process (t nil) or for one of its threads.
+func (k *Kernel) pidFiles(o *Process, t *Thread) map[string]*inode {
 	priv := func(gen func(k *Kernel, o *Process) string) func(*Kernel, *Process) string {
 		return func(k *Kernel, caller *Process) string { return gen(k, o) }
 	}
 	files := map[string]*inode{
-		"stat": k.dynFile(func(k *Kernel, c *Process) string {
-			o.inProcRead = c == o
-			defer func() { o.inProcRead = false }()
-			return procPidStat(k, o)
-		}, 0444),
-		"status": k.dynFile(func(k *Kernel, c *Process) string {
-			o.inProcRead = c == o
-			defer func() { o.inProcRead = false }()
-			return procPidStatus(k, o)
-		}, 0444),
-		"cmdline": k.dynFile(priv(func(k *Kernel, o *Process) string { return nulJoin(o.argv) }), 0444),
-		"comm":    k.dynFile(priv(func(k *Kernel, o *Process) string { return comm(o) + "\n" }), 0644),
-		"environ": k.dynFile(priv(func(k *Kernel, o *Process) string { return nulJoin(o.envp) }), 0400),
-		"maps":    k.dynFile(priv(procMaps), 0444),
-		"mounts":  k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(o) }, 0444),
-		"exe":     k.dynLink(func(k *Kernel, p *Process) string { return o.exePath }),
-		"cwd":     k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.cwdM, o.cwd); return s }),
-		"root":    k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.rootM, o.root); return s }),
+		"stat":      k.dynFile(func(k *Kernel, c *Process) string { return procPidStat(k, o, t) }, 0444),
+		"status":    k.dynFile(func(k *Kernel, c *Process) string { return procPidStatus(k, o, t) }, 0444),
+		"cmdline":   k.dynFile(priv(func(k *Kernel, o *Process) string { return nulJoin(o.argv) }), 0444),
+		"environ":   k.dynFile(priv(func(k *Kernel, o *Process) string { return nulJoin(o.envp) }), 0400),
+		"maps":      k.dynFile(priv(procMaps), 0444),
+		"mounts":    k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(o) }, 0444),
+		"mountinfo": k.dynFile(func(k *Kernel, p *Process) string { return k.mountInfoText(o) }, 0444),
+		"limits":    k.dynFile(priv(procLimits), 0444),
+		"statm":     k.dynFile(priv(procStatm), 0444),
+		"exe":       k.dynLink(func(k *Kernel, p *Process) string { return o.exePath }),
+		"cwd":       k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.cwdM, o.cwd); return s }),
+		"root":      k.dynLink(func(k *Kernel, p *Process) string { s, _ := k.pathOf(o, o.rootM, o.root); return s }),
+		"task":      k.taskDir(o),
+	}
+	lead := t
+	if lead == nil {
+		lead = o.threads[o.pid]
+	}
+	if lead != nil {
+		files["comm"] = k.commFile(lead)
+	} else {
+		files["comm"] = k.dynFile(priv(func(k *Kernel, o *Process) string { return comm(o) + "\n" }), 0644)
 	}
 	ouid, ogid := o.cred.EUID, o.cred.EGID
 	if o.undumpable { // Linux: a non-dumpable task's /proc entries belong to root
 		ouid, ogid = 0, 0
-	}
-	for _, n := range []string{"environ", "exe", "cwd", "root"} {
-		files[n].uid, files[n].gid = ouid, ogid
 	}
 	fd := k.fs.newInode(sIFDIR|0500, ouid, ogid)
 	fd.synth = true
@@ -738,9 +776,17 @@ func (k *Kernel) pidDir(o *Process) *inode {
 		},
 	}
 	files["fd"] = fd
-	d := k.staticDir(files)
-	d.uid, d.gid = ouid, ogid
-	return d
+	info := k.fs.newInode(sIFDIR|0555, ouid, ogid)
+	info.synth = true
+	info.dyn = &dynDir{list: fd.dyn.list, lookup: func(k *Kernel, p *Process, name string) *inode {
+		n, err := strconv.Atoi(name)
+		if e := o.fds.fd[n]; err == nil && e != nil {
+			return k.dynFile(func(k *Kernel, p *Process) string { return k.fdinfoText(e.f) }, 0444)
+		}
+		return nil
+	}}
+	files["fdinfo"] = info
+	return files
 }
 
 func nulJoin(v []string) string {
@@ -793,28 +839,44 @@ func (k *Kernel) fdTarget(o *Process, f *openFile) string {
 		return "anon_inode:[eventfd]"
 	case fileEpoll:
 		return "anon_inode:[eventpoll]"
+	case fileTimerfd:
+		return "anon_inode:[timerfd]"
+	case fileSignalfd:
+		return "anon_inode:[signalfd]"
+	case filePidfd:
+		return "anon_inode:[pidfd]"
 	case fileSocket:
 		return fmt.Sprintf("socket:[%d]", f.sock.id)
 	}
 	return "anon_inode:[unknown]"
 }
 
-func procState(o *Process) string {
+// procState is the state of thread t, or of the process's leader.
+func procState(o *Process, t *Thread) string {
+	if t == nil {
+		t = o.threads[o.pid]
+	}
 	switch {
-	case o.zombie:
+	case o.zombie || t == nil:
 		return "Z"
 	case o.stopped:
 		return "T"
-	case o.inProcRead:
-		return "R" // the reader itself is running
 	}
-	return "S"
+	return t.state()
 }
 
 func ticks(d time.Duration) uint64 { return uint64(d * clkTck / time.Second) }
 
-func procPidStat(k *Kernel, o *Process) string {
+func procPidStat(k *Kernel, o *Process, t *Thread) string {
 	u, cu := k.processCPU(o)
+	pid, name, nice := o.pid, comm(o), 0
+	if t != nil {
+		u, cu = threadCPU(t), 0
+		pid, name = t.tid, t.comm()
+	}
+	if l := o.threads[pid]; l != nil {
+		nice = l.nice
+	}
 	tpgid := -1
 	ttyNr := 0
 	if o.ctty != nil {
@@ -828,12 +890,19 @@ func procPidStat(k *Kernel, o *Process) string {
 	// pid (comm) state ppid pgrp session tty_nr tpgid flags minflt cminflt
 	// majflt cmajflt utime stime cutime cstime priority nice num_threads
 	// itrealvalue starttime vsize rss rsslim ... (proc_pid_stat(5))
-	return fmt.Sprintf("%d (%s) %s %d %d %d %d %d 4194304 0 0 0 0 %d 0 %d 0 20 0 %d 0 %d %d %d 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
-		o.pid, comm(o), procState(o), o.ppid, o.pgid, o.sid, ttyNr, tpgid,
-		ticks(u), ticks(cu), max(1, len(o.threads)), start, vsz, o.mm.pagesMapped.Load())
+	return fmt.Sprintf("%d (%s) %s %d %d %d %d %d 4194304 0 0 0 0 %d 0 %d 0 %d %d %d 0 %d %d %d 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+		pid, name, procState(o, t), o.ppid, o.pgid, o.sid, ttyNr, tpgid,
+		ticks(u), ticks(cu), 20+nice, nice, max(1, len(o.threads)), start, vsz, o.mm.pagesMapped.Load())
 }
 
-func procPidStatus(k *Kernel, o *Process) string {
+func procPidStatus(k *Kernel, o *Process, one *Thread) string {
+	if one == nil {
+		one = o.threads[o.pid]
+	}
+	pid, name, blk, pend, cpus := o.pid, comm(o), uint64(0), uint64(0), onlineMask()
+	if one != nil {
+		pid, name, blk, pend, cpus = one.tid, one.comm(), one.mask, one.pending, one.cpus()
+	}
 	c := o.cred
 	var sigIgn, sigCgt uint64
 	for s := 1; s <= nsig; s++ {
@@ -844,16 +913,12 @@ func procPidStatus(k *Kernel, o *Process) string {
 			sigCgt |= bit(s)
 		}
 	}
-	var blk uint64
-	for _, t := range o.threads {
-		blk = t.mask
-		break
-	}
 	var vsz uint64
 	for _, v := range o.mm.vmas {
 		vsz += uint64(v.end - v.start)
 	}
-	state := map[string]string{"R": "R (running)", "S": "S (sleeping)", "Z": "Z (zombie)", "T": "T (stopped)"}[procState(o)]
+	eff, perm := capSets(c)
+	state := map[string]string{"R": "R (running)", "S": "S (sleeping)", "Z": "Z (zombie)", "T": "T (stopped)"}[procState(o, one)]
 	groups := ""
 	for i, g := range c.Groups {
 		if i > 0 {
@@ -863,10 +928,13 @@ func procPidStatus(k *Kernel, o *Process) string {
 	}
 	return fmt.Sprintf("Name:\t%s\nUmask:\t%04o\nState:\t%s\nTgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t0\n"+
 		"Uid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nFDSize:\t%d\nGroups:\t%s\n"+
-		"VmSize:\t%8d kB\nVmRSS:\t%8d kB\nThreads:\t%d\nSigPnd:\t%016x\nShdPnd:\t%016x\nSigBlk:\t%016x\nSigIgn:\t%016x\nSigCgt:\t%016x\n",
-		comm(o), o.umask, state, o.pid, o.pid, o.ppid,
+		"VmSize:\t%8d kB\nVmRSS:\t%8d kB\nThreads:\t%d\nSigPnd:\t%016x\nShdPnd:\t%016x\nSigBlk:\t%016x\nSigIgn:\t%016x\nSigCgt:\t%016x\n"+
+		"CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\n"+
+		"Cpus_allowed:\t%x\nCpus_allowed_list:\t%s\n",
+		name, o.umask, state, o.pid, pid, o.ppid,
 		c.UID, c.EUID, c.SUID, c.FSUID, c.GID, c.EGID, c.SGID, c.FSGID, 64, groups,
-		vsz/1024, o.mm.pagesMapped.Load()*4, max(1, len(o.threads)), 0, o.pending, blk, sigIgn, sigCgt)
+		vsz/1024, o.mm.pagesMapped.Load()*4, max(1, len(o.threads)), pend, o.pending, blk, sigIgn, sigCgt,
+		0, perm, eff, uint64(capAll), 0, cpus, cpuList(cpus))
 }
 
 func procMaps(k *Kernel, o *Process) string {

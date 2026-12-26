@@ -19,7 +19,7 @@ if [ "${1:-}" = m04 ]; then
   initrd="$ROOT/kernel/m00/initramfs/initramfs.cpio" # the M04 userland, unchanged
 elif [ "${1:-}" = m05 ]; then
   initrd="$ROOT/kernel/m00/initramfs/m05.cpio" rdinit=/sbin/init # BusyBox init as PID 1
-elif [ "${1:-}" = m06 ] || [ "${1:-}" = m07 ]; then
+elif [ "${1:-}" = m06 ] || [ "${1:-}" = m07 ] || [ "${1:-}" = modules ]; then
   # The M06 rootfs plus the reference kernel's virtio modules (a second cpio
   # archive; Linux unpacks concatenated archives). Only rcS on Linux loads them.
   mods="$ref/mods"; mkdir -p "$mods"
@@ -30,6 +30,7 @@ elif [ "${1:-}" = m06 ] || [ "${1:-}" = m07 ]; then
     ( cd "$ref" && ar x k.deb data.tar.xz && for m in drivers/virtio/virtio_mmio drivers/block/virtio_blk drivers/net/virtio_net drivers/net/net_failover net/core/failover; do
         tar -xOf data.tar.xz "./usr/lib/modules/6.12.107+deb13-cloud-arm64/kernel/$m.ko.xz" | xz -dc > "$mods/$(basename $m).ko"; done; rm -f data.tar.xz )
   fi
+  [ "$1" = modules ] && { rmdir "$ref/lock"; exit 0; } # just the kernel and its modules
   margs=(); for m in "$mods"/*.ko; do margs+=( "/lib/modules/linux/$(basename "$m")=$m" ); done
   python3 -I "$ROOT/scripts/mkcpio.py" "$ref/mods.cpio" "${margs[@]}"
   cat "$ROOT/kernel/m00/initramfs/$1.cpio" "$ref/mods.cpio" > "$ref/$1-ref.cpio.new"; mv "$ref/$1-ref.cpio.new" "$ref/$1-ref.cpio"
@@ -45,7 +46,7 @@ python3 -I "$ROOT/scripts/mkcpio.py" "$ref/initramfs.cpio" \
 fi
 out="$ROOT/artifacts/linux-ref"; mkdir -p "$out"
 log="$out/${1:-m03}-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
-qargs=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-tcg}" -m 1G -smp "${SMP:-2}" -nographic -monitor none
+qargs=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-tcg}" -m "${MEM:-1G}" -smp "${SMP:-2}" -nographic -monitor none
   -serial stdio -no-reboot -kernel "$ref/Image" -initrd "$initrd" -append "console=ttyAMA0 rdinit=$rdinit quiet"
   -global virtio-mmio.force-legacy=false )
 [ -n "${DISK:-}" ] && qargs+=( -drive "file=$DISK,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-device,drive=d0 )

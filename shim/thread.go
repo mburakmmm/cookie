@@ -56,6 +56,9 @@ type thread struct {
 	upAt   uint64 // CNTVCT at the upcall / at Resume (latency counters)
 	upGot  bool
 	kick   bool // trap to the kernel before running EL0 code again
+
+	allowed uint64 // CPUs it may run on (0: all), SetTaskSched
+	slice   uint64 // its time slice in ticks (0: sliceTicks)
 }
 
 var (
@@ -133,6 +136,9 @@ func switchTo(i int) {
 	th(i).cpu = thisCPU
 	curAcct = true
 	sliceEnd = runStart + sliceTicks
+	if s := th(i).slice; s != 0 {
+		sliceEnd = runStart + s
+	}
 	arm64.SetTPIDREL1(uint64(uintptr(unsafe.Pointer(th(i)))))
 	arm64.SetTTBR0(threadTTBR(th(i))) // process address space or the runtime root
 }
@@ -202,7 +208,7 @@ func schedule() {
 		for k, hi, c := 1, slotHi, wrapStart(cur, slotHi); k <= hi; k++ {
 			i := wrapSlot(c+k, hi)
 			t := th(i)
-			if t.state == tsRunnable || (i == cur && t.state == tsRunning && t.cpu == thisCPU) {
+			if (t.state == tsRunnable || i == cur && t.state == tsRunning && t.cpu == thisCPU) && mayRunOn(t, thisCPU) {
 				switchTo(i)
 				return
 			}
@@ -245,12 +251,29 @@ func expireDeadlines(now uint64) {
 	}
 }
 
-// otherRunnable reports whether a thread other than cur could run.
+//go:nosplit
+func mayRunOn(t *thread, cpu int) bool {
+	return t.allowed == 0 || t.allowed>>uint(cpu&63)&1 != 0
+}
+
+// runnableHere reports whether some thread waits that this CPU may run.
+//
+//go:nosplit
+func runnableHere() bool {
+	for i := 0; i < slotHi; i++ {
+		if t := th(i); t.state == tsRunnable && mayRunOn(t, thisCPU) {
+			return true
+		}
+	}
+	return false
+}
+
+// otherRunnable reports whether a thread other than cur could run here.
 //
 //go:nosplit
 func otherRunnable() bool {
 	for i := 0; i < slotHi; i++ {
-		if i != cur && th(i).state == tsRunnable {
+		if t := th(i); i != cur && t.state == tsRunnable && mayRunOn(t, thisCPU) {
 			return true
 		}
 	}
@@ -327,7 +350,7 @@ func idle() {
 		if now := monoTicks(); earliest != 0 && now >= earliest {
 			expireDeadlines(now)
 		}
-		if anyState(tsRunnable) {
+		if runnableHere() {
 			break
 		}
 	}

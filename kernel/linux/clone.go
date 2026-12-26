@@ -21,6 +21,15 @@ const (
 
 // sysClone(flags, newsp, parent_tid, tls, child_tid): arm64 argument order.
 func (k *Kernel) sysClone(t *Thread, flags, newsp, ptid, tls, ctid uint64) int64 {
+	if flags&clonePidfd != 0 && flags&cloneParentSettid != 0 {
+		return -EINVAL // both would use parent_tid
+	}
+	flags &= 1<<32 - 1
+	return k.clone(t, flags&^0xff, int(flags&0xff), newsp, ptid, tls, ctid, ptid)
+}
+
+// clone: pidfd is where CLONE_PIDFD stores the descriptor.
+func (k *Kernel) clone(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ctid, pidfd uint64) int64 {
 	if flags&cloneThread != 0 {
 		if flags&cloneSighand == 0 || flags&cloneVM == 0 {
 			return -EINVAL
@@ -30,12 +39,10 @@ func (k *Kernel) sysClone(t *Thread, flags, newsp, ptid, tls, ctid uint64) int64
 		}
 		return k.cloneThread(t, flags, newsp, ptid, tls, ctid)
 	}
-	exitSig := int(flags & 0xff)
-	rest := flags &^ 0xff
 	// fork: no sharing flags; vfork: CLONE_VM|CLONE_VFORK (shared address
-	// space, parent suspended). Namespaces,
-	// pidfd, ptrace and partial sharing (CLONE_FILES alone...) are refused.
-	switch rest &^ (cloneParentSettid | cloneChildSettid | cloneChildCleartid | cloneSettls) {
+	// space, parent suspended). Namespaces, ptrace and partial sharing
+	// (CLONE_FILES alone...) are refused.
+	switch flags &^ (cloneParentSettid | cloneChildSettid | cloneChildCleartid | cloneSettls | clonePidfd | cloneClearSighand) {
 	case 0, cloneVM | cloneVfork, cloneVM:
 	default:
 		return -EINVAL
@@ -43,7 +50,7 @@ func (k *Kernel) sysClone(t *Thread, flags, newsp, ptid, tls, ctid uint64) int64
 	if exitSig > nsig {
 		return -EINVAL
 	}
-	return k.fork(t, flags, exitSig, newsp, ptid, tls, ctid)
+	return k.fork(t, flags, exitSig, newsp, ptid, tls, ctid, pidfd)
 }
 
 func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) int64 {
@@ -65,6 +72,9 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 	}
 	c.mask = t.mask
 	c.alt = altStack{flags: ssDisable}
+	c.nice, c.affinity = t.nice, t.affinity
+	copy(c.name[:15], t.comm())
+	k.schedChanged(c)
 	if flags&cloneChildCleartid != 0 {
 		c.clearTID = ctid
 	}
@@ -81,10 +91,13 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 	return int64(c.tid)
 }
 
-func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ctid uint64) int64 {
+func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ctid, pidfd uint64) int64 {
 	p := t.p
 	if k.nprocOver(p) {
 		return -EAGAIN // RLIMIT_NPROC
+	}
+	if flags&clonePidfd != 0 && p.fds.full() {
+		return -EMFILE
 	}
 	var mm *addrSpace
 	if flags&cloneVM != 0 {
@@ -114,11 +127,19 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		mm.lay = p.mm.lay
 		mm.membarrier = p.mm.membarrier // registrations survive fork (not exec), as Linux
 	}
-	c := k.newProcessLocked(p.name, p.cred, p)
+	c := k.newProcessLocked(t.comm(), p.cred, p)
 	c.setMM(mm)
 	c.fds = p.fds.clone()
 	sh := *p.sig
+	if flags&cloneClearSighand != 0 { // handlers become SIG_DFL, SIG_IGN stays
+		for s := range sh.act {
+			if sh.act[s].handler != sigIGN {
+				sh.act[s] = sigaction{}
+			}
+		}
+	}
 	c.sig = &sh
+	c.exitSig = exitSig
 	r := t.regs
 	r.X[0] = 0
 	if newsp != 0 {
@@ -145,7 +166,12 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 	if flags&cloneChildCleartid != 0 {
 		ct.clearTID = ctid
 	}
-	_ = exitSig // SIGCHLD is sent on exit (the only exit signal supported)
+	ct.nice, ct.affinity = t.nice, t.affinity
+	k.schedChanged(ct)
+	if flags&clonePidfd != 0 { // (there was room above)
+		put32(b[:], uint32(k.installPidfd(t, c, 0)))
+		k.copyOutLocked(p, pidfd, b[:])
+	}
 	var vf chan struct{}
 	if flags&cloneVfork != 0 {
 		vf = make(chan struct{})
@@ -171,72 +197,3 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 const (
 	wNohang, wUntraced, wContinued, wNothread, wAll, wClone = 1, 2, 8, 0x20000000, 0x40000000, 0x80000000
 )
-
-func (k *Kernel) sysWait4(t *Thread, pid int, status uint64, options int, rusage uint64) int64 {
-	if options&^(wNohang|wUntraced|wContinued|wNothread|wAll|wClone) != 0 {
-		return -EINVAL
-	}
-	p := t.p
-	for {
-		match := 0
-		for _, c := range p.children {
-			if pid > 0 && c.pid != pid || pid == 0 && c.pgid != p.pgid || pid < -1 && c.pgid != -pid {
-				continue
-			}
-			match++
-			var ws int32
-			switch {
-			case c.zombie:
-				ws = c.status.waitStatus()
-				u, cu := k.processCPU(c)
-				p.childCPU += u + cu
-				c.reaped = true
-				delete(p.children, c.pid)
-				delete(k.procs, c.pid)
-			case options&wUntraced != 0 && c.stopped && c.stopSig != 0:
-				ws = 0x7f | int32(c.stopSig)<<8
-				c.stopSig = 0
-			case options&wContinued != 0 && c.contRep:
-				ws = 0xffff
-				c.contRep = false
-			default:
-				continue
-			}
-			if status != 0 {
-				var b [4]byte
-				put32(b[:], uint32(ws))
-				if k.copyOutLocked(p, status, b[:]) != nil {
-					return -EFAULT
-				}
-			}
-			if rusage != 0 {
-				var z [144]byte // struct rusage: resource usage is not accounted (zeros, see report)
-				if k.copyOutLocked(p, rusage, z[:]) != nil {
-					return -EFAULT
-				}
-			}
-			return int64(c.pid)
-		}
-		if match == 0 {
-			return -ECHILD
-		}
-		if options&wNohang != 0 {
-			return 0
-		}
-		// Sleep on the kernel's state-change condition, interruptible.
-		ch := make(chan struct{})
-		gen := k.gen
-		go func() {
-			k.mu.Lock()
-			for k.gen == gen {
-				k.waitq.Wait()
-			}
-			k.mu.Unlock()
-			close(ch)
-		}()
-		orig := t.regs.X[0]
-		if woken, _ := k.blockLocked(t, ch, -1); !woken {
-			return k.restartOrEINTR(t, true, orig)
-		}
-	}
-}

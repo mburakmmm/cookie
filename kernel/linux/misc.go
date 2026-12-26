@@ -475,6 +475,9 @@ func (k *Kernel) sysMremap(t *Thread, old, oldSize, newSize uint64, flags int, n
 			}
 			return int64(a)
 		}
+		if t.p.vmOver(uint64(nn-on), v.kind == vmaAnon && v.file == nil && v.prot&shim.ProtWrite != 0) {
+			return -ENOMEM
+		}
 		if m.vmas[i].end == a+on && m.rangeFree(a+on, a+nn) { // grow in place
 			m.vmas[i].end = a + nn
 			return int64(a)
@@ -626,24 +629,11 @@ func (k *Kernel) sysRtSigtimedwait(t *Thread, setVA, infoVA, tsVA, size uint64) 
 	}
 	deadline := time.Now().Add(d)
 	for {
-		if avail := (t.pending | t.p.pending) & set; avail != 0 {
-			sig := 1
-			for avail&1 == 0 {
-				avail >>= 1
-				sig++
-			}
-			var info sigInfo
-			if t.pending&bit(sig) != 0 {
-				info = k.dequeueLocked(&t.pending, &t.rtq, &t.info, sig)
-			} else {
-				info = k.dequeueLocked(&t.p.pending, &t.p.rtq, &t.p.info, sig)
-			}
+		if (t.pending|t.p.pending)&set != 0 {
+			sig, info := k.takeSignalLocked(t, set)
 			if infoVA != 0 {
 				b := make([]byte, 128)
-				put32(b[0:], uint32(sig))
-				put32(b[8:], uint32(int32(info.code)))
-				put32(b[16:], uint32(info.pid))
-				put32(b[20:], info.uid)
+				info.encode(b, sig)
 				if k.copyOutLocked(t.p, infoVA, b) != nil {
 					return -EFAULT
 				}

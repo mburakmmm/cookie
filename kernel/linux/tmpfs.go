@@ -15,7 +15,8 @@ import (
 // A regular file is charged until it is neither linked nor open.
 
 type tmpfs struct {
-	maxPages, maxInodes int64 // 0: no limit of its own
+	dev                 uint32 // st_dev
+	maxPages, maxInodes int64  // 0: no limit of its own
 	pages, inodes       int64
 	mode, uid, gid      uint32
 	inode32             bool
@@ -122,6 +123,8 @@ func memparse(s string) (uint64, bool) {
 func (k *Kernel) mountTmpfs(o tmpfsOpts) *tmpfs {
 	k.reapTmpfs()
 	tm := &tmpfs{maxPages: tmpfsLimit / pageSize, maxInodes: tmpfsInodes, inodes: 1, mode: 01777, inode32: o.inode32}
+	k.lastTmpfs++
+	tm.dev = (tmpfsDevice+k.lastTmpfs)&0xff | (tmpfsDevice+k.lastTmpfs)&^0xff<<12
 	if o.pages != nil {
 		tm.maxPages = *o.pages
 	}

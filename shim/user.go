@@ -409,12 +409,13 @@ func memmoveBytes(dst, src, n uintptr) {
 	}
 }
 
-// Unmap removes the user pages in [va, va+n); absent pages are skipped.
+// Unmap removes the user pages in [va, va+n); absent pages are skipped. It
+// returns how many private pages (not shared frames) it freed.
 //
 //go:nosplit
-func Unmap(id int, va, n uintptr) {
+func Unmap(id int, va, n uintptr) (freed uint64) {
 	if id <= 0 || id >= maxMMs || va >= rtVABase || n > rtVABase-va {
-		return
+		return 0
 	}
 	d := apiLock()
 	m := mmAt(id)
@@ -422,7 +423,11 @@ func Unmap(id int, va, n uintptr) {
 		end := va + n
 		for p := va &^ (arm64.PageSize - 1); p < end; p += arm64.PageSize {
 			slot, ok, _ := walk(m.root, p, false)
-			if !ok || *slot&arm64.PTEValid == 0 {
+			if !ok { // no table: nothing up to the next 2 MiB boundary
+				p = p&^(2<<20-1) + 2<<20 - arm64.PageSize
+				continue
+			}
+			if *slot&arm64.PTEValid == 0 {
 				continue
 			}
 			desc := *slot
@@ -433,10 +438,12 @@ func Unmap(id int, va, n uintptr) {
 				freeFrame(pa)
 				m.pages--
 				userPages--
+				freed++
 			}
 		}
 	}
 	apiUnlock(d)
+	return freed
 }
 
 // Protect changes the permissions of the present pages in [va, va+n).
@@ -717,6 +724,42 @@ func Resume(task int) bool {
 }
 
 var upPickTicks, upServeTicks, upRunTicks, upPicks, upServes, upWakeTicks, upWakes uint64
+
+// SetTaskSched sets the CPUs a user task may run on (bit n: CPU n; 0: all)
+// and its time slice in permille of the normal one. The scheduler is round
+// robin, so on a busy CPU the slices are the tasks' shares.
+//
+//go:nosplit
+func SetTaskSched(task int, cpus uint64, slicePermille uint32) {
+	d := apiLock()
+	if task >= 0 && task < maxThreads && th(task).user {
+		t := th(task)
+		t.allowed = cpus
+		t.slice = arm64.UDiv(sliceTicks*uint64(slicePermille), 1000)
+		if t.state == tsRunning && !mayRunOn(t, t.cpu) { // trap: it resumes where it may run
+			t.kick = true
+			if t.cpu != thisCPU {
+				c := cpuAt(t.cpu)
+				arm64.SendSGI1R(gicv3.SGIValue(sgiWake, c.mpidr))
+				c.sgis++
+			}
+		}
+	}
+	apiUnlock(d)
+}
+
+// TaskCPU is the CPU a user task last ran on.
+//
+//go:nosplit
+func TaskCPU(task int) int {
+	d := apiLock()
+	n := 0
+	if task >= 0 && task < maxThreads {
+		n = th(task).cpu
+	}
+	apiUnlock(d)
+	return n
+}
 
 // Kick makes a running or runnable task trap to the kernel (UpInterrupt)
 // before it executes more EL0 code; no effect while it waits for the kernel.

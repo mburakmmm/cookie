@@ -74,6 +74,7 @@ type addrSpace struct {
 	maxPages         uint64           // resident page quota (0: none)
 	shm              map[*shmObj]bool // shared anonymous objects its VMAs map (shm.go)
 	lay              layout           // randomized placement (aslr.go)
+	lockFuture       bool             // mlockall(MCL_FUTURE)
 	membarrier       uint32           // registered membarrier(2) commands (membarrier.go)
 }
 
@@ -151,10 +152,15 @@ func (m *addrSpace) carve(start, end uintptr) {
 		}
 	}
 	m.vmas = out
-	shim.Unmap(m.id, start, end-start)
+	m.unmap(start, end-start)
 	if len(m.shm) > 0 {
 		m.syncShm()
 	}
+}
+
+// unmap drops the pages of a range from the page tables and the count.
+func (m *addrSpace) unmap(start, n uintptr) {
+	m.pagesMapped.Add(-shim.Unmap(m.id, start, n))
 }
 
 // findGap returns a free, page-aligned range of n bytes, top-down below top.
@@ -199,12 +205,9 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 		if o >= (v.shm.size+pageSize-1)&^(pageSize-1) {
 			return sigBUS, busAdrerr // the whole page lies past the end
 		}
-		pa, fresh := v.shm.frame(int64(o / pageSize))
+		pa, _ := v.shm.frame(int64(o / pageSize)) // the object's, not counted as the process's own
 		if pa == 0 {
 			return sigKILL, 0 // no frame left outside the kernel's reserve: OOM
-		}
-		if fresh {
-			m.pagesMapped.Add(1) // charged to the address space that first touched it
 		}
 		switch shim.MapFrame(m.id, pageDown(va), pa, v.prot) {
 		case 0, 2:
@@ -472,6 +475,12 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		if prot&shim.ProtWrite != 0 && !mayWrite {
 			return -EACCES
 		}
+		if file.seals&(sealWrite|sealFuture) != 0 {
+			if prot&shim.ProtWrite != 0 {
+				return -EPERM
+			}
+			mayWrite = false
+		}
 		if file.x == nil {
 			if r := k.toFrames(file); r != 0 {
 				return r
@@ -490,6 +499,9 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		// SCTLR_EL1.WXN: a writable page is never executable. Refused
 		// openly instead of silently mapping it non-executable.
 		return -EACCES
+	}
+	if t.p.vmOver(uint64(n), file == nil && !shared && prot&shim.ProtWrite != 0) {
+		return -ENOMEM // RLIMIT_AS, RLIMIT_DATA
 	}
 	var at uintptr
 	switch {
@@ -528,6 +540,12 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		nv.shm = file.mem // the tmpfs file's frames (off: the file offset)
 	}
 	m.insert(nv)
+	if m.lockFuture && prot != 0 {
+		if e := k.populate(m, at, at+n); e != 0 {
+			m.carve(at, at+n)
+			return -EAGAIN
+		}
+	}
 	if flags&mapPopulate != 0 && prot != 0 {
 		for p := at; p < at+n; p += pageSize {
 			if sig, _ := k.faultInLocked(m, p, false, false); sig != 0 {
@@ -573,7 +591,7 @@ func (k *Kernel) sysMprotect(t *Thread, addr, length uint64, prot int) int64 {
 		if i < 0 {
 			return -ENOMEM
 		}
-		if v := m.vmas[i]; v.shared && !v.mayWrite && prot&shim.ProtWrite != 0 {
+		if v := m.vmas[i]; (v.shared || v.shm != nil) && !v.mayWrite && prot&shim.ProtWrite != 0 {
 			return -EACCES
 		}
 		p = m.vmas[i].end
@@ -613,7 +631,7 @@ func (k *Kernel) sysBrk(t *Thread, want uint64) int64 {
 	}
 	switch {
 	case newEnd > oldEnd:
-		if !m.rangeFree(oldEnd, newEnd) {
+		if !m.rangeFree(oldEnd, newEnd) || t.p.vmOver(uint64(newEnd-oldEnd), true) {
 			return int64(cur)
 		}
 		if i := m.find(oldEnd - 1); i >= 0 && m.vmas[i].kind == vmaHeap {
@@ -667,7 +685,7 @@ func (k *Kernel) sysMadvise(t *Thread, addr, length uint64, advice int) int64 {
 			}
 			p = m.vmas[i].end
 		}
-		shim.Unmap(m.id, a, n) // VMAs stay: the next touch gets a zero page
+		m.unmap(a, n) // VMAs stay: the next touch gets a zero page
 		return 0
 	}
 	return -EINVAL

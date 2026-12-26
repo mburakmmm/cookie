@@ -806,9 +806,7 @@ func (fs *ext2FS) loadDir(i *inode) error {
 	}
 	if fs.feat.csum {
 		for s := int64(0); s+fs.bs <= int64(len(b)); s += fs.bs {
-			t := b[s+fs.bs-12 : s+fs.bs]
-			if le32(t) == 0 && le16(t[4:]) == 12 && t[6] == 0 && t[7] == 0xDE &&
-				le32(t[8:]) != crc32cRaw(fs.inodeSeed(x), b[s:s+fs.bs-12]) {
+			if !dirBlockCsumOK(fs.inodeSeed(x), b[s:s+fs.bs], x.flags&ext2IndexFl != 0, s == 0) {
 				return fmt.Errorf("%w: directory %d block %d checksum", errBadCRC, x.no, s/fs.bs)
 			}
 		}

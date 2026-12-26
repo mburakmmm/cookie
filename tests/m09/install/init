@@ -1,0 +1,31 @@
+#!/bin/busybox sh
+# PID 1 of the machine that installs Debian (Linux 6.12, scripts/mkdebian.sh),
+# as debootstrap does: the essential packages are unpacked from outside,
+# then Debian's own dpkg installs and configures everything.
+/bin/busybox mkdir -p /proc /sys /dev /t; /bin/busybox --install -s /bin; export PATH=/bin
+mount -t proc p /proc; mount -t devtmpfs d /dev
+for m in virtio_mmio virtio_blk; do insmod /mods/$m.ko; done
+n=0; while [ ! -b /dev/vda ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+mount -t ext4 /dev/vda /t || exec poweroff -f
+for d in bin sbin lib; do mkdir -p /t/usr/$d; ln -s usr/$d /t/$d; done # (merged /usr, as debootstrap)
+tar -xf /t/cookie/first.tar -C /t && rm /t/cookie/first.tar
+mkdir -p /t/proc /t/sys /t/dev /t/tmp; mount -t proc p /t/proc; mount -t sysfs s /t/sys; mount --bind /dev /t/dev; mkdir -p /t/dev/pts /t/dev/shm; mount -t devpts x /t/dev/pts
+cat > /t/cookie/second.sh <<'S'
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true LC_ALL=C HOME=/root
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod 755 /usr/sbin/policy-rc.d
+mkdir -p /var/lib/dpkg/info; : > /var/lib/dpkg/status; : > /var/lib/dpkg/available
+cd /cookie/debs; ln -sf /usr/share/zoneinfo/UTC /etc/localtime
+i() { dpkg --force-depends --force-confold --install $(for p; do echo ${p}_*.deb; done); }
+{ i base-passwd && i base-files && i dpkg && i libc6 && i perl-base && i mawk && i debconf; } || echo "INSTALL FAILED first"
+dpkg --unpack --force-depends --force-overwrite --force-confold $(cat ../required) || echo "INSTALL FAILED unpack required"
+dpkg --configure --pending --force-configure-any --force-depends --force-confold || echo "INSTALL FAILED configure required"
+dpkg --unpack --force-depends --force-confold $(cat ../extra) || echo "INSTALL FAILED unpack"
+dpkg --configure -a --force-confold || echo "INSTALL FAILED configure"
+rm -f /usr/sbin/policy-rc.d
+dpkg --audit | grep . && echo "INSTALL FAILED audit"
+echo "installed: $(dpkg-query -f '${db:Status-Abbrev}\n' -W | grep -c '^ii')"
+S
+chroot /t /bin/sh /cookie/second.sh
+rm -rf /t/cookie/second.sh /t/cookie/required /t/cookie/extra
+umount /t/dev/pts /t/dev /t/sys /t/proc; umount /t && echo "== INSTALLED"
+poweroff -f

@@ -36,9 +36,9 @@ type Process struct {
 	execed     bool // has called execve (setpgid by the parent: EACCES)
 	execTime   time.Time
 	startTime  time.Time
-	inProcRead bool   // reading its own /proc entry (shown as running)
-	undumpable bool   // credentials changed (or set-id exec): /proc entries owned by root
-	persona    uint32 // personality(2) (aslr.go)
+	reader     *Thread // the thread looking a path up last (/proc/thread-self)
+	undumpable bool    // credentials changed (or set-id exec): /proc entries owned by root
+	persona    uint32  // personality(2) (aslr.go)
 	argv       []string
 	envp       []string
 	exePath    string
@@ -55,7 +55,9 @@ type Process struct {
 	done     chan struct{} // closed when the process becomes a zombie
 	vforkers []chan struct{}
 	syscalls uint64
-	itReal   itimer // setitimer(ITIMER_REAL), itimer.go
+	itReal   itimer          // setitimer(ITIMER_REAL), itimer.go
+	ptimers  map[int]*ptimer // timer_create, ktimer.go
+	exitSig  int             // sent to the parent at exit (clone; 0: none)
 }
 
 // Thread is one Linux thread: a shim EL0 task plus its servicing goroutine.
@@ -77,7 +79,10 @@ type Thread struct {
 	rtq        [nsig + 1][]sigInfo
 	alt        altStack
 	clearTID   uint64
-	exit       bool // thread leaves after the current kernel entry
+	robust     uint64 // set_robust_list head
+	nice       int
+	affinity   uint64 // CPUs allowed (0: all), sched.go
+	exit       bool   // thread leaves after the current kernel entry
 	name       [16]byte
 	sigWaiters []chan struct{} // rt_sigtimedwait sleepers (woken on any new signal)
 	inSys      int64           // syscall being served (-1: none), for DumpProcs
@@ -124,7 +129,7 @@ func (k *Kernel) Spawn(name string, image []byte, argv, envp []string, cred Cred
 func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Process {
 	p := &Process{
 		pid: k.nextPID, name: name, cred: cred, threads: map[int]*Thread{},
-		children: map[int]*Process{}, done: make(chan struct{}), parent: parent,
+		children: map[int]*Process{}, done: make(chan struct{}), parent: parent, exitSig: sigCHLD,
 	}
 	k.nextPID++
 	p.startTime = time.Now()
@@ -283,7 +288,8 @@ func (k *Kernel) notifyLocked(t *Thread) {
 // threadExitLocked retires t; the last thread takes the process down.
 func (k *Kernel) threadExitLocked(t *Thread) {
 	p := t.p
-	if t.clearTID != 0 && !p.exiting {
+	k.futexExitLocked(t)
+	if t.clearTID != 0 && (!p.exiting || p.mm.users > 1) {
 		var zero [4]byte
 		if k.copyOutLocked(p, t.clearTID, zero[:]) == nil {
 			k.futexWakeLocked(p, t.clearTID, 1)
@@ -331,7 +337,7 @@ func (k *Kernel) processDeadLocked(p *Process) {
 		init = nil
 	}
 	for _, c := range p.children { // reparent to init (the PID 1 process, else the kernel)
-		c.ppid = 1
+		c.ppid, c.exitSig = 1, sigCHLD
 		if init != nil {
 			c.parent = init
 			init.children[c.pid] = c
@@ -352,14 +358,18 @@ func (k *Kernel) processDeadLocked(p *Process) {
 	}
 	p.vforkers = nil
 	k.stopTimersLocked(p)
+	k.stopPtimersLocked(p)
 	p.zombie = true
+	k.anyChangedLocked() // pidfds become readable
 	close(p.done)
 	if p.parent != nil {
 		ci := sigInfo{code: cldExited, pid: p.pid, uid: p.cred.UID, status: p.status.Code}
 		if !p.status.Exited {
 			ci.code, ci.status = cldKilled, p.status.Signal
 		}
-		k.sendProcessSignalLocked(p.parent, sigCHLD, ci)
+		if p.exitSig != 0 {
+			k.sendProcessSignalLocked(p.parent, p.exitSig, ci)
+		}
 	}
 	k.changedLocked()
 }

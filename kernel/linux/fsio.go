@@ -117,6 +117,9 @@ func fsKey(i *inode) uint32 {
 	if i.synth {
 		return 0x3 // proc/sys
 	}
+	if i.tm != nil {
+		return i.tm.dev
+	}
 	return tmpfsDevice
 }
 

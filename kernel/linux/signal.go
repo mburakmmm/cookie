@@ -49,6 +49,8 @@ type sigInfo struct {
 	pid    int
 	uid    uint32
 	status int
+	val    uint64  // si_value (sigqueue, timers)
+	tm     *ptimer // the timer it comes from
 }
 
 type sigaction struct {
@@ -130,6 +132,7 @@ func (k *Kernel) sendProcessSignalLocked(p *Process, sig int, info sigInfo) int6
 	for _, t := range p.threads {
 		t.wakeSigWaiters()
 	}
+	k.signalQueuedLocked(p, sig)
 	for _, t := range p.threads { // complete_signal: a thread that does not block it
 		if t.mask&bit(sig) == 0 || sig == sigKILL {
 			k.notifyLocked(t)
@@ -171,6 +174,7 @@ func (k *Kernel) sendThreadSignalLocked(t *Thread, sig int, info sigInfo) int64 
 	}
 	t.pending |= bit(sig)
 	t.wakeSigWaiters()
+	k.signalQueuedLocked(p, sig)
 	k.notifyLocked(t)
 	return 0
 }
@@ -275,6 +279,15 @@ func (k *Kernel) deliverSignalsLocked(t *Thread) {
 // signal clears its bit; a real-time one pops its oldest queued siginfo and
 // stays pending while more are queued.
 func (k *Kernel) dequeueLocked(pending *uint64, rtq *[nsig + 1][]sigInfo, infos *[nsig + 1]sigInfo, sig int) sigInfo {
+	info := k.dequeueRaw(pending, rtq, infos, sig)
+	if tm := info.tm; tm != nil { // si_overrun: the expiries since it was queued
+		info.uid, tm.last = uint32(min(tm.over, 1<<31-1)), tm.over
+		tm.queued, tm.over = false, 0
+	}
+	return info
+}
+
+func (k *Kernel) dequeueRaw(pending *uint64, rtq *[nsig + 1][]sigInfo, infos *[nsig + 1]sigInfo, sig int) sigInfo {
 	if sig < sigRTMIN || len(rtq[sig]) == 0 {
 		*pending &^= bit(sig)
 		return infos[sig]
@@ -317,16 +330,12 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 	b := make([]byte, frec+16-frame)
 	put64(b[frec-frame:], r.X[29])
 	put64(b[frec-frame+8:], r.X[30])
-	put32(b[0:], uint32(sig))
-	put32(b[8:], uint32(int32(info.code)))
 	if fault {
+		put32(b[0:], uint32(sig))
+		put32(b[8:], uint32(int32(info.code)))
 		put64(b[16:], addr) // si_addr
 	} else {
-		put32(b[16:], uint32(info.pid)) // si_pid
-		put32(b[20:], info.uid)         // si_uid
-		if sig == sigCHLD {
-			put32(b[24:], uint32(info.status)) // si_status
-		}
+		info.encode(b, sig)
 	}
 	uc := b[sfUC:]
 	put64(uc[ucStack:], t.alt.sp)
@@ -491,6 +500,9 @@ func (k *Kernel) sysRtSigaction(t *Thread, sig int, act, oact, size uint64) int6
 		*a = sigaction{le64(b[:]), le64(b[8:]), le64(b[16:]), le64(b[24:]) &^ unblockable}
 		if h := a.handler; h == sigIGN || h == sigDFL && sigDefaultIgnore(sig) {
 			t.p.pending &^= bit(sig)
+			for _, tm := range t.p.ptimers {
+				tm.queued = tm.queued && tm.sig != sig
+			}
 			k.rtQueued -= len(t.p.rtq[sig])
 			t.p.rtq[sig] = nil
 			for _, o := range t.p.threads {

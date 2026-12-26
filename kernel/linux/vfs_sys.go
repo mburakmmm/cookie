@@ -219,7 +219,8 @@ func (k *Kernel) fileInode(f *openFile) *inode {
 		return f.ino
 	}
 	mode := uint32(sIFIFO | 0600)
-	if f.kind == fileEventfd || f.kind == fileEpoll {
+	switch f.kind {
+	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd:
 		mode = 0600 // anon_inode: no file type bits
 	}
 	if f.kind == fileSocket {
@@ -245,7 +246,7 @@ func ts(b []byte, tm time.Time) {
 
 func statBytes(i *inode) []byte {
 	b := make([]byte, 128)
-	put64(b[0:], tmpfsDevice)
+	put64(b[0:], uint64(fsKey(i)))
 	put64(b[8:], i.ino)
 	put32(b[16:], i.mode)
 	put32(b[20:], i.nlink)
@@ -263,7 +264,6 @@ func statBytes(i *inode) []byte {
 	put32(b[56:], pageSize)
 	put64(b[64:], uint64((inodeSize(i)+511)/512))
 	if i.x != nil {
-		put64(b[0:], uint64(fsKey(i)))
 		put64(b[64:], uint64(i.x.blocks512))
 	}
 	at, mt, ct := i.atime, i.mtime, i.ctime
@@ -1045,6 +1045,9 @@ func (k *Kernel) truncateLocked(t *Thread, i *inode, size int64) int64 {
 	}
 	if size > tmpfsLimit && i.x == nil {
 		return -EFBIG
+	}
+	if old := k.isize(i); i.seals&sealShrink != 0 && size < old || i.seals&sealGrow != 0 && size > old {
+		return -EPERM
 	}
 	if e := k.setSize(i, size); e != 0 {
 		return e

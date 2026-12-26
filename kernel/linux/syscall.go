@@ -3,7 +3,6 @@ package linux
 import (
 	"crypto/rand"
 	"fmt"
-	"runtime"
 	"time"
 
 	"cookie/shim"
@@ -82,7 +81,7 @@ func (k *Kernel) syscall(t *Thread) {
 		}
 		switch nr {
 		case nrRead, nrWrite, nrReadv, nrWritev, nrPread64, nrPwrite64, nrSendfile,
-			nrSendto, nrRecvfrom, nrSendmsg, nrRecvmsg, nrAccept, nrAccept4, nrConnect:
+			nrSendto, nrRecvfrom, nrSendmsg, nrRecvmsg, nrSendmmsg, nrRecvmmsg, nrAccept, nrAccept4, nrConnect:
 			// Edge-triggered epoll: I/O on the file re-arms its edge, so
 			// readiness that returns after a drain or a short write (EAGAIN,
 			// a full socket buffer) is reported again, as Linux's wakeup
@@ -262,6 +261,8 @@ func (k *Kernel) syscall(t *Thread) {
 			set(k.sysFcntlLock(t, int(int32(a[0])), int(a[1]), a[2]))
 		} else if e := t.p.fds.fd[int(int32(a[0]))]; int(a[1]) == fSetown && e != nil {
 			set(k.setOwnerLocked(t, e.f, int(int32(a[2]))))
+		} else if (int(a[1]) == fAddSeals || int(a[1]) == fGetSeals) && e != nil {
+			set(k.sysSeals(t, e.f, int(a[1]), a[2]))
 		} else {
 			set(t.p.fds.fcntl(int(int32(a[0])), int(a[1]), a[2]))
 		}
@@ -435,6 +436,84 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysSetrlimit(t, int(a[0]), a[1]))
 	case nrPrlimit64:
 		set(k.sysPrlimit(t, int(int32(a[0])), int(a[1]), a[2], a[3]))
+	case nrSetRobustList:
+		if a[1] != robustHeadSize {
+			set(-EINVAL)
+		} else {
+			t.robust = a[0]
+			set(0)
+		}
+	case nrGetRobustList:
+		set(k.sysGetRobustList(t, int(int32(a[0])), a[1], a[2]))
+	case nrTimerfdCreate:
+		set(k.sysTimerfdCreate(t, int(int32(a[0])), int(int32(a[1]))))
+	case nrTimerfdSettime:
+		set(k.sysTimerfdSettime(t, int(int32(a[0])), int(int32(a[1])), a[2], a[3]))
+	case nrTimerfdGettime:
+		set(k.sysTimerfdGettime(t, int(int32(a[0])), a[1]))
+	case nrTimerCreate:
+		set(k.sysTimerCreate(t, int(int32(a[0])), a[1], a[2]))
+	case nrTimerSettime:
+		set(k.sysTimerSettime(t, int(int32(a[0])), int(int32(a[1])), a[2], a[3]))
+	case nrTimerGettime:
+		set(k.sysTimerGettime(t, int(int32(a[0])), a[1]))
+	case nrTimerGetoverrun:
+		set(k.sysTimerGetoverrun(t, int(int32(a[0]))))
+	case nrTimerDelete:
+		set(k.sysTimerDelete(t, int(int32(a[0]))))
+	case nrSignalfd4:
+		set(k.sysSignalfd4(t, int(int32(a[0])), a[1], a[2], int(int32(a[3]))))
+	case nrWaitid:
+		set(k.sysWaitid(t, int(int32(a[0])), int(int32(a[1])), a[2], int(int32(a[3])), a[4]))
+	case nrRtSigqueueinfo:
+		set(k.sysSigqueue(t, int(int32(a[0])), 0, int(int32(a[1])), a[2], false))
+	case nrRtTgsigqueueinfo:
+		set(k.sysSigqueue(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3], true))
+	case nrPidfdOpen:
+		set(k.sysPidfdOpen(t, int(int32(a[0])), int(int32(a[1]))))
+	case nrPidfdSendSignal:
+		set(k.sysPidfdSendSignal(t, int(int32(a[0])), int(int32(a[1])), a[2], uint32(a[3])))
+	case nrClone3:
+		set(k.sysClone3(t, a[0], a[1]))
+	case nrSchedSetaffinity:
+		set(k.sysSchedSetaffinity(t, int(int32(a[0])), a[1], a[2]))
+	case nrSchedGetscheduler, nrSchedGetparam, nrSchedSetparam, nrSchedRRInterval:
+		set(k.sysSchedPolicy(t, nr, int(int32(a[0])), 0, a[1]))
+	case nrSchedSetscheduler:
+		set(k.sysSchedPolicy(t, nr, int(int32(a[0])), int(int32(a[1])), a[2]))
+	case nrSchedPrioMax, nrSchedPrioMin:
+		set(schedPrioLimit(int(int32(a[0])), nr == nrSchedPrioMax))
+	case nrGetpriority, nrSetpriority:
+		set(k.sysPriority(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), nr == nrSetpriority))
+	case nrGetcpu:
+		set(k.sysGetcpu(t, a[0], a[1]))
+	case nrCapget, nrCapset:
+		set(k.sysCap(t, a[0], a[1], nr == nrCapset))
+	case nrMlock, nrMunlock:
+		set(k.sysMlock(t, a[0], a[1], nr == nrMlock))
+	case nrMlockall:
+		set(k.sysMlockall(t, int(int32(a[0]))))
+	case nrMunlockall:
+		t.p.mm.lockFuture = false
+		set(0)
+	case nrFadvise64:
+		set(k.sysFadvise(t, int(int32(a[0])), int64(a[1]), int64(a[2]), int(int32(a[3])), false))
+	case nrReadahead:
+		set(k.sysFadvise(t, int(int32(a[0])), int64(a[1]), int64(min(a[2], 1<<40)), 0, true))
+	case nrMemfdCreate:
+		set(k.sysMemfdCreate(t, a[0], int(int32(a[1]))))
+	case nrCopyFileRange:
+		set(k.sysCopyFileRange(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3], a[4], uint32(a[5])))
+	case nrFallocate:
+		set(k.sysFallocate(t, int(int32(a[0])), int(int32(a[1])), int64(a[2]), int64(a[3])))
+	case nrPreadv, nrPwritev:
+		set(k.sysPrwv(t, int(int32(a[0])), a[1], int(int32(a[2])), int64(a[3]), 0, false, nr == nrPwritev))
+	case nrPreadv2, nrPwritev2:
+		set(k.sysPrwv(t, int(int32(a[0])), a[1], int(int32(a[2])), int64(a[3]), int(int32(a[5])), true, nr == nrPwritev2))
+	case nrSendmmsg:
+		set(k.sysMmsg(t, int(int32(a[0])), a[1], uint32(a[2]), int(int32(a[3])), 0, false))
+	case nrRecvmmsg:
+		set(k.sysMmsg(t, int(int32(a[0])), a[1], uint32(a[2]), int(int32(a[3])), a[4], true))
 	default:
 		set(-ENOSYS)
 		if !k.enosys[nr] {
@@ -628,15 +707,15 @@ func (k *Kernel) sysClockGetres(t *Thread, clk int, ts uint64) int64 {
 }
 
 func (k *Kernel) sysSchedGetaffinity(t *Thread, pid int, size, mask uint64) int64 {
-	if pid != 0 && k.threadByTID(pid) == nil {
-		return -ESRCH
+	o, e := k.schedTarget(t, pid)
+	if e != 0 {
+		return e
 	}
 	if size < 8 || size&7 != 0 {
 		return -EINVAL
 	}
 	var b [8]byte
-	n := runtime.NumCPU()
-	put64(b[:], uint64(1)<<uint(n)-1)
+	put64(b[:], o.cpus())
 	if k.copyOutLocked(t.p, mask, b[:]) != nil {
 		return -EFAULT
 	}
@@ -696,11 +775,10 @@ func (k *Kernel) sysPrctl(t *Thread, op int, arg uint64) int64 {
 				break
 			}
 		}
-		b[15] = 0
-		t.name = b
+		t.setName(cString(b[:15]))
 		return 0
 	case prGetName:
-		if k.copyOutLocked(t.p, arg, t.name[:]) != nil {
+		if n := t.comm(); k.copyOutLocked(t.p, arg, append([]byte(n), make([]byte, 16-len(n))...)) != nil {
 			return -EFAULT
 		}
 		return 0

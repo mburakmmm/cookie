@@ -28,32 +28,39 @@ import (
 
 // Kernel is the Linux personality. One instance per boot.
 type Kernel struct {
-	locks      map[*inode]*fileLocks // advisory file locks (lock.go)
-	mu         sync.Mutex
-	procs      map[int]*Process
-	byTask     [shim.MaxTasks]atomic.Pointer[Thread] // written with mu held; the dispatcher reads it without mu
-	nextPID    int
-	waitq      *sync.Cond // process state changes (exit, stop, continue)
-	gen        uint64     // bumped with every waitq broadcast
-	futex      map[futexKey][]*futexWaiter
-	fdChange   chan struct{} // closed (and replaced) on every file readiness change
-	out        io.Writer     // raw serial output
-	console    *tty          // the console TTY
-	fs         *vfs
-	OnReboot   func(cmd uint32)
-	Cmdline    string // the boot command line (/proc/cmdline)
-	rebootCmd  uint32
-	stdin      io.Reader
-	log        io.Writer // k.klog: the console log, recorded for syslog(2)
-	klog       *klog
-	nl         nlNet                     // netlink sockets and the link/address state the stack lacks
-	ptys       []*pty                    // by index (pty.go)
-	async      map[*openFile]*asyncState // O_ASYNC files (async.go)
-	mapOrphans map[*inode]bool           // unlinked, closed ext2 inodes still mapped (fsio.go)
-	inAsync    bool
-	devpts     []*devpts    // mounted devpts instances
-	watchdog   *watchdogDev // /dev/watchdog; nil until it is first opened
-	enosys     map[uint64]bool
+	locks       map[*inode]*fileLocks // advisory file locks (lock.go)
+	mu          sync.Mutex
+	procs       map[int]*Process
+	byTask      [shim.MaxTasks]atomic.Pointer[Thread] // written with mu held; the dispatcher reads it without mu
+	nextPID     int
+	waitq       *sync.Cond // process state changes (exit, stop, continue)
+	gen         uint64     // bumped with every waitq broadcast
+	futex       map[futexKey][]*futexWaiter
+	bootID      string
+	lastMountID int
+	lastTmpfs   uint32                // device numbers of tmpfs instances
+	pi          map[futexKey]*piState // robust.go
+	rtTimers    map[*ktimer]bool      // armed on CLOCK_REALTIME (ktimer.go)
+	cancelOnSet map[*openFile]bool    // timerfds with TFD_TIMER_CANCEL_ON_SET
+	sigfds      map[*openFile]bool    // open signalfds (sigfd.go)
+	fdChange    chan struct{}         // closed (and replaced) on every file readiness change
+	out         io.Writer             // raw serial output
+	console     *tty                  // the console TTY
+	fs          *vfs
+	OnReboot    func(cmd uint32)
+	Cmdline     string // the boot command line (/proc/cmdline)
+	rebootCmd   uint32
+	stdin       io.Reader
+	log         io.Writer // k.klog: the console log, recorded for syslog(2)
+	klog        *klog
+	nl          nlNet                     // netlink sockets and the link/address state the stack lacks
+	ptys        []*pty                    // by index (pty.go)
+	async       map[*openFile]*asyncState // O_ASYNC files (async.go)
+	mapOrphans  map[*inode]bool           // unlinked, closed ext2 inodes still mapped (fsio.go)
+	inAsync     bool
+	devpts      []*devpts    // mounted devpts instances
+	watchdog    *watchdogDev // /dev/watchdog; nil until it is first opened
+	enosys      map[uint64]bool
 
 	rtQueued int // queued real-time signal instances (all processes)
 
@@ -91,6 +98,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 		procs:       map[int]*Process{},
 		nextPID:     2, // 1 is init: the runtime domain itself
 		futex:       map[futexKey][]*futexWaiter{},
+		pi:          map[futexKey]*piState{},
 		fdChange:    make(chan struct{}),
 		out:         console,
 		fs:          newVFS(),
@@ -102,7 +110,9 @@ func New(console io.Writer, log io.Writer) *Kernel {
 		randomizeVA: 2,
 		realtimeSet: make(chan struct{}),
 
-		MaxProcessPages: 65536, // 256 MiB
+		// Three quarters of the memory (at least 256 MiB): one process
+		// cannot take the rest of the system down with it.
+		MaxProcessPages: max(65536, shim.Snapshot().FramesTotal*3/4),
 	}
 	k.rootMnt = &mount{fstype: "rootfs", source: "rootfs", root: k.fs.root}
 	k.mountAt = map[mkey]*mount{}

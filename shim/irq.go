@@ -25,6 +25,7 @@ const (
 	irqPrioTimer = 0xa0
 	irqPrioUART  = 0xa8
 	sliceHz      = 250 // 4 ms time slice
+	SliceNs      = 1000000000 / sliceHz
 )
 
 var (
