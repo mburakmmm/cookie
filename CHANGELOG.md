@@ -6,6 +6,11 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
 
 ## Unreleased
 
+## 0.1.6
+
+Update from every earlier release: the first two entries are faults of all
+of them.
+
 - **Fix:** a program waiting in a TCP receive, or in a send with a full
   buffer, kept the kernel busy: the attempt that found nothing announced a
   change, which woke the same program again, without end. It cost one CPU for
@@ -18,6 +23,15 @@ change is listed here. The Linux application ABI profile is linux-6.12-arm64.
   slow to answer, as on a loaded host. It now waits, for up to 30 s. After
   such a delay a buffer that was already used, and zeroed, could also have
   been taken for new random bytes; one request is now answered once.
+- **New:** VirtIO devices on PCI (ECAM, INTx; disk, network, display, input,
+  random numbers) and the i6300esb watchdog on the same bus: virtual machines
+  without virtio-mmio can start Cookie. No MSI, no bridges.
+- **New:** live systems. The EFI stub loads \COOKIE\LIVE.CGZ, a compressed
+  initramfs, from the volume the kernel came from; the root is in memory.
+- **New:** block devices can be written, and BLKRRPART reads a changed
+  partition table. A device with a mounted file system refuses writers.
+- **New:** splice and tee.
+- **Fix:** the first root file system (an initramfs) can be remounted.
 
 ## 0.1.5
 
