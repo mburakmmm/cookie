@@ -2,9 +2,24 @@
 
 Cookie Kernel is versioned on its own (SemVer), independently of Cookie OS
 and copkg. Before 1.0.0 a minor version may change behaviour; every such
-change is listed here. The Linux application ABI profile is linux-6.12-arm64.
+change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
+(from 0.1.7) x86-64.
 
 ## Unreleased
+
+## 0.1.7
+
+- **New:** x86-64. The same kernel for 64-bit x86 machines with UEFI firmware
+  and VirtIO devices on PCI (QEMU q35): the unmodified Go runtime in ring 0,
+  Linux/amd64 programs in ring 3, MSI-X, x2APIC, 1 to 4 CPUs. Not there: page
+  tables apart for user mode (KPTI) and other measures against speculative
+  execution, 32-bit programs, real computers. See docs/m12/REPORT.md.
+- **Fix:** `splice` and `tee` that waited and were interrupted by a signal
+  with SA_RESTART started again with a wrong first argument (EINVAL). 0.1.6
+  is affected.
+- **Fix:** while the kernel copied to or from a process, another CPU could
+  miss that this one was using the process's memory. On x86-64 a page could
+  so be given away while it was still written to.
 
 ## 0.1.6
 

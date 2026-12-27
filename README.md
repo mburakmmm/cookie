@@ -1,18 +1,18 @@
 # Cookie
 
-**Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux/arm64 binaries run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
+**Cookie** is an independent operating-system kernel written in Go (with Assembly where Go cannot be used safely) that targets the **Linux application ABI**. The goal is that ordinary Linux binaries (arm64 and x86-64) run on it, so there is no new syscall interface and no separate software ecosystem. **Cookie OS** will be the official distribution, but the kernel stands on its own.
 
-> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes), **M04** (static musl/BusyBox userland) and **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) have **passed**; **M06** (persistent I/O and networking), **M07** (Alpine ARM64 base system), **M07.5** (performance: 4.6× → 2.85× of Linux 6.12 on the same TCG profile) and **M07H** (Alpine hardening: its own init, real workloads, no leaks) pass their gates and await their CI full runs. **M08** (Cookie OS/Base, copkg and the kernel release) works locally and awaits its CI full run. **M09** (unmodified glibc programs from Debian 13) and **M10** (display, input and a Wayland desktop written in Go) have passed their local gates; CI does not run those two. An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
+> **Status:** early research. Milestones **M00** (stock Go runtime feasibility), **M01** (shim foundations: GICv3 interrupts, timer preemption, SMP on 1/2/4 CPUs), **M02** (Linux signal delivery, Go async preemption, 10-minute stress runs), **M03** (EL0 Linux processes), **M04** (static musl/BusyBox userland) and **M05** (dynamic ELF, musl loader, procfs, BusyBox init as PID 1) have **passed**; **M06** (persistent I/O and networking), **M07** (Alpine ARM64 base system), **M07.5** (performance: 4.6× → 2.85× of Linux 6.12 on the same TCG profile) and **M07H** (Alpine hardening: its own init, real workloads, no leaks) pass their gates and await their CI full runs. **M08** (Cookie OS/Base, copkg and the kernel release) works locally and awaits its CI full run. **M12** ports all of it to x86-64. **M09** (unmodified glibc programs from Debian 13) and **M10** (display, input and a Wayland desktop written in Go) have passed their local gates; CI does not run those two. An unmodified Alpine `busybox-static`, static musl C/C++ programs and a stock Go binary boot from an initramfs and run shell scripts, pipelines, job signals and interactive console input with output identical to Linux 6.12. Unmodified dynamic Alpine binaries (busybox, musl `ld.so`, shared libraries, cgo Go) also run, with BusyBox init as PID 1.
 
 [![m00](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml/badge.svg)](https://github.com/mburakmmm/cookie/actions/workflows/m00.yml)
 
 ## Key ideas
 
-- **Unmodified upstream Go.** The kernel is an ordinary `GOOS=linux GOARCH=arm64 CGO_ENABLED=0` Go binary, built by the pinned official toolchain. Cookie does not fork or patch the compiler, linker or runtime, and it has no custom `GOOS`. `scripts/verify-goroot.sh` checks that the toolchain is byte-identical to the official archive.
+- **Unmodified upstream Go.** The kernel is an ordinary `GOOS=linux GOARCH=arm64` (or `amd64`) `CGO_ENABLED=0` Go binary, built by the pinned official toolchain. Cookie does not fork or patch the compiler, linker or runtime, and it has no custom `GOOS`. `scripts/verify-goroot.sh` checks that the toolchain is byte-identical to the official archive.
 - **Cookie Shim.** A small layer between the hardware and the Go runtime. It provides the Linux services the stock runtime expects (memory, threads, futex, time, epoll, and more) on bare metal. Shim code that runs at trap time is machine-checked by `cmd/shimcheck` on every build: it may not enter the runtime, grow the stack, emit write barriers or use `g`.
 - **Linux ABI by behaviour.** Compatibility is judged by semantic tests against a Linux 6.12 reference, not by how many syscall numbers exist. Unimplemented calls fail honestly; they never return fake success.
-- **ARM64 first.** The primary platform is QEMU `virt` (TCG) on Apple Silicon macOS. x86-64 is a later target.
-- **Modular monolith.** EL1 kernel plus shim; Linux applications run at EL0.
+- **ARM64 first.** The primary platform is QEMU `virt` (TCG) on Apple Silicon macOS. x86-64 (QEMU `q35`, UEFI) is the second port: the same common code and the same tests.
+- **Modular monolith.** EL1 kernel plus shim; Linux applications run at EL0 (x86-64: ring 0 and ring 3).
 
 ## What works today
 
@@ -51,6 +51,8 @@ make test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05 test-m06 te
 
 `./scripts/run.sh` boots the image on the serial console. Arguments after it go to the kernel command line, for example `./scripts/run.sh m01` or `./scripts/run.sh shim.trace=1`. Environment variables select the profile: `SMP=4`, `ACCEL=hvf CPU=host RNG=1`, or `MACHINE=virt,gic-version=3,virtualization=on`.
 
+Every script takes `ARCH=amd64` for x86-64 (built into `build/amd64`, emulated on a Mac), for example `ARCH=amd64 make build` and `ARCH=amd64 ./scripts/run.sh m01`.
+
 ## Testing
 
 Three tiers (`scripts/tier.sh`); each builds first and runs the host tests.
@@ -62,13 +64,15 @@ Three tiers (`scripts/tier.sh`); each builds first and runs the host tests.
 | `make gate` | before a push | 1/2/4 vCPUs × 2 runs, 60 s stress, parallel; full depth only for what changed since `origin/main` (shim/arch/boot changes deepen every milestone, kernel/userland changes deepen M03/M04) | ~2–5 min |
 | `make full` | milestone close | the milestone gates as reported: 5 runs per profile, serialised TCG, HVF secondary, 3 × 600 s stress, sequential boots | ~1 h |
 
-CI runs `quick` on every push and `full` nightly, on `m*-pass` tags and on manual dispatch (`gh workflow run m00.yml -f tier=full`). A milestone is closed only on a green `full` run. Single gates stay available as `make test-m00` … `make test-m04`; their knobs are in `scripts/gatelib.sh`.
+`ARCH=amd64 make quick` and `ARCH=amd64 make full` run the same suites on x86-64; `dev` is for arm64 only, since it needs the Mac's own CPU.
+
+CI runs `quick` for both architectures on every push and `full` nightly, on `m*-pass` tags and on manual dispatch (`gh workflow run m00.yml -f tier=full`). A milestone is closed only on a green `full` run. Single gates stay available as `make test-m00` … `make test-m04`; their knobs are in `scripts/gatelib.sh`.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `arch/arm64/` | Boot stub (Linux Image protocol, page tables, ELF loader), CPU primitives |
+| `arch/` | CPU primitives (`_arm64`, `_amd64`); `arch/arm64/`, `arch/amd64/`: boot stubs (EFI, page tables, ELF loader) |
 | `shim/` | Cookie Shim: exception entry, trap dispatch, memory, threads, futex, fds, epoll |
 | `platform/` | Device-tree reader, QEMU virt devices (PL011, PL031, PSCI) |
 | `cmd/` | Host tools: `mkimage` (image + provenance manifest), `shimcheck` (trap-path verifier) |
@@ -106,7 +110,8 @@ Written in Turkish. These are the binding specifications:
 | M09 | glibc: Debian 13 programs (Bash, Python, Git, curl, SQLite, GCC, native Go, cgo) | ✅ passed locally ([report](docs/m09/REPORT.md)) |
 | M10 | Cookie Desktop (VirtIO GPU, DRM/KMS, evdev, Wayland) | ✅ passed locally ([report](docs/m10/REPORT.md)) |
 | M10.5 | Public package repository, Cookie App Store, live medium and installation | ✅ passed locally ([report](docs/m10.5/REPORT.md)) |
-| M11+ | Arch Linux ARM, x86-64 | planned |
+| M12 | x86-64 (QEMU q35, UEFI), kernel and Cookie OS; done before M11 | see [report](docs/m12/REPORT.md) |
+| M11 | Arch Linux ARM | planned |
 
 See [ROADMAP.md](ROADMAP.md) for each milestone's exit criteria.
 

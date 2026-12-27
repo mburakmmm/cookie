@@ -42,7 +42,7 @@ QEMU'nun sürümünü ve `virt` machine/CPU profilini kilitle. DTB'den device ad
 ```text
 cookie-kernel/
   arch/arm64/         # vectors, entry, traps, context, MMU, atomics
-  arch/amd64/         # ikinci port aşamasına kadar stub yok, sınırlar belgeli
+  arch/amd64/         # x86-64 karşılıkları (M12, ADR-0009); ortak kodda mimari sorusu yok
   platform/qemuvirt/  # DTB, PSCI, GIC, UART, timer, virtio bus
   boot/              # bootstrap ve boot handoff
   shim/              # upstream runtime host contract, low-level scheduling
