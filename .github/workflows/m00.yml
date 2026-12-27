@@ -40,7 +40,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ matrix.arch == 'arm64' && 'build/alpine' || 'build/amd64/alpine' }}
-          key: alpine-${{ matrix.arch }}-${{ hashFiles(matrix.arch == 'arm64' && 'tests/m07/packages.lock' || 'tests/m07/packages.amd64.lock') }}
+          # (arm64 without its name: the cache holds the locked index, which Alpine no longer serves)
+          key: alpine-${{ matrix.arch == 'amd64' && 'amd64-' || '' }}${{ hashFiles(matrix.arch == 'arm64' && 'tests/m07/packages.lock' || 'tests/m07/packages.amd64.lock') }}
       - name: select tier
         run: |
           t=quick
