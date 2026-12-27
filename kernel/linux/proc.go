@@ -207,8 +207,9 @@ func (k *Kernel) Wait(p *Process) Status {
 // PID returns the process id.
 func (p *Process) PID() int { return p.pid }
 
-// serve is the kernel side of one thread: it waits for upcalls of the task,
-// services them and resumes the task.
+// serve is the kernel side of one thread: it waits for upcalls of the task
+// that the dispatcher did not finish itself (serveNow), services them and
+// resumes the task.
 func (k *Kernel) serve(t *Thread) {
 	for range t.ev {
 		if s := t.sentAt.Swap(0); s != 0 {
@@ -220,11 +221,7 @@ func (k *Kernel) serve(t *Thread) {
 			continue
 		}
 		if t.regs.Kind == shim.UpFault && k.fastFault(t) {
-			k.faults.Add(1)
-			shim.Resume(t.task) // registers unchanged: the instruction retries
-			if len(t.intr) > 0 {
-				shim.Kick(t.task) // notified meanwhile: trap into the k.mu path (fastfault.go)
-			}
+			k.fastResume(t)
 			continue
 		}
 		t0 := time.Now()
@@ -234,46 +231,148 @@ func (k *Kernel) serve(t *Thread) {
 		if t1.Sub(t0) > 20*time.Microsecond {
 			k.perf.lockWaits++
 		}
-		switch t.regs.Kind {
-		case shim.UpSyscall:
-			k.syscalls.Add(1)
-			t.p.syscalls++
-			nr, _ := t.regs.Syscall()
-			k.syscall(t)
-			if k.perf.nr == nil {
-				k.perf.nr = map[uint64]*perfCount{}
-			}
-			c := k.perf.nr[nr]
-			if c == nil {
-				c = &perfCount{}
-				k.perf.nr[nr] = c
-			}
-			c.add(time.Since(t1))
-		case shim.UpFault:
-			k.faults.Add(1)
-			k.fault(t)
-			k.perf.fault.add(time.Since(t1))
-		case shim.UpAsync:
-			k.forceSignalLocked(t, sigBUS, busObjerr, 0, "SError from EL0")
-		case shim.UpInterrupt:
-		}
-		// Return to EL0: exit, stop, then signal delivery.
-		for !t.exit && !t.p.exiting && t.p.stopped {
-			k.waitq.Wait()
-		}
-		if !t.exit && !t.p.exiting {
-			k.deliverSignalsLocked(t)
-		}
-		if t.exit || t.p.exiting {
-			k.threadExitLocked(t)
-			k.mu.Unlock()
+		if !k.serviceLocked(t, t1) {
 			return
 		}
-		k.perf.service += time.Since(t1)
-		k.mu.Unlock()
-		shim.SetRegs(t.task, &t.regs)
-		shim.Resume(t.task)
 	}
+}
+
+// serviceLocked services the upcall in t.regs and resumes the task. It is
+// called with k.mu held and releases it. False: the thread has ended.
+func (k *Kernel) serviceLocked(t *Thread, t1 time.Time) bool {
+	switch t.regs.Kind {
+	case shim.UpSyscall:
+		k.syscalls.Add(1)
+		t.p.syscalls++
+		nr, _ := t.regs.Syscall()
+		k.syscall(t)
+		if k.perf.nr == nil {
+			k.perf.nr = map[uint64]*perfCount{}
+		}
+		c := k.perf.nr[nr]
+		if c == nil {
+			c = &perfCount{}
+			k.perf.nr[nr] = c
+		}
+		c.add(time.Since(t1))
+	case shim.UpFault:
+		k.faults.Add(1)
+		k.fault(t)
+		k.perf.fault.add(time.Since(t1))
+	case shim.UpAsync:
+		k.forceSignalLocked(t, sigBUS, busObjerr, 0, "SError from EL0")
+	case shim.UpInterrupt:
+	}
+	// Return to EL0: exit, stop, then signal delivery.
+	for !t.exit && !t.p.exiting && t.p.stopped {
+		k.waitq.Wait()
+	}
+	if !t.exit && !t.p.exiting {
+		k.deliverSignalsLocked(t)
+	}
+	if t.exit || t.p.exiting {
+		k.threadExitLocked(t)
+		k.mu.Unlock()
+		return false
+	}
+	k.perf.service += time.Since(t1)
+	k.mu.Unlock()
+	shim.SetRegs(t.task, &t.regs)
+	shim.Resume(t.task)
+	return true
+}
+
+// fastResume resumes t after fastFault.
+func (k *Kernel) fastResume(t *Thread) {
+	k.faults.Add(1)
+	shim.Resume(t.task) // registers unchanged: the instruction retries
+	if len(t.intr) > 0 {
+		shim.Kick(t.task) // notified meanwhile: trap into the k.mu path (fastfault.go)
+	}
+}
+
+// serveNow services t's upcall in the dispatcher if that cannot make the
+// dispatcher wait: a fault on anonymous memory, or a system call that only
+// looks at or changes memory of the kernel, with the locks free and nothing
+// else to do for the thread. Waking t's goroutine costs several times what
+// such a call does (M13). False: nothing has changed, the goroutine is to
+// do it. The goroutine meanwhile waits for t.ev, so t.regs has one user.
+func (k *Kernel) serveNow(t *Thread) bool {
+	if len(t.ev) > 0 || !shim.GetRegs(t.task, &t.regs) {
+		return false
+	}
+	switch t.regs.Kind {
+	case shim.UpFault:
+		if !k.fastFault(t) {
+			return false
+		}
+		k.fastResume(t)
+	case shim.UpSyscall:
+		nr, a := t.regs.Syscall()
+		if !k.mu.TryLock() {
+			return false
+		}
+		if !k.promptLocked(t, nr, a) {
+			k.mu.Unlock()
+			return false
+		}
+		k.serviceLocked(t, time.Now()) // (never the thread's end)
+	default:
+		return false
+	}
+	k.served.Add(1)
+	return true
+}
+
+// promptLocked reports whether system call nr of t ends without waiting,
+// device I/O or a signal to deliver.
+func (k *Kernel) promptLocked(t *Thread, nr uint64, a [6]uint64) bool {
+	p := t.p
+	if t.exit || p.exiting || p.stopped || len(t.intr) > 0 || t.savedMask != nil || (t.pending|p.pending)&^t.mask != 0 {
+		return false
+	}
+	file := func() *openFile {
+		if e := p.fds.fd[int(int32(a[0]))]; e != nil {
+			return e.f
+		}
+		return nil
+	}
+	switch nr {
+	case nrGetpid, nrGetppid, nrGettid, nrGetuid, nrGeteuid, nrGetgid, nrGetegid, nrUname, nrUmask,
+		nrLseek, nrFstat, nrNewfstatat, nrStatx, nrFaccessat, nrFaccessat2, nrReadlinkat, nrGetcwd,
+		nrRtSigaction, nrSigaltstack, nrBrk, nrMprotect, nrSetTIDAddr, nrSetRobustList, nrPrlimit64, nrDup, nrPipe2:
+		return true
+	case nrRtSigprocmask: // may unblock a pending signal
+		return t.pending|p.pending == 0
+	case nrFcntl:
+		c := int(a[1])
+		return c >= 0 && c <= 6 || c == fDupfdCloexec // F_SETLKW (7) waits
+	case nrFutex:
+		return a[1]&127 == futexWakeOp
+	case nrMmap:
+		return a[3]&mapFixed == 0 // (what a fixed one replaces may have to be written back)
+	case nrClose:
+		f := file()
+		return f == nil || f.refs > 1 || f.kind == fileInode && f.blk == nil && f.ino.nlink > 0 && !f.ino.unlinked
+	case nrRead, nrPread64:
+		f := file()
+		if f == nil {
+			return true
+		}
+		switch f.kind {
+		case filePipe:
+			return nr == nrRead && len(f.pipe.buf) > 0 && !f.pipe.taken
+		case fileInode: // from the page cache
+			off := f.off
+			if nr == nrPread64 {
+				off = int64(a[3])
+			}
+			x := f.ino.x
+			return x != nil && f.blk == nil && off >= 0 && a[2] <= pageSize && x.pages[off/pageSize] != nil &&
+				(off%pageSize+int64(a[2]) <= pageSize || off/pageSize == inodeSize(f.ino)/pageSize)
+		}
+	}
+	return false
 }
 
 // notifyLocked makes t look at its signals soon: a running task traps

@@ -110,7 +110,7 @@ func (k *Kernel) PerfReport(w io.Writer, top int) {
 		if h := pf.hands.Load(); h > 0 {
 			fmt.Fprintf(w, " handoff_avg_us=%d handoffs=%d", pf.handNs.Load()/h/1000, h)
 		}
-		fmt.Fprintln(w)
+		fmt.Fprintf(w, " served_there=%d\n", k.served.Load())
 	}
 	for _, fs := range k.extVolumes() {
 		{

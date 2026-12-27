@@ -89,8 +89,8 @@ type Kernel struct {
 	randomizeVA int           // /proc/sys/kernel/randomize_va_space (aslr.go)
 	realtimeSet chan struct{} // closed and renewed when CLOCK_REALTIME is set (clock.go)
 
-	upcalls, syscalls, faults atomic.Uint64
-	perf                      perf // upcall cost accounting (perf.go)
+	upcalls, syscalls, faults, served atomic.Uint64
+	perf                              perf // upcall cost accounting (perf.go)
 
 	// MaxProcessPages is the resident-page quota of each new process (the
 	// role of a memory cgroup limit); exceeding it OOM-kills the process.
@@ -171,6 +171,9 @@ func (k *Kernel) dispatch() {
 			t := k.byTask[task&(shim.MaxTasks-1)].Load()
 			if t == nil {
 				fmt.Fprintf(k.log, "[linux] upcall for unknown task %d\n", task)
+				continue
+			}
+			if k.serveNow(t) {
 				continue
 			}
 			t.sentAt.Store(time.Now().UnixNano())
