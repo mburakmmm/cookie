@@ -48,7 +48,7 @@ Paketler sürüm, mimari, libc, hash ve test edilen senaryolarla kaydedilir. Sta
 - Linux kernel ABI ile Linux kernel *iç* ABI'sini eşitlemek; `.ko` modüllerini çalıştırmak.
 - Linux source tree, scheduler veya driver modelini birebir kopyalamak.
 - Go compiler/runtime fork'u, yeni libc veya özel uygulama ABI'si yazmak.
-- İlk aşamada gerçek Apple Silicon, tüm ARM SoC'leri, ARMv7, tüm PC donanımları.
+- İlk aşamada gerçek Apple Silicon, tüm ARM SoC'leri, ARMv7, tüm PC donanımları. (2026-12-27: seçilmiş x86-64 bilgisayarlar M14 ve M18 ile kapsama girdi; gerçek Apple Silicon dışarıda kalır.)
 - Hard real-time garantileri, live kernel patching, tam POSIX/Linux yüzeyi, güvenlik sertifikasyonu.
 - Yeni disk filesystem icat etmek, geniş desktop özelliklerini kernel yeterliliğinden önce yapmak.
 

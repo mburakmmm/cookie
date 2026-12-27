@@ -24,9 +24,17 @@
 | M09 | glibc ve ilk geniş application MVP | M07 PASS, M08 release altyapısı |
 | M10 | Go-native Cookie Desktop / graphics | M08–M09 |
 | M10.5 | Yayın deposu, Cookie App Store, kurulum (proje sahibi kararı, 2026-12-26) | M10 PASS |
-| M11 | Arch Linux ARM rootfs | M09 PASS |
 | M12 | x86-64/QEMU q35 port, Cookie OS iki mimaride | ARM64 stable core; M07+; **M11'den önce** |
-| M13+ | Gelişmiş compatibility ve gerçek donanım | Sadece ayrı onaylanan kapsam |
+| M13 | Performans turu: çekirdek ve Cookie OS | M12 |
+| M14 | Gerçek donanım A: açılış, disk, USB, ekran, kablolu ağ | M13 |
+| M11 | Arch Linux (iki mimari) ve yalıtım: namespace, cgroup v2, seccomp | M09, M12; **M14'ten sonra** |
+| M15 | Modernizasyon: tasarım dili, Türkçe arayüz, temel uygulamalar | M11 |
+| M16 | Geliştirici platformu: API düzeyi, izinler, SDK, kurallar | M11, M15 |
+| M17 | Cookie ID, tanıtım sitesi, geliştirici portalı, inceleme | M16 |
+| M18 | Gerçek donanım B: ses, dizüstü, Wi-Fi | M14, M15 |
+| M19+ | Seçilebilir ileri kapsam | Sadece ayrı onaylanan kapsam |
+
+M12 sonrasındaki sıra proje sahibinin kararıdır (2026-12-27): M13 → M14 → M11 → M15 → M16 → M17 → M18.
 
 ## Depo, CI ve yayın kuralı (v0.2 eki)
 
@@ -169,7 +177,9 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 
 **Durum (2026-12-26):** yerel PASS. Depo yayında (`testing`), App Store gerçek depodan kurma, güncelleme, geri alma ve kaldırmayı geçti; ISO'dan kurulum QEMU'da ve UTM'de çalışıyor. `stable` boş, yedek imza anahtarı üretilmedi, `make full` bu fazda koşmadı. Ayrıntı: [docs/m10.5/REPORT.md](docs/m10.5/REPORT.md).
 
-## M11 — Arch Linux ARM
+## M11 — Arch Linux ve yalıtım
+
+**Kapsam kararı (2026-12-27, proje sahibi):** M14'ten sonra yapılır. systemd'nin istediği namespace, cgroup v2 ve seccomp burada gelir; M16'daki uygulama izinleri de bunlara dayanır.
 
 **Sıra kararı (2026-12-26, proje sahibi):** M12, M11'den önce yapılır. Kullanıcı arayüzü ve programlar Go ile yazıldığı için iki mimaride aynıdır; çekirdek iki mimaride tam çalışır hale gelmeden dağıtım kapsamı genişletilmez. Arch Linux'un iki mimarideki testi M11'de birlikte ele alınır.
 
@@ -184,9 +194,50 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - **Adımlar:** (1) fizibilite: stok Go runtime ring 0'da, M00–M02'nin x86 karşılığı; geçmeden (2) başlamaz. (2) Çekirdek: ring 3, syscall, sinyal, FPU, vDSO, VirtIO PCI, ext4, ağ, SMP, efivarfs, A/B. (3) Linux, Alpine ve Debian karşılaştırması. (4) Cookie OS.
 - **Exit:** x86-64 ve ARM64 tam takımı aynı kodla PASS; Linux 6.12 amd64 karşılaştırmasında açıklanmamış fark yok; ISO'dan kurulum, App Store ve çekirdek güncellemesi ekran görüntüleriyle. TCG kanıttır, KVM geri bildirim.
 
-## M13+ — Seçilebilir ileri kapsam
+## M13 — Performans turu (proje sahibi kararı, 2026-12-27)
 
-ext4 journal/crash consistency, swap, IPv6, advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics compatibility, netlink coverage, secure boot, physical ARM64/x86 hardware and additional drivers. Her biri ayrı ADR, workload, risks ve gate; eklemeleri otomatik tamamlanmış sayma. Linux proprietary kernel modules veya physical Mac support bu planın implicit hedefi değildir.
+- Önce ölçüm: açılış, program başlatma, disk, ağ, Go ve GCC derlemesi, masaüstü gecikmesi; aynı makinede Linux 6.12 ile yan yana, iki mimaride. TCG ile gerçek işlemci (HVF, KVM) sonuçları ayrı yazılır.
+- Sonra en büyük birkaç neden. İlk aday: Debian'ın Go araçlarıyla derleme, 4 işlemci ve TCG'de Linux'tan yaklaşık 3,6 kat yavaş (M12 raporu).
+- **Exit:** Hedef sayılar ölçümden sonra, düzeltmelerden önce yazılır ve tutturulur; doğruluk testlerinde gerileme yok.
+
+## M14 — Gerçek donanım A (proje sahibi kararı, 2026-12-27)
+
+- Marka sürücüsü yerine ortak standartlar: UEFI ve ACPI, NVMe, AHCI, xHCI, USB depolama ve HID, UEFI ekranı (GOP), yaygın kablolu ağ kartları, güç düğmesi ve kapatma. USB bellekten açılış ve kurulum.
+- DMA sınırları (IOMMU) ve aygıt hataları güven sınırıdır. Linux'un GPL sürücüleri kopyalanmaz; belgeler ve izin veren lisanslı kaynaklar kullanılır, notice yükümlülüğü yazılır.
+- Deneme makinesi: proje sahibinin bu iş için ayıracağı ayrı bir x86-64 bilgisayar. Faz başında modeli, diskleri ve ağ kartı sorulur; diskin silinebileceği yazılı onayla kesinleşmeden kurulum yapılmaz.
+- Hızlandırılmış ekran kartı ve Secure Boot kapsam dışıdır. Fiziksel Apple donanımı kapsam dışı kalır.
+- **Exit:** İçinde önemli veri olmayan en az bir gerçek x86-64 bilgisayarda USB'den açılış, diske kurulum, yeniden açılış, masaüstü, ağ ve güncelleme. Yalnızca denenen modeller desteklenen olarak yazılır.
+
+## M15 — Modernizasyon (proje sahibi kararı, 2026-12-27)
+
+- Ortak tasarım dili ve arayüz kitaplığı, Türkçe arayüz, bildirimler, ekran kilidi, ağ ve ses ayarları, erişilebilirlik.
+- Var olan uygulamaların yenilenmesi; ek adaylar: sistem izleyici, takvim, arşiv açıcı, PDF ve medya oynatıcı, ekran görüntüsü. Tarayıcı ayrı karardır.
+- **Exit:** Uygulama listesi faz başında onaylanır; her biri iki mimaride test ve ekran görüntüsüyle.
+
+## M16 — Geliştirici platformu (proje sahibi kararı, 2026-12-27)
+
+- ABI: Linux uygulama ABI'si; Cookie'ye özel sistem çağrısı yoktur. API: sürümlü platform düzeyi, Go arayüz kitaplığı, dosya seçme ve bildirim gibi servisler; başka diller Wayland ile.
+- İzinler paket bildiriminde yazar, kullanıcı onaylar, sistem zorlar (M11'deki yalıtımla). Üçüncü taraf uygulama root yetkisi almaz.
+- Kurallar: adlandırma, lisans, gizlilik, güvenlik, iki mimari, kullanımdan kaldırma ve geri çekme.
+- `copkg` macOS, Linux ve Windows'ta geliştirici aracıdır; başka Linux dağıtımlarında ayrıca kendi klasörüne paket kurar, sistemin dosyalarına dokunmaz.
+- **Exit:** Depo dışında, yalnızca SDK ve belgelerle yazılmış örnek uygulama kurulur; izin vermediğimiz erişimleri gerçekten engellenir.
+
+## M17 — Cookie ID, site ve geliştirici portalı (proje sahibi kararı, 2026-12-27)
+
+- Tek hesap (site, portal, App Store, `copkg login`); şifresiz giriş (passkey) önerilir. Ücretsiz paket kurmak hesap istemez.
+- Roller: kullanıcı, geliştirici, inceleyici, yönetici. Kişiyi ve uygulamayı yönetici onaylar; kritik işlem yeniden doğrulama ister ve kayda geçer.
+- Yol: geliştirici imzasıyla yükleme → otomatik denetim → inceleme kuyruğu → onay → indeksin proje sahibinin donanım anahtarıyla imzalanması → yayın; gerekirse askıya alma. Sunucuda imza anahtarı bulunmaz. Topluluk uygulamaları sistem paketlerinden ayrı depodadır.
+- **Başlamadan önce kararlar:** kalıcı alan adı (passkey ona bağlıdır), hesapların nerede barınacağı ve ayrı diskte yedeği, KVKK/GDPR metinleri, e-posta servisi.
+- **Exit:** Dışarıdan bir geliştirici hesabı başvurudan yayına kadar bütün yolu geçer; ret, askıya alma, hesap silme ve yetkisiz erişim denemeleri test edilir.
+
+## M18 — Gerçek donanım B (proje sahibi kararı, 2026-12-27)
+
+- Ses, dokunmatik yüzey, pil, parlaklık, uyku, Wi-Fi, Bluetooth. Wi-Fi üretici başına sürücü ve firmware ister; desteklenecek yongalar faz başında seçilir, firmware lisansı denetlenir.
+- **Exit:** Seçilen gerçek dizüstünde her madde denenir; çalışmayanlar açıkça yazılır.
+
+## M19+ — Seçilebilir ileri kapsam
+
+ext4 journal/crash consistency, swap, IPv6, advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics compatibility, netlink coverage, secure boot, additional drivers. Her biri ayrı ADR, workload, risks ve gate; eklemeleri otomatik tamamlanmış sayma. Linux proprietary kernel modules veya physical Mac support bu planın implicit hedefi değildir.
 
 ## Her milestone için kanıt şablonu
 

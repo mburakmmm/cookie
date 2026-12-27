@@ -20,6 +20,11 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **Fix:** while the kernel copied to or from a process, another CPU could
   miss that this one was using the process's memory. On x86-64 a page could
   so be given away while it was still written to.
+- **Fix:** a file on the disk that was once mapped with `MAP_SHARED` was
+  written to the disk again in full every 5 s for as long as it was in memory,
+  even when nobody could write to the mapping or it was gone. Large builds
+  (the Go toolchain) wrote many times what they had to. All earlier releases
+  are affected.
 
 ## 0.1.6
 
