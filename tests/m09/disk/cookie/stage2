@@ -9,14 +9,14 @@ mkdir -p /dev/shm /dev/pts; mount -t tmpfs -o mode=1777 shm /dev/shm; mount -t d
 mount -t tmpfs tmpfs /tmp; mount -t tmpfs tmpfs /run
 ip link set lo up; ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; ip route add default via 10.0.2.2
 hostname cookie-debian
-only=$(cat /cookie/only 2>/dev/null)
+only=$(cat /cookie/only 2>/dev/null); limit=$(cat /cookie/limit 2>/dev/null)
 echo "== BOOT"
 export GCC_COLORS= DPKG_COLORS=never
 for t in /cookie/tests/[0-9][0-9]-*.sh; do
 	n=${t##*/}; case " $only " in "  " | *" ${n%%-*} "*) ;; *) continue ;; esac
 	read -r t0 _ < /proc/uptime
 	echo "== RUN $n"
-	mkdir -p /root/w; cd /root/w; timeout -k 5 ${LIMIT:-600} bash "$t" 2>&1 < /dev/null
+	mkdir -p /root/w; cd /root/w; timeout -k 5 ${limit:-600} bash "$t" 2>&1 < /dev/null
 	echo "== STATUS $n status=$?"
 	cd /; rm -rf /root/w
 	read -r t1 _ < /proc/uptime
