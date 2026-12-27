@@ -210,15 +210,15 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - Deneme makinesi: proje sahibinin bu iş için ayıracağı ayrı bir x86-64 bilgisayar. Faz başında modeli, diskleri ve ağ kartı sorulur; diskin silinebileceği yazılı onayla kesinleşmeden kurulum yapılmaz.
 - Hızlandırılmış ekran kartı ve Secure Boot kapsam dışıdır. Fiziksel Apple donanımı kapsam dışı kalır.
 - **Deneme makinesi:** Acer Swift 3 SF314-42 (Ryzen 5 4500U, 6 çekirdek; NVMe disk; iki AMD xHCI; PS/2 klavye; I2C dokunmatik yüzey; Intel AX200 Wi-Fi; kablolu ağ yok). Diskin silinmesi henüz onaylanmadı: onaya kadar yalnızca USB'den açılış, iç diske yazılmaz.
-- **Sıra** (her adım önce QEMU'da, sonra makinede):
+- **Sıra** (her adım QEMU'da biter; proje sahibi kararı, 2026-12-27: makinede ara deneme yok, denemeye bütün sürücüler QEMU'da bitince geçilir. Yalnızca makinede geliştirilebilen Wi-Fi ondan sonra gelir):
   1. ✅ (QEMU) Ekranda çekirdek günlüğü (UEFI ekranı): makinede seri port yok, onsuz hiçbir hata görülemez. Ardından aynı ekran masaüstü için `/dev/dri/card0`.
   2. ✅ (QEMU) PCI köprüleri ve firmware'in numaraladığı bütün veri yolları, en fazla 128 işlev; MSI ve MSI-X (x86-64).
-  3. PS/2 klavye.
+  3. ✅ (QEMU) PS/2 klavye.
   4. xHCI, USB hub, HID (fare, klavye) ve USB depolama: canlı ortamın USB'den açılması.
   5. NVMe, sonra AHCI. Makinede önce salt okunur; yazma ancak silme onayından sonra.
   6. Ağ: USB üzerinden (CDC). Yaygın kablolu kartlar (e1000e, igb) yalnızca QEMU'da denenebilir, desteklenen diye yazılmaz.
   7. Güç düğmesi, kapatma, yeniden başlatma; kurulum ve güncelleme.
-  8. Wi-Fi (proje sahibi kararı): AX200 sürücüsü ve WPA. İzin veren lisanslı açık kaynak sürücüler temel alınabilir (aday: OpenBSD `iwx`); lisansı ve Intel firmware'inin dağıtım koşulları işe başlarken doğrulanır, notice yazılır. QEMU'da denenemez, yalnızca makinede.
+  8. Wi-Fi (proje sahibi kararı): AX200 sürücüsü ve WPA. İzin veren lisanslı açık kaynak sürücüler temel alınabilir (aday: OpenBSD `iwx`); lisansı ve Intel firmware'inin dağıtım koşulları işe başlarken doğrulanır, notice yazılır. QEMU'da denenemez, yalnızca makinede. Öneri: Acer USB'den Linux ile açılır, kart VFIO ile KVM'deki Cookie'ye verilir; IOMMU desteği makinede doğrulanmadı.
 - Bu makinede kapsam dışı: hızlandırılmış grafik, uyku. Dokunmatik yüzey 7. adımdan sonra değerlendirilir; o zamana kadar USB fare.
 - **Exit:** İçinde önemli veri olmayan en az bir gerçek x86-64 bilgisayarda USB'den açılış, diske kurulum, yeniden açılış, masaüstü, ağ ve güncelleme. Yalnızca denenen modeller desteklenen olarak yazılır.
 

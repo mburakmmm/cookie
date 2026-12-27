@@ -13,6 +13,7 @@
 #     bridge in a PCI bridge), started from by UEFI, on both architectures;
 #     x86-64: more functions than a small table holds, and QEMU's edu devices
 #     at five places, with MSI and DMA of their own (kernel/m00/m14.go)
+#   - the PC's own keyboard (PS/2) against Linux: scripts/m14kbd.py
 # The screen is x86-64 only: arm64 machines have a serial port and virtio-gpu.
 # Raw logs and pictures: artifacts/logs/m14-<stamp>/.
 . "$(dirname "$0")/common.sh"
@@ -92,6 +93,7 @@ spawn picture
 abi=0; desktop=0
 if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
   abi=1; export EDK2_CODE="$fw"; SMP=2 spawn other abi python3 "$ROOT/scripts/m10abi.py" "$out/abi" linux screen
+  for c in $CPU_PROFILES; do SMP=$c spawn other keyboard-$c python3 "$ROOT/scripts/m14kbd.py" "$out/keyboard-$c"; done
 fi
 OS=${COOKIE_OS:-$ROOT/../cookie-os}
 if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/amd64/packages" ]; then
@@ -108,7 +110,8 @@ expect panic "a kernel panic stays on the screen, with everything since the star
 expect reset "a kernel panic with panic= resets the machine" "panic: cookie m00 deliberate panic" "[shim] RESET" "!can be switched off"
 expect picture "a kernel that ends under a picture brings its text back" "COOKIE-M00 RESULT" "[shim] EXIT code=1" "power running" "!$bad"
 if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6.12" "screens=3 differences=0"
-else skip=$((skip+1)); record "SKIP ABI: no reference kernel; scripts/m10abi.py fetches it"; fi
-if [ $desktop = 1 ]; then expect desktop "the desktop on the firmware's screen" " failed=0 "
+  for c in $CPU_PROFILES; do expect keyboard-$c "the PC's own keyboard (PS/2) against Linux 6.12: keys, lights, rate, $c vCPUs" "KEYBOARD events=470" " differences=0"; done
+else skip=$((skip+1)); record "SKIP ABI, keyboard: no reference kernel; scripts/m10abi.py fetches it"; fi
+if [ $desktop = 1 ]; then expect desktop "the desktop on the firmware's screen, with the PC's own keyboard" " failed=0 "
 else skip=$((skip+1)); record "SKIP desktop on the firmware's screen: full tier, with cookie-os beside this repository"; fi
 total

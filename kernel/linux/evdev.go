@@ -2,6 +2,7 @@ package linux
 
 import (
 	"fmt"
+	"math/bits"
 	"time"
 )
 
@@ -18,6 +19,13 @@ type InputDevice struct {
 	Abs              map[int][5]int32 // min, max, fuzz, flat, resolution
 	// Status sends a LED change to the device (may block).
 	Status func(typ, code uint16, value int32) error
+	// Rate, if there is one: the device repeats keys by itself (events of
+	// value 2). It returns the nearest delay and period (ms) it can do;
+	// Status then gets a change as (EV_REP, delay, period).
+	Rate func(delay, period uint32) (uint32, uint32)
+	// Keys, if there is one, is EVIOCGKEYCODE's table: scan code to key.
+	Keys   []uint16
+	NoUniq bool // the device has no place for a serial number
 }
 
 const (
@@ -52,6 +60,7 @@ type inputDev struct {
 	packet  []inputEvent // since the last SYN_REPORT
 	rep     [2]uint32    // delay, period (ms)
 	repKey  int
+	rateSet bool // the device does not know yet
 	repTm   *time.Timer
 	status  chan inputEvent
 }
@@ -164,14 +173,36 @@ func (i *inputDev) eventLocked(typ, code uint16, value int32) {
 			return
 		}
 		i.rep[c] = uint32(value)
+		i.rateSet = i.d.Rate != nil
 	}
 	i.add(typ, code, value)
 }
 
 func (i *inputDev) add(typ, code uint16, value int32) {
 	i.packet = append(i.packet, inputEvent{typ: typ, code: code, value: value})
-	if len(i.packet) >= evdevQueue/2 { // a device that never reports
+	if len(i.packet) >= 8+len(i.d.Abs)+ones(i.bits[evRel]) && typ != evSyn { // no report in sight: Linux's limit
+		i.packet = append(i.packet, inputEvent{value: 1})
 		i.flush()
+	}
+}
+
+func ones(b []byte) (n int) {
+	for _, v := range b {
+		n += bits.OnesCount8(v)
+	}
+	return
+}
+
+// rate rounds a rate just set to what the device can do and sends it.
+func (i *inputDev) rate() {
+	if !i.rateSet {
+		return
+	}
+	i.rateSet = false
+	i.rep[0], i.rep[1] = i.d.Rate(i.rep[0], i.rep[1])
+	select {
+	case i.status <- inputEvent{typ: evRep, code: uint16(i.rep[0]), value: int32(i.rep[1])}:
+	default:
 	}
 }
 
@@ -206,7 +237,7 @@ func (i *inputDev) repeat(key int, down bool) {
 		i.repTm.Stop()
 		i.repKey = -1
 	}
-	if i.rep[0] == 0 || i.rep[1] == 0 || i.bits[evRep] == nil {
+	if i.d.Rate != nil || i.rep[0] == 0 || i.rep[1] == 0 || i.bits[evRep] == nil {
 		return
 	}
 	i.repKey = key
@@ -309,6 +340,7 @@ func (c *evdevFile) write(k *Kernel, t *Thread, f *openFile, buf, n uint64) int6
 			c.d.eventLocked(uint16(le32(b[16:])), uint16(le32(b[16:])>>16), int32(le32(b[20:])))
 		}
 	}
+	c.d.rate()
 	return int64(done)
 }
 
@@ -361,7 +393,19 @@ func (c *evdevFile) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uin
 		}
 		d.eventLocked(evRep, 0, int32(le32(b[:])))
 		d.eventLocked(evRep, 1, int32(le32(b[4:])))
+		d.rate()
 		return 0
+	case 0x80084504: // EVIOCGKEYCODE
+		var b [8]byte
+		if k.copyInLocked(t.p, arg, b[:]) != nil {
+			return -EFAULT
+		}
+		scan := le32(b[:])
+		if uint64(scan) >= uint64(len(d.d.Keys)) {
+			return -EINVAL
+		}
+		put32(b[4:], uint32(d.d.Keys[scan]))
+		return fixed(b[:])
 	case 0x40044590: // EVIOCGRAB
 		if arg != 0 {
 			if d.grab != nil {
@@ -408,6 +452,9 @@ func (c *evdevFile) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uin
 	case nr == 0x07:
 		return str(d.d.Phys)
 	case nr == 0x08:
+		if d.d.NoUniq {
+			return -ENOENT
+		}
 		return str(d.d.Uniq)
 	case nr == 0x09:
 		b := make([]byte, 8)
@@ -418,11 +465,15 @@ func (c *evdevFile) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uin
 		if r := out(d.state[typ]); r < 0 {
 			return r
 		}
-		q := c.q[:0] // what is still queued of this type is in the state already
+		q := c.q[:0]   // what is still queued of this type is in the state already
+		empty := false // (a report at the front stays)
 		for _, e := range c.q {
-			if int(e.typ) != typ {
-				q = append(q, e)
+			report := e.typ == evSyn && e.code == 0
+			if int(e.typ) == typ || report && empty {
+				continue
 			}
+			q = append(q, e)
+			empty = report
 		}
 		c.q = q
 		return int64(min(size, len(d.state[typ])))

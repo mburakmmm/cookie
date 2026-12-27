@@ -13,6 +13,7 @@ import (
 
 const (
 	vecUART     = 0x30
+	vecPS2      = 0x31
 	vecDev      = 0x40 // + index in devs (maxDevs of them)
 	vecTimer    = 0xec
 	vecWake     = 0xf0
@@ -21,6 +22,12 @@ const (
 
 	calibrateUs = 50000
 )
+
+// isaLine is where an ISA interrupt arrives (the MADT may say so).
+type isaLine struct {
+	gsi        uint32
+	level, low bool
+}
 
 var (
 	lapic    apic.Local
@@ -172,7 +179,8 @@ func irqInit() uintptr {
 	sliceTicks = arch.UDiv(cntFreq, sliceHz)
 
 	// The I/O APIC with the ISA lines, for the console.
-	gsi, level, low := uint32(pc.UARTISALine), false, false
+	uart := isaLine{gsi: pc.UARTISALine}
+	ps2Line = isaLine{gsi: ps2ISALine}
 	for off := acpi.MADTNext(madt, 0); off != 0; off = acpi.MADTNext(madt, off) {
 		e := madt + off
 		switch acpi.R8(e) {
@@ -187,9 +195,13 @@ func irqInit() uintptr {
 				ioapic = io
 			}
 		case acpi.MADTOverride:
-			if acpi.R8(e+3) == pc.UARTISALine {
-				f := acpi.R16(e + 8)
-				gsi, level, low = acpi.R32(e+4), f>>2&3 == 3, f&3 == 3
+			f := acpi.R16(e + 8)
+			l := isaLine{acpi.R32(e + 4), f>>2&3 == 3, f&3 == 3}
+			switch acpi.R8(e + 3) {
+			case pc.UARTISALine:
+				uart = l
+			case ps2ISALine:
+				ps2Line = l
 			}
 		}
 	}
@@ -200,10 +212,10 @@ func irqInit() uintptr {
 	}
 	if ioapic.Base != 0 {
 		uartRxIRQEnable(false)
-		uartIRQ = ioapic.Route(gsi, vecUART, level, low, lapic.ID())
+		uartIRQ = ioapic.Route(uart.gsi, vecUART, uart.level, uart.low, lapic.ID())
 	}
 	if uartIRQ {
-		logDec("16550 RX interrupt=", uint64(gsi))
+		logDec("16550 RX interrupt=", uint64(uart.gsi))
 	} else {
 		logs("16550 RX interrupt unavailable: console reads poll while idle")
 	}
@@ -258,6 +270,9 @@ func vector(b *cpuBlock, v uint32) {
 		uartIRQs++
 		consoleIRQ(false)
 		rxAsk = true
+		wakePending = true
+	case v == vecPS2:
+		ps2IRQ()
 		wakePending = true
 	case devIRQ(v):
 		wakePending = true

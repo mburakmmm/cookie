@@ -12,6 +12,7 @@ import (
 
 	"cookie/kernel/linux"
 	knet "cookie/kernel/net"
+	"cookie/kernel/ps2"
 	"cookie/kernel/screen"
 	"cookie/kernel/virtio"
 	"cookie/shim"
@@ -189,6 +190,9 @@ func attachDesktop(k *linux.Kernel) {
 		if err := k.AttachDisplay(s); err != nil {
 			fmt.Printf("[screen] %v\n", err)
 		}
+	}
+	if ok, err := ps2.Start(k, os.Stdout); ok && err != nil {
+		fmt.Printf("[ps2] %v\n", err)
 	}
 	for n, d := range shim.Devices() {
 		if d.ID != virtio.DeviceInput {
