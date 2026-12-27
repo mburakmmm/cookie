@@ -1,6 +1,6 @@
 # M13 — Performans (sürüyor)
 
-Durum: Debian senaryolarında hedefler iki mimaride tuttu (bölüm 6). Açılış, disk ve ağ ölçüldü (bölüm 8). Masaüstü gecikmesi ölçülmedi. Bu belgede yalnızca koşmuş ölçümler var.
+Durum: Debian senaryolarında hedefler iki mimaride tuttu (bölüm 6). Açılış, disk ve ağ ölçüldü (bölüm 8). Masaüstünün tepki süresi Linux düzeyinde (bölüm 9). Bu belgede yalnızca koşmuş ölçümler var.
 
 ## 1. Başlangıç ölçümü (düzeltmeden önce, çekirdek 0.1.7)
 

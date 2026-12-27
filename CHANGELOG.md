@@ -5,6 +5,14 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
+## Unreleased
+
+- **Fix:** a sleeping program could wake up to 20 ms late, most often with
+  two CPUs.
+- **Faster:** showing a picture does not wait for the display device any
+  more. Together with the fix, the desktop answers keys and draws as fast as
+  on Linux (docs/m13/REPORT.md, section 9).
+
 ## 0.1.8
 
 - **Faster:** the Debian scenarios (Go, GCC, Git, SQLite, Python and others)
