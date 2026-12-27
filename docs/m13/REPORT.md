@@ -1,6 +1,6 @@
 # M13 — Performans (sürüyor)
 
-Durum: Debian senaryolarında hedefler iki mimaride tuttu (bölüm 6). Açılış, masaüstü gecikmesi, disk ve ağ ayrıca ölçülmedi. Bu belgede yalnızca koşmuş ölçümler var.
+Durum: Debian senaryolarında hedefler iki mimaride tuttu (bölüm 6). Açılış, disk ve ağ ölçüldü (bölüm 8). Masaüstü gecikmesi ölçülmedi. Bu belgede yalnızca koşmuş ölçümler var.
 
 ## 1. Başlangıç ölçümü (düzeltmeden önce, çekirdek 0.1.7)
 
@@ -103,3 +103,28 @@ Gerçek işlemci, 4 CPU, saniye, birer koşu; program çıktıları Linux ile ay
 ## 7. Doğruluk testleri
 
 `quick` katmanı, TCG, iki mimaride. x86-64: 11/11 PASS. ARM64: ilk koşuda 10/11; M10'un iki işi başarısız sayıldı, çünkü takımlar yan yana koşarken ana makinenin diski doldu ("no space left on device"). M10 tek başına yinelendi: 5/5 PASS. `gate` ve `full` bu değişikliklerle koşmadı; `full` CI'dadır.
+
+## 8. Açılış, disk ve ağ
+
+Python ile küçük ölçümler (128 MiB dosya, aynı makine içi TCP), 4 CPU, gerçek işlemci. ARM64 HVF; "önce": bu bölümün düzeltmelerinden önce. x86-64 KVM'de son sütun kullanıcı kopyası dışında aynı koddur (o değişiklik yalnızca ARM64'ü ilgilendirir).
+
+| | ARM64 Linux | önce | sonra | x86-64 Linux | önce | sonra |
+|---|---|---|---|---|---|---|
+| Yazma + fsync, MB/s | 2103 | - | 970 | 760 | 38 | 384 |
+| Önbellekten okuma, MB/s | 32067 | 2555 | 5307 | 10483 | 3051 | 3030 |
+| Dosya oluşturma, µs | 10,0 | 26,2 | 26,1 | 20,9 | 51,7 | 50,1 |
+| Dosya silme, µs | 2,2 | 10,6 | 10,0 | 6,6 | 22,4 | 21,9 |
+| TCP, MB/s | 21585 | 994 | 1920 | 9233 | 143 | 647 |
+| TCP gidiş-dönüş, µs | 16,9 | 12,6 | 12,8 | 16,0 | 33,4 | 28,5 |
+
+ARM64 "önce" değerleri dosya yazma ve TCP düzeltmelerinden sonra, kullanıcı kopyasından önce ölçüldü; daha önceki hali HVF'de ölçülmedi. Diskten okuma karşılaştırılmadı: Cookie `POSIX_FADV_DONTNEED`'i uygulamıyor, okuma önbellekten geliyor.
+
+Açılış: ilk senaryonun başladığı an 0,08 s, Linux 0,09 s (ARM64, HVF).
+
+| Değişiklik | Gerekçe |
+|---|---|
+| Dosya verisi ardışık bloklarda birleştirilip yazılır, istek başına en fazla 248 KiB | her 4 KiB ayrı bir virtio isteğiydi |
+| TCP: pencere ölçekleme (RFC 7323), 256 KiB tampon, makine içinde 65.495 baytlık segment, yeniden kullanılan tampon, 8 baytlık sağlama toplamı | 64 KiB pencere, 1460 baytlık segment, her adımda yeni bellek |
+| ARM64: çekirdek ile program arasındaki kopya 64 baytlık bloklarla | bayt baytaydı |
+
+`65-cow` senaryosu her hizada, eşlenmemiş sayfanın sınırına kadar okuma ve yazmayı da denetler.

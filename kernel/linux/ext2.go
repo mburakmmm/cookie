@@ -1170,40 +1170,21 @@ func (fs *ext2FS) syncInode(i *inode) error {
 			}
 		}
 		sort.Slice(pgs, func(a, b int) bool { return pgs[a] < pgs[b] })
-		per := pageSize / fs.bs
 		failed := false
-	pages:
-		for _, pg := range pgs {
-			c := x.pages[pg]
-			buf := pageBytes(c)
-			for b := int64(0); b < per; b++ {
-				fb := pg*per + b
-				if fb*fs.bs >= x.size {
-					break
-				}
-				blk, err := fs.bmap(x, fb, true)
-				if err != nil && !i.isDir() {
-					fs.dataError(x, err)
-					failed = true
-					continue pages
-				}
-				if err != nil {
+		for len(pgs) > 0 {
+			n, err := fs.writeRun(i, pgs)
+			if n == 0 { // one page, block by block: which one fails shows
+				n = 1
+				err = fs.writePage(i, pgs[0])
+			}
+			if err != nil {
+				if i.isDir() {
 					return err
 				}
-				if i.isDir() { // directory blocks are metadata (journalled)
-					if err := fs.metaWrite(blk, buf[b*fs.bs:(b+1)*fs.bs]); err != nil {
-						return err
-					}
-					continue
-				}
-				fs.io.dataW++
-				if err := fs.writeBlock(blk, buf[b*fs.bs:(b+1)*fs.bs]); err != nil {
-					fs.dataError(x, err)
-					failed = true
-					continue pages
-				}
+				fs.dataError(x, err)
+				failed = true
 			}
-			c.dirty = false
+			pgs = pgs[n:]
 		}
 		x.dirtyPg = failed
 		if !failed {
@@ -1211,6 +1192,71 @@ func (fs *ext2FS) syncInode(i *inode) error {
 		}
 	}
 	return fs.writeInode(i)
+}
+
+// writePage writes back one page of i; it stays dirty after an error.
+func (fs *ext2FS) writePage(i *inode, pg int64) error {
+	x := i.x
+	c := x.pages[pg]
+	buf, per := pageBytes(c), pageSize/fs.bs
+	for b := int64(0); b < per; b++ {
+		fb := pg*per + b
+		if fb*fs.bs >= x.size {
+			break
+		}
+		blk, err := fs.bmap(x, fb, true)
+		if err != nil {
+			return err
+		}
+		if i.isDir() { // directory blocks are metadata (journalled)
+			err = fs.metaWrite(blk, buf[b*fs.bs:(b+1)*fs.bs])
+		} else {
+			fs.io.dataW++
+			err = fs.writeBlock(blk, buf[b*fs.bs:(b+1)*fs.bs])
+		}
+		if err != nil {
+			return err
+		}
+	}
+	c.dirty = false
+	return nil
+}
+
+const runMax = 256 // pages
+
+// writeRun writes back the first pages of pgs together, as far as they are
+// neighbours on the disk, and returns how many (M13: a request each is what
+// made large writes slow). 0: nothing was written, writePage tells more.
+func (fs *ext2FS) writeRun(i *inode, pgs []int64) (int, error) {
+	x := i.x
+	if i.isDir() || fs.bs != pageSize {
+		return 0, nil
+	}
+	n, first := 0, uint32(0)
+	for ; n < min(len(pgs), runMax) && pgs[n]*pageSize < x.size; n++ {
+		blk, err := fs.bmap(x, pgs[n], true)
+		if err != nil || blk == 0 || blk >= fs.nblocks || n > 0 && blk != first+uint32(n) || fs.ind[blk] != nil {
+			break
+		}
+		if n == 0 {
+			first = blk
+		}
+	}
+	if n < 2 {
+		return 0, nil
+	}
+	buf := make([]byte, n*pageSize)
+	for k, pg := range pgs[:n] {
+		copy(buf[k*pageSize:], pageBytes(x.pages[pg]))
+	}
+	if fs.dev.WriteAt(buf, int64(first)*fs.bs) != nil {
+		return 0, nil
+	}
+	fs.io.dataW += uint64(n)
+	for _, pg := range pgs[:n] {
+		x.pages[pg].dirty = false
+	}
+	return n, nil
 }
 
 // fsync writes back one file as Linux's ext2 does (generic_file_fsync):

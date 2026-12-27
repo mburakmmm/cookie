@@ -145,3 +145,23 @@ int main(void) {
 }
 C
 gcc -O1 -pthread -w -o cow cow.c && ./cow; echo "exit=$?"
+# The kernel's copies to and from programs stop at the exact byte, whatever
+# the alignment: the buffer ends at a page that is not there.
+python3 - <<'P'
+import ctypes, mmap, os
+c = ctypes.CDLL(None, use_errno=True)
+c.mmap.restype = ctypes.c_void_p; c.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t] + [ctypes.c_int] * 3 + [ctypes.c_long]
+c.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+for f in (c.pread, c.pwrite): f.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_long]; f.restype = ctypes.c_ssize_t
+m = c.mmap(None, 3 * 4096, 3, 0x22, -1, 0); c.munmap(m + 2 * 4096, 4096); end = m + 2 * 4096
+data = os.urandom(6000); fd = os.open("d", os.O_RDWR | os.O_CREAT); os.write(fd, data); bad = 0
+for n in list(range(0, 140)) + [511, 4095, 4096, 4097, 5000]:
+    for shift in range(9):
+        a = end - n - shift; ctypes.memset(m, 0, 8192)
+        bad += c.pread(fd, a, n, shift) != n or ctypes.string_at(a, n) != data[shift:shift + n] or ctypes.string_at(a + n, shift) != bytes(shift)
+        bad += c.pwrite(fd, a, n, 0) != n or os.pread(fd, n, 0) != data[shift:shift + n]
+        os.pwrite(fd, data, 0)
+print("aligned and unaligned copies up to the last byte: bad =", bad)
+r = [c.pread(fd, end - n, n + 1, 0) for n in (0, 1, 7, 8, 9, 63, 64, 65, 200)]
+print("one byte too many:", [x if x >= 0 else -1 for x in r][:1], all(-1 <= x <= 200 for x in r))
+P

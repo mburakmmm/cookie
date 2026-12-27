@@ -10,6 +10,9 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **Faster:** the Debian scenarios (Go, GCC, Git, SQLite, Python and others)
   on a real CPU take 1.5 times what they take on Linux on arm64, 4.6 before,
   and 1.6 times on x86-64. See docs/m13/REPORT.md.
+- **Faster:** large files are written to the disk in large requests, TCP has
+  window scaling, and copies between the kernel and programs on arm64 move 64
+  bytes at a time.
 - **New:** copy-on-write. `fork` shares memory until one side writes to it,
   and programs run from the page cache's memory instead of copies.
 - **Fix:** `mprotect(PROT_NONE)` did not keep a program from reading pages it

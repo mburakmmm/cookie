@@ -168,7 +168,7 @@ func EnableEL0Access()
 func CopyFromUser(dst, src, n uintptr) (left uintptr)
 func CopyToUser(dst, src, n uintptr) (left uintptr)
 func copyUserFault(dst, src, n uintptr) (left uintptr) // fault fixup target only, never called
-func CopyUserPCs() (fromStart, toStart, fault uintptr)
+func CopyUserPCs() (from, to, fromBytes, toBytes, fault uintptr)
 
 // User (EL0) stage-1 descriptor bits.
 const (
@@ -182,6 +182,8 @@ const (
 	InsnLDTRBMask = 0xffe00c00
 	InsnLDTRB     = 0x38400800
 	InsnSTTRB     = 0x38000800
+	InsnLDTR      = 0xf8400800
+	InsnSTTR      = 0xf8000800
 )
 
 // IRQSave masks IRQs and returns the previous DAIF; IRQRestore restores it.

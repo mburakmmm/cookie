@@ -11,26 +11,39 @@ var runtimeSPSRv uint64 = runtimeSPSR
 
 const userSPSR = 0 // EL0t, D/A/I/F unmasked
 
-// copyFaultFixup redirects a fault of an LDTRB/STTRB inside the user-copy
-// routines to their fault exit. Called from handleDataAbort.
+var copyFromBytesPC, copyToBytesPC uintptr
+
+// copyFaultFixup redirects a fault of an LDTR or STTR inside the user-copy
+// routines: from the wide loops to the byte loops, from those to their fault
+// exit. Called from handleDataAbort.
 //
 //go:nosplit
 func copyFaultFixup(ctx uintptr) bool {
 	elr := uintptr(ctxField(ctx, ctxPC))
-	inFrom := elr >= copyFromPC && elr < copyFromPC+64
-	inTo := elr >= copyToPC && elr < copyToPC+64
-	if copyFromPC == 0 || !inFrom && !inTo {
+	wide := elr-copyFromPC < 160 || elr-copyToPC < 160
+	bytes := elr-copyFromBytesPC < 64 || elr-copyToBytesPC < 64
+	if copyFromPC == 0 || !wide && !bytes {
 		return false
 	}
-	insn := *(*uint32)(unsafe.Pointer(elr))
-	if insn&arch.InsnLDTRBMask != arch.InsnLDTRB && insn&arch.InsnLDTRBMask != arch.InsnSTTRB {
+	to := copyFaultPC
+	switch insn := *(*uint32)(unsafe.Pointer(elr)) & arch.InsnLDTRBMask; insn {
+	case arch.InsnLDTR:
+		to = copyFromBytesPC
+	case arch.InsnLDTRB:
+	case arch.InsnSTTR, arch.InsnSTTRB:
+		if ctxField(ctx, ctxESR)&0x3c == 0x0c && breakCOW(th(cur).copyMM, uintptr(ctxField(ctx, ctxFAR))) == cowDone {
+			return true // (a permission fault) once more
+		}
+		if insn == arch.InsnSTTR {
+			to = copyToBytesPC
+		}
+	default:
 		return false // e.g. the kernel-side store demand-faulting: normal path
 	}
-	if inTo && ctxField(ctx, ctxESR)&0x3c == 0x0c && breakCOW(th(cur).copyMM, uintptr(ctxField(ctx, ctxFAR))) == cowDone {
-		return true // (a permission fault) once more
+	if to == copyFaultPC {
+		userCopyFaults++
 	}
-	ctxSetField(ctx, ctxPC, uint64(copyFaultPC))
-	userCopyFaults++
+	ctxSetField(ctx, ctxPC, uint64(to))
 	return true
 }
 
@@ -39,7 +52,7 @@ func copyFaultFixup(ctx uintptr) bool {
 //go:nosplit
 func userInit(boot bool) {
 	if boot {
-		copyFromPC, copyToPC, copyFaultPC = arch.CopyUserPCs()
+		copyFromPC, copyToPC, copyFromBytesPC, copyToBytesPC, copyFaultPC = arch.CopyUserPCs()
 	}
 	arch.EnableEL0Access()
 	if (arch.ReadIDAA64MMFR1()>>20)&0xf != 0 {

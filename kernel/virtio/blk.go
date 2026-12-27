@@ -25,7 +25,8 @@ const (
 	blkSUnsupp      = 2
 
 	SectorSize  = 512
-	maxReqPages = 16 // 64 KiB per request
+	maxReqPages = 62 // 248 KiB per request: a queue of 64 less header and status...
+	minReqPages = 16 // ...or 64 KiB if the device does not say that it takes as much
 	blkTimeout  = 10 * time.Second
 )
 
@@ -41,6 +42,7 @@ type Blk struct {
 	mu       sync.Mutex // one request in flight at a time (bounce frames)
 	hdrPA    uintptr
 	hdrVA    uintptr
+	reqPages int
 	dataPA   [maxReqPages]uintptr
 	dataVA   [maxReqPages]uintptr
 
@@ -52,7 +54,7 @@ func (b *Blk) IsReadOnly() bool { return b.ReadOnly }
 
 // OpenBlk initialises a virtio-blk device.
 func OpenBlk(info shim.Dev) (*Blk, error) {
-	d, err := Open(info, blkFeatRO|blkFeatFlush|blkFeatBlkSize)
+	d, err := Open(info, blkFeatSegMax|blkFeatRO|blkFeatFlush|blkFeatBlkSize)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +66,11 @@ func OpenBlk(info shim.Dev) (*Blk, error) {
 	if b.hdrPA, b.hdrVA = shim.DMAAlloc(); b.hdrPA == 0 {
 		return nil, errors.New("virtio-blk: out of DMA memory")
 	}
-	for i := range b.dataPA {
+	b.reqPages = minReqPages
+	if d.Features&blkFeatSegMax != 0 && d.Config32(12) >= maxReqPages && q.size >= maxReqPages+2 {
+		b.reqPages = maxReqPages
+	}
+	for i := range b.dataPA[:b.reqPages] {
 		if b.dataPA[i], b.dataVA[i] = shim.DMAAlloc(); b.dataPA[i] == 0 {
 			return nil, errors.New("virtio-blk: out of DMA memory")
 		}
@@ -76,7 +82,7 @@ func OpenBlk(info shim.Dev) (*Blk, error) {
 // Size is the capacity in bytes.
 func (b *Blk) Size() int64 { return int64(b.Sectors) * SectorSize }
 
-// request runs one request of n bytes at sector (n <= 64 KiB, sector aligned).
+// request runs one request of n bytes at sector (n <= reqPages pages, sector aligned).
 func (b *Blk) request(typ uint32, sector uint64, n int) error {
 	put32(b.hdrVA, typ)
 	put32(b.hdrVA+4, 0)
@@ -117,7 +123,7 @@ func (b *Blk) ReadAt(p []byte, off int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for len(p) > 0 {
-		n := min(len(p), maxReqPages*shim.PageSize)
+		n := min(len(p), b.reqPages*shim.PageSize)
 		if err := b.request(blkTIn, uint64(off/SectorSize), n); err != nil {
 			return err
 		}
@@ -143,7 +149,7 @@ func (b *Blk) WriteAt(p []byte, off int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for len(p) > 0 {
-		n := min(len(p), maxReqPages*shim.PageSize)
+		n := min(len(p), b.reqPages*shim.PageSize)
 		for i, done := 0, 0; done < n; i++ {
 			l := min(n-done, shim.PageSize)
 			copy(unsafe.Slice((*byte)(unsafe.Pointer(b.dataVA[i])), l), p[done:done+l])

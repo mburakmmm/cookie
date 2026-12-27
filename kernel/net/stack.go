@@ -8,9 +8,9 @@
 package net
 
 import (
-	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"math/bits"
 	"sync"
 	"time"
 )
@@ -142,6 +142,20 @@ func (s *Stack) Config() (ip, mask, gw IP, up, loUp bool) {
 }
 
 func checksum(b []byte, sum uint32) uint16 {
+	if len(b) >= 32 { // 8 bytes at a time: ones' complement sums fold
+		var t, c uint64
+		for len(b) >= 32 {
+			t, c = bits.Add64(t, binary.BigEndian.Uint64(b), c)
+			t, c = bits.Add64(t, binary.BigEndian.Uint64(b[8:]), c)
+			t, c = bits.Add64(t, binary.BigEndian.Uint64(b[16:]), c)
+			t, c = bits.Add64(t, binary.BigEndian.Uint64(b[24:]), c)
+			b = b[32:]
+		}
+		t = t>>32 + t&0xffffffff + c
+		t = t>>16 + t&0xffff
+		t = t>>16 + t&0xffff
+		sum += uint32(t>>16 + t&0xffff)
+	}
 	for len(b) >= 2 {
 		sum += uint32(binary.BigEndian.Uint16(b))
 		b = b[2:]
@@ -335,10 +349,7 @@ func ip4Packet(src, dst IP, proto, ttl, tos byte, payload []byte) []byte {
 	p := make([]byte, 20+len(payload))
 	p[0], p[1] = 0x45, tos
 	binary.BigEndian.PutUint16(p[2:], uint16(len(p)))
-	var id [2]byte
-	rand.Read(id[:])
-	copy(p[4:6], id[:])
-	binary.BigEndian.PutUint16(p[6:], 0x4000) // DF
+	binary.BigEndian.PutUint16(p[6:], 0x4000) // DF: never in fragments, so the ID says nothing (RFC 6864)
 	p[8], p[9] = ttl, proto
 	s4, d4 := src.As4(), dst.As4()
 	copy(p[12:], s4[:])

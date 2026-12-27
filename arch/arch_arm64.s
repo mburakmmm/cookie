@@ -363,40 +363,107 @@ TEXT ·EnablePAN(SB),NOSPLIT|NOFRAME,$0-0
 	RET
 
 // func CopyFromUser(dst, src, n uintptr) (left uintptr)
-// Byte copy with LDTRB: the load uses EL0 permissions under the current
-// TTBR0, so a kernel or unmapped address faults. The shim redirects such a
-// fault (ELR inside this routine at an LDTRB/STTRB) to ·copyUserFault, which
+// LDTR loads with EL0's permissions under the current TTBR0, so a kernel or
+// unmapped address faults. The shim redirects such a fault: in the blocks and
+// words here to ·copyFromBytes, which starts again where the registers say
+// and finds the exact byte; there, at an LDTRB, to ·copyUserFault, which
 // returns the bytes not copied.
 TEXT ·CopyFromUser(SB),NOSPLIT|NOFRAME,$0-32
 	MOVD	dst+0(FP), R0
 	MOVD	src+8(FP), R1
 	MOVD	n+16(FP), R2
-	CBZ	R2, cfu_done
-cfu_loop:
+	CMP	$64, R2
+	BLO	words
+blocks:
+	WORD	$0xf8400823	// ldtr x3, [x1, #0]
+	WORD	$0xf8408824	// ldtr x4, [x1, #8]
+	WORD	$0xf8410825	// ldtr x5, [x1, #16]
+	WORD	$0xf8418826	// ldtr x6, [x1, #24]
+	WORD	$0xf8420827	// ldtr x7, [x1, #32]
+	WORD	$0xf8428828	// ldtr x8, [x1, #40]
+	WORD	$0xf8430829	// ldtr x9, [x1, #48]
+	WORD	$0xf843882a	// ldtr x10, [x1, #56]
+	STP	(R3, R4), 0(R0)
+	STP	(R5, R6), 16(R0)
+	STP	(R7, R8), 32(R0)
+	STP	(R9, R10), 48(R0)
+	ADD	$64, R0
+	ADD	$64, R1
+	SUB	$64, R2
+	CMP	$64, R2
+	BHS	blocks
+words:
+	CMP	$8, R2
+	BLO	rest
+	WORD	$0xf8400823	// ldtr x3, [x1]
+	MOVD	R3, (R0)
+	ADD	$8, R0
+	ADD	$8, R1
+	SUB	$8, R2
+	B	words
+rest:
+	B	·copyFromBytes(SB)
+
+TEXT ·copyFromBytes(SB),NOSPLIT|NOFRAME,$0-32
+	CBZ	R2, done
+loop:
 	WORD	$0x38400823	// ldtrb w3, [x1]
 	MOVB	R3, (R0)
 	ADD	$1, R0
 	ADD	$1, R1
 	SUB	$1, R2
-	CBNZ	R2, cfu_loop
-cfu_done:
+	CBNZ	R2, loop
+done:
 	MOVD	R2, left+24(FP)
 	RET
 
-// func CopyToUser(dst, src, n uintptr) (left uintptr)  -- STTRB, see above.
+// func CopyToUser(dst, src, n uintptr) (left uintptr)  -- STTR, see above.
 TEXT ·CopyToUser(SB),NOSPLIT|NOFRAME,$0-32
 	MOVD	dst+0(FP), R0
 	MOVD	src+8(FP), R1
 	MOVD	n+16(FP), R2
-	CBZ	R2, ctu_done
-ctu_loop:
+	CMP	$64, R2
+	BLO	words
+blocks:
+	LDP	0(R1), (R3, R4)
+	LDP	16(R1), (R5, R6)
+	LDP	32(R1), (R7, R8)
+	LDP	48(R1), (R9, R10)
+	WORD	$0xf8000803	// sttr x3, [x0, #0]
+	WORD	$0xf8008804	// sttr x4, [x0, #8]
+	WORD	$0xf8010805	// sttr x5, [x0, #16]
+	WORD	$0xf8018806	// sttr x6, [x0, #24]
+	WORD	$0xf8020807	// sttr x7, [x0, #32]
+	WORD	$0xf8028808	// sttr x8, [x0, #40]
+	WORD	$0xf8030809	// sttr x9, [x0, #48]
+	WORD	$0xf803880a	// sttr x10, [x0, #56]
+	ADD	$64, R0
+	ADD	$64, R1
+	SUB	$64, R2
+	CMP	$64, R2
+	BHS	blocks
+words:
+	CMP	$8, R2
+	BLO	rest
+	MOVD	(R1), R3
+	WORD	$0xf8000803	// sttr x3, [x0]
+	ADD	$8, R0
+	ADD	$8, R1
+	SUB	$8, R2
+	B	words
+rest:
+	B	·copyToBytes(SB)
+
+TEXT ·copyToBytes(SB),NOSPLIT|NOFRAME,$0-32
+	CBZ	R2, done
+loop:
 	MOVBU	(R1), R3
 	WORD	$0x38000803	// sttrb w3, [x0]
 	ADD	$1, R0
 	ADD	$1, R1
 	SUB	$1, R2
-	CBNZ	R2, ctu_loop
-ctu_done:
+	CBNZ	R2, loop
+done:
 	MOVD	R2, left+24(FP)
 	RET
 
@@ -406,14 +473,18 @@ TEXT ·copyUserFault(SB),NOSPLIT|NOFRAME,$0-32
 	MOVD	R2, left+24(FP)
 	RET
 
-// func CopyUserPCs() (fromStart, toStart, fault uintptr)
-TEXT ·CopyUserPCs(SB),NOSPLIT|NOFRAME,$0-24
+// func CopyUserPCs() (from, to, fromBytes, toBytes, fault uintptr)
+TEXT ·CopyUserPCs(SB),NOSPLIT|NOFRAME,$0-40
 	MOVD	$·CopyFromUser(SB), R0
-	MOVD	R0, fromStart+0(FP)
+	MOVD	R0, from+0(FP)
 	MOVD	$·CopyToUser(SB), R0
-	MOVD	R0, toStart+8(FP)
+	MOVD	R0, to+8(FP)
+	MOVD	$·copyFromBytes(SB), R0
+	MOVD	R0, fromBytes+16(FP)
+	MOVD	$·copyToBytes(SB), R0
+	MOVD	R0, toBytes+24(FP)
 	MOVD	$·copyUserFault(SB), R0
-	MOVD	R0, fault+16(FP)
+	MOVD	R0, fault+32(FP)
 	RET
 
 // func SyncCode()  -- IC IALLUIS after new code was written.
