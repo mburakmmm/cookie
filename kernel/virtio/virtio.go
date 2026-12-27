@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -234,6 +235,7 @@ type Queue struct {
 	pend                 map[uint16]*inflight
 	nextAvail            uint16
 	lastUsed             uint16
+	drained              uint32 // lastUsed for moved (atomic)
 	notifyMu             sync.Mutex
 	doCount, doNs, doMax uint64 // Do latency (watchdog diagnostics)
 	cond                 *sync.Cond
@@ -290,6 +292,15 @@ func put32(va uintptr, v uint32) { *(*uint32)(unsafe.Pointer(va)) = v }
 func get32(va uintptr) uint32    { return *(*uint32)(unsafe.Pointer(va)) }
 func put64(va uintptr, v uint64) { *(*uint64)(unsafe.Pointer(va)) = v }
 
+// doSpin is how long Do watches the ring before it sleeps.
+const doSpin = 50 * time.Microsecond
+
+// moved reports whether the device has completed requests since the last
+// drain. A hint without the lock: drain decides.
+func (q *Queue) moved() bool {
+	return get16(q.used+2) != uint16(atomic.LoadUint32(&q.drained))
+}
+
 // Do submits a descriptor chain and waits for its completion (or timeout).
 // It returns the number of bytes the device reports written.
 func (q *Queue) Do(bufs []Buf, timeout time.Duration) (uint32, error) {
@@ -308,6 +319,22 @@ func (q *Queue) Do(bufs []Buf, timeout time.Duration) (uint32, error) {
 		}
 		q.d.mu.Unlock()
 	}()
+	// Most requests end sooner than the interrupt and the wake-up of this
+	// goroutine take: watch the used ring first (M13). The interrupt still
+	// comes and finds the ring drained.
+	for end := start.Add(doSpin); time.Now().Before(end); {
+		shim.Barrier()
+		if q.moved() {
+			if err := q.drain(); err != nil {
+				q.d.reset(err)
+			}
+			select {
+			case r := <-done:
+				return r.n, r.err
+			default: // another request's
+			}
+		}
+	}
 	for {
 		select {
 		case r := <-done:
@@ -399,9 +426,11 @@ func (q *Queue) drain() error {
 	defer q.notifyMu.Unlock()
 	shim.Barrier()
 	used := get16(q.used + 2)
+	shim.Barrier() // the index before the entries it covers
 	if uint16(used-q.lastUsed) > q.size {
 		return fmt.Errorf("%w: used index jumped %d -> %d", ErrDevice, q.lastUsed, used)
 	}
+	defer func() { atomic.StoreUint32(&q.drained, uint32(q.lastUsed)) }()
 	for q.lastUsed != used {
 		e := q.used + 4 + uintptr(q.lastUsed%q.size)*8
 		id, n := get32(e), get32(e+4)
