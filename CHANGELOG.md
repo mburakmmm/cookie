@@ -7,6 +7,17 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
+- **Faster:** the Debian scenarios (Go, GCC, Git, SQLite, Python and others)
+  on a real CPU take 1.5 times what they take on Linux on arm64, 4.6 before,
+  and 1.6 times on x86-64. See docs/m13/REPORT.md.
+- **New:** copy-on-write. `fork` shares memory until one side writes to it,
+  and programs run from the page cache's memory instead of copies.
+- **Fix:** `mprotect(PROT_NONE)` did not keep a program from reading pages it
+  had already used. All earlier releases are affected.
+- **Fix:** `mremap` that moved the end of a private file mapping mapped the
+  wrong part of the file for pages not yet read. All earlier releases are
+  affected.
+
 ## 0.1.7
 
 - **New:** x86-64. The same kernel for 64-bit x86 machines with UEFI firmware
