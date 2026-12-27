@@ -36,7 +36,8 @@ type cpuBlock struct {
 	_        uint32    //
 	tls      [2]uint64 // FS base = &tls[1] while the shim runs for a user task
 	profNext uint64
-	_        [13]uint64
+	acked    uint64 // of pending[3]: acknowledged already (ackEarly)
+	_        [12]uint64
 }
 
 const (

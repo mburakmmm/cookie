@@ -176,6 +176,7 @@ func ackIRQs() {
 		case uartINTID != 0 && id == uartINTID:
 			uartIRQs++
 			consoleIRQ(false)
+			rxAsk = true
 			wakePending = true
 		case devIRQ(id):
 			wakePending = true
@@ -185,3 +186,8 @@ func ackIRQs() {
 		arch.GICEOI(id)
 	}
 }
+
+// ackEarly: nothing to do; the interrupts are not even known yet (ackIRQs).
+//
+//go:nosplit
+func ackEarly() {}

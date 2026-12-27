@@ -33,6 +33,9 @@ func trapDispatch(kind, ctx uintptr) {
 		}
 		fatalCtx("exception while this CPU holds the shim lock", ctx)
 	}
+	if kind == kindIRQ || kind == kindUserIRQ {
+		ackEarly()
+	}
 	lockShim()
 	trapsTaken++
 	switch kind {

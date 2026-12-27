@@ -162,14 +162,20 @@ func readiness(fd int) uint32 {
 var (
 	rxHave bool
 	rxByte byte
+	// rxAsk: the UART may hold a byte: its interrupt came, or a system call
+	// wants to know. Otherwise it is not asked: a waiter has its interrupt on,
+	// and under a hypervisor each look at a port leaves the guest (M13).
+	rxAsk bool
 )
 
 //go:nosplit
 func consoleRxReady() bool {
-	if !rxHave {
+	if !rxHave && (rxAsk || !uartHasIRQ()) {
 		c, ok := uartGetc()
 		if ok {
 			rxHave, rxByte = true, c
+		} else {
+			rxAsk = false
 		}
 	}
 	return rxHave
@@ -341,6 +347,7 @@ func sysReadImpl(ctx uintptr) {
 		}
 		t := th(cur)
 		t.readBuf, t.readLen = buf, n
+		rxAsk = true
 		if consoleRxReady() {
 			completeConsoleRead(t)
 			setState(t, tsRunning)
@@ -688,6 +695,7 @@ func sysEpollPwaitImpl(ctx uintptr) {
 		t.sigmask = *(*uint64)(unsafe.Pointer(sigmask)) &^ unblockable
 	}
 	epollWaits++
+	rxAsk = true
 	if n := epollCollect(int(epfd), out, int(maxev)); n > 0 || timeout == 0 {
 		setRet(ctx, uint64(n))
 		return

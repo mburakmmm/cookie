@@ -377,6 +377,7 @@ func idle() {
 				unlockShim()
 				setTimer(earliest)
 				arch.WFI()
+				ackEarly()
 				lockShim()
 				cpuAt(thisCPU).idle, cpuAt(thisCPU).kicked = false, false
 				idleWFIs++

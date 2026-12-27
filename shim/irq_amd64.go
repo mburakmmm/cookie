@@ -237,11 +237,31 @@ func vector(b *cpuBlock, v uint32) {
 	case v == vecUART:
 		uartIRQs++
 		consoleIRQ(false)
+		rxAsk = true
 		wakePending = true
 	case devIRQ(v):
 		wakePending = true
 	default:
 		fatalMsg("interrupt from a source the shim never enabled, vector", uint64(v))
 	}
+	if b.acked>>(v&63)&1 != 0 && v >= 192 {
+		b.acked &^= 1 << (v & 63)
+		return
+	}
 	lapic.EOI()
+}
+
+// ackEarly acknowledges this CPU's timer and wake-up interrupts before it
+// takes the lock: under a hypervisor that leaves the guest, and nobody should
+// wait for it. They are edges, so it does not matter that they are served
+// after it. IRQs masked.
+//
+//go:nosplit
+func ackEarly() {
+	const early = 1<<(vecTimer-192) | 1<<(vecWake-192)
+	b := blk(cpuIndex())
+	for bits := b.pending[3] & early &^ b.acked; bits != 0; bits &= bits - 1 {
+		b.acked |= bits & -bits
+		lapic.EOI()
+	}
 }

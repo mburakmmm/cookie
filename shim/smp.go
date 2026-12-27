@@ -197,6 +197,7 @@ func pollIdle(at uint64) bool {
 			break
 		}
 	}
+	ackEarly()
 	lockShim()
 	hit := irq || !c.idle // kicked, perhaps just now
 	c.polling, c.idle, c.kicked = false, false, false
