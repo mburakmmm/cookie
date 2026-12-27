@@ -115,7 +115,7 @@ one() { # index: cut, then boot by the firmware
   local seen; seen=$(grep -c '^== CUT' <<<"$t" || true)
   grep -q 'init-poweroff\|Kernel panic' <<<"$t" && bad "release-ab-cut$i: the guest ended by itself"
   dd if="$ab/cut$i.img" of="$ab/cut$i.esp" bs=512 skip="$espfirst" count=$espsec 2>/dev/null
-  /sbin/fsck_msdos -n "$ab/cut$i.esp" > "$ab/cut$i.fsck" 2>&1 || true # what the cut left behind: evidence only
+  fatck "$ab/cut$i.esp" > "$ab/cut$i.fsck" 2>&1 || true # what the cut left behind: evidence only
   rm -f "${ab:?}/cut$i.esp"
   abrun "cut$i-after" "$ab/cut$i.img" "$ab/cut$i.fd" EFI_NOKERNEL=1 "$ROOT/scripts/run.sh"
   abcheck "cut$i (power cut at \"$cut\" s, $seen steps seen; $(grep -o ' A=[a-zA-Z]* B=[a-z]*' <<<"$t" || true))" "== AB after the power cut: slot=b kernel=$new_v" "B=intact" "init-poweroff          PASS"
@@ -127,7 +127,7 @@ abrun update "$d" "$v" EFI_NOKERNEL=1 "$ROOT/scripts/run.sh"
 abcheck "update (the running $new_v replaces slot A)" "== AB stage=5 slot=b kernel=$new_v BootCurrent=$cur$(lehex $B) BootNext=none BootOrder=07000000$(lehex $B)$(lehex $A)" \
   "== AB installed a.efi = new.efi" "== AB updated slot A from $new_v in slot b" "init-poweroff          PASS"
 dd if="$d" of="$ab/esp.img" bs=512 skip="$espfirst" count=$espsec 2>/dev/null
-if /sbin/fsck_msdos -n "$ab/esp.img" > "$ab/esp.fsck" 2>&1; then ok "release-ab-esp (written by Cookie's vfat, booted by EDK2, fsck_msdos clean)"; else bad "release-ab-esp: fsck_msdos"; fi
+if fatck "$ab/esp.img" > "$ab/esp.fsck" 2>&1; then ok "release-ab-esp (written by Cookie's vfat, booted by EDK2, FAT check clean)"; else bad "release-ab-esp: fsck_msdos"; fi
 rm -f "${ab:?}/esp.img"
 ) &
 for b in 0 1; do # three at a time

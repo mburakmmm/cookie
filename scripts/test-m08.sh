@@ -33,7 +33,7 @@ bad() { fail=$((fail+1)); record "FAIL $1"; }
 disk_guid=6b6f6f63-6965-4d30-3800-000000000000
 root_guid=6b6f6f63-6965-4d30-3800-000000000003
 FSTYPE=ext4 "$ROOT/scripts/mkalpinedisk.sh" "$out/root.ext4" >/dev/null
-rootsize=$(stat -f %z "$out/root.ext4" 2>/dev/null || stat -c %s "$out/root.ext4")
+rootsize=$(($(wc -c < "$out/root.ext4")))
 "$BUILD/mkgpt" -out "$out/disk.img" -size $(( rootsize / 1048576 + 4 ))M -disk-guid $disk_guid \
   -part "name=root,type=linux,guid=$root_guid,file=$out/root.ext4" > "$out/mkgpt.txt"
 rm -f "$out/root.ext4"

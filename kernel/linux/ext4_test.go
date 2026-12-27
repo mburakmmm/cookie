@@ -539,3 +539,48 @@ func TestExt4UnloadedDirectory(t *testing.T) {
 	}
 	h.unmount()
 }
+
+// A file mapped MAP_SHARED: stores through a writable mapping reach the
+// disk while it lasts and once more after it is gone; then, and for a
+// mapping that can only read, writeback has nothing to write.
+func TestSharedMappingWriteback(t *testing.T) {
+	img := mkfsExt4(t, 4096, "16M")
+	h := mountTest(t, img)
+	const n = 20
+	f := h.create(h.root, "f", sIFREG|0644, pattern(n*4096, 1))
+	h.fs.sync()
+	writes := func() uint64 { w := uint64(h.fs.io.dataW); h.fs.sync(); return uint64(h.fs.io.dataW) - w }
+	if w := writes(); w != 0 {
+		t.Fatalf("clean file: %d blocks written", w)
+	}
+	mm := &addrSpace{users: 1}
+	h.p.mm = mm
+	h.k.procs = map[int]*Process{1: h.p}
+	mm.vmas = []vma{{start: 0x10000, end: 0x10000 + n*4096, file: f, shared: true}}
+	f.x.shared = true
+	if w := writes(); w != 0 {
+		t.Fatalf("read-only mapping: %d blocks written", w)
+	}
+	mm.vmas[0].mayWrite, f.x.wshared = true, true
+	pageBytes(f.x.pages[3])[7] = 0xa5 // a store the kernel does not see
+	for i := 0; i < 2; i++ {
+		if w := writes(); w != n {
+			t.Fatalf("writable mapping: %d blocks written, want %d", w, n)
+		}
+	}
+	pageBytes(f.x.pages[4])[9] = 0x5a // the last store before munmap
+	mm.vmas = nil
+	if w := writes(); w != n {
+		t.Fatalf("after munmap: %d blocks written, want %d", w, n)
+	}
+	if w := writes(); w != 0 {
+		t.Fatalf("settled: %d blocks written", w)
+	}
+	h.p.mm = nil
+	h.unmount()
+	fsck(t, img)
+	h = mountTest(t, img)
+	if b := h.read(h.dir().ents["f"]); b[3*4096+7] != 0xa5 || b[4*4096+9] != 0x5a {
+		t.Fatal("a store through the mapping was lost")
+	}
+}

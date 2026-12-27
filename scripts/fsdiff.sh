@@ -76,7 +76,7 @@ compare() {
 }
 check() {
   for w in linux cookie; do
-    /sbin/fsck_msdos -n "$out/fat-$w.img" > "$out/fsck-$w-$1.txt" 2>&1 || { echo "fsdiff: fsck_msdos of the $w volume after $1"; rc=1; }
+    fatck "$out/fat-$w.img" > "$out/fsck-$w-$1.txt" 2>&1 || { echo "fsdiff: fsck_msdos of the $w volume after $1"; rc=1; }
   done
 }
 if [ "${ONLY:-}" = net ]; then netpair; compare net; exit $rc; fi

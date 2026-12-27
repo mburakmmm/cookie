@@ -201,6 +201,38 @@ func (k *Kernel) inodeMapped(i *inode) bool {
 	return false
 }
 
+// settleShared is called before the pages of x are written back. While a
+// process has x mapped MAP_SHARED and may write to it, every page counts as
+// dirty: the kernel does not see those stores. Once the last such mapping
+// is gone, what it left is dirty like any other data, for one more
+// writeback. (A mapping that can only read never makes a page dirty.)
+func (k *Kernel) settleShared(x *extInode) {
+	if !x.wshared || k.mappedWritable(x) {
+		return
+	}
+	x.wshared = false
+	for _, c := range x.pages {
+		c.dirty, x.dirtyPg = true, true
+	}
+}
+
+// mappedWritable reports whether a live address space has a shared mapping
+// of x that is writable or may become so (mprotect).
+func (k *Kernel) mappedWritable(x *extInode) bool {
+	for _, p := range k.procs {
+		m := p.mm
+		if m == nil || m.freed {
+			continue
+		}
+		for _, v := range m.vmas {
+			if v.shared && v.mayWrite && v.file != nil && v.file.x == x {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (k *Kernel) deferRelease(i *inode) {
 	if k.mapOrphans == nil {
 		k.mapOrphans = map[*inode]bool{}

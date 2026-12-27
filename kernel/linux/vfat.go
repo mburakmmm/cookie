@@ -965,12 +965,13 @@ func (fs *fatFS) flush() error {
 // flushData writes the dirty pages of a file, neighbouring sectors in one
 // request.
 func (fs *fatFS) flushData(x *extInode) error {
-	if !x.dirtyPg && !x.shared {
+	fs.k.settleShared(x)
+	if !x.dirtyPg && !x.wshared {
 		return nil
 	}
 	var pgs []int64
 	for pg, c := range x.pages {
-		if (c.dirty || x.shared) && pg*pageSize < x.size {
+		if (c.dirty || x.wshared) && pg*pageSize < x.size {
 			pgs = append(pgs, pg)
 		}
 	}

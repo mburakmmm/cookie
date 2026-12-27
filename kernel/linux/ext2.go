@@ -98,7 +98,8 @@ type extInode struct {
 	dirErr    int64    // the directory could not be read (dirLoad)
 	fat       *fatNode // vfat (vfat.go)
 	pages     map[int64]*cpage
-	shared    bool // MAP_SHARED at least once: written back whole at sync
+	shared    bool // MAP_SHARED at least once: its frames may be in page tables
+	wshared   bool // a writable MAP_SHARED mapping since the last writeback (settleShared)
 	dirtyPg   bool // some page may be dirty (sync scans pages only then)
 	freed     bool
 	werr      error  // the last writeback of its data failed (dataError)
@@ -1119,10 +1120,11 @@ func (fs *ext2FS) syncInode(i *inode) error {
 			return err
 		}
 	}
-	if x.dirtyPg || x.shared {
+	fs.k.settleShared(x)
+	if x.dirtyPg || x.wshared {
 		pgs := make([]int64, 0, len(x.pages))
 		for pg, c := range x.pages {
-			if c.dirty || x.shared {
+			if c.dirty || x.wshared {
 				pgs = append(pgs, pg)
 			}
 		}

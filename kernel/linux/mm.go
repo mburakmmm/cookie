@@ -557,6 +557,9 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		nv.shm = file.mem // the tmpfs file's frames (off: the file offset)
 	}
 	m.insert(nv)
+	if nv.shared && nv.mayWrite && file != nil && file.x != nil {
+		file.x.wshared = true // (after insert: settleShared looks for the mapping)
+	}
 	if m.lockFuture && prot != 0 {
 		if e := k.populate(m, at, at+n); e != 0 {
 			m.carve(at, at+n)

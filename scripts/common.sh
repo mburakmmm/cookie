@@ -60,3 +60,6 @@ lock() { local s=""; [ $ARCH = arm64 ] || s=".$ARCH"; echo "$ROOT/tests/$1/packa
 # clone FROM TO: copy a disk image. An APFS clone where there is one: cp of
 # a sparse image of 256 MB was seen to take minutes of CPU time on macOS.
 clone() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
+
+# fatck IMAGE: check a FAT volume without changing it (macOS or dosfstools).
+fatck() { if [ -x /sbin/fsck_msdos ]; then /sbin/fsck_msdos -n "$1"; else /usr/sbin/fsck.vfat -n "$1"; fi; }
