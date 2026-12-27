@@ -102,6 +102,7 @@ func bootInitPlatform() uintptr {
 	rtRoot = uintptr(bi(biTTBR0))
 	kRoot = rtRoot
 	framesTotal = uint64(memEnd-bumpNext) >> arch.PageShift
+	screenBoot()
 	logDec("free frames at handoff=", framesTotal)
 	if !cpuFeatures() {
 		return 2
@@ -177,4 +178,27 @@ func powerOff() {
 		pc.PowerOff(&fadt, s5a, s5b)
 	}
 	arch.Halt()
+}
+
+// screenBoot turns on the console on the framebuffer the firmware left, if
+// there is one. A PC may have no serial port: what the kernel says is then
+// seen here only.
+//
+//go:nosplit
+func screenBoot() {
+	ho := uintptr(bi(biEFIPA))
+	pa, size := uintptr(efiRead64(ho+efiHoFB)), uintptr(efiRead64(ho+efiHoFBSize))
+	geo, stride := efiRead64(ho+efiHoFBGeo), uint32(efiRead64(ho+efiHoFBFmt))
+	if pa == 0 || pa&3 != 0 || !screenFits(size, uint32(geo), uint32(geo>>32), stride) {
+		return
+	}
+	arch.SetPAT()
+	for at := pa &^ (arch.PageSize - 1); at < pa+size; at += arch.PageSize {
+		if va := physOff + at; translate(kRoot, va) != 0 || !mapPage(kRoot, va, at, arch.PTEFramebuffer) {
+			logs("screen: its memory cannot be mapped")
+			return
+		}
+	}
+	screenOn(physOff+pa, uint32(geo), uint32(geo>>32), stride)
+	logs("screen: console on the firmware's framebuffer")
 }

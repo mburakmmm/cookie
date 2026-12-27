@@ -6,7 +6,9 @@
  *   1. LoadedImage: load options (UCS-2) -> ASCII command line; without
  *      any, \COOKIE\LIVE.CGZ of the same volume, if it is there, is the
  *      initramfs of a live system.
- *   2. Configuration tables: ACPI RSDP, memory attributes.
+ *   2. Configuration tables: ACPI RSDP, memory attributes. The screen: the
+ *      first graphics output with a linear framebuffer of 32-bit pixels, in
+ *      the mode the firmware left it in.
  *   3. AllocatePages: 4 pages below 1 MiB (starting the other CPUs) and, at
  *      the start of the largest free range (2 MiB aligned), the image's
  *      copy, command line, handoff block, live system and the stub's arena
@@ -36,6 +38,14 @@
 #define BS_ALLOC_POOL   64
 #define BS_HANDLE_PROTO 152
 #define BS_EXIT_BOOT    232
+#define BS_LOCATE_HANDLES 312
+#define GOP_MODE        24
+#define GM_INFO         8
+#define GM_FB           24
+#define GM_FB_SIZE      32
+#define GI_WIDTH        4       /* and the height after it */
+#define GI_FORMAT       12
+#define GI_STRIDE       32
 #define LI_DEVICE       24
 #define LI_OPTS_SIZE    48
 #define LI_OPTS         56
@@ -70,6 +80,12 @@
 #define L_TOTAL   168
 #define L_TRIES   176
 #define L_CMDLINE 184
+#define L_GOPS    192
+#define L_GOPBUF  200
+#define L_FB      208
+#define L_FBSZ    216
+#define L_FBGEO   224
+#define L_FBFMT   232
 #define FRAME     264   /* + 7 saved registers: 16-byte aligned */
 
 	.section .efi, "awx"
@@ -93,6 +109,10 @@ efi_entry:
 	mov	[rsp + L_FILE], rax
 	mov	[rsp + L_LIVESZ], rax
 	mov	[rsp + L_RSDP], rax
+	mov	[rsp + L_FB], rax
+	mov	[rsp + L_FBSZ], rax
+	mov	[rsp + L_FBGEO], rax
+	mov	[rsp + L_FBFMT], rax
 	lea	rdx, [rip + u_hello]
 	call	efi_puts
 
@@ -191,6 +211,50 @@ efi_entry:
 	lea	rdx, [rip + u_err_live]
 	test	rax, rax
 	jnz	efi_fail
+3:
+	/* The screen (nothing is printed between here and the exit). */
+	mov	ecx, 2                  /* ByProtocol */
+	lea	rdx, [rip + guid_gop]
+	xor	r8d, r8d
+	lea	r9, [rsp + L_GOPS]
+	lea	rax, [rsp + L_GOPBUF]
+	mov	[rsp + 32], rax
+	call	[rbx + BS_LOCATE_HANDLES]
+	test	rax, rax
+	jnz	3f
+	mov	rsi, [rsp + L_GOPBUF]
+1:	cmp	qword ptr [rsp + L_GOPS], 0
+	je	3f
+	dec	qword ptr [rsp + L_GOPS]
+	mov	rcx, [rsi]
+	add	rsi, 8
+	lea	rdx, [rip + guid_gop]
+	lea	r8, [rsp + L_TMP]
+	call	[rbx + BS_HANDLE_PROTO]
+	test	rax, rax
+	jnz	1b
+	mov	rcx, [rsp + L_TMP]
+	mov	rcx, [rcx + GOP_MODE]
+	test	rcx, rcx
+	jz	1b
+	mov	rdx, [rcx + GM_INFO]
+	test	rdx, rdx
+	jz	1b
+	mov	r8, [rcx + GM_FB]
+	test	r8, r8
+	jz	1b
+	mov	eax, [rdx + GI_FORMAT]
+	cmp	eax, 1                  /* else a bit mask, or no framebuffer */
+	ja	1b
+	mov	[rsp + L_FB], r8
+	mov	r8, [rcx + GM_FB_SIZE]
+	mov	[rsp + L_FBSZ], r8
+	mov	r8, [rdx + GI_WIDTH]
+	mov	[rsp + L_FBGEO], r8
+	shl	rax, 32
+	mov	ecx, [rdx + GI_STRIDE]
+	or	rax, rcx
+	mov	[rsp + L_FBFMT], rax
 3:
 	/* 3. Sizes: image, command line, handoff block, live system, arena. */
 	mov	rdi, [rip + _head + 16]
@@ -361,6 +425,14 @@ efi_entry:
 	mov	rax, [rsp + L_TOTAL]
 	add	rax, r15
 	mov	[rsi + EFI_HO_ARENA], rax
+	mov	rcx, [rsp + L_FB]
+	mov	[rsi + EFI_HO_FB], rcx
+	mov	rcx, [rsp + L_FBSZ]
+	mov	[rsi + EFI_HO_FB_SIZE], rcx
+	mov	rcx, [rsp + L_FBGEO]
+	mov	[rsi + EFI_HO_FB_GEO], rcx
+	mov	rcx, [rsp + L_FBFMT]
+	mov	[rsi + EFI_HO_FB_FMT], rcx
 	mov	r9, [rsp + L_DSZ]
 	mov	[rsi + 32], r9
 	mov	r10, [rsp + L_MMAP]
@@ -530,6 +602,8 @@ guid_acpi10:       /* EB9D2D30-2D88-11D3-9A16-0090273FC14D */
 	.byte 0x30,0x2d,0x9d,0xeb, 0x88,0x2d, 0xd3,0x11, 0x9a,0x16,0x00,0x90,0x27,0x3f,0xc1,0x4d
 guid_mat:          /* DCFA911D-26EB-469F-A220-38B7DC461220 */
 	.byte 0x1d,0x91,0xfa,0xdc, 0xeb,0x26, 0x9f,0x46, 0xa2,0x20,0x38,0xb7,0xdc,0x46,0x12,0x20
+guid_gop:          /* 9042A9DE-23DC-4A38-96FB-7ADED080516A */
+	.byte 0xde,0xa9,0x42,0x90, 0xdc,0x23, 0x38,0x4a, 0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a
 guid_file_system:  /* 964E5B22-6459-11D2-8E39-00A0C969723B */
 	.byte 0x22,0x5b,0x4e,0x96, 0x59,0x64, 0xd2,0x11, 0x8e,0x39,0x00,0xa0,0xc9,0x69,0x72,0x3b
 	.balign 2

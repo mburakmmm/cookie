@@ -46,6 +46,7 @@ func TestBootinfoLayout(t *testing.T) {
 		"BI_OUT_TRAP_SP": biOutTrapSP, "BI_VECTORS_VA": biVectorsVA, "BI_BOOT_ENTRY_VA": biBootEntryVA,
 		"BI_CURRENT_EL": biCurrentEL, "BI_SECONDARY_PA": biSecondaryPA, "BI_SIZE": biSize,
 		"BI_CMDLINE_PA": biCmdlinePA, "BI_EFI_PA": biEFIPA,
+		"EFI_HO_FB": efiHoFB, "EFI_HO_FB_SIZE": efiHoFBSize, "EFI_HO_FB_GEO": efiHoFBGeo, "EFI_HO_FB_FMT": efiHoFBFmt,
 	}
 	for k, v := range want {
 		if got, ok := h[k]; !ok || got != v {

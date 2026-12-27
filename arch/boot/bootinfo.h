@@ -55,9 +55,16 @@
  *   [104] amd64: PA of the ACPI RSDP (0: none)
  *   [112] amd64: end of the memory the stub owns while the firmware's page
  *        tables are still in use
+ *   [120] amd64: PA of the firmware's linear framebuffer (0: none)
+ *   [128] its size  [136] u32 width, u32 height
+ *   [144] u32 pixels per line, u32 format (UEFI: 0 RGBx, 1 BGRx bytes)
  *   [EFI_HO_DESC ...] runtime descriptors, then the table copy. */
 #define EFI_HANDOFF_SIZE 16384
-#define EFI_HO_DESC      128
+#define EFI_HO_DESC      192
 #define EFI_HO_TRAMP     96
 #define EFI_HO_RSDP      104
 #define EFI_HO_ARENA     112
+#define EFI_HO_FB        120
+#define EFI_HO_FB_SIZE   128
+#define EFI_HO_FB_GEO    136
+#define EFI_HO_FB_FMT    144

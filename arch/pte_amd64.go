@@ -7,6 +7,7 @@ const (
 	pteWrite    = 1 << 1
 	pteUser     = 1 << 2
 	pteNoCache  = 1<<3 | 1<<4 // PWT, PCD: UC with the PAT the CPU starts with
+	pteCombine  = 1 << 3      // PWT alone: write combining, set by SetPAT
 	pteAccessed = 1 << 5      // set from the start, as arm64's AF
 	pteDirty    = 1 << 6
 	pteLarge    = 1 << 7
@@ -24,6 +25,9 @@ const (
 	PTERuntimeRO = pteBase | pteGlobal | pteNX
 	PTERuntimeRX = pteBase | pteGlobal
 	PTEDevice    = pteBase | pteWrite | pteDirty | pteGlobal | pteNX | pteNoCache
+
+	// PTEFramebuffer: writes are gathered, reads are not cached.
+	PTEFramebuffer = pteBase | pteWrite | pteDirty | pteGlobal | pteNX | pteCombine
 
 	// The same in a root of its own (the firmware's identity mapping): not
 	// global.
@@ -72,3 +76,10 @@ func PTEWritable(d uint64) bool { return d&pteWrite != 0 }
 func PTEUserWritable(d uint64) bool {
 	return d&(PTEValid|pteUser|pteWrite) == PTEValid|pteUser|pteWrite
 }
+
+// SetPAT makes the memory type of PWT alone (entry 1; write-through at reset,
+// used by nothing here) write combining. Every CPU, before the first such
+// mapping is used.
+//
+//go:nosplit
+func SetPAT() { WriteMSR(MSRPAT, ReadMSR(MSRPAT)&^0xff00|1<<8) }

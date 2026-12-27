@@ -12,6 +12,9 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **Faster:** showing a picture does not wait for the display device any
   more. Together with the fix, the desktop answers keys and draws as fast as
   on Linux (docs/m13/REPORT.md, section 9).
+- **New (x86-64):** the kernel's console is also drawn on the screen the UEFI
+  firmware set up. On a machine without a serial port, a kernel panic without
+  `panic=` stays on the screen; the machine does not power off then.
 
 ## 0.1.8
 

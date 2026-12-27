@@ -62,12 +62,27 @@ func timerArm(at uint64) {
 //go:nosplit
 func timerDisarm() { timerArm(0) }
 
+// The serial port, if one ever took a byte (uartNone: the first byte waited in
+// vain; a port that was ready before is only slow), and the screen.
+var uartWorks, uartNone bool
+
 //go:nosplit
 func uartPutc(c byte) {
-	if bootInfo != 0 { // (host tests have none)
-		pc.UARTPutc(uint16(bi(biUARTPA)), c)
+	if bootInfo == 0 { // (host tests have none)
+		return
 	}
+	if !uartNone {
+		if pc.UARTPutc(uint16(bi(biUARTPA)), c) {
+			uartWorks = true
+		} else if !uartWorks {
+			uartNone = true
+		}
+	}
+	screenPutc(c)
 }
+
+//go:nosplit
+func uartPresent() bool { return !uartNone && pc.UARTPresent(uint16(bi(biUARTPA))) }
 
 //go:nosplit
 func uartGetc() (byte, bool) { return pc.UARTGetc(uint16(bi(biUARTPA))) }

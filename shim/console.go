@@ -1,5 +1,8 @@
 package shim
 
+// Not inlined: a caller with many of them would take their frames and
+// variables many times over, and stacks are short here.
+
 // uartVA is the physmap address of the PL011 (from the FDT via the stub).
 var uartVA uintptr
 
@@ -7,6 +10,7 @@ var uartVA uintptr
 func putc(c byte) { uartPutc(c) }
 
 //go:nosplit
+//go:noinline
 func puts(s string) {
 	for i := 0; i < len(s); i++ {
 		putc(s[i])
@@ -14,6 +18,7 @@ func puts(s string) {
 }
 
 //go:nosplit
+//go:noinline
 func putHex(v uint64) {
 	puts("0x")
 	for shift := 60; shift >= 0; shift -= 4 {
@@ -27,6 +32,7 @@ func putHex(v uint64) {
 }
 
 //go:nosplit
+//go:noinline
 func putDec(v uint64) {
 	var buf [32]byte
 	i := 32

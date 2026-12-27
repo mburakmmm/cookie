@@ -134,6 +134,7 @@ const (
 	CR4SMAP       = 1 << 21
 
 	MSRAPICBase    = 0x1b
+	MSRPAT         = 0x277
 	MSRTSCDeadline = 0x6e0
 	MSRX2APIC      = 0x800
 	MSREFER        = 0xc0000080

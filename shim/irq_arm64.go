@@ -30,6 +30,9 @@ func timerDisarm() { arch.TimerDisarm() }
 func uartPutc(c byte) { qemuvirt.UARTPutc(uartVA, c) }
 
 //go:nosplit
+func uartPresent() bool { return true }
+
+//go:nosplit
 func uartGetc() (byte, bool) { return qemuvirt.UARTGetc(uartVA) }
 
 //go:nosplit

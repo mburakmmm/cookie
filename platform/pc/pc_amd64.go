@@ -24,13 +24,15 @@ const (
 )
 
 // UARTPutc writes one byte (polled). A port without a device never says it
-// is ready: then the byte is lost, not the machine.
+// is ready: then the byte is lost, not the machine, and the result is false.
 //
 //go:nosplit
-func UARTPutc(base uint16, c byte) {
-	for i := 0; i < uartSpins && arch.In8(base+uartLSR)&lsrTHRE == 0; i++ {
+func UARTPutc(base uint16, c byte) bool {
+	i := 0
+	for ; i < uartSpins && arch.In8(base+uartLSR)&lsrTHRE == 0; i++ {
 	}
 	arch.Out8(base+uartData, c)
+	return i < uartSpins
 }
 
 // UARTPresent: some device answers at base.

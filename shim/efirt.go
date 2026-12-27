@@ -39,6 +39,10 @@ const (
 	efiHoDescs    = 56
 	efiHoMAT      = 64
 	efiHoMATSize  = 72
+	efiHoFB       = 120
+	efiHoFBSize   = 128
+	efiHoFBGeo    = 136
+	efiHoFBFmt    = 144
 
 	efiMDType  = 0
 	efiMDStart = 8

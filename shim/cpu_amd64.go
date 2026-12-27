@@ -154,6 +154,7 @@ func cpuInit(i int, stack uintptr) {
 		arch.CR0MP | arch.CR0NE | arch.CR0WP | arch.CR0AM)
 	arch.WriteCR4(arch.ReadCR4() | cpuCR4)
 	arch.SetXCR0(xcr0)
+	arch.SetPAT()
 	arch.WriteMSR(arch.MSREFER, arch.ReadMSR(arch.MSREFER)|arch.EFERSCE)
 	arch.WriteMSR(arch.MSRStar, selKCode<<32|(0x20|3)<<48)
 	arch.WriteMSR(arch.MSRLStar, uint64(syscallEntryPC()))

@@ -165,7 +165,8 @@ func putWhy() {
 // panicTimeout is the panic= boot argument, with Linux's meaning: a kernel
 // that ends abnormally (a Go panic or throw, a fatal signal, a shim fatal
 // error: every end with a nonzero code) resets the machine after that many
-// seconds, at once if negative; 0 (the default) powers off.
+// seconds, at once if negative; 0 (the default) powers off, or stays on
+// where only the screen shows what happened (screenHold).
 var panicTimeout int64
 
 //go:nosplit
@@ -216,8 +217,15 @@ func finalMain() {
 		putWhy()
 		putc('\n')
 	}
+	// The statistics would push what happened off a small screen.
+	va := screenVA
+	if finalCode != 0 {
+		screenVA = 0
+	}
 	report()
+	screenVA = va
 	panicReset()
+	screenHold()
 	powerOff()
 }
 

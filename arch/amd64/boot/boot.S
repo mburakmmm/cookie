@@ -674,6 +674,8 @@ tramp_end:
 
 /* ---- console (16550, polled) ---- */
 putc:	/* dil; clobbers rax, rcx, rdx */
+	cmp	byte ptr [rip + uart_gone], 0
+	jne	3f
 	mov	ecx, 100000             /* no UART: its status never says ready */
 1:	mov	edx, COM1 + 5
 	in	al, dx
@@ -681,10 +683,11 @@ putc:	/* dil; clobbers rax, rcx, rdx */
 	jnz	2f
 	dec	ecx
 	jnz	1b
+	mov	byte ptr [rip + uart_gone], 1
 2:	mov	edx, COM1
 	mov	eax, edi
 	out	dx, al
-	ret
+3:	ret
 
 puts:	/* rdi = NUL-terminated; clobbers rax, rcx, rdx, rdi, rsi */
 	mov	rsi, rdi
@@ -808,6 +811,7 @@ err_wx:		.asciz "W+X segment rejected"
 err_entryx:	.asciz "shim entry/vectors not in executable segment"
 
 	.data
+uart_gone:	.byte 0                 /* waited for it once in vain */
 	.balign 16
 stub_gdt:	/* selectors as the shim's (shim/cpu_amd64.go); accessed bits set */
 	.quad	0, 0
