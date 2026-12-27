@@ -93,16 +93,16 @@ func unlockShim() {
 //go:nosplit
 func kickIdle() {
 	n := 0
-	for i := 0; i < slotHi; i++ {
-		if t := th(i); t.state == tsRunnable {
-			if t.allowed != 0 { // one of its own CPUs, not just any
-				kickIdleOf(t.allowed, 1)
-				continue
-			}
-			n++
+	for i := nextIn(tsRunnable, 0); i >= 0; i = nextIn(tsRunnable, i+1) {
+		if t := th(i); t.allowed != 0 { // one of its own CPUs, not just any
+			kickIdleOf(t.allowed, 1)
+			continue
 		}
+		n++
 	}
-	kickIdleOf(^uint64(0), n)
+	if n > 0 {
+		kickIdleOf(^uint64(0), n)
+	}
 }
 
 //go:nosplit

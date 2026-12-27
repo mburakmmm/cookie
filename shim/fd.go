@@ -210,28 +210,25 @@ var wakePending bool
 //go:nosplit
 func wakeWaiters() bool {
 	woke := false
-	for i := 0; i < slotHi; i++ {
-		t := th(i)
-		switch t.state {
-		case tsEventfdRead:
-			if eventfdTryRead(uintptr(unsafe.Pointer(t)), t.waitFD, t.readBuf) {
-				t.state = tsRunnable
-				t.deadline = 0
-				woke = true
-			}
-		case tsEpollWait:
-			if n := epollCollect(t.waitFD, t.readBuf, int(t.readLen)); n > 0 {
-				setRet(uintptr(unsafe.Pointer(t)), uint64(n))
-				t.state = tsRunnable
-				t.deadline = 0
-				woke = true
-			}
-		case tsRead:
-			if consoleRxReady() {
-				completeConsoleRead(t)
-				woke = true
-			}
+	for i := nextIn(tsEventfdRead, 0); i >= 0; i = nextIn(tsEventfdRead, i+1) {
+		if t := th(i); eventfdTryRead(uintptr(unsafe.Pointer(t)), t.waitFD, t.readBuf) {
+			setState(t, tsRunnable)
+			t.deadline = 0
+			woke = true
 		}
+	}
+	for i := nextIn(tsEpollWait, 0); i >= 0; i = nextIn(tsEpollWait, i+1) {
+		t := th(i)
+		if n := epollCollect(t.waitFD, t.readBuf, int(t.readLen)); n > 0 {
+			setRet(uintptr(unsafe.Pointer(t)), uint64(n))
+			setState(t, tsRunnable)
+			t.deadline = 0
+			woke = true
+		}
+	}
+	for i := nextIn(tsRead, 0); i >= 0 && consoleRxReady(); i = nextIn(tsRead, i+1) {
+		completeConsoleRead(th(i))
+		woke = true
 	}
 	return woke
 }
@@ -240,17 +237,14 @@ func wakeWaiters() bool {
 //
 //go:nosplit
 func anyConsoleWaiter() bool {
-	for i := 0; i < slotHi; i++ {
-		t := th(i)
-		if t.state == tsRead {
-			return true
-		}
-		if t.state == tsEpollWait {
-			ep := epAt(fdAt(t.waitFD).obj)
-			for k := 0; k < ep.n; k++ {
-				if fdAt(int(ep.item(k).fd)).kind == fdConsole {
-					return true
-				}
+	if anyState(tsRead) {
+		return true
+	}
+	for i := nextIn(tsEpollWait, 0); i >= 0; i = nextIn(tsEpollWait, i+1) {
+		ep := epAt(fdAt(th(i).waitFD).obj)
+		for k := 0; k < ep.n; k++ {
+			if fdAt(int(ep.item(k).fd)).kind == fdConsole {
+				return true
 			}
 		}
 	}
@@ -269,7 +263,7 @@ func completeConsoleRead(t *thread) {
 		n++
 	}
 	setRet(uintptr(unsafe.Pointer(t)), uint64(n))
-	t.state = tsRunnable
+	setState(t, tsRunnable)
 }
 
 // ---------------------------------------------------------------------------
@@ -349,7 +343,7 @@ func sysReadImpl(ctx uintptr) {
 		t.readBuf, t.readLen = buf, n
 		if consoleRxReady() {
 			completeConsoleRead(t)
-			t.state = tsRunning
+			setState(t, tsRunning)
 			return
 		}
 		if f.flags&oNONBLOCK != 0 {

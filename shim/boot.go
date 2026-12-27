@@ -133,7 +133,7 @@ func bootInitRuntime() uintptr {
 	// Thread 0 = the Go runtime's m0.
 	t := th(0)
 	t.tid = runtimePID
-	t.state = tsRunning
+	setState(t, tsRunning)
 	t.altFlags = 2 // SS_DISABLE
 	t.cpu = 0
 	cur = 0

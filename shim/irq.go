@@ -58,7 +58,7 @@ func handleIRQ() {
 	now := monoTicks()
 	expireDeadlines(now)
 	if now >= sliceEnd && otherRunnable() {
-		th(cur).state = tsRunnable
+		setState(th(cur), tsRunnable)
 		preemptions++
 	}
 }

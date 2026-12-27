@@ -121,17 +121,16 @@ func userTrap(ctx uintptr, async bool) {
 //go:nosplit
 func upcall(t *thread, kind uint32) {
 	t.upKind = kind
-	t.state = tsUpcall
+	setState(t, tsUpcall)
 	t.upAt = monoTicks()
 	upRing[upTail&(maxThreads-1)] = int32(threadIndex(t))
 	upTail++
 	upcalls++
 	upcallSeq++
-	for i := 0; i < slotHi; i++ {
-		w := th(i)
-		if w.state == tsFutex && w.futex == uintptr(unsafe.Pointer(&upcallSeq)) {
+	for i := nextIn(tsFutex, 0); i >= 0; i = nextIn(tsFutex, i+1) {
+		if w := th(i); w.futex == uintptr(unsafe.Pointer(&upcallSeq)) {
 			w.upAt = monoTicks() // dispatcher wake latency (switchTo)
-			w.state = tsRunnable
+			setState(w, tsRunnable)
 			w.deadline, w.futex = 0, 0
 		}
 	}
@@ -587,7 +586,8 @@ func NewTask(id int, r *UserRegs) int {
 		slotTaken(slot)
 		t := th(slot)
 		*t = thread{}
-		t.user, t.mm, t.state = true, id, tsStopped
+		t.user, t.mm = true, id
+		setState(t, tsStopped)
 		putRegs(t, r)
 		userTasks++
 	}
@@ -675,7 +675,7 @@ func Resume(task int) bool {
 			t.upAt = now
 		}
 		t.upGot = false
-		t.state = tsRunnable
+		setState(t, tsRunnable)
 	}
 	apiUnlock(d)
 	return t != nil
@@ -739,8 +739,8 @@ func FreeTask(task int) bool {
 	d := apiLock()
 	t := userTask(task, tsUpcall, tsStopped)
 	if t != nil {
+		setState(t, tsFree)
 		*t = thread{}
-		t.state = tsFree
 		slotFreed()
 	}
 	apiUnlock(d)

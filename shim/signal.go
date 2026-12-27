@@ -217,7 +217,7 @@ func interruptSyscall(t *thread, sig int64) {
 		setRet(ctx, negErrno(EINTR))
 		sigEINTR++
 	}
-	t.state = tsRunnable
+	setState(t, tsRunnable)
 	t.deadline = 0
 	t.futex = 0
 }

@@ -126,10 +126,9 @@ func devIRQ(intid uint32) (found bool) {
 		d.events++
 		d.irqs++
 		w := uintptr(unsafe.Pointer(&d.events))
-		for j := 0; j < slotHi; j++ {
-			t := th(j)
-			if t.state == tsFutex && t.futex == w {
-				t.state = tsRunnable
+		for j := nextIn(tsFutex, 0); j >= 0; j = nextIn(tsFutex, j+1) {
+			if t := th(j); t.futex == w {
+				setState(t, tsRunnable)
 				t.deadline, t.futex = 0, 0
 			}
 		}

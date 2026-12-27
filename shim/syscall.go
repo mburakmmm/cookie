@@ -83,7 +83,7 @@ func handleSyscall(ctx uintptr) {
 		sysClockGettimeImpl(ctx)
 	case sysSchedYield:
 		setRet(ctx, 0)
-		th(cur).state = tsRunnable // trapDispatch picks the next thread round-robin
+		setState(th(cur), tsRunnable) // trapDispatch picks the next thread round-robin
 	case sysSchedGetaffinity:
 		sysSchedGetaffinityImpl(ctx)
 	case sysGetpid:
@@ -734,7 +734,7 @@ func sysGetrandomImpl(ctx uintptr) {
 	// SVC again.
 	t.rngBuf, t.rngLen, t.rngDone = buf, n, i
 	restartSyscall(t)
-	t.state = tsRunnable
+	setState(t, tsRunnable)
 }
 
 // rndr: see entropy.go.

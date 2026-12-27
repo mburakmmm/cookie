@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"math/bits"
 	"unsafe"
 
 	"cookie/arch"
@@ -23,6 +24,8 @@ const (
 	tsFutex    = 3
 	tsSleep    = 4
 	tsRead     = 5
+	// 6-7: fd.go, 8-9: user.go
+	tsStates = 16 // power of two
 
 	runtimePID = 1
 )
@@ -114,6 +117,52 @@ func slotFreed() {
 	}
 }
 
+// inState has a bit per thread slot for every state but tsFree, so that a scan
+// touches the threads it is about and not the table: several run at every
+// trap, with the shim lock held (M13). setState alone changes a state. Shim
+// lock.
+var inState [tsStates][maxThreads / 64]uint64
+
+//go:nosplit
+func setState(t *thread, st uint32) {
+	i := threadIndex(t)
+	w, b := (i>>6)&(maxThreads/64-1), uint64(1)<<uint(i&63)
+	inState[t.state&(tsStates-1)][w] &^= b
+	if t.state = st; st != tsFree {
+		inState[st&(tsStates-1)][w] |= b
+	}
+}
+
+// nextIn returns the first thread in state st at slot from or above, -1 if
+// there is none.
+//
+//go:nosplit
+func nextIn(st uint32, from int) int {
+	set := &inState[st&(tsStates-1)]
+	for w := from >> 6; w < maxThreads/64 && w<<6 < slotHi; w++ {
+		v := set[w&(maxThreads/64-1)]
+		if w == from>>6 {
+			v &= ^uint64(0) << uint(from&63)
+		}
+		if v != 0 {
+			return w<<6 + bits.TrailingZeros64(v)
+		}
+	}
+	return -1
+}
+
+// runnableFrom returns the first runnable thread at slot from or above that
+// this CPU may run, -1 if there is none.
+//
+//go:nosplit
+func runnableFrom(from int) int {
+	i := nextIn(tsRunnable, from)
+	for i >= 0 && !mayRunOn(th(i), thisCPU) {
+		i = nextIn(tsRunnable, i+1)
+	}
+	return i
+}
+
 //go:nosplit
 func curCtx() uintptr { return uintptr(unsafe.Pointer(th(cur))) }
 
@@ -135,7 +184,7 @@ func switchTo(i int) {
 		}
 		t.upAt = 0
 	}
-	th(i).state = tsRunning
+	setState(th(i), tsRunning)
 	th(i).cpu = thisCPU
 	curAcct = true
 	sliceEnd = runStart + sliceTicks
@@ -190,7 +239,7 @@ func monoNs() uint64 { return ticksToNs(arch.Counter() - bootCount) }
 //go:nosplit
 func block(st uint32) {
 	t := th(cur)
-	t.state = st
+	setState(t, st)
 	if avail := (t.sigPending | procPending) &^ t.sigmask; avail != 0 {
 		sig := int64(1)
 		for avail&1 == 0 {
@@ -208,13 +257,16 @@ func block(st uint32) {
 //go:nosplit
 func schedule() {
 	for {
-		for k, hi, c := 1, slotHi, wrapStart(cur, slotHi); k <= hi; k++ {
-			i := wrapSlot(c+k, hi)
-			t := th(i)
-			if (t.state == tsRunnable || i == cur && t.state == tsRunning && t.cpu == thisCPU) && mayRunOn(t, thisCPU) {
-				switchTo(i)
-				return
-			}
+		i := runnableFrom(cur + 1)
+		if i < 0 {
+			i = runnableFrom(0) // up to cur
+		}
+		if t := th(cur); (i < 0 || i == cur) && t.state == tsRunning && t.cpu == thisCPU && mayRunOn(t, thisCPU) {
+			i = cur
+		}
+		if i >= 0 {
+			switchTo(i)
+			return
 		}
 		idle()
 	}
@@ -225,30 +277,35 @@ func schedule() {
 //go:nosplit
 func earliestDeadline() uint64 {
 	var earliest uint64
-	for i := 0; i < slotHi; i++ {
-		t := th(i)
-		if (t.state == tsFutex || t.state == tsSleep || t.state == tsEpollWait) && t.deadline != 0 {
-			if earliest == 0 || t.deadline < earliest {
-				earliest = t.deadline
+	for _, st := range timedStates {
+		for i := nextIn(st, 0); i >= 0; i = nextIn(st, i+1) {
+			if d := th(i).deadline; d != 0 && (earliest == 0 || d < earliest) {
+				earliest = d
 			}
 		}
 	}
 	return earliest
 }
 
+// timedStates are the states a deadline ends.
+var timedStates = [...]uint32{tsFutex, tsSleep, tsEpollWait}
+
 // expireDeadlines makes every timed waiter whose deadline has passed runnable.
 //
 //go:nosplit
 func expireDeadlines(now uint64) {
-	for i := 0; i < slotHi; i++ {
-		t := th(i)
-		if (t.state == tsFutex || t.state == tsSleep || t.state == tsEpollWait) && t.deadline != 0 && now >= t.deadline {
-			if t.state == tsFutex {
+	for _, st := range timedStates {
+		for i := nextIn(st, 0); i >= 0; i = nextIn(st, i+1) {
+			t := th(i)
+			if t.deadline == 0 || now < t.deadline {
+				continue
+			}
+			if st == tsFutex {
 				futexTimeouts++
 				setRet(uintptr(unsafe.Pointer(t)), negErrno(ETIMEDOUT))
 			}
 			// nanosleep / epoll_pwait: x0 already holds 0.
-			t.state = tsRunnable
+			setState(t, tsRunnable)
 			t.deadline = 0
 		}
 	}
@@ -262,25 +319,17 @@ func mayRunOn(t *thread, cpu int) bool {
 // runnableHere reports whether some thread waits that this CPU may run.
 //
 //go:nosplit
-func runnableHere() bool {
-	for i := 0; i < slotHi; i++ {
-		if t := th(i); t.state == tsRunnable && mayRunOn(t, thisCPU) {
-			return true
-		}
-	}
-	return false
-}
+func runnableHere() bool { return runnableFrom(0) >= 0 }
 
 // otherRunnable reports whether a thread other than cur could run here.
 //
 //go:nosplit
 func otherRunnable() bool {
-	for i := 0; i < slotHi; i++ {
-		if t := th(i); i != cur && t.state == tsRunnable && mayRunOn(t, thisCPU) {
-			return true
-		}
+	i := runnableFrom(0)
+	if i == cur {
+		i = runnableFrom(cur + 1)
 	}
-	return false
+	return i >= 0
 }
 
 // accountCur charges the CPU time since runStart to the current thread.
@@ -297,14 +346,7 @@ func accountCur(now uint64) {
 // anyState reports whether some thread is in state st.
 //
 //go:nosplit
-func anyState(st uint32) bool {
-	for i := 0; i < slotHi; i++ {
-		if th(i).state == st {
-			return true
-		}
-	}
-	return false
-}
+func anyState(st uint32) bool { return nextIn(st, 0) >= 0 }
 
 // idle sleeps this CPU until a thread becomes runnable. It releases the shim
 // lock around WFI; it is woken by its virtual timer (earliest deadline), the
@@ -438,15 +480,22 @@ func sysFutex(ctx uintptr) {
 			return
 		}
 		woken := 0
-		for k, hi, c := 1, slotHi, wrapStart(cur, slotHi); k <= hi && woken < n; k++ {
-			i := wrapSlot(c+k, hi)
-			t := th(i)
-			if t.state == tsFutex && t.futex == addr {
-				t.state = tsRunnable
+		// Round-robin from cur's slot, as schedule.
+		for pass, i := 0, nextIn(tsFutex, cur+1); woken < n; {
+			if i < 0 {
+				if pass++; pass == 2 {
+					break
+				}
+				i = nextIn(tsFutex, 0)
+				continue
+			}
+			if t := th(i); t.futex == addr {
+				setState(t, tsRunnable)
 				t.deadline = 0
 				t.futex = 0
 				woken++
 			}
+			i = nextIn(tsFutex, i+1)
 		}
 		futexWakes += uint64(woken)
 		setRet(ctx, uint64(woken))
@@ -547,7 +596,7 @@ func sysClone(ctx uintptr) {
 	if flags&cloneChildSettid != 0 {
 		*(*int32)(unsafe.Pointer(ctid)) = tid
 	}
-	child.state = tsRunnable
+	setState(child, tsRunnable)
 	liveThreads++
 	if liveThreads > maxLive {
 		maxLive = liveThreads
@@ -564,10 +613,9 @@ func sysExitThread(ctx uintptr) {
 	if t.clearTID != 0 {
 		if accessOK(t.clearTID, 4, true) {
 			*(*int32)(unsafe.Pointer(t.clearTID)) = 0
-			for k := 0; k < slotHi; k++ {
-				w := th(k)
-				if w.state == tsFutex && w.futex == t.clearTID {
-					w.state = tsRunnable
+			for k := nextIn(tsFutex, 0); k >= 0; k = nextIn(tsFutex, k+1) {
+				if w := th(k); w.futex == t.clearTID {
+					setState(w, tsRunnable)
 					w.deadline = 0
 					break
 				}
@@ -581,7 +629,7 @@ func sysExitThread(ctx uintptr) {
 	if liveThreads == 0 {
 		shutdown(int(int32(arg(ctx, 0))), "last thread exited")
 	}
-	t.state = tsFree
+	setState(t, tsFree)
 	t.tid = 0
 	slotFreed()
 	threadExits++
