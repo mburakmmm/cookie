@@ -142,3 +142,27 @@ M08'deki ext4 yazma hatası testi yazmaları sayar; dosya verisi artık daha az 
 ### 0.1.8 için son koşu
 
 `quick` katmanı, TCG, iki mimaride (bölüm 8'in bütün değişiklikleriyle). x86-64: 11/11 PASS. ARM64: 10/11; M08'de yeni eklenen "reboot returned" denetimi, bilerek eski 0.1.3 çekirdeğiyle açılan aşamalara konmuştu. Denetim yeni çekirdeğin aşamalarına taşındı (çekirdek değişmedi), M08 yalnız başına 27/27 PASS. Bundan önceki x86-64 koşusunda `watchdog-user` bir kez kaldı: 3 saniyelik sürenin 2. saniye satırı yük altında yazılamadı; sonraki koşuda geçti. `gate` ve `full` katmanları bu değişikliklerle koşulmadı.
+
+## 9. Masaüstü tepki süresi (0.1.8'den sonra)
+
+Aynı compositor ve metin düzenleyici iki çekirdekte, aynı sanal makinede (2 CPU, 1280x800, gerçek işlemci; ARM64 HVF, x86-64 KVM). Girdi `evdev` aygıtına yazılır, süre ekran çağrısının bitişine kadardır (`cookie-os/tests/latency`). Ölçülmeyen: kesmenin aygıttan çekirdeğe yolu ve ana makinenin resmi göstermesi. Tek koşu, ms; orta değer / %95 / en kötü.
+
+| | ARM64 Linux | 0.1.8 | yeni | x86-64 Linux | 0.1.8 | yeni |
+|---|---|---|---|---|---|---|
+| Tuştan harfe | 6,5 / 7,3 / 10,3 | 18,8 / 25,4 / 74,6 | 7,9 / 9,3 / 9,8 | 4,6 / 5,7 / 11,0 | 7,3 / 18,2 / 23,7 | 4,2 / 5,3 / 11,0 |
+| Fare imleci | 0,17 / 0,25 / 7,3 | 0,46 / 5,0 / 22,6 | 0,28 / 0,37 / 0,66 | 0,32 / 0,49 / 2,0 | 0,89 / 1,9 / 14,9 | 0,48 / 0,93 / 1,8 |
+| Tüm ekranı çizme | 15,1 / 17,1 / 17,5 | 25,3 / 37,6 / 48,6 | 15,5 / 17,4 / 17,7 | 10,9 / 13,5 / 13,7 | 21,9 / 27,8 / 28,1 | 8,9 / 12,1 / 14,7 |
+| Düzenleyicinin açılışı (yinelenen) | 26,7 / 27,7 / 27,7 | 51,6 / 66,5 / 66,5 | 27,0 / 27,8 / 27,8 | 24,9 / 27,4 / 27,4 | 38,8 / 44,9 / 44,9 | 25,5 / 26,7 / 26,7 |
+| Pencere sürükleme, kare/s | 60,0 | 49,0 | 59,3 | 59,7 | 52,7 | 60,0 |
+| 5 ms uykunun gecikmesi | 0,93 / 1,3 / 1,6 | 0,92 / 19,3 / 24,9 | 1,0 / 1,7 / 1,8 | 0,70 / 1,0 / 1,2 | 1,0 / 15,4 / 18,4 | 0,70 / 1,3 / 1,5 |
+
+İlk açılış karşılaştırılamaz: Linux dosyaları bellekten (initramfs), Cookie diskten okur.
+
+| Bulgu | Düzeltme |
+|---|---|
+| `DIRTYFB` ana makinenin resmi kopyalamasını bekliyordu (tam ekranda 10-14 ms) | Resim aygıta verilir ve çağrı döner, Linux'un sürücüsündeki gibi. En fazla 4 güncelleme yolda olabilir; başka her komut (arabelleğin silinmesi dahil) önce yoldakileri bekler. Aygıtın sonradan bildirdiği hata çekirdek günlüğüne yazılır |
+| Uyuyan program 20 ms'ye kadar geç uyanıyordu, en sık 2 CPU'da; 0.1.7'de de vardı. Program çağrılarını ve aygıt kesmelerini bekleyen goroutine'ler `futex`'te P tutuyordu; bütün P'ler böyle dolunca süresi gelen zamanlayıcı `sysmon`'u bekliyordu | 200 µs'den uzun bekleme Go'nun kendi olay beklemesine geçer (`kernel/event`, `shim/park.go`): iş parçacığı da P de boşa çıkar. Go'da değişiklik yok |
+
+Test: M02 `wait-gives-up-p` (bekleyen goroutine sistem çağrısında sayılmamalı; aynı yerde düz `futex` beklemesi sayılır). ARM64'te 20 ms'lik uykunun 2-10 ms geç bitmesi macOS'tandır, Linux'ta da aynıdır.
+
+Debian senaryoları (ARM64, 4 CPU, sekizi, tek koşu) gerilemedi: `25-tools` 3,00 → 2,46 s, `80-go` 6,84 → 6,58 s, ötekiler ±0,05 s.
