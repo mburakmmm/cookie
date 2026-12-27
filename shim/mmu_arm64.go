@@ -42,3 +42,9 @@ func replacePTE(slot *uint64, id int, va uintptr) {
 	*slot = 0
 	arch.TLBIVAASID(uint64(va), uint64(id))
 }
+
+// relaxedMMVA: the present mapping of va in id got more rights. A CPU that
+// keeps the old one takes a fault too many (breakCOW: cowDone).
+//
+//go:nosplit
+func relaxedMMVA(id int, va uintptr) { flushMMVA(id, va) }

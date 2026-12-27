@@ -583,11 +583,18 @@ func (k *Kernel) fault(t *Thread) {
 		k.trap(t)
 	case addr >= userLimit:
 		k.forceSignalLocked(t, sigSEGV, segvKernel, addr, "access to kernel address")
-	case present:
+	case present && !write:
 		k.forceSignalLocked(t, sigSEGV, segvAccerr, addr, "permission fault")
 	default:
-		k.prefetchFaultLocked(t.p.mm, uintptr(addr)) // file pages: the disk read without k.mu (pageio.go)
-		sig, code := k.faultInLocked(t.p.mm, uintptr(addr), write, exec)
+		if !present {
+			k.prefetchFaultLocked(t.p.mm, uintptr(addr)) // file pages: the disk read without k.mu (pageio.go)
+		}
+		var sig, code int
+		if present { // copy-on-write, if the shim had no frame for the copy
+			sig, code = k.writeFaultLocked(t.p.mm, uintptr(addr))
+		} else {
+			sig, code = k.faultInLocked(t.p.mm, uintptr(addr), write, exec)
+		}
 		switch sig {
 		case 0:
 			return // retry the instruction

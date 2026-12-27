@@ -107,6 +107,9 @@ func userTrap(ctx uintptr, async bool) {
 	if !t.user {
 		fatalCtx("lower-EL exception while a runtime thread is current", ctx)
 	}
+	if !async && userWriteFault(ctx) && breakCOW(t.mm, uintptr(faultAddr(ctx))) == cowDone {
+		return // the first write to a page shared copy-on-write
+	}
 	kind := uint32(UpFault)
 	if async {
 		kind = UpAsync
@@ -461,7 +464,11 @@ func Protect(id int, va, n uintptr, prot int) {
 			if prot&ProtExec != 0 {
 				arch.CleanCode(uint64(p2v(uintptr(pa&arch.PTEAddrMask))), arch.PageSize)
 			}
-			*slot = pa | arch.PTEUser(prot&ProtWrite != 0, prot&ProtExec != 0)
+			if pa&pteShared != 0 {
+				*slot = pa | protPTE(prot)
+			} else {
+				*slot = userPTE(uintptr(pa), prot)
+			}
 			arch.PTEStoreBarrier()
 		}
 		flushDone()
@@ -489,9 +496,9 @@ func Present(id int, va uintptr) (present, writable bool) {
 	return
 }
 
-// ForkMM copies every present user page of src into dst (an empty mm):
-// eager copy, the semantic equivalent of fork without copy-on-write.
-// Returns false on OOM (dst then holds a partial copy for FreeMM).
+// ForkMM gives dst (an empty mm) every present user page of src,
+// copy-on-write (cow.go). Returns false on OOM (dst then holds a part of them
+// for FreeMM).
 //
 //go:nosplit
 func ForkMM(dst, src int) bool {
@@ -499,72 +506,16 @@ func ForkMM(dst, src int) bool {
 		return false
 	}
 	d := apiLock()
-	ok := mmAt(dst).used && mmAt(src).used && forkCopy(mmAt(dst), mmAt(src).root)
-	arch.SyncCode()
+	ok, lost := mmAt(dst).used && mmAt(src).used, false
+	if ok {
+		ok, lost = forkTables(mmAt(dst), mmAt(src).root)
+	}
+	if lost {
+		flushMM(src) // no CPU may write to a shared frame any more
+		flushDone()
+	}
 	apiUnlock(d)
 	return ok
-}
-
-// forkCopy copies every present lower-half page of the source root into
-// dm (iterative walk, see freeUserTables).
-//
-//go:nosplit
-func forkCopy(dm *mmState, root uintptr) bool {
-	for i0 := uintptr(0); i0 < 256; i0++ {
-		d0 := *pteAt(root, i0)
-		if d0&arch.PTEValid == 0 {
-			continue
-		}
-		t1 := uintptr(d0 & arch.PTEAddrMask)
-		for i1 := uintptr(0); i1 < 512; i1++ {
-			d1 := *pteAt(t1, i1)
-			if d1&arch.PTEValid == 0 {
-				continue
-			}
-			t2 := uintptr(d1 & arch.PTEAddrMask)
-			for i2 := uintptr(0); i2 < 512; i2++ {
-				d2 := *pteAt(t2, i2)
-				if d2&arch.PTEValid == 0 {
-					continue
-				}
-				t3 := uintptr(d2 & arch.PTEAddrMask)
-				for i3 := uintptr(0); i3 < 512; i3++ {
-					desc := *pteAt(t3, i3)
-					if desc&arch.PTEValid == 0 {
-						continue
-					}
-					va := i0<<39 | i1<<30 | i2<<21 | i3<<12
-					if desc&pteShared != 0 { // MAP_SHARED page: the child maps the same frame
-						slot, ok, _ := walk(dm.root, va, true)
-						if !ok {
-							return false
-						}
-						*slot = desc
-						continue
-					}
-					if framesTotal-framesUsed < userReserveFrames {
-						userOOM++
-						return false
-					}
-					npa := allocFrame()
-					if npa == 0 {
-						return false
-					}
-					arch.CopyPage(p2v(npa), p2v(uintptr(desc&arch.PTEAddrMask)))
-					slot, ok, _ := walk(dm.root, va, true)
-					if !ok {
-						freeFrame(npa)
-						return false
-					}
-					*slot = uint64(npa) | desc&^arch.PTEAddrMask
-					dm.pages++
-					userPages++
-				}
-			}
-		}
-	}
-	arch.PTEStoreBarrier()
-	return true
 }
 
 // NewTask creates a stopped user task in mm with the given registers.

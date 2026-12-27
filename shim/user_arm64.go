@@ -26,6 +26,9 @@ func copyFaultFixup(ctx uintptr) bool {
 	if insn&arch.InsnLDTRBMask != arch.InsnLDTRB && insn&arch.InsnLDTRBMask != arch.InsnSTTRB {
 		return false // e.g. the kernel-side store demand-faulting: normal path
 	}
+	if inTo && ctxField(ctx, ctxESR)&0x3c == 0x0c && breakCOW(th(cur).copyMM, uintptr(ctxField(ctx, ctxFAR))) == cowDone {
+		return true // (a permission fault) once more
+	}
 	ctxSetField(ctx, ctxPC, uint64(copyFaultPC))
 	userCopyFaults++
 	return true
@@ -115,3 +118,15 @@ func (r *UserRegs) PageFault() (addr uint64, write, exec, present, ok bool) {
 	write = !exec && r.ESR&(1<<6) != 0 && r.ESR&(1<<8) == 0
 	return r.FAR, write, exec, fsc&^3 == 0x0c, true
 }
+
+// userWriteFault: a program wrote to a page that is mapped, but read-only.
+//
+//go:nosplit
+func userWriteFault(ctx uintptr) bool {
+	const wnr, cm = 1 << 6, 1 << 8
+	esr := ctxField(ctx, ctxESR)
+	return esr>>26&0x3f == 0x24 && esr&0x3c == 0x0c && esr&(wnr|cm) == wnr
+}
+
+//go:nosplit
+func faultAddr(ctx uintptr) uint64 { return ctxField(ctx, ctxFAR) }

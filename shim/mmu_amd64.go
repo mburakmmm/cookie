@@ -171,3 +171,10 @@ func replacePTE(slot *uint64, id int, va uintptr) {
 	flushMMVA(id, va)
 	flushDone()
 }
+
+// relaxedMMVA: the present mapping of va in id got more rights. Another CPU
+// that keeps the old one takes a fault too many, which drops it there
+// (breakCOW: cowDone): no need to interrupt it.
+//
+//go:nosplit
+func relaxedMMVA(id int, va uintptr) { arch.INVLPG(va) }

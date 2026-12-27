@@ -125,7 +125,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		mm.syncShm() // the child's page tables share the parent's shared frames
 		mm.maxPages = p.mm.maxPages
 		mm.brkStart, mm.brkCur = p.mm.brkStart, p.mm.brkCur
-		mm.lay = p.mm.lay
+		mm.lay, mm.none = p.mm.lay, p.mm.none
 		mm.membarrier = p.mm.membarrier // registrations survive fork (not exec), as Linux
 	}
 	c := k.newProcessLocked(t.comm(), p.cred, p)

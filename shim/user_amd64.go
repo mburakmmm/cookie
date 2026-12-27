@@ -27,6 +27,10 @@ func copyFaultFixup(ctx uintptr) bool {
 	if ctxField(ctx, ctxVec) == vecPF && ctxField(ctx, ctxCR2) >= userVATop {
 		return false
 	}
+	if pc == copyToPC && ctxField(ctx, ctxVec) == vecPF && ctxField(ctx, ctxErr)&(pfPresent|pfWrite|pfRsvd) == pfPresent|pfWrite &&
+		breakCOW(th(cur).copyMM, uintptr(ctxField(ctx, ctxCR2))) == cowDone {
+		return true // once more
+	}
 	ctxSetField(ctx, ctxPC, uint64(copyFaultPC))
 	userCopyFaults++
 	return true
@@ -129,3 +133,13 @@ func (r *UserRegs) PageFault() (addr uint64, write, exec, present, ok bool) {
 	}
 	return r.CR2, r.Err&pfWrite != 0, r.Err&pfExec != 0, r.Err&pfPresent != 0, true
 }
+
+// userWriteFault: a program wrote to a page that is mapped, but read-only.
+//
+//go:nosplit
+func userWriteFault(ctx uintptr) bool {
+	return ctxField(ctx, ctxVec) == vecPF && ctxField(ctx, ctxErr)&(pfPresent|pfWrite|pfRsvd) == pfPresent|pfWrite
+}
+
+//go:nosplit
+func faultAddr(ctx uintptr) uint64 { return ctxField(ctx, ctxCR2) }

@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"sync/atomic"
 	"unsafe"
 
 	"cookie/arch"
@@ -64,6 +65,12 @@ func allocFrameRaw() uintptr {
 func freeFrame(pa uintptr) {
 	if pa < memBase || pa >= memEnd || pa&(arch.PageSize-1) != 0 {
 		fatalMsg("freeFrame: bad PA", uint64(pa))
+	}
+	if frameRefs != 0 {
+		if ref := frameRef(pa); *ref != 0 { // others still own it (cow.go)
+			atomic.StoreUint32(ref, *ref-1)
+			return
+		}
 	}
 	*(*uintptr)(unsafe.Pointer(p2v(pa))) = freeHead
 	freeHead = pa

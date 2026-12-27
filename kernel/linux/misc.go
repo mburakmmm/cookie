@@ -515,7 +515,7 @@ func (k *Kernel) sysMremap(t *Thread, old, oldSize, newSize uint64, flags int, n
 		}
 		dst = g
 	}
-	nv := v // a moved file mapping keeps its file offset
+	nv := v.sub(a, a+on) // a moved file mapping keeps its file offset
 	nv.start, nv.end = dst, dst+nn
 	m.insert(nv)
 	if v.shared || v.shm != nil {
@@ -524,21 +524,9 @@ func (k *Kernel) sysMremap(t *Thread, old, oldSize, newSize uint64, flags int, n
 		m.carve(a, a+on)
 		return int64(dst)
 	}
-	page := make([]byte, pageSize)
-	for off := uintptr(0); off < min(on, nn); off += pageSize {
-		if present, _ := shim.Present(m.id, a+off); !present {
-			continue // never touched: stays demand-zero
-		}
-		if shim.CopyIn(m.id, ptr(&page[0]), a+off, pageSize) != pageSize {
-			return -EFAULT
-		}
-		if r := shim.Map(m.id, dst+off, v.prot|shim.ProtRead, ptr(&page[0]), pageSize); r != 0 {
-			return -ENOMEM
-		}
-		if v.prot&shim.ProtRead == 0 {
-			shim.Protect(m.id, dst+off, pageSize, v.prot)
-		}
-		m.pagesMapped.Add(1)
+	if !shim.MovePages(m.id, a, dst, min(on, nn)) {
+		m.carve(dst, dst+nn)
+		return -ENOMEM
 	}
 	m.carve(a, a+on)
 	return int64(dst)

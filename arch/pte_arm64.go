@@ -16,6 +16,9 @@ const (
 	PTEFirmwareRX  = PTERuntimeRX | PTENG
 
 	pteUserRO = PTERuntimeRO | PTENG | PTEAPUser // PXN and UXN
+
+	// PTENone is a process's page that it may not touch (PROT_NONE).
+	PTENone = PTERuntimeRO | PTENG
 )
 
 // PTEUser is the attributes of a user page. The kernel never executes it.

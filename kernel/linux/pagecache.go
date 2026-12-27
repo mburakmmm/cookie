@@ -121,7 +121,7 @@ func (k *Kernel) sweepLocked(n int) int {
 		case r.x.pages[r.pg] != r.c: // already gone (truncate, release, unmount)
 			pc.drop()
 			continue
-		case r.x.shared || r.c.dirty:
+		case r.x.shared || r.c.dirty || pc.mapped(r.c):
 		case r.c.ref:
 			r.c.ref = false
 		default:
@@ -149,7 +149,7 @@ func (pc *pageCache) drop() {
 func (pc *pageCache) reclaimable() int {
 	n := 0
 	for _, r := range pc.ring {
-		if r.x.pages[r.pg] == r.c && !r.x.shared && !r.c.dirty {
+		if r.x.pages[r.pg] == r.c && !r.x.shared && !r.c.dirty && !pc.mapped(r.c) {
 			n++
 		}
 	}
@@ -165,3 +165,24 @@ func (k *Kernel) faultInLocked(m *addrSpace, va uintptr, write, exec bool) (int,
 	}
 	return sig, code
 }
+
+// writeFaultLocked handles a write to a present page that is mapped
+// read-only: copy-on-write, with reclaim if there was no frame for the copy,
+// or a page the process may not write to.
+func (k *Kernel) writeFaultLocked(m *addrSpace, va uintptr) (sig, code int) {
+	ok, oom := shim.BreakCOW(m.id, va)
+	if oom && k.reclaimLocked(cacheHighSlack) > 0 {
+		ok, oom = shim.BreakCOW(m.id, va)
+	}
+	switch {
+	case ok:
+		return 0, 0
+	case oom:
+		return sigKILL, 0
+	}
+	return sigSEGV, segvAccerr
+}
+
+// mapped reports whether some process maps the page (mapCached): evicting it
+// would free no memory.
+func (pc *pageCache) mapped(c *cpage) bool { return pc.freeFn == nil && shim.FrameMapped(c.pa) }

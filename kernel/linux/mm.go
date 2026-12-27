@@ -76,6 +76,7 @@ type addrSpace struct {
 	shm              map[*shmObj]bool // shared anonymous objects its VMAs map (shm.go)
 	lay              layout           // randomized placement (aslr.go)
 	lockFuture       bool             // mlockall(MCL_FUTURE)
+	none             bool             // a range became PROT_NONE after use (userCopy)
 	membarrier       uint32           // registered membarrier(2) commands (membarrier.go)
 }
 
@@ -198,6 +199,14 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 		!write && !exec && v.prot&(shim.ProtRead|shim.ProtWrite|shim.ProtExec) == 0 {
 		return sigSEGV, segvAccerr
 	}
+	if write {
+		switch ok, oom := shim.BreakCOW(m.id, va); {
+		case ok:
+			return 0, 0 // present: a frame shared after fork or with the page cache
+		case oom:
+			return sigKILL, 0
+		}
+	}
 	if m.maxPages != 0 && m.pagesMapped.Load() >= m.maxPages {
 		return sigKILL, 0 // quota exhausted: the process is OOM-killed
 	}
@@ -241,6 +250,9 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 				}
 				return sigSEGV, segvMaperr
 			}
+			if !write && size-fo >= pageSize {
+				return m.mapCached(v, pageDown(va), c.pa)
+			}
 			copy(page[:], pageBytes(c)[:min(size-fo, pageSize)])
 		} else if v.file.mem != nil {
 			copy(page[:], v.file.mem.read(int64(fo), pageSize))
@@ -258,7 +270,7 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 	default:
 		return sigSEGV, segvMaperr
 	}
-	if v.file != nil && !write {
+	if v.file != nil && v.file.x == nil && !write {
 		m.faultAround(v, pageDown(va))
 	}
 	return 0, 0
@@ -270,18 +282,57 @@ const faultAroundPages = 16
 
 var faultAroundMapped atomic.Uint64 // pages backed by faultAround ([perf])
 
-// faultAround backs the other pages of the aligned window around a read
-// or exec fault at va in the private file mapping v, as Linux's
-// filemap_map_pages: only pages already in the page cache (no I/O), only
-// inside v and before EOF, never past the resident quota, and never over
-// a page that is already mapped. Each page is a private copy with v's
-// protection, exactly what a fault on it would install, so a later
-// write, mprotect or munmap sees the same state as without fault-around.
+// mapCached backs the page va of the private file mapping v, whose data is in
+// the page-cache frame pa, and the other pages of the aligned window around it
+// as Linux's filemap_map_pages: only pages already in the page cache (no
+// I/O), only inside v and wholly before EOF, never past the resident quota,
+// and never over a page that is already mapped. The process reads the cache's
+// frames; a page of its own comes with the first write (shim, cow.go).
+func (m *addrSpace) mapCached(v vma, va, pa uintptr) (sig, code int) {
+	const win = faultAroundPages * pageSize
+	at := va &^ (win - 1)
+	var pas [shim.MaxMapCached]uintptr
+	want := int((va - at) / pageSize)
+	pas[want] = pa
+	room := uint64(faultAroundPages)
+	if m.maxPages != 0 {
+		room = m.maxPages - min(m.maxPages, m.pagesMapped.Load())
+	}
+	size := uint64(inodeSize(v.file))
+	for i := range pas {
+		p := at + uintptr(i)*pageSize
+		if i == want || p < v.start || p >= v.end || room <= 1 {
+			continue
+		}
+		fo := v.off + uint64(p-v.start)
+		if fo >= size || size-fo < pageSize {
+			break // what lies past the end reads as zeros: a page of its own (faultIn)
+		}
+		if c := v.file.x.pages[int64(fo/pageSize)]; c != nil {
+			pas[i] = c.pa
+			room--
+		}
+	}
+	mapped, r := shim.MapCached(m.id, at, &pas, want, v.prot)
+	m.pagesMapped.Add(uint64(mapped))
+	if mapped > 1 {
+		faultAroundMapped.Add(uint64(mapped - 1))
+	}
+	switch r {
+	case 0, 2:
+		return 0, 0
+	case 3:
+		return sigKILL, 0
+	}
+	return sigSEGV, segvMaperr
+}
+
+// faultAround does the same for a file that is not in the page cache (the
+// initramfs, tmpfs): each page is a private copy with v's protection.
 func (m *addrSpace) faultAround(v vma, va uintptr) {
 	win := uintptr(faultAroundPages * pageSize)
 	lo, hi := max(va&^(win-1), v.start), min(va&^(win-1)+win, v.end)
 	size := uint64(inodeSize(v.file))
-	x := v.file.x
 	for p := lo; p < hi; p += pageSize {
 		if p == va {
 			continue
@@ -293,28 +344,13 @@ func (m *addrSpace) faultAround(v vma, va uintptr) {
 		if fo >= size {
 			return
 		}
-		var src unsafe.Pointer
-		if x != nil {
-			c := x.pages[int64(fo/pageSize)]
-			if c == nil {
-				continue // not cached: left to a real fault (no read-ahead here)
-			}
-			src = unsafe.Pointer(&pageBytes(c)[0])
-			if size-fo < pageSize { // what lies past the end reads as zeros
-				var page [pageSize]byte
-				copy(page[:], pageBytes(c)[:size-fo])
-				src = unsafe.Pointer(&page[0])
-			}
+		var page [pageSize]byte
+		if v.file.mem != nil {
+			copy(page[:], v.file.mem.read(int64(fo), pageSize))
 		} else {
-			var page [pageSize]byte
-			if v.file.mem != nil {
-				copy(page[:], v.file.mem.read(int64(fo), pageSize))
-			} else {
-				copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
-			}
-			src = unsafe.Pointer(&page[0])
+			copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
 		}
-		switch shim.Map(m.id, p, v.prot, src, pageSize) {
+		switch shim.Map(m.id, p, v.prot, unsafe.Pointer(&page[0]), pageSize) {
 		case 0:
 			m.pagesMapped.Add(1)
 			faultAroundMapped.Add(1)
@@ -337,12 +373,28 @@ func (k *Kernel) copyOutLocked(p *Process, va uint64, src []byte) error {
 
 var errFault = errors.New("EFAULT")
 
+// touchesNone reports whether part of [va, va+n) is mapped PROT_NONE. Its
+// pages may be present, and on amd64 nothing but this keeps the kernel from
+// reading them.
+func (m *addrSpace) touchesNone(va, n uintptr) bool {
+	i := sort.Search(len(m.vmas), func(i int) bool { return m.vmas[i].end > va })
+	for ; i < len(m.vmas) && m.vmas[i].start < va+n; i++ {
+		if m.vmas[i].prot&(shim.ProtRead|shim.ProtWrite|shim.ProtExec) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (k *Kernel) userCopy(p *Process, va uint64, buf []byte, out bool) error {
 	n := uintptr(len(buf))
 	if n == 0 {
 		return nil
 	}
 	if va >= userLimit || uint64(n) > userLimit-va {
+		return errFault
+	}
+	if p.mm.none && p.mm.touchesNone(uintptr(va), n) {
 		return errFault
 	}
 	done := uintptr(0)
@@ -642,6 +694,9 @@ func (k *Kernel) sysMprotect(t *Thread, addr, length uint64, prot int) int64 {
 		}
 	}
 	m.vmas = out
+	if prot == 0 {
+		m.none = true
+	}
 	shim.Protect(m.id, a, n, prot)
 	return 0
 }

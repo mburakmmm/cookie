@@ -31,6 +31,10 @@ const (
 	PTELocalRO     = PTERuntimeRO &^ pteGlobal
 	PTELocalDevice = PTEDevice &^ pteGlobal
 	PTEFirmwareRX  = PTERuntimeRX &^ pteGlobal
+
+	// PTENone is a process's page that it may not touch (PROT_NONE). The
+	// kernel could: it asks the VMAs first (userCopy).
+	PTENone = pteBase | pteNX
 )
 
 // PTEUser is the attributes of a user page. The kernel never executes it
