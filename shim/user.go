@@ -130,13 +130,7 @@ func upcall(t *thread, kind uint32) {
 	upTail++
 	upcalls++
 	upcallSeq++
-	for i := nextIn(tsFutex, 0); i >= 0; i = nextIn(tsFutex, i+1) {
-		if w := th(i); w.futex == uintptr(unsafe.Pointer(&upcallSeq)) {
-			w.upAt = monoTicks() // dispatcher wake latency (switchTo)
-			setState(w, tsRunnable)
-			w.deadline, w.futex = 0, 0
-		}
-	}
+	wordMoved(uintptr(unsafe.Pointer(&upcallSeq)))
 }
 
 //go:nosplit

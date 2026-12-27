@@ -23,6 +23,7 @@ func (f *fakeDisplay) Create(uint32, int, int, int, []uintptr) error {
 func (f *fakeDisplay) Destroy(uint32) error                          { f.alive.Add(-1); return nil }
 func (f *fakeDisplay) Scanout(int, uint32, int, int, int, int) error { return nil }
 func (f *fakeDisplay) Update(uint32, int, int, int, int, int) error  { return nil }
+func (f *fakeDisplay) Post(uint32, int, int, int, int, int) bool     { return true }
 
 // A framebuffer never reaches past its buffer: the device would read other
 // memory. (Linux's virtio_gpu accepts it and leaves the refusal to the host.)

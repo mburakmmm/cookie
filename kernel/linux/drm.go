@@ -22,6 +22,7 @@ type Display interface {
 	Destroy(id uint32) error
 	Scanout(scanout int, id uint32, x, y, w, h int) error
 	Update(id uint32, x, y, w, h, stride int) error
+	Post(id uint32, x, y, w, h, stride int) bool // Update without waiting; false: not sent
 }
 
 const (
@@ -61,6 +62,7 @@ type drmDev struct {
 	flipping bool
 	seq      uint32
 	ops      []func()
+	busy     bool // the worker runs one
 	kick     chan struct{}
 	flips    uint64
 }
@@ -126,7 +128,8 @@ func (d *drmDev) worker() {
 	for range d.kick {
 		for {
 			d.k.mu.Lock()
-			if len(d.ops) == 0 {
+			d.busy = len(d.ops) > 0
+			if !d.busy {
 				d.k.mu.Unlock()
 				break
 			}
@@ -905,6 +908,11 @@ func (df *drmFile) dirtyFB(k *Kernel, t *Thread, b []byte) int64 {
 	x1, y1 = max(x1, d.x), max(y1, d.y)
 	x2, y2 = min(x2, d.x+int(d.mode.h[0])), min(y2, d.y+int(d.mode.v[0]))
 	if x2 <= x1 || y2 <= y1 {
+		return 0
+	}
+	// Nothing before it in the queue: straight to the device, which takes
+	// the picture a little later, as on Linux.
+	if len(d.ops) == 0 && !d.busy && d.d.Post(fb.id, x1, y1, x2-x1, y2-y1, fb.pitch) {
 		return 0
 	}
 	fb.refs++

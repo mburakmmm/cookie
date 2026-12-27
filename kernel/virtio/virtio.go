@@ -17,10 +17,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unsafe"
 
+	"cookie/kernel/event"
 	"cookie/shim"
 )
 
@@ -170,6 +170,7 @@ func (d *Device) reset(err error) {
 
 // poll waits on the device's interrupt word and drains the used rings.
 func (d *Device) poll() {
+	w := event.New(d.events)
 	for {
 		seen := *(*uint32)(unsafe.Pointer(d.events))
 		for _, q := range d.queues {
@@ -184,14 +185,12 @@ func (d *Device) poll() {
 		if broken {
 			return
 		}
-		// FUTEX_WAIT_PRIVATE on the event word, with a timeout as a safety
-		// net against a lost interrupt (the rings are then polled again).
-		ts := syscall.Timespec{Sec: 0, Nsec: 50_000_000}
-		_, _, e := syscall.Syscall6(syscall.SYS_FUTEX, uintptr(unsafe.Pointer(d.events)), 0|128, uintptr(seen), uintptr(unsafe.Pointer(&ts)), 0, 0)
-		switch e {
-		case syscall.ETIMEDOUT:
+		// With a timeout as a safety net against a lost interrupt (the rings
+		// are then polled again).
+		switch w.Wait(seen, 50*time.Millisecond) {
+		case event.TimedOut:
 			d.pollTimeouts++
-		case syscall.EAGAIN:
+		case event.Moved:
 			d.pollChanged++
 		default:
 			d.pollWakes++

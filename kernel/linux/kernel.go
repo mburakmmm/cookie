@@ -19,10 +19,9 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
-	"unsafe"
 
+	"cookie/kernel/event"
 	"cookie/shim"
 )
 
@@ -135,10 +134,11 @@ func New(console io.Writer, log io.Writer) *Kernel {
 }
 
 // dispatch waits on the shim's upcall futex word and routes every queued
-// task to its thread goroutine. The futex wait blocks this goroutine's M only
-// (the runtime hands its P to other goroutines).
+// task to its thread goroutine. A short wait keeps this goroutine's M and P,
+// a longer one gives both to other goroutines (package event).
 func (k *Kernel) dispatch() {
 	word := shim.UpcallWord()
+	wait := event.New(word)
 	var buf [shim.MaxTasks]int32
 	handed := false
 	for {
@@ -154,7 +154,7 @@ func (k *Kernel) dispatch() {
 			continue
 		}
 		if n == 0 {
-			syscall.Syscall6(nrFutex, uintptr(unsafe.Pointer(word)), 0|128, uintptr(seen), 0, 0, 0)
+			wait.Wait(seen, 0)
 			woke := time.Now()
 			n = shim.TakeUpcalls(&buf)
 			k.perf.takeNs.Add(int64(time.Since(woke)))

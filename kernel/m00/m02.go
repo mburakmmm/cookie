@@ -32,6 +32,7 @@ import (
 	"time"
 	"unsafe"
 
+	"cookie/kernel/event"
 	"cookie/shim"
 )
 
@@ -155,6 +156,48 @@ func testLockOnNewStack() {
 	}
 	close(hold)
 	check("lock-on-new-stack", true, fmt.Sprintf("%d lock acquisitions at %d stack depths", rounds*(each+1), each+1))
+}
+
+// testWaitGivesUpP: a goroutine that waits for the shim's events for long is
+// parked, not in a system call: there it would keep its P for 10 to 20 ms,
+// and with as many waits as Ps a timer that ends has none to run on (sleeping
+// programs woke up to 20 ms late). A plain futex wait shows that the count
+// sees the difference.
+func testWaitGivesUpP() {
+	n := runtime.GOMAXPROCS(0)
+	inSyscall := func() int {
+		m := []metrics.Sample{{Name: "/sched/goroutines/not-in-go:goroutines"}}
+		metrics.Read(m)
+		return int(m[0].Value.Uint64())
+	}
+	count := func(wait func(word *uint32)) int {
+		words := make([]uint32, n)
+		before := inSyscall()
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Add(1)
+			go func() { defer wg.Done(); wait(&words[i]) }()
+		}
+		time.Sleep(50 * time.Millisecond)
+		c := inSyscall() - before
+		wg.Wait()
+		return c
+	}
+	var res [2]atomic.Int32
+	parked := count(func(w *uint32) {
+		if event.New(w).Wait(0, 500*time.Millisecond) == event.TimedOut {
+			res[0].Add(1)
+		}
+		if event.New(w).Wait(1, 0) == event.Moved { // (a word that is not what was seen)
+			res[1].Add(1)
+		}
+	})
+	futex := count(func(w *uint32) {
+		ts := syscall.NsecToTimespec(int64(500 * time.Millisecond))
+		syscall.Syscall6(syscall.SYS_FUTEX, uintptr(unsafe.Pointer(w)), 0|128, 0, uintptr(unsafe.Pointer(&ts)), 0, 0)
+	})
+	check("wait-gives-up-p", parked <= 0 && futex >= n && int(res[0].Load()) == n && int(res[1].Load()) == n,
+		fmt.Sprintf("%d waits: %d in a system call (futex waits: %d), timed out %d, moved %d", n, parked, futex, res[0].Load(), res[1].Load()))
 }
 
 func testAsyncPreempt() {
@@ -539,6 +582,7 @@ func testFrameAtStackTop() {
 
 func runM02() {
 	testLockOnNewStack()
+	testWaitGivesUpP()
 	testAsyncPreempt()
 	testFaultSignals()
 	testSignalSemantics()
