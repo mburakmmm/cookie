@@ -39,6 +39,6 @@ one() { # fs, kind (flush|write), writes before the fault
   if [ -z "$why" ]; then echo "PASS fault-$n ($seen)"; else echo "FAIL fault-$n: $why"; fi
   rm -f "${img:?}"
 }
-one ext4 flush 24 & one ext4 write 25 & one vfat flush 24 & one vfat write 31 &
+one ext4 flush 24 & one ext4 write 23 & one vfat flush 24 & one vfat write 31 &
 wait
 rm -f "${out:?}/root.img"

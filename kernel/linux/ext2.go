@@ -1173,9 +1173,13 @@ func (fs *ext2FS) syncInode(i *inode) error {
 		failed := false
 		for len(pgs) > 0 {
 			n, err := fs.writeRun(i, pgs)
-			if n == 0 { // one page, block by block: which one fails shows
-				n = 1
-				err = fs.writePage(i, pgs[0])
+			if n == 0 || err != nil { // block by block; after an error too, to save what can be
+				n = max(n, 1)
+				for _, pg := range pgs[:n] {
+					if e := fs.writePage(i, pg); err == nil {
+						err = e
+					}
+				}
 			}
 			if err != nil {
 				if i.isDir() {
@@ -1226,7 +1230,9 @@ const runMax = 256 // pages
 
 // writeRun writes back the first pages of pgs together, as far as they are
 // neighbours on the disk, and returns how many (M13: a request each is what
-// made large writes slow). 0: nothing was written, writePage tells more.
+// made large writes slow). 0: no such run, use writePage. An error is that
+// of the request for all of them: they are still dirty, and fsync reports it
+// even if writePage then succeeds, as Linux does.
 func (fs *ext2FS) writeRun(i *inode, pgs []int64) (int, error) {
 	x := i.x
 	if i.isDir() || fs.bs != pageSize {
@@ -1249,8 +1255,8 @@ func (fs *ext2FS) writeRun(i *inode, pgs []int64) (int, error) {
 	for k, pg := range pgs[:n] {
 		copy(buf[k*pageSize:], pageBytes(x.pages[pg]))
 	}
-	if fs.dev.WriteAt(buf, int64(first)*fs.bs) != nil {
-		return 0, nil
+	if err := fs.dev.WriteAt(buf, int64(first)*fs.bs); err != nil {
+		return n, err
 	}
 	fs.io.dataW += uint64(n)
 	for _, pg := range pgs[:n] {

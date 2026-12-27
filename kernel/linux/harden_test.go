@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -257,6 +258,7 @@ func faultFSs(t *testing.T) []faultFS {
 	fat := func(t *testing.T, d BlockDevice) *ext4Harness { return mountFatTest(t, d, "", io.Discard).ext4Harness }
 	return []faultFS{
 		{"ext4", read(mkfsExt4(t, 1024, "4M")), ext, func(t *testing.T, img string) { fsck(t, img) }},
+		{"ext4-4k", read(mkfsExt4(t, 4096, "16M")), ext, func(t *testing.T, img string) { fsck(t, img) }}, // writeRun
 		{"vfat16", read(mkfsFat(t, 16, 9, 1)), fat, fsckFat},
 		{"vfat32", read(mkfsFat(t, 32, 34, 1)), fat, fsckFat},
 	}
@@ -506,7 +508,7 @@ func TestCrashMatrix(t *testing.T) {
 				b   []byte
 			}
 			unit := 512
-			if fs.name == "ext4" {
+			if strings.HasPrefix(fs.name, "ext4") {
 				unit = 1024
 			}
 			rng := rand.New(rand.NewPCG(8, 1))
@@ -523,7 +525,7 @@ func TestCrashMatrix(t *testing.T) {
 				}
 				states++
 				faultCheck(t, fs, b, false, what)
-				if fs.name == "ext4" && states%8 == 0 { // e2fsck is a process: a sample
+				if strings.HasPrefix(fs.name, "ext4") && states%8 == 0 { // e2fsck is a process: a sample
 					disk := &ramDisk{b}
 					g := fs.mount(t, disk)
 					if err := g.m.ext.unmount(); err != nil {
@@ -568,5 +570,59 @@ func TestCrashMatrix(t *testing.T) {
 			}
 			t.Logf("%d disk states", states)
 		})
+	}
+}
+
+// A run of pages written with one request (writeRun): its error reaches
+// fsync although the pages can then be written one by one, the next fsync
+// succeeds, and a block that stays bad keeps only its own page dirty.
+func TestWriteRunError(t *testing.T) {
+	img, err := os.ReadFile(mkfsExt4(t, 4096, "16M"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &faultDev{ramDisk: &ramDisk{img}, durable: make([]byte, len(img))}
+	h := mountDev(t, d)
+	h.k.mounts = []*mount{h.m}
+	r, e := h.k.parentPathNew(h.thread(), atFDCWD, "/run")
+	if e != 0 {
+		t.Fatal(e)
+	}
+	i, e := h.k.newChildLocked(h.p, r.pmnt, r.parent, r.last, sIFREG|0644)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	fs, data := i.x.fs, pattern(40*4096, 9)
+	dirty := func() (n int) {
+		for _, c := range i.x.pages {
+			if c.dirty {
+				n++
+			}
+		}
+		return
+	}
+	if e := h.k.writeAt(i, 0, data); e != 0 {
+		t.Fatal(e)
+	}
+	d.on, d.bad = true, func(n int, _ bool) bool { return n == 0 }
+	if err := fs.fsync(i); err == nil {
+		t.Fatal("fsync does not report the failed request")
+	}
+	if n := dirty(); n != 0 {
+		t.Fatalf("%d pages left after the retry", n)
+	}
+	if err := fs.fsync(i); err != nil {
+		t.Fatalf("the repeated fsync: %v", err)
+	}
+	if e := h.k.writeAt(i, 0, data); e != 0 {
+		t.Fatal(e)
+	}
+	d.n, d.bad = 0, func(n int, _ bool) bool { return n == 0 || n == 8 } // the run, then its 8th page
+	if err := fs.fsync(i); err == nil || dirty() != 1 {
+		t.Fatalf("bad block: err %v, %d dirty pages, want 1", err, dirty())
+	}
+	d.bad = nil
+	if err := fs.fsync(i); err != nil || dirty() != 0 || !bytes.Equal(h.read(i), data) {
+		t.Fatalf("after the bad block: %v", err)
 	}
 }
