@@ -13,7 +13,7 @@ import (
 
 const (
 	vecUART     = 0x30
-	vecDev      = 0x40 // + index of the PCI function
+	vecDev      = 0x40 // + index in devs (maxDevs of them)
 	vecTimer    = 0xec
 	vecWake     = 0xf0
 	vecTLB      = 0xf1 // entry_amd64.s alone handles it

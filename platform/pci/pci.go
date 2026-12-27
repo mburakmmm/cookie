@@ -1,9 +1,8 @@
 // Package pci is what the shim needs of PCI Express: the host bridge (from
 // the device tree, pci_arm64.go, or ACPI, pci_amd64.go), the functions on its
-// bus 0 (where QEMU puts a device without a bus= option), their base address
-// registers, capabilities and interrupts: INTx lines on arm64, MSI-X on
-// amd64. Devices behind PCI bridges are not looked for. All functions are nosplit and allocation-free: the shim uses
-// them before the Go runtime starts.
+// buses, bridges, base address registers, capabilities and interrupts: INTx
+// lines on arm64, MSI-X and MSI on amd64. All functions are nosplit and
+// allocation-free: the shim uses them before the Go runtime starts.
 package pci
 
 import "cookie/arch"
@@ -12,8 +11,10 @@ import "cookie/arch"
 const (
 	cfgCommand = 0x04
 	cfgStatus  = 0x06
+	cfgClass   = 0x08
 	cfgHeader  = 0x0e
 	cfgBAR0    = 0x10
+	cfgBuses   = 0x18 // of a bridge: primary, secondary, subordinate
 	cfgSubID   = 0x2e
 	cfgCapPtr  = 0x34
 	cfgIntPin  = 0x3d
@@ -21,8 +22,11 @@ const (
 	cmdMaster  = 1 << 2
 	cmdNoINTx  = 1 << 10
 	statusCaps = 1 << 4
+	CapMSI     = 0x05
 	CapVendor  = 0x09
+	CapPCIe    = 0x10
 	CapMSIX    = 0x11
+	MaxCaps    = 48 // (a list may be a loop)
 	maxWindows = 2
 )
 
@@ -32,6 +36,7 @@ type window struct{ bus, cpu, size uint64 }
 // devices: [0] below 4 GiB on the bus, [1] above.
 type Host struct {
 	ECAM uint64
+	Size uint64 // of the ECAM: 1 MiB per bus
 	win  [maxWindows]window
 	// Without firmware nothing has given the devices addresses: Assign makes
 	// BAR do it, from the start of the low window up.
@@ -44,7 +49,7 @@ type Host struct {
 // Fn is one function: its configuration space, mapped.
 type Fn struct {
 	Cfg uintptr
-	Dev uint32 // device<<11 | function<<8, as in the device tree
+	Dev uint32 // bus<<16 | device<<11 | function<<8, as in the device tree
 }
 
 // ID is device id << 16 | vendor id; ^0: nothing there.
@@ -59,6 +64,76 @@ func (f Fn) SubsystemID() uint32 { return uint32(arch.MMIORead16(f.Cfg + cfgSubI
 //
 //go:nosplit
 func (f Fn) Multi() bool { return arch.MMIORead8(f.Cfg+cfgHeader)&0x80 != 0 }
+
+//go:nosplit
+func (f Fn) Bus() uint32 { return f.Dev >> 16 & 0xff }
+
+// Class is class << 16 | subclass << 8 | interface.
+//
+//go:nosplit
+func (f Fn) Class() uint32 { return arch.MMIORead32(f.Cfg+cfgClass) >> 8 }
+
+// Bridge returns the bus behind a PCI-to-PCI bridge (0: the firmware gave
+// it none).
+//
+//go:nosplit
+func (f Fn) Bridge() (bus uint32, ok bool) {
+	if arch.MMIORead8(f.Cfg+cfgHeader)&0x7f != 1 {
+		return 0, false
+	}
+	return uint32(arch.MMIORead8(f.Cfg + cfgBuses + 1)), true
+}
+
+// Cap returns the offset of the first capability of the given kind, or 0.
+//
+//go:nosplit
+func (f Fn) Cap(id uint8) uintptr {
+	c := f.NextCap(0)
+	for i := 0; c != 0 && i < MaxCaps; i++ {
+		if f.Read8(c) == id {
+			return c
+		}
+		c = f.NextCap(c)
+	}
+	return 0
+}
+
+// Link: a PCI Express port with a link behind it, on which there is only
+// device 0 (some answer to the other numbers as well).
+//
+//go:nosplit
+func (f Fn) Link() bool {
+	c := f.Cap(CapPCIe)
+	if c == 0 {
+		return false
+	}
+	typ := f.Read8(c+2) >> 4
+	return typ == 4 || typ == 6 // root port, downstream port of a switch
+}
+
+// Quiet turns off every way the function has to raise an interrupt; the
+// firmware may have left some on.
+//
+//go:nosplit
+func (f Fn) Quiet() {
+	f.INTx(false)
+	for _, id := range [...]uint8{CapMSI, CapMSIX} {
+		if c := f.Cap(id); c != 0 {
+			on := uint16(1) // MSI enable
+			if id == CapMSIX {
+				on = 1 << 15
+			}
+			if v := arch.MMIORead16(f.Cfg + c + 2); v&on != 0 {
+				arch.MMIOWrite16(f.Cfg+c+2, v&^on)
+			}
+		}
+	}
+}
+
+// IntPin is the function's INTx line: 1 to 4, 0: none.
+//
+//go:nosplit
+func (f Fn) IntPin() uint32 { return uint32(arch.MMIORead8(f.Cfg + cfgIntPin)) }
 
 // Start lets the function decode its memory and access the machine's.
 //

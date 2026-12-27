@@ -68,10 +68,22 @@ func RTCWrite(sec uint32) bool {
 
 const irqPrioDev = 0xb0
 
-// pciIRQ is the interrupt of a PCI function: its INTx line.
+// pciIRQ is the interrupt of a PCI function: its INTx line. Behind a bridge
+// it comes out as one of the bridge's own, turned by the device's number
+// (PCI-to-PCI Bridge 1.2, 9.1).
 //
 //go:nosplit
-func pciIRQ(f *pci.Fn) (intid uint32, level, ok bool) { return pciHost.IRQ(*f) }
+func pciIRQ(f *pci.Fn) (intid uint32, level, ok bool) {
+	dev, pin := f.Dev, f.IntPin()
+	if pin == 0 {
+		return 0, false, false
+	}
+	for p := pciParent[pciIndex(f)&(maxPCI-1)]; p != 0; p = pciParent[(p-1)&(maxPCI-1)] {
+		pin = (pin-1+dev>>11&31)&3 + 1
+		dev = pciAt(int(p - 1)).Dev
+	}
+	return pciHost.IRQ(dev, pin)
+}
 
 // pciMSIX: devices signal through their INTx lines here.
 //
@@ -96,3 +108,5 @@ func devIRQOn(d *Dev) bool {
 //
 //go:nosplit
 func irqAck(d *Dev) bool { return d.AckIRQ() != 0 || d.pci == 0 }
+
+const pciMessages = false // (dev_amd64.go)

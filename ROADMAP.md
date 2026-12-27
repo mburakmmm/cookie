@@ -211,8 +211,8 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - Hızlandırılmış ekran kartı ve Secure Boot kapsam dışıdır. Fiziksel Apple donanımı kapsam dışı kalır.
 - **Deneme makinesi:** Acer Swift 3 SF314-42 (Ryzen 5 4500U, 6 çekirdek; NVMe disk; iki AMD xHCI; PS/2 klavye; I2C dokunmatik yüzey; Intel AX200 Wi-Fi; kablolu ağ yok). Diskin silinmesi henüz onaylanmadı: onaya kadar yalnızca USB'den açılış, iç diske yazılmaz.
 - **Sıra** (her adım önce QEMU'da, sonra makinede):
-  1. Ekranda çekirdek günlüğü (UEFI ekranı): makinede seri port yok, onsuz hiçbir hata görülemez. Ardından aynı ekran masaüstü için `/dev/dri/card0`.
-  2. PCI köprüleri ve bütün veri yolları (bugün yalnızca 0. yol taranıyor, en fazla 32 işlev); MSI (bugün yalnızca MSI-X).
+  1. ✅ (QEMU) Ekranda çekirdek günlüğü (UEFI ekranı): makinede seri port yok, onsuz hiçbir hata görülemez. Ardından aynı ekran masaüstü için `/dev/dri/card0`.
+  2. ✅ (QEMU) PCI köprüleri ve firmware'in numaraladığı bütün veri yolları, en fazla 128 işlev; MSI ve MSI-X (x86-64).
   3. PS/2 klavye.
   4. xHCI, USB hub, HID (fare, klavye) ve USB depolama: canlı ortamın USB'den açılması.
   5. NVMe, sonra AHCI. Makinede önce salt okunur; yazma ancak silme onayından sonra.

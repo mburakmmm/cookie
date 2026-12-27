@@ -2,6 +2,7 @@ package linux
 
 import (
 	"fmt"
+	"strings"
 
 	knet "cookie/kernel/net"
 )
@@ -21,13 +22,17 @@ func (k *Kernel) sysNet(devices map[string]*inode) *inode {
 	devices["virtual"] = k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{
 		"lo": k.sysNetDev(1, map[string]*inode{"subsystem": link("../../../../class/net")})})})
 	class["lo"] = link("../../devices/virtual/net/lo")
-	if k.netNIC && k.NetDevice != [3]string{} {
-		eth := k.sysNetDev(2, map[string]*inode{"subsystem": link("../../../../../../class/net"), "device": link("../../../" + k.NetDevice[2])})
-		virtio := k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{"eth0": eth}),
+	if k.netNIC && len(k.NetDevice) > 0 {
+		n := len(k.NetDevice)
+		eth := k.sysNetDev(2, map[string]*inode{"subsystem": link(strings.Repeat("../", n+3) + "class/net"), "device": link("../../../" + k.NetDevice[n-1])})
+		dir := k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{"eth0": eth}),
 			"device": k.dynFile(func(*Kernel, *Process) string { return "0x0001\n" }, 0444),
 			"vendor": k.dynFile(func(*Kernel, *Process) string { return "0x554d4551\n" }, 0444)})
-		devices[k.NetDevice[0]] = k.staticDir(map[string]*inode{k.NetDevice[1]: k.staticDir(map[string]*inode{k.NetDevice[2]: virtio})})
-		class["eth0"] = link("../../devices/" + k.NetDevice[0] + "/" + k.NetDevice[1] + "/" + k.NetDevice[2] + "/net/eth0")
+		for i := n - 1; i > 0; i-- {
+			dir = k.staticDir(map[string]*inode{k.NetDevice[i]: dir})
+		}
+		devices[k.NetDevice[0]] = dir
+		class["eth0"] = link("../../devices/" + strings.Join(k.NetDevice, "/") + "/net/eth0")
 	}
 	return k.staticDir(class)
 }

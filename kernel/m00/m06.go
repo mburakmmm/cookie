@@ -160,16 +160,16 @@ func runBoot() {
 func runVirtio(tag string, cpio []byte, initPath string) { runVirtioWith(tag, cpio, initPath, nil) }
 
 // nicPath names the first NIC as Linux's /sys/devices does.
-func nicPath() [3]string {
+func nicPath() []string {
 	for i, d := range shim.Devices() {
 		if d.ID == virtio.DeviceNet {
-			if dev, fn, ok := d.PCISlot(); ok {
-				return [3]string{"pci0000:00", fmt.Sprintf("0000:00:%02x.%d", dev, fn), fmt.Sprintf("virtio%d", i)}
+			if p := d.PCIPath(); p != nil {
+				return append(append([]string{"pci0000:00"}, p...), fmt.Sprintf("virtio%d", i))
 			}
-			return [3]string{"platform", fmt.Sprintf("%x.virtio_mmio", d.PA), fmt.Sprintf("virtio%d", i)}
+			return []string{"platform", fmt.Sprintf("%x.virtio_mmio", d.PA), fmt.Sprintf("virtio%d", i)}
 		}
 	}
-	return [3]string{}
+	return nil
 }
 
 // attachDesktop gives the kernel its display and input devices, if any. One
@@ -210,6 +210,7 @@ func attachDesktop(k *linux.Kernel) {
 }
 
 func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.Kernel)) {
+	listPCI()
 	disks := virtio.Find(virtio.DeviceBlock)
 	var blks []*virtio.Blk
 	for _, d := range disks {

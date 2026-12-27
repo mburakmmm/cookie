@@ -334,6 +334,9 @@ func main() {
 	case "m07":
 		runM07()
 		finish()
+	case "m14":
+		runM14()
+		finish()
 	case "boot":
 		runBoot()
 		finish()

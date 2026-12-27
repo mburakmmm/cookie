@@ -26,6 +26,7 @@ func watchdogInit() {
 		if f.ID() != i6300esb.ID {
 			continue
 		}
+		pciPath(f)
 		pa, _, ok := pciHost.BAR(*f, 0)
 		if !ok {
 			logs("i6300esb: no usable address for BAR 0")

@@ -21,6 +21,10 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   simpledrm.
 - **Fix (x86-64):** a machine with two or more CPUs and no serial port stopped
   while starting.
+- **New:** devices behind PCI bridges are found, on every bus the firmware
+  numbered, up to 128 functions (32 on the first bus before). On x86-64 a
+  device can interrupt with MSI, not only MSI-X. The kernel log lists the
+  functions.
 
 ## 0.1.8
 

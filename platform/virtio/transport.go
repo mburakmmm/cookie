@@ -79,7 +79,7 @@ func PCIDevice(f pci.Fn) uint32 {
 //go:nosplit
 func PCIStructure(f pci.Fn, typ uint8) (bar uint8, off, length, mul uint32, ok bool) {
 	c := f.NextCap(0)
-	for i := 0; c != 0 && i < 48; i++ {
+	for i := 0; c != 0 && i < pci.MaxCaps; i++ {
 		if f.Read8(c) == pci.CapVendor && f.Read8(c+3) == typ {
 			return f.Read8(c + 4), f.Read32(c + 8), f.Read32(c + 12), f.Read32(c + 16), true
 		}

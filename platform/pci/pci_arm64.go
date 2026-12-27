@@ -1,7 +1,6 @@
 package pci
 
 import (
-	"cookie/arch"
 	"cookie/platform/fdt"
 )
 
@@ -29,7 +28,7 @@ func (h *Host) Open(blob fdt.Blob) bool {
 	if !ok {
 		return false
 	}
-	if h.ECAM, _, ok = fdt.Reg(p, 0); !ok {
+	if h.ECAM, h.Size, ok = fdt.Reg(p, 0); !ok {
 		return false
 	}
 	if p, ok = blob.Prop(n, "ranges"); !ok {
@@ -58,19 +57,18 @@ func (h *Host) Open(blob fdt.Blob) bool {
 	return true
 }
 
-// IRQ returns the GIC interrupt id of the function's INTx line and whether
-// it is level sensitive. Lines are shared between devices.
+// IRQ returns the GIC interrupt id of line pin of the device dev (as Fn.Dev)
+// on bus 0 and whether it is level sensitive. Lines are shared.
 //
 //go:nosplit
-func (h *Host) IRQ(f Fn) (intid uint32, level, ok bool) {
-	pin := uint32(arch.MMIORead8(f.Cfg + cfgIntPin))
+func (h *Host) IRQ(dev, pin uint32) (intid uint32, level, ok bool) {
 	if pin == 0 || h.irqMap == 0 {
 		return 0, false, false
 	}
 	entry := (cellsInMap + h.gicCells + 3) * 4
 	for off := uintptr(0); off+entry <= h.irqMapLen; off += entry {
 		p := h.irqMap + off
-		if fdt.BE32(p)&h.maskDev != f.Dev&h.maskDev || fdt.BE32(p+12)&h.maskPin != pin&h.maskPin {
+		if fdt.BE32(p)&h.maskDev != dev&h.maskDev || fdt.BE32(p+12)&h.maskPin != pin&h.maskPin {
 			continue
 		}
 		p += (cellsInMap + h.gicCells) * 4

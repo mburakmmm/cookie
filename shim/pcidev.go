@@ -1,0 +1,94 @@
+package shim
+
+import (
+	"strconv"
+
+	"cookie/platform/pci"
+)
+
+// PCIDev is a function on PCI, for the drivers of kernel/ (M14). The
+// methods are for normal Go code, before the first process starts: the
+// addresses they map are copied into each process's tables then.
+type PCIDev struct {
+	PA             uintptr // of its configuration space; names the device
+	Vendor, Device uint16
+	Class          uint32 // class << 16 | subclass << 8 | interface
+	at             uint32 // as pci.Fn.Dev
+	i              int
+}
+
+func pciName(at uint32) string {
+	const hex = "0123456789abcdef"
+	b := [...]byte{hex[at>>20&15], hex[at>>16&15], ':', hex[at>>15&1], hex[at>>11&15], '.', hex[at>>8&7]}
+	return string(b[:])
+}
+
+// Name is bus:device.function.
+func (d PCIDev) Name() string { return pciName(d.at) }
+
+func (d PCIDev) String() string {
+	h := func(v uint32, n int) string {
+		s := strconv.FormatUint(uint64(v)|1<<32, 16)
+		return s[len(s)-n:]
+	}
+	return d.Name() + " " + h(uint32(d.Vendor), 4) + ":" + h(uint32(d.Device), 4) + " class " + h(d.Class, 6)
+}
+
+// PCIDevices lists the functions of all buses.
+func PCIDevices() []PCIDev {
+	out := make([]PCIDev, 0, nPCI)
+	for i := 0; i < nPCI; i++ {
+		f := pciAt(i)
+		id := f.ID()
+		out = append(out, PCIDev{PA: pciPA(f), Vendor: uint16(id), Device: uint16(id >> 16), Class: f.Class(), at: f.Dev, i: i})
+	}
+	return out
+}
+
+//go:nosplit
+func (d PCIDev) fn() *pci.Fn { return pciAt(d.i) }
+
+// Map maps the memory of base address register bar: registers, not cached.
+func (d PCIDev) Map(bar uint8) (va, size uintptr, ok bool) {
+	l := apiLock()
+	f := d.fn()
+	pciPath(f)
+	pa, n, ok := pciHost.BAR(*f, bar)
+	if ok {
+		va, ok = mapDevice(uintptr(pa), uintptr(n))
+		f.Start(false)
+	}
+	apiUnlock(l)
+	return va, uintptr(n), ok
+}
+
+// Open lets the device access memory and interrupt the boot CPU. Returns the
+// word every interrupt bumps, as EnableDevIRQ; nil: it has no message
+// interrupts (on arm64 always: lines need an acknowledgement the shim does
+// not know), or is open already.
+func (d PCIDev) Open() *uint32 {
+	l := apiLock()
+	w := d.open()
+	apiUnlock(l)
+	return w
+}
+
+//go:nosplit
+func (d PCIDev) open() *uint32 {
+	if nDevs >= maxDevs || devIndex(d.PA) >= 0 {
+		return nil
+	}
+	f, v := d.fn(), devAt(nDevs)
+	pciPath(f)
+	v.PA, v.pci = d.PA, d.i+1
+	v.INTID, v.level, _ = pciIRQ(f)
+	v.MSIX = pciMSIX(f)
+	if !pciMessages || !devIRQOn(v) {
+		v.PA, v.pci, v.INTID, v.MSIX = 0, 0, 0, false
+		return nil
+	}
+	f.Start(true)
+	v.enabled = true
+	nDevs++
+	return &v.events
+}

@@ -6,27 +6,18 @@ import (
 	"cookie/platform/pci"
 )
 
-// Devices on a PC: virtio on PCI, each function with one MSI-X message to
-// the boot CPU. (Lines, INTx, would need the DSDT's routing, which is code.)
+// Devices on a PC: each function with a driver has one message (MSI-X, else
+// MSI) to the boot CPU. (Lines, INTx, would need the DSDT's routing, which is code.)
 
 // msixTable is the mapped first entry of each function's MSI-X table.
 var msixTable [maxPCI]uintptr
 
-//go:nosplit
-func pciIndex(f *pci.Fn) int {
-	for i := 0; i < nPCI; i++ {
-		if pciAt(i).Cfg == f.Cfg {
-			return i
-		}
-	}
-	return 0
-}
-
-// pciIRQ is the interrupt of a PCI function: a vector of its own.
+// pciIRQ is the interrupt of the PCI function about to become device nDevs: a
+// vector of its own.
 //
 //go:nosplit
 func pciIRQ(f *pci.Fn) (vector uint32, level, ok bool) {
-	return vecDev + uint32(pciIndex(f)), false, true
+	return vecDev + uint32(nDevs), false, true
 }
 
 // pciMSIX turns on MSI-X, masked, and masks every entry of the table; the
@@ -58,11 +49,15 @@ func pciMSIX(f *pci.Fn) bool {
 //
 //go:nosplit
 func devIRQOn(d *Dev) bool {
-	if d.pci == 0 || !d.MSIX {
+	if d.pci == 0 {
 		return false
 	}
 	f, va := pciAt(d.pci-1), msixTable[(d.pci-1)&(maxPCI-1)]
-	arch.MMIOWrite32(va, 0xfee00000|uint32(cpuAt(0).id)<<12)
+	addr := 0xfee00000 | uint32(cpuAt(0).id)<<12
+	if !d.MSIX {
+		return f.MSI(uint64(addr), uint16(d.INTID))
+	}
+	arch.MMIOWrite32(va, addr)
 	arch.MMIOWrite32(va+4, 0)
 	arch.MMIOWrite32(va+8, d.INTID)
 	arch.MMIOWrite32(va+12, 0)
@@ -97,3 +92,6 @@ func RTCWrite(sec uint32) bool {
 	apiUnlock(d)
 	return ok
 }
+
+// pciMessages: devices interrupt with messages, which need no acknowledgement.
+const pciMessages = true

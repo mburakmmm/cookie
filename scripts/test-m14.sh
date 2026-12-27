@@ -9,21 +9,45 @@
 #     screen, simpledrm, is not in the reference kernel: not compared
 #   - a kernel that ends while a picture is shown brings its text back
 #   - full tier: the desktop of Cookie OS on it
-# x86-64 only: arm64 machines have a serial port and virtio-gpu.
+#   - PCI bridges: a disk and a network card behind them (root port, PCI
+#     bridge in a PCI bridge), started from by UEFI, on both architectures;
+#     x86-64: more functions than a small table holds, and QEMU's edu devices
+#     at five places, with MSI and DMA of their own (kernel/m00/m14.go)
+# The screen is x86-64 only: arm64 machines have a serial port and virtio-gpu.
 # Raw logs and pictures: artifacts/logs/m14-<stamp>/.
 . "$(dirname "$0")/common.sh"
 . "$ROOT/scripts/gatelib.sh"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"; out="$LOGS/m14-$stamp"; mkdir -p "$out"
 summary="$out/summary.txt"; : > "$summary"; pass=0 fail=0 skip=0
 record() { echo "$1" | tee -a "$summary"; }
-if [ $ARCH != amd64 ]; then
-  record "SKIP M14: x86-64 only"; echo "TOTAL pass=0 fail=0 skip=1 logs=$out" | tee -a "$summary"; exit 0
-fi
 cp "$BUILD/cookie-m00.manifest.json" "$out/"
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null; tier_note "$out/env.txt"
 fw="$(edk2_code)"
 export QEMU ACCEL="${ACCEL:-$QEMU_ACCEL}" CPU="${CPU:-$QEMU_CPU}"
 
+other() { local n=$1 rc=0; shift; "$@" > "$out/$n.txt" 2>&1 || rc=$?; echo $rc > "$out/$n.rc"; }
+bridges() { # N: boot from the disk behind the bridges, N vCPUs
+  local t n=bridges-$1; t=$(mktemp -d /tmp/ckb.XXXXXX); mkdir -p "$t/r"/{sbin,dev,proc,sys}
+  probe "$t/r/sbin/init" tests/m14/bridges && "${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}/mke2fs" -q -F -t ext4 -d "$t/r" "$t/disk.img" 64M &&
+    other $n env SMP=$1 EFI=1 LOG="$out/$n.log" QEMU_ARGS="-device virtio-rng-pci -drive file=$t/disk.img,if=none,format=raw,id=d0
+      -device pcie-root-port,id=rp1,chassis=1,addr=0x8 -netdev user,id=n0,net=10.0.2.0/24,restrict=on,guestfwd=tcp:10.0.2.100:80-cmd:cat
+      -device virtio-net-pci,netdev=n0,bus=rp1,mac=52:54:00:12:34:56 -device pcie-root-port,id=rp3,chassis=5,addr=0x9 -device pcie-pci-bridge,id=pb,bus=rp3
+      -device pci-bridge,id=pb2,bus=pb,chassis_nr=9,addr=3 -device virtio-blk-pci,bus=pb2,addr=6,drive=d0" \
+      "$ROOT/scripts/run.sh" boot root=/dev/vda rootfstype=ext4 rw
+  cat "$out/$n.log" >> "$out/$n.txt"; rm -rf "${t:?}"
+}
+edu() { # N vCPUs
+  local d=dma_mask=0xffffffffffffffff f s many=""
+  for f in 1 2 3 4 5 6 7 0; do for s in 10 11 12 13; do
+    many="$many -device pcie-root-port,id=m$s$f,chassis=$s$f,addr=0x$s.$f"; [ $f = 0 ] && many="$many,multifunction=on"
+  done; done
+  other edu-$1 env SMP=$1 LOG="$out/edu-$1.log" QEMU_ARGS="-device edu,$d -device pcie-root-port,id=rp1,chassis=1 -device edu,bus=rp1,$d
+    -device pcie-root-port,id=rp2,chassis=2 -device x3130-upstream,id=up,bus=rp2 -device xio3130-downstream,id=dn1,bus=up,chassis=3
+    -device xio3130-downstream,id=dn2,bus=up,chassis=4 -device edu,bus=dn1,$d -device edu,bus=dn2,$d
+    -device pcie-root-port,id=rp3,chassis=5 -device pcie-pci-bridge,id=pb,bus=rp3 -device pci-bridge,id=pb2,bus=pb,chassis_nr=9,addr=3 -device edu,bus=pb2,addr=5,$d $many" \
+    "$ROOT/scripts/run.sh" m14
+  cat "$out/edu-$1.log" >> "$out/edu-$1.txt"
+}
 screen() { # NAME DEVICE ARGUMENT...
   local n=$1 rc=0; shift
   python3 "$ROOT/scripts/screen.py" "$out/$n" "$BUILD/cookie-m00.img" "$fw" "$@" > "$out/$n.txt" 2>&1 || rc=$?
@@ -41,6 +65,19 @@ expect() { # NAME LABEL TEXT... (!TEXT: must not be there)
 
 bad=$'\xef\xbf\xbd' # a cell that is no character
 fhd=bochs-display,edid=on,xres=1920,yres=1080
+for c in $CPU_PROFILES; do spawn bridges $c; done
+check_bridges() {
+  local c
+  for c in $CPU_PROFILES; do
+    expect bridges-$c "disk and network behind PCI bridges, $c vCPUs" "BRIDGES eth0 ../../devices/pci0000:00/0000:00:08.0/0000:01:00.0/virtio1/net/eth0 <nil>" \
+      "BRIDGES address 52:54:00:12:34:56" "BRIDGES subsystem ../../../../../../../class/net <nil> <nil>" "BRIDGES device <nil>" "BRIDGES disk true <nil>" "BRIDGES network 6 <nil>"
+  done
+}
+total() { echo "TOTAL pass=$pass fail=$fail skip=$skip logs=$out" | tee -a "$summary"; [ "$fail" = 0 ]; }
+if [ $ARCH != amd64 ]; then
+  settle; check_bridges; skip=1; record "SKIP the screen, MSI: x86-64 only"; total; exit
+fi
+for c in $CPU_PROFILES; do spawn edu $c; done
 for c in $CPU_PROFILES; do SMP=$c spawn screen "smoke-$c" VGA smoke; done
 SMP=2 spawn screen fhd $fhd smoke
 SMP=2 UNTIL="can be switched off" spawn screen panic VGA panic
@@ -53,7 +90,6 @@ picture() {
 }
 spawn picture
 abi=0; desktop=0
-other() { local n=$1 rc=0; shift; "$@" > "$out/$n.txt" 2>&1 || rc=$?; echo $rc > "$out/$n.rc"; }
 if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
   abi=1; export EDK2_CODE="$fw"; SMP=2 spawn other abi python3 "$ROOT/scripts/m10abi.py" "$out/abi" linux screen
 fi
@@ -62,6 +98,8 @@ if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ 
   desktop=1; SMP=2 SCREEN=VGA KERNEL="$BUILD/cookie-m00.img" COOKIE="$ROOT" spawn other desktop "$OS/tests/kernel/desktop.sh" "$out/desktop"
 fi
 settle
+check_bridges
+for c in $CPU_PROFILES; do expect edu-$c "MSI and DMA of 5 devices behind bridges, 50 functions, $c vCPUs" "PCI functions: 50" "pci-edu-devices        PASS n=5" "COOKIE-M00 RESULT: PASS"; done
 for c in $CPU_PROFILES; do
   expect "smoke-$c" "console on the screen, no serial port, $c vCPUs" "COOKIE-M00 RESULT: PASS" "[shim] EXIT code=0" "[shim] POWEROFF" "SCREEN 1280x800, power shutdown" "!$bad"
 done
@@ -73,5 +111,4 @@ if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6
 else skip=$((skip+1)); record "SKIP ABI: no reference kernel; scripts/m10abi.py fetches it"; fi
 if [ $desktop = 1 ]; then expect desktop "the desktop on the firmware's screen" " failed=0 "
 else skip=$((skip+1)); record "SKIP desktop on the firmware's screen: full tier, with cookie-os beside this repository"; fi
-echo "TOTAL pass=$pass fail=$fail skip=$skip logs=$out" | tee -a "$summary"
-[ "$fail" = 0 ]
+total

@@ -116,8 +116,8 @@ func bootInitPlatform() uintptr {
 		return rc
 	}
 	if mcfg != 0 {
-		if base, _, ok := acpi.MCFG(mcfg); ok {
-			pciHost.OpenAt(base)
+		if base, size, ok := acpi.MCFG(mcfg); ok {
+			pciHost.OpenAt(base, size)
 			pciInit()
 		}
 	}

@@ -72,6 +72,9 @@ func Devices() []Dev {
 	var out []Dev
 	for i := 0; i < nDevs; i++ {
 		d := devAt(i)
+		if d.ID == 0 { // of PCIDev.Open
+			continue
+		}
 		if rngSource == 2 && d.ID == virtio.DeviceRNG && d.PA == vrngPA {
 			continue
 		}
@@ -130,14 +133,13 @@ func devIRQ(intid uint32) (found bool) {
 	return found
 }
 
-// PCISlot is the device and function number of a device on PCI; false: it
-// is on virtio-mmio.
-func (d *Dev) PCISlot() (dev, fn int, ok bool) {
-	if d.pci == 0 {
-		return 0, 0, false
+// PCIPath names the functions from bus 0 to the device, as Linux's
+// /sys/devices does; nil: it is on virtio-mmio.
+func (d *Dev) PCIPath() (path []string) {
+	for i := d.pci; i != 0; i = int(pciParent[(i-1)&(maxPCI-1)]) {
+		path = append([]string{"0000:" + pciName(pciAt(i-1).Dev)}, path...)
 	}
-	a := pciAt(d.pci - 1).Dev
-	return int(a >> 11), int(a >> 8 & 7), true
+	return path
 }
 
 // Barrier orders normal-memory writes (descriptor rings, buffers) before
