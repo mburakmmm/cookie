@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 )
@@ -164,11 +165,10 @@ func (b *blockDev) writeAt(p []byte, first, skip, count int64) error {
 	return b.dev.WriteAt(p, first)
 }
 
-// addPartitions registers the partitions of a disk's GPT, if it has one.
-func (k *Kernel) addPartitions(w *blockDev) {
-	parts, err := readGPT(w.dev)
-	if err != nil {
-		return // no partition table: the whole disk only
+// addPartitions registers the partitions of a disk.
+func (k *Kernel) addPartitions(w *blockDev, parts []*partition) {
+	if len(parts) == 0 {
+		return
 	}
 	at := len(k.blocks)
 	for i, b := range k.blocks {
@@ -177,11 +177,15 @@ func (k *Kernel) addPartitions(w *blockDev) {
 		}
 	}
 	var l []*blockDev
+	sep := ""
+	if c := w.name[len(w.name)-1]; c >= '0' && c <= '9' { // nvme0n1p1
+		sep = "p"
+	}
 	for _, p := range parts {
-		l = append(l, &blockDev{rdev: w.rdev + uint32(p.index), name: fmt.Sprintf("%s%d", w.name, p.index), dev: p, part: p, disk: w.dev, rmw: w.rmw})
+		l = append(l, &blockDev{rdev: w.rdev + uint32(p.index), name: fmt.Sprintf("%s%s%d", w.name, sep, p.index), dev: p, part: p, disk: w.dev, rmw: w.rmw})
 	}
 	k.blocks = append(k.blocks[:at:at], append(l, k.blocks[at:]...)...)
-	fmt.Fprintf(k.log, "[linux] %s: GPT, %d partitions\n", w.name, len(parts))
+	fmt.Fprintf(k.log, "[linux] %s: %s, %d partitions\n", w.name, map[bool]string{true: "MBR", false: "GPT"}[parts[0].typ == ""], len(parts))
 }
 
 // rereadPartitions is BLKRRPART: the partitions as the disk has them now.
@@ -189,33 +193,31 @@ func (k *Kernel) rereadPartitions(w *blockDev) int64 {
 	if w.part != nil {
 		return -EINVAL
 	}
+	k.mu.Unlock() // (a disk that does not answer holds up nobody else)
+	parts, err := readPartitions(w.dev)
+	k.mu.Lock()
+	if err != nil && !errors.Is(err, errNoGPT) {
+		return -EIO
+	}
 	if k.blockMounted(w.dev) {
 		return -EBUSY
 	}
-	var keep []*blockDev
+	if k.blockByDev(w.dev) != w {
+		return -ENODEV
+	}
+	var keep, gone []*blockDev
 	for _, b := range k.blocks {
 		if b.disk != w.dev || b.part == nil {
 			keep = append(keep, b)
 		} else if b.opens > 0 {
 			return -EBUSY
-		}
-	}
-	var dev *inode
-	if k.devTm != nil {
-		dev = k.devTm.root
-	}
-	for _, b := range k.blocks {
-		if b.disk == w.dev && b.part != nil && dev != nil && dev.ents[b.name] != nil {
-			k.fs.unlink(dev, b.name)
+		} else {
+			gone = append(gone, b)
 		}
 	}
 	k.blocks = keep
-	k.addPartitions(w)
-	for _, b := range k.blocks {
-		if b.disk == w.dev && b.part != nil && dev != nil && dev.ents[b.name] == nil {
-			k.blockNode(dev, b)
-		}
-	}
+	k.addPartitions(w, parts)
+	k.diskNodes(w.dev, gone)
 	return 0
 }
 
@@ -226,8 +228,8 @@ func (k *Kernel) blockNode(d *inode, b *blockDev) {
 	k.fs.link(d, b.name, i)
 }
 
-func newDisk(idx int, d BlockDevice) *blockDev {
-	return &blockDev{rdev: 254<<8 | uint32(idx*16), name: "vd" + string(rune('a'+idx)), dev: d, disk: d, rmw: &sync.Mutex{}}
+func newDisk(rdev uint32, name string, d BlockDevice) *blockDev {
+	return &blockDev{rdev: rdev, name: name, dev: d, disk: d, rmw: &sync.Mutex{}}
 }
 
 func (k *Kernel) blkIoctl(t *Thread, b *blockDev, cmd uint32, arg uint64) int64 {

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"syscall"
@@ -37,10 +38,24 @@ func main() {
 	f, err := os.Create("/data")
 	if err == nil {
 		_, err = f.Write(want)
-		err = firstErr(err, f.Sync(), f.Close(), os.WriteFile("/proc/sys/vm/drop_caches", []byte("3"), 0))
+		err = firstErr(err, f.Sync(), f.Close())
 	}
-	got, err2 := os.ReadFile("/data")
-	fmt.Println("BRIDGES disk", sha256.Sum256(got) == sha256.Sum256(want), err2)
+	got := make([]byte, 64<<20) // (the device, not what the file system has in memory)
+	d, err2 := os.Open("/dev/vda")
+	if err2 == nil {
+		_, err2 = io.ReadFull(d, got)
+	}
+	found := 0 // the file's blocks, wherever they are on the disk
+	at := map[[32]byte]bool{}
+	for i := 0; i < len(got); i += 1024 {
+		at[sha256.Sum256(got[i:i+1024])] = true
+	}
+	for i := 0; i < len(want); i += 1024 {
+		if at[sha256.Sum256(want[i:i+1024])] {
+			found++
+		}
+	}
+	fmt.Println("BRIDGES disk", err, found == len(want)/1024, err2)
 
 	up()
 	c, err := net.DialTimeout("tcp", "10.0.2.100:80", 10*time.Second)

@@ -623,9 +623,9 @@ func (k *Kernel) populateDev(d *inode) {
 		k.fs.link(k.devDir(d, "dri"), "card0", i)
 	}
 	for _, in := range k.inputs {
-		i := k.fs.newInode(sIFCHR|0600, 0, 0)
-		i.rdev = inputMajor<<8 | uint32(64+in.n)
-		k.fs.link(k.devDir(d, "input"), fmt.Sprintf("event%d", in.n), i)
+		if in != nil {
+			k.inputNode(d, in)
+		}
 	}
 	for _, b := range k.blocks { // virtio-blk: vda, vda1..., vdb... (major 254, 16 minors each)
 		k.blockNode(d, b)
@@ -1146,14 +1146,67 @@ func (k *Kernel) diskID(d BlockDevice) uint32 {
 
 // AddDisk registers a block device (vda, vdb... in devtmpfs) and the
 // partitions of its GPT (vda1...; gpt.go).
-func (k *Kernel) AddDisk(d BlockDevice) {
+func (k *Kernel) AddDisk(d BlockDevice) { k.addDisk(d, 254, letters("vd")) }
+
+// AddSCSIDisk registers one as sda, sdb... (the first free letter), and
+// returns its name.
+func (k *Kernel) AddSCSIDisk(d BlockDevice) string { return k.addDisk(d, 8, letters("sd")) }
+
+func letters(prefix string) func(int) string {
+	return func(i int) string { return prefix + string(rune('a'+i)) }
+}
+
+func (k *Kernel) addDisk(d BlockDevice, major uint32, name func(int) string) string {
+	parts, _ := readPartitions(d)
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	idx := len(k.disks)
-	k.disks = append(k.disks, d)
-	w := newDisk(idx, d)
+	idx := 0
+	for ; idx < 15; idx++ { // (minors go up to 255)
+		if k.blockByRdev(major<<8|uint32(idx*16)) == nil {
+			break
+		}
+	}
+	w := newDisk(major<<8|uint32(idx*16), name(idx), d)
 	k.blocks = append(k.blocks, w)
-	k.addPartitions(w)
+	k.addPartitions(w, parts)
+	k.diskNodes(d, nil)
+	return w.name
+}
+
+// diskNodes makes the nodes of a disk (and its partitions) that has none,
+// or removes those of the devices given.
+func (k *Kernel) diskNodes(d BlockDevice, gone []*blockDev) {
+	if k.devTm == nil {
+		return
+	}
+	dev := k.devTm.root
+	for _, b := range gone {
+		if dev.ents[b.name] != nil {
+			k.fs.unlink(dev, b.name)
+		}
+	}
+	for _, b := range k.blocks {
+		if b.disk == d && dev.ents[b.name] == nil {
+			k.blockNode(dev, b)
+		}
+	}
+}
+
+// RemoveDisk: it was unplugged. What is open or mounted stays so, and gets
+// the driver's errors.
+func (k *Kernel) RemoveDisk(d BlockDevice) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var keep, gone []*blockDev
+	for _, b := range k.blocks {
+		if b.disk == d {
+			gone = append(gone, b)
+		} else {
+			keep = append(keep, b)
+		}
+	}
+	k.blocks = keep
+	k.diskNodes(d, gone)
 }
 
 // /proc/net/route: the default route and the local subnet (hex, host order).

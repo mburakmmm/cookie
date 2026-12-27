@@ -214,7 +214,7 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
   1. ✅ (QEMU) Ekranda çekirdek günlüğü (UEFI ekranı): makinede seri port yok, onsuz hiçbir hata görülemez. Ardından aynı ekran masaüstü için `/dev/dri/card0`.
   2. ✅ (QEMU) PCI köprüleri ve firmware'in numaraladığı bütün veri yolları, en fazla 128 işlev; MSI ve MSI-X (x86-64).
   3. ✅ (QEMU) PS/2 klavye.
-  4. xHCI, USB hub, HID (fare, klavye) ve USB depolama: canlı ortamın USB'den açılması.
+  4. ✅ (QEMU) xHCI, USB hub, HID (fare, klavye, tablet) ve USB depolama; canlı sistem USB bellekten açılıyor, sonradan takılan fareyi masaüstü görüyor.
   5. NVMe, sonra AHCI. Makinede önce salt okunur; yazma ancak silme onayından sonra.
   6. Ağ: USB üzerinden (CDC). Yaygın kablolu kartlar (e1000e, igb) yalnızca QEMU'da denenebilir, desteklenen diye yazılmaz.
   7. Güç düğmesi, kapatma, yeniden başlatma; kurulum ve güncelleme.

@@ -28,6 +28,11 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **New (x86-64):** the PC's own keyboard (PS/2), as laptops have it inside,
   as `/dev/input/eventN`: keys, lights and rate of repetition as on Linux
   6.12. Setting its key table (`EVIOCSKEYCODE`) is not supported.
+- **New (x86-64):** USB on xHCI controllers: hubs, keyboards, mice, tablets
+  and memory sticks, plugged in and pulled out at any time. A stick is
+  `/dev/sda` and so on, and can hold the root file system. Not supported:
+  other USB devices, UAS, blocks other than 512 bytes, more than one unit.
+- **New:** partitions of disks with an MBR (the four primary ones).
 - **Fix:** `/dev/input`: no empty reports stay in the queue after
   `EVIOCGLED` and its like; a long packet is cut where Linux cuts it.
 

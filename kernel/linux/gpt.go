@@ -17,8 +17,8 @@ import (
 // Only GUID partition tables are read (UEFI 2.10 §5.3): both header and
 // entry-array CRC32s are checked and a damaged primary header falls back
 // to the backup at the last LBA, as Linux's efi partition code does. A
-// disk without a valid GPT simply has no partitions (MBR tables are not
-// read; documented).
+// disk without a valid GPT may have an MBR: its four primary partitions are
+// read, the logical ones in an extended partition are not (documented).
 
 const (
 	sectorSize = 512
@@ -87,6 +87,43 @@ func readGPT(d BlockDevice) ([]*partition, error) {
 		parts, err = gptAt(d, sectors-1, sectors) // the backup header
 	}
 	return parts, err
+}
+
+// readPartitions returns the partitions of d by its GPT, or else its MBR.
+func readPartitions(d BlockDevice) ([]*partition, error) {
+	parts, err := readGPT(d)
+	if err == nil {
+		return parts, nil
+	}
+	if m := readMBR(d); m != nil {
+		return m, nil
+	}
+	return nil, err
+}
+
+// readMBR returns the primary partitions; nil: none, or a file system's
+// boot sector rather than a table.
+func readMBR(d BlockDevice) (parts []*partition) {
+	h := make([]byte, sectorSize)
+	if d.Size() < sectorSize || d.ReadAt(h, 0) != nil || h[510] != 0x55 || h[511] != 0xaa {
+		return nil
+	}
+	for i := 0; i < 4; i++ {
+		e := h[446+16*i:][:16]
+		s, n := int64(binary.LittleEndian.Uint32(e[8:])), int64(binary.LittleEndian.Uint32(e[12:]))
+		if e[0]&0x7f != 0 || e[4] == 0xee { // a FAT boot sector has code or text there; a GPT that is damaged
+			return nil
+		}
+		if e[4] == 0 || n == 0 || e[4] == 5 || e[4] == 0xf || e[4] == 0x85 {
+			continue
+		}
+		if s == 0 || s+n > d.Size()/sectorSize {
+			return nil
+		}
+		parts = append(parts, &partition{disk: d, index: i + 1, off: s * sectorSize, size: n * sectorSize,
+			uuid: fmt.Sprintf("%08x-%02x", binary.LittleEndian.Uint32(h[440:]), i+1)})
+	}
+	return
 }
 
 func gptAt(d BlockDevice, lba, sectors int64) ([]*partition, error) {

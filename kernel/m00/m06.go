@@ -14,6 +14,7 @@ import (
 	knet "cookie/kernel/net"
 	"cookie/kernel/ps2"
 	"cookie/kernel/screen"
+	"cookie/kernel/usb"
 	"cookie/kernel/virtio"
 	"cookie/shim"
 )
@@ -215,9 +216,9 @@ func attachDesktop(k *linux.Kernel) {
 
 func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.Kernel)) {
 	listPCI()
-	disks := virtio.Find(virtio.DeviceBlock)
+	vds := virtio.Find(virtio.DeviceBlock)
 	var blks []*virtio.Blk
-	for _, d := range disks {
+	for _, d := range vds {
 		b, err := virtio.OpenBlk(d)
 		if err != nil {
 			check("virtio-blk-open", false, err.Error())
@@ -225,7 +226,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		}
 		blks = append(blks, b)
 	}
-	check("virtio-blk-open", len(blks) > 0 || len(disks) == 0, fmt.Sprintf("disks=%d", len(blks)))
+	check("virtio-blk-open", len(blks) > 0 || len(vds) == 0, fmt.Sprintf("disks=%d", len(blks)))
 	var st *knet.Stack
 	var nic *virtio.Net
 	if nets := virtio.Find(virtio.DeviceNet); len(nets) > 0 {
@@ -248,6 +249,8 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		}
 	}
 	runRootfsWith(tag, cpio, initPath, func(k *linux.Kernel) {
+		hosts := usb.Attach(k, os.Stdout)
+		usb.Settle(hosts, 5*time.Second)
 		for _, b := range blks {
 			k.AddDisk(b)
 		}

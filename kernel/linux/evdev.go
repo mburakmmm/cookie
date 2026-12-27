@@ -60,6 +60,7 @@ type inputDev struct {
 	packet  []inputEvent // since the last SYN_REPORT
 	rep     [2]uint32    // delay, period (ms)
 	repKey  int
+	gone    bool
 	rateSet bool // the device does not know yet
 	repTm   *time.Timer
 	status  chan inputEvent
@@ -92,9 +93,16 @@ func setBit(b []byte, i int, on bool) {
 // AddInput registers an input device as the next /dev/input/eventN and
 // returns the function that takes its events, in order.
 func (k *Kernel) AddInput(d InputDevice) func(typ, code uint16, value int32) {
+	emit, _ := k.AddInputDevice(d)
+	return emit
+}
+
+// AddInputDevice is AddInput for a device that can be unplugged: remove
+// takes it away. The number is the lowest free one.
+func (k *Kernel) AddInputDevice(d InputDevice) (emit func(typ, code uint16, value int32), remove func()) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	i := &inputDev{k: k, n: len(k.inputs), d: d, bits: map[int][]byte{}, state: map[int][]byte{}, clients: map[*evdevFile]bool{}, status: make(chan inputEvent, 64), repKey: -1}
+	i := &inputDev{k: k, d: d, bits: map[int][]byte{}, state: map[int][]byte{}, clients: map[*evdevFile]bool{}, status: make(chan inputEvent, 64), repKey: -1}
 	types := make([]byte, 8)
 	setBit(types, evSyn, true)
 	for t, b := range d.Bits {
@@ -112,7 +120,16 @@ func (k *Kernel) AddInput(d InputDevice) func(typ, code uint16, value int32) {
 	for _, t := range []int{evKey, evSw, evLed, evSnd} {
 		i.state[t] = make([]byte, (inputMax[t]/64+1)*8)
 	}
-	k.inputs = append(k.inputs, i)
+	for i.n < len(k.inputs) && k.inputs[i.n] != nil {
+		i.n++
+	}
+	if i.n == len(k.inputs) {
+		k.inputs = append(k.inputs, nil)
+	}
+	k.inputs[i.n] = i
+	if k.devTm != nil {
+		k.inputNode(k.devTm.root, i)
+	}
 	go func() {
 		for e := range i.status {
 			d.Status(e.typ, e.code, e.value)
@@ -122,7 +139,41 @@ func (k *Kernel) AddInput(d InputDevice) func(typ, code uint16, value int32) {
 	return func(typ, code uint16, value int32) {
 		k.mu.Lock()
 		defer k.mu.Unlock()
-		i.eventLocked(typ, code, value)
+		if !i.gone {
+			i.eventLocked(typ, code, value)
+		}
+	}, i.remove
+}
+
+func (k *Kernel) inputNode(d *inode, in *inputDev) {
+	i := k.fs.newInode(sIFCHR|0600, 0, 0)
+	i.rdev = inputMajor<<8 | uint32(64+in.n)
+	k.fs.link(k.devDir(d, "input"), fmt.Sprintf("event%d", in.n), i)
+}
+
+// remove: who has it open reads ENODEV from now on.
+func (i *inputDev) remove() {
+	k := i.k
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if i.gone {
+		return
+	}
+	i.gone = true
+	if i.repTm != nil {
+		i.repTm.Stop()
+	}
+	i.repKey = -1
+	close(i.status)
+	k.inputs[i.n] = nil
+	if k.devTm != nil {
+		if d := k.devTm.root.ents["input"]; d != nil && d.ents[fmt.Sprintf("event%d", i.n)] != nil {
+			k.fs.unlink(d, fmt.Sprintf("event%d", i.n))
+		}
+	}
+	for c := range i.clients {
+		c.revoked, c.q = true, nil
+		k.fileChangedLocked(c.f)
 	}
 }
 

@@ -720,7 +720,7 @@ func (k *Kernel) openDevice(t *Thread, f *openFile, ino *inode) (chardev, int64)
 		return k.openWatchdog()
 	case major == drmMajor && minor == 0 && k.drm != nil:
 		return k.drm.open(f)
-	case major == inputMajor && minor >= 64 && int(minor-64) < len(k.inputs):
+	case major == inputMajor && minor >= 64 && int(minor-64) < len(k.inputs) && k.inputs[minor-64] != nil:
 		return k.inputs[minor-64].open(f)
 	case major == 5 && minor == 0: // /dev/tty: the controlling terminal
 		if t.p.ctty == nil {

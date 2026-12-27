@@ -13,6 +13,7 @@
 #     bridge in a PCI bridge), started from by UEFI, on both architectures;
 #     x86-64: more functions than a small table holds, and QEMU's edu devices
 #     at five places, with MSI and DMA of their own (kernel/m00/m14.go)
+#   - USB: scripts/m14usb.py (against Linux), m14usbroot.py
 #   - the PC's own keyboard (PS/2) against Linux: scripts/m14kbd.py
 # The screen is x86-64 only: arm64 machines have a serial port and virtio-gpu.
 # Raw logs and pictures: artifacts/logs/m14-<stamp>/.
@@ -71,7 +72,7 @@ check_bridges() {
   local c
   for c in $CPU_PROFILES; do
     expect bridges-$c "disk and network behind PCI bridges, $c vCPUs" "BRIDGES eth0 ../../devices/pci0000:00/0000:00:08.0/0000:01:00.0/virtio1/net/eth0 <nil>" \
-      "BRIDGES address 52:54:00:12:34:56" "BRIDGES subsystem ../../../../../../../class/net <nil> <nil>" "BRIDGES device <nil>" "BRIDGES disk true <nil>" "BRIDGES network 6 <nil>"
+      "BRIDGES address 52:54:00:12:34:56" "BRIDGES subsystem ../../../../../../../class/net <nil> <nil>" "BRIDGES device <nil>" "BRIDGES disk <nil> true <nil>" "BRIDGES network 6 <nil>"
   done
 }
 total() { echo "TOTAL pass=$pass fail=$fail skip=$skip logs=$out" | tee -a "$summary"; [ "$fail" = 0 ]; }
@@ -93,14 +94,19 @@ spawn picture
 abi=0; desktop=0
 if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
   abi=1; export EDK2_CODE="$fw"; SMP=2 spawn other abi python3 "$ROOT/scripts/m10abi.py" "$out/abi" linux screen
-  for c in $CPU_PROFILES; do SMP=$c spawn other keyboard-$c python3 "$ROOT/scripts/m14kbd.py" "$out/keyboard-$c"; done
+  for c in $CPU_PROFILES; do SMP=$c spawn other keyboard-$c python3 "$ROOT/scripts/m14kbd.py" "$out/keyboard-$c"; SMP=$c spawn other usb-$c python3 "$ROOT/scripts/m14usb.py" "$out/usb-$c"; done
 fi
 OS=${COOKIE_OS:-$ROOT/../cookie-os}
 if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/amd64/packages" ]; then
   desktop=1; SMP=2 SCREEN=VGA KERNEL="$BUILD/cookie-m00.img" COOKIE="$ROOT" spawn other desktop "$OS/tests/kernel/desktop.sh" "$out/desktop"
 fi
+for c in $CPU_PROFILES; do EDK2_CODE="$fw" SMP=$c spawn other usbroot-$c python3 "$ROOT/scripts/m14usbroot.py" "$out/usbroot-$c"; done
 settle
 check_bridges
+for c in $CPU_PROFILES; do
+  expect usbroot-$c "root on a memory stick; another one pulled out while written to and put back, $c vCPUs" "USBROOT write <nil> read the device <nil>" "USBROOT pulled true" "USBROOT node gone true" \
+    "USBROOT mount again <nil>" "USBROOT still there <nil> true write <nil> umount <nil>" "USBROOT END" "FSCK fs clean" "FSCK second clean"
+done
 for c in $CPU_PROFILES; do expect edu-$c "MSI and DMA of 5 devices behind bridges, 50 functions, $c vCPUs" "PCI functions: 50" "pci-edu-devices        PASS n=5" "COOKIE-M00 RESULT: PASS"; done
 for c in $CPU_PROFILES; do
   expect "smoke-$c" "console on the screen, no serial port, $c vCPUs" "COOKIE-M00 RESULT: PASS" "[shim] EXIT code=0" "[shim] POWEROFF" "SCREEN 1280x800, power shutdown" "!$bad"
@@ -111,7 +117,8 @@ expect reset "a kernel panic with panic= resets the machine" "panic: cookie m00 
 expect picture "a kernel that ends under a picture brings its text back" "COOKIE-M00 RESULT" "[shim] EXIT code=1" "power running" "!$bad"
 if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6.12" "screens=3 differences=0"
   for c in $CPU_PROFILES; do expect keyboard-$c "the PC's own keyboard (PS/2) against Linux 6.12: keys, lights, rate, $c vCPUs" "KEYBOARD events=470" " differences=0"; done
-else skip=$((skip+1)); record "SKIP ABI, keyboard: no reference kernel; scripts/m10abi.py fetches it"; fi
-if [ $desktop = 1 ]; then expect desktop "the desktop on the firmware's screen, with the PC's own keyboard" " failed=0 "
+  for c in $CPU_PROFILES; do expect usb-$c "USB against Linux 6.12: keyboard, mouse, tablet, memory stick behind hubs, unplugged and back, $c vCPUs" "USB events=" " differences=0"; done
+else skip=$((skip+1)); record "SKIP ABI, keyboard, USB: no reference kernel; scripts/m10abi.py fetches it"; fi
+if [ $desktop = 1 ]; then expect desktop "the desktop on the firmware's screen, with the PC's own keyboard and a USB pointer" " failed=0 "
 else skip=$((skip+1)); record "SKIP desktop on the firmware's screen: full tier, with cookie-os beside this repository"; fi
 total
