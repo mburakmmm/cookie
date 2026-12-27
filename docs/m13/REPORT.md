@@ -166,3 +166,5 @@ Aynı compositor ve metin düzenleyici iki çekirdekte, aynı sanal makinede (2 
 Test: M02 `wait-gives-up-p` (bekleyen goroutine sistem çağrısında sayılmamalı; aynı yerde düz `futex` beklemesi sayılır). ARM64'te 20 ms'lik uykunun 2-10 ms geç bitmesi macOS'tandır, Linux'ta da aynıdır.
 
 Debian senaryoları (ARM64, 4 CPU, sekizi, tek koşu) gerilemedi: `25-tools` 3,00 → 2,46 s, `80-go` 6,84 → 6,58 s, ötekiler ±0,05 s.
+
+Son koşu, `quick` katmanı, TCG (M10'un masaüstü işleri ARM64'te HVF): x86-64 11/11 PASS. ARM64 10/11: M10'un üç masaüstü işi kaldı. İkisinde bütün denetimler geçmiş, sonraki disk kopyası düşmüştü; üçüncüsünde sanal makine diske yazarken durdu. Olası neden ana makinenin diskinin dolması: M10 tek başına 2,9 GB kullanıyor, koşudan önce 4,8 GB boştu ve takımlar yan yana koşuyordu (o koşuda boş alan ölçülmedi). M10 tek başına yinelendi: 5/5 PASS. `gate` ve `full` bu değişikliklerle koşulmadı.
