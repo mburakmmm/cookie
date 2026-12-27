@@ -218,7 +218,8 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
   5. NVMe, sonra AHCI. Makinede önce salt okunur; yazma ancak silme onayından sonra.
   6. Ağ: USB üzerinden (CDC). Yaygın kablolu kartlar (e1000e, igb) yalnızca QEMU'da denenebilir, desteklenen diye yazılmaz.
   7. Güç düğmesi, kapatma, yeniden başlatma; kurulum ve güncelleme.
-- Bu makinede kapsam dışı: Wi-Fi (firmware ve WPA gerektirir), hızlandırılmış grafik, uyku. Dokunmatik yüzey 7. adımdan sonra değerlendirilir; o zamana kadar USB fare.
+  8. Wi-Fi (proje sahibi kararı): AX200 sürücüsü ve WPA. İzin veren lisanslı açık kaynak sürücüler temel alınabilir (aday: OpenBSD `iwx`); lisansı ve Intel firmware'inin dağıtım koşulları işe başlarken doğrulanır, notice yazılır. QEMU'da denenemez, yalnızca makinede.
+- Bu makinede kapsam dışı: hızlandırılmış grafik, uyku. Dokunmatik yüzey 7. adımdan sonra değerlendirilir; o zamana kadar USB fare.
 - **Exit:** İçinde önemli veri olmayan en az bir gerçek x86-64 bilgisayarda USB'den açılış, diske kurulum, yeniden açılış, masaüstü, ağ ve güncelleme. Yalnızca denenen modeller desteklenen olarak yazılır.
 
 ## M15 — Modernizasyon (proje sahibi kararı, 2026-12-27)
