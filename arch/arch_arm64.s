@@ -207,6 +207,14 @@ TEXT ·WFI(SB),NOSPLIT|NOFRAME,$0-0
 	WFI
 	RET
 
+// func IRQPending() bool  -- ISR_EL1.I: an interrupt waits, masked or not.
+TEXT ·IRQPending(SB),NOSPLIT|NOFRAME,$0-1
+	YIELD
+	MRS	ISR_EL1, R0
+	UBFX	$7, R0, $1, R0
+	MOVB	R0, ret+0(FP)
+	RET
+
 // func ReadMPIDR() uint64
 TEXT ·ReadMPIDR(SB),NOSPLIT|NOFRAME,$0-8
 	MRS	MPIDR_EL1, R0

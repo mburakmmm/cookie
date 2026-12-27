@@ -285,6 +285,16 @@ TEXT ·WFI(SB),NOSPLIT|NOFRAME,$0-0
 	MOVL	$0, 28(GS)
 	RET
 
+// func IRQWindow()  -- WFI that does not wait: takes what is pending now.
+// (STI holds interrupts off for one more instruction.)
+TEXT ·IRQWindow(SB),NOSPLIT|NOFRAME,$0-0
+	MOVL	$1, 28(GS)
+	STI
+	PAUSE
+	CLI
+	MOVL	$0, 28(GS)
+	RET
+
 // func SetThread(v uint64)  -- 0(GS): cpuBlock.thread
 TEXT ·SetThread(SB),NOSPLIT|NOFRAME,$0-8
 	MOVQ	v+0(FP), AX

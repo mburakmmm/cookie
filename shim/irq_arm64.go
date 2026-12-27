@@ -152,6 +152,11 @@ func irqInit(blob fdt.Blob) uintptr {
 // ackIRQs acknowledges and handles every pending interrupt. Called from the
 // IRQ trap and from idle (where WFI woke on a masked pending interrupt).
 //
+// irqWaiting reports whether ackIRQs has something to do (IRQs masked).
+//
+//go:nosplit
+func irqWaiting() bool { return arch.IRQPending() }
+
 //go:nosplit
 func ackIRQs() {
 	for {

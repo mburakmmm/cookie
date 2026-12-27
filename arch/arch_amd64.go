@@ -15,6 +15,7 @@ func RNDR() (v uint64, ok bool)
 func PTEStoreBarrier()
 func UDiv(a, b uint64) uint64
 func ZeroPage(va uintptr)
+func IRQWindow()
 func CopyPage(dst, src uintptr)
 func Halt()
 func Barrier()

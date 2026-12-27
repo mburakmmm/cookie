@@ -1,6 +1,8 @@
 package shim
 
 import (
+	"sync/atomic"
+
 	"cookie/arch"
 )
 
@@ -29,15 +31,17 @@ const (
 )
 
 type cpuState struct {
-	id       uint64 // the hardware's name of the CPU: MPIDR affinity, APIC id
-	cur      int
-	sliceEnd uint64
-	runStart uint64
-	curAcct  bool
-	online   bool
-	idle     bool
-	sgis     uint64
-	entries  uint64 // times this CPU took bigLock at trap entry (membarrier)
+	id        uint64 // the hardware's name of the CPU: MPIDR affinity, APIC id
+	cur       int
+	sliceEnd  uint64
+	runStart  uint64
+	curAcct   bool
+	online    bool
+	idle      bool
+	polling   bool // idle, and watches pollKick
+	sgis      uint64
+	pollTicks uint64 // how long it does so before it sleeps
+	entries   uint64 // times this CPU took bigLock at trap entry (membarrier)
 }
 
 var (
@@ -107,12 +111,84 @@ func kickIdle() {
 
 //go:nosplit
 func kickIdleOf(cpus uint64, n int) {
+	for i := 0; i < onlineCPUs && n > 0; i++ { // those that need no interrupt first
+		if c := cpuAt(i); c.polling && c.idle && i != thisCPU && cpus>>uint(i&63)&1 != 0 {
+			atomic.StoreUint32(&pollKick[i&(maxCPUs-1)].v, 1)
+			c.idle = false
+			pollKicks++
+			n--
+		}
+	}
 	for i := 0; i < onlineCPUs && n > 0; i++ {
 		if i != thisCPU && cpus>>uint(i&63)&1 != 0 && cpuAt(i).online && cpuAt(i).idle {
 			wakeCPU(cpuAt(i))
 			cpuAt(i).idle = false // one kick per idle period
 			n--
 		}
+	}
+}
+
+// Polling before sleeping (M13). Under a hypervisor a wake-up interrupt and
+// the sleep it ends each leave the guest, for several us, and a system call
+// is served by another thread, often on another CPU. So an idle CPU first
+// watches a word for a while, which costs the waker one store. How long
+// follows what the last idle periods were like, as KVM's halt polling does:
+// up to pollMaxUs while they are short, not at all once one is longer.
+const (
+	pollStartUs = 10
+	pollMaxUs   = 200
+)
+
+var (
+	pollKick [maxCPUs]struct { // a cache line each
+		v uint32
+		_ [124]byte
+	}
+	pollKicks, pollHits uint64
+)
+
+// pollIdle watches for work for up to the CPU's window, without the lock
+// (held on entry and on return). It reports whether there may be some.
+//
+//go:nosplit
+func pollIdle() bool {
+	i := thisCPU & (maxCPUs - 1)
+	c := cpuAt(i)
+	if c.pollTicks == 0 {
+		return false
+	}
+	atomic.StoreUint32(&pollKick[i].v, 0)
+	c.polling, c.idle = true, true
+	end := monoTicks() + c.pollTicks
+	unlockShim()
+	irq := false
+	for atomic.LoadUint32(&pollKick[i].v) == 0 && monoTicks() < end {
+		if irq = irqWaiting(); irq {
+			break
+		}
+	}
+	lockShim()
+	hit := irq || !c.idle // kicked, perhaps just now
+	c.polling, c.idle = false, false
+	if hit {
+		pollHits++
+	}
+	return hit
+}
+
+// pollAdapt sets the CPU's window after it was idle for ticks.
+//
+//go:nosplit
+func pollAdapt(c *cpuState, ticks uint64) {
+	limit := nsToTicks(pollMaxUs * 1000)
+	switch {
+	case ticks <= c.pollTicks:
+	case ticks > limit:
+		c.pollTicks = 0
+	case c.pollTicks == 0:
+		c.pollTicks = nsToTicks(pollStartUs * 1000)
+	default:
+		c.pollTicks = min(2*c.pollTicks, limit)
 	}
 }
 

@@ -20,6 +20,7 @@ func TLBIAll()
 func PTEStoreBarrier()
 func UDiv(a, b uint64) uint64
 func ZeroPage(va uintptr)
+func IRQPending() bool
 func CopyPage(dst, src uintptr)
 func PSCICall(fn, a1, a2, a3 uint64, smc bool) uint64
 func EFICall(ttbr0, stack, fnp, a0, a1, a2, a3, a4 uint64) uint64

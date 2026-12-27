@@ -193,6 +193,16 @@ func irqInit() uintptr {
 
 // ackIRQs handles and acknowledges every vector this CPU has taken.
 //
+// irqWaiting reports whether ackIRQs has something to do. Only for an idle
+// CPU: interrupts that are pending are taken here, as in WFI.
+//
+//go:nosplit
+func irqWaiting() bool {
+	b := blk(cpuIndex())
+	arch.IRQWindow()
+	return b.pending[0]|b.pending[1]|b.pending[2]|b.pending[3] != 0
+}
+
 //go:nosplit
 func ackIRQs() {
 	b := blk(thisCPU)

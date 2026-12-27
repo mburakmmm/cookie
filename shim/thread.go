@@ -377,12 +377,14 @@ func idle() {
 		consoleIRQ(console)
 		rx := console && consoleRxReady()
 		if !rx && (earliest == 0 || monoTicks() < earliest) && (!console || uartHasIRQ()) {
-			cpuAt(thisCPU).idle = true
-			unlockShim()
-			arch.WFI()
-			lockShim()
-			cpuAt(thisCPU).idle = false
-			idleWFIs++
+			if !pollIdle() {
+				cpuAt(thisCPU).idle = true
+				unlockShim()
+				arch.WFI()
+				lockShim()
+				cpuAt(thisCPU).idle = false
+				idleWFIs++
+			}
 		}
 		ackIRQs()
 		if wakePending {
@@ -400,6 +402,7 @@ func idle() {
 		}
 	}
 	end := monoTicks()
+	pollAdapt(cpuAt(thisCPU), end-start)
 	idleTicks += end - start
 	runStart = end
 }
