@@ -36,20 +36,19 @@ var (
 //
 //go:nosplit
 func timerArm(at uint64) {
-	b := blk(thisCPU)
+	b := blk(cpuIndex()) // (the lock is not held)
 	if profOn && (at == 0 || b.profNext < at) {
 		at = b.profNext
 	}
-	if at == b.armed {
+	if b.armed != 0 && (at == 0 || b.armed <= at) {
+		return // it fires sooner, and is set again then: programming it is what costs (M13)
+	}
+	if at == 0 {
 		return
 	}
 	b.armed = at
 	if lapic.Deadline {
 		lapic.SetDeadline(at)
-		return
-	}
-	if at == 0 {
-		lapic.SetCount(0)
 		return
 	}
 	n := uint64(1)

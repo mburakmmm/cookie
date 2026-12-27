@@ -161,9 +161,10 @@ func apiLock() uint64 {
 
 //go:nosplit
 func apiUnlock(d uint64) {
-	kickIdle()
+	wake := kickIdle()
 	lockOwner = 0
 	arch.SpinUnlock(&bigLock)
+	sendWakes(wake)
 	arch.IRQRestore(d)
 }
 

@@ -165,6 +165,7 @@ func secondaryMain(cpu uintptr) {
 	schedule()
 	resumeNext()
 	userInit(false)
-	armTimer()
+	at := nextEvent()
 	unlockShim()
+	setTimer(at)
 }

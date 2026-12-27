@@ -61,8 +61,9 @@ func trapDispatch(kind, ctx uintptr) {
 		wakeWaiters()
 	}
 	resumeNext()
-	armTimer()
+	at := nextEvent()
 	unlockShim()
+	setTimer(at)
 }
 
 // resumeNext settles which thread this CPU resumes: the scheduler runs if

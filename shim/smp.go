@@ -86,31 +86,35 @@ func lockShim() {
 func unlockShim() {
 	c := cpuAt(thisCPU)
 	c.cur, c.sliceEnd, c.runStart, c.curAcct = cur, sliceEnd, runStart, curAcct
-	kickIdle()
+	wake := kickIdle()
 	lockOwner = 0
 	arch.SpinUnlock(&bigLock)
+	sendWakes(wake)
 }
 
-// kickIdle interrupts as many idle CPUs as there are runnable
-// threads (an idle CPU re-checks the run queue then).
+// kickIdle picks as many idle CPUs as there are runnable threads and wakes
+// those that watch for it (an idle CPU re-checks the run queue then). It
+// returns the ones, a bit each, that need an interrupt: the caller sends it
+// with sendWakes once it has released the lock.
 //
 //go:nosplit
-func kickIdle() {
+func kickIdle() (wake uint64) {
 	n := 0
 	for i := nextIn(tsRunnable, 0); i >= 0; i = nextIn(tsRunnable, i+1) {
 		if t := th(i); t.allowed != 0 { // one of its own CPUs, not just any
-			kickIdleOf(t.allowed, 1)
+			wake |= kickIdleOf(t.allowed, 1)
 			continue
 		}
 		n++
 	}
 	if n > 0 {
-		kickIdleOf(^uint64(0), n)
+		wake |= kickIdleOf(^uint64(0), n)
 	}
+	return wake
 }
 
 //go:nosplit
-func kickIdleOf(cpus uint64, n int) {
+func kickIdleOf(cpus uint64, n int) (wake uint64) {
 	for i := 0; i < onlineCPUs && n > 0; i++ { // those that need no interrupt first
 		if c := cpuAt(i); c.polling && c.idle && i != thisCPU && cpus>>uint(i&63)&1 != 0 {
 			atomic.StoreUint32(&pollKick[i&(maxCPUs-1)].v, 1)
@@ -121,9 +125,19 @@ func kickIdleOf(cpus uint64, n int) {
 	}
 	for i := 0; i < onlineCPUs && n > 0; i++ {
 		if i != thisCPU && cpus>>uint(i&63)&1 != 0 && cpuAt(i).online && cpuAt(i).idle {
-			wakeCPU(cpuAt(i))
+			wake |= 1 << uint(i&63)
 			cpuAt(i).idle = false // one kick per idle period
 			n--
+		}
+	}
+	return wake
+}
+
+//go:nosplit
+func sendWakes(wake uint64) {
+	for i := 0; wake != 0; i, wake = i+1, wake>>1 {
+		if wake&1 != 0 {
+			wakeCPU(cpuAt(i))
 		}
 	}
 }
@@ -148,10 +162,10 @@ var (
 )
 
 // pollIdle watches for work for up to the CPU's window, without the lock
-// (held on entry and on return). It reports whether there may be some.
+// (held on entry and on return), with the timer set for at. It reports whether there may be some.
 //
 //go:nosplit
-func pollIdle() bool {
+func pollIdle(at uint64) bool {
 	i := thisCPU & (maxCPUs - 1)
 	c := cpuAt(i)
 	if c.pollTicks == 0 {
@@ -161,6 +175,7 @@ func pollIdle() bool {
 	c.polling, c.idle = true, true
 	end := monoTicks() + c.pollTicks
 	unlockShim()
+	setTimer(at)
 	irq := false
 	for atomic.LoadUint32(&pollKick[i].v) == 0 && monoTicks() < end {
 		if irq = irqWaiting(); irq {

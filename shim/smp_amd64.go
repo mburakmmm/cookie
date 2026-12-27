@@ -170,6 +170,7 @@ func secondaryMain(cpu uintptr) {
 	curAcct = false
 	schedule()
 	resumeNext()
-	armTimer()
+	at := nextEvent()
 	unlockShim()
+	setTimer(at)
 }

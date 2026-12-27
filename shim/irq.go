@@ -63,21 +63,44 @@ func handleIRQ() {
 	}
 }
 
-// armTimer programs the one-shot timer for the next event and the
-// console RX interrupt for current readers. Runs at every trap exit.
+// timerSlackNs is how much later than asked a busy CPU may end a wait, as on
+// Linux (timer_slack_ns, 50 us): most waits then end at some trap in between,
+// without an interrupt of their own. An idle CPU keeps the exact time.
+const timerSlackNs = 50000
+
+// nextEvent settles, at every trap exit, when this CPU's timer is to fire
+// (0: never) and enables the console RX interrupt for current readers. The
+// caller arms the timer once it has released the lock: under a hypervisor
+// that may leave the guest, and nobody should wait for it (M13).
 //
 //go:nosplit
-func armTimer() {
+func nextEvent() uint64 {
 	next := earliestDeadline()
+	if next != 0 {
+		if now := monoTicks(); now >= next {
+			expireDeadlines(now)
+			next = earliestDeadline()
+		}
+	}
+	if next != 0 {
+		next += nsToTicks(timerSlackNs)
+	}
 	if otherRunnable() && (next == 0 || sliceEnd < next) {
 		next = sliceEnd
 	}
-	if next != 0 {
-		timerArm(next)
+	consoleIRQ(anyConsoleWaiter())
+	return next
+}
+
+// setTimer arms this CPU's timer for at, 0: disarms it. IRQs masked.
+//
+//go:nosplit
+func setTimer(at uint64) {
+	if at != 0 {
+		timerArm(at)
 	} else {
 		timerDisarm()
 	}
-	consoleIRQ(anyConsoleWaiter())
 }
 
 // consoleIRQ enables the UART's receive interrupt only while someone waits for it

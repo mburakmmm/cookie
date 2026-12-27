@@ -369,17 +369,13 @@ func idle() {
 		if earliest == 0 && !console && !anyState(tsRunning) && !anyState(tsRunnable) {
 			fatalMsg("all runtime-domain threads blocked with no wakeup source (deadlock)", uint64(liveThreads))
 		}
-		if earliest != 0 {
-			timerArm(earliest)
-		} else {
-			timerDisarm()
-		}
 		consoleIRQ(console)
 		rx := console && consoleRxReady()
 		if !rx && (earliest == 0 || monoTicks() < earliest) && (!console || uartHasIRQ()) {
-			if !pollIdle() {
+			if !pollIdle(earliest) {
 				cpuAt(thisCPU).idle = true
 				unlockShim()
+				setTimer(earliest)
 				arch.WFI()
 				lockShim()
 				cpuAt(thisCPU).idle = false

@@ -172,7 +172,7 @@ func ackIRQs() {
 			profTick()
 		case id == timerINTID:
 			timerIRQs++
-			arch.TimerDisarm() // deassert; armTimer reprograms at trap exit
+			arch.TimerDisarm() // deassert; setTimer reprograms at trap exit
 		case uartINTID != 0 && id == uartINTID:
 			uartIRQs++
 			consoleIRQ(false)
