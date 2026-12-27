@@ -138,3 +138,7 @@ Açılış: ilk senaryonun başladığı an 0,08 s, Linux 0,09 s (ARM64, HVF).
 | Bu bölümün toplu yazması: başarısız istekten sonra sayfalar tek tek yazılınca hata `fsync`'e bildirilmiyordu | Hata bildirilir, sonraki `fsync` başarılı olur | `TestWriteRunError`; disk hatası ve ani kapanma testleri 4 KiB blokla da koşar |
 
 M08'deki ext4 yazma hatası testi yazmaları sayar; dosya verisi artık daha az istek olduğu için bozulan yazma 26.'dan 24.'ye alındı. x86-64 M07 bir kez zaman aşımına uğradı: 180. saniyedeki gözcü dökümü, besleyicinin beklediği ekran yazısını böldü (test düzeneği, çekirdek değil).
+
+### 0.1.8 için son koşu
+
+`quick` katmanı, TCG, iki mimaride (bölüm 8'in bütün değişiklikleriyle). x86-64: 11/11 PASS. ARM64: 10/11; M08'de yeni eklenen "reboot returned" denetimi, bilerek eski 0.1.3 çekirdeğiyle açılan aşamalara konmuştu. Denetim yeni çekirdeğin aşamalarına taşındı (çekirdek değişmedi), M08 yalnız başına 27/27 PASS. Bundan önceki x86-64 koşusunda `watchdog-user` bir kez kaldı: 3 saniyelik sürenin 2. saniye satırı yük altında yazılamadı; sonraki koşuda geçti. `gate` ve `full` katmanları bu değişikliklerle koşulmadı.
