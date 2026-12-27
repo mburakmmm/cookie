@@ -1,0 +1,56 @@
+### full-amd64
+./scripts/tier.sh full
+  m08: scripts/env-record.sh: line 8: sw_vers: command not found
+  m08: e2fsck 1.47.2 (1-Jan-2025)
+  m08: scripts/test-m08.sh: line 37: File: unbound variable
+  m09: FAIL TCG, 4 vCPUs, scenarios 10 15 20 25 30 40 50 60 70 80 : cookie: not every scenario ended with status 0; DIFF-LINUX programs=10 compared_lines=437 differences=1; DIFF-LINUX programs=10 compared_lines=437 differences=1
+tier=full arch=amd64  (4344 s total)
+m00  full  PASS   23s  TOTAL pass=15 fail=0 boots=15 logs=artifacts/logs/amd64/m00-20261227T132528Z
+m01  full  PASS  244s  TOTAL pass=31 fail=0 skip=1 logs=artifacts/logs/amd64/m01-20261227T132551Z
+m02  full  PASS  732s  TOTAL pass=33 fail=0 skip=1 logs=artifacts/logs/amd64/m02-20261227T132955Z
+m03  full  PASS   96s  TOTAL pass=17 fail=0 skip=1 logs=artifacts/logs/amd64/m03-20261227T134207Z
+m04  full  PASS  137s  TOTAL pass=17 fail=0 skip=1 logs=artifacts/logs/amd64/m04-20261227T134343Z
+m05  full  PASS  113s  TOTAL pass=17 fail=0 skip=1 logs=artifacts/logs/amd64/m05-20261227T134600Z
+m06  full  PASS  304s  TOTAL pass=12 fail=0 skip=1 logs=artifacts/logs/amd64/m06-20261227T134753Z
+m07  full  PASS  548s  TOTAL pass=5 fail=0 skip=1 logs=artifacts/logs/amd64/m07-20261227T135257Z
+m08  full  FAIL    0s  
+m09  full  FAIL 1952s  TOTAL pass=2 fail=1 skip=1 logs=artifacts/logs/amd64/m09-20261227T140205Z
+m10  full  PASS  185s  TOTAL pass=3 fail=0 skip=1 logs=artifacts/logs/amd64/m10-20261227T143437Z
+make: *** [Makefile:32: full] Error 1
+### gate-amd64
+./scripts/tier.sh gate
+tier=gate arch=amd64  (2370 s total)
+m00  quick PASS   11s  TOTAL pass=7 fail=0 boots=7 logs=artifacts/logs/amd64/m00-20261227T143816Z
+m01  quick PASS   30s  TOTAL pass=10 fail=0 skip=1 logs=artifacts/logs/amd64/m01-20261227T143827Z
+m02  quick PASS   43s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/amd64/m02-20261227T143857Z
+m03  gate  PASS   30s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/amd64/m03-20261227T143940Z
+m04  gate  PASS   34s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/amd64/m04-20261227T144011Z
+m05  gate  PASS   28s  TOTAL pass=7 fail=0 skip=1 logs=artifacts/logs/amd64/m05-20261227T144045Z
+m06  gate  PASS  107s  TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/amd64/m06-20261227T144113Z
+m07  gate  PASS  597s  TOTAL pass=8 fail=0 skip=1 logs=artifacts/logs/amd64/m07-20261227T144300Z
+m08  gate  PASS  307s  TOTAL pass=27 fail=0 logs=artifacts/logs/amd64/m08-20261227T145257Z
+m09  gate  PASS 1036s  TOTAL pass=6 fail=0 skip=1 logs=artifacts/logs/amd64/m09-20261227T145804Z
+m10  gate  PASS  130s  TOTAL pass=3 fail=0 skip=1 logs=artifacts/logs/amd64/m10-20261227T151520Z
+### 03
+      1 PASS linux-differential (DIFF-LINUX programs=16 compared_lines=238 differences=0)
+### 05
+      1 PASS linux-differential (DIFF-LINUX programs=5 compared_lines=69 differences=0)
+### 06
+      1 PASS linux-differential (3 boots, 202 lines, 0 differences; Linux e2fsck clean)
+### 07
+      1 PASS linux-differential (2 boots, 327 lines, 0 differences; Linux e2fsck clean)
+      1 PASS openrc-boot (Alpine /sbin/init + OpenRC, 28 lines identical to Linux 6.12; e2fsck clean)
+### 08
+      1 PASS fsdiff (vfat, efivarfs, /dev/watchdog = Linux 6.12: 476 + 167 + 200 + 221 + 354 lines identical; volumes exchanged, fsck_msdos clean)
+      1 PASS watchdog-control (the same hang without cookie.watchdog=: the machine stays hung)
+### 09
+      1 PASS TCG, 1 vCPUs, scenarios 10 15 20 25 30: DIFF-LINUX programs=5 compared_lines=211 differences=0
+      1 PASS TCG, 1 vCPUs, scenarios 40 50 60 70 : DIFF-LINUX programs=4 compared_lines=211 differences=0
+      1 PASS TCG, 2 vCPUs, scenarios 10 15 20 25 30: DIFF-LINUX programs=5 compared_lines=211 differences=0
+      1 PASS TCG, 2 vCPUs, scenarios 40 50 60 70 : DIFF-LINUX programs=4 compared_lines=211 differences=0
+      1 PASS TCG, 4 vCPUs, scenarios 10 15 20 25 30: DIFF-LINUX programs=5 compared_lines=211 differences=0
+      1 PASS TCG, 4 vCPUs, scenarios 40 50 60 70 : DIFF-LINUX programs=4 compared_lines=211 differences=0
+### 10
+      1 PASS ABI against Linux, TCG, 1 vCPUs: DIFF-LINUX compared_lines=251 screens=3 differences=0
+      1 PASS ABI against Linux, TCG, 2 vCPUs: DIFF-LINUX compared_lines=251 screens=3 differences=0
+      1 PASS ABI against Linux, TCG, 4 vCPUs: DIFF-LINUX compared_lines=251 screens=3 differences=0

@@ -1,0 +1,15 @@
+e2fsck 1.47.2 (1-Jan-2025)
+e2fsck 1.47.2 (1-Jan-2025)
+linux boot 1: 1/1 scenarios status=0, e2fsck clean, wall 18s
+cookie boot 1: 1/1 scenarios status=0, e2fsck clean, wall 116s
+linux boot 2: 17/17 scenarios status=0, e2fsck clean, wall 122s
+cookie boot 2: 17/17 scenarios status=0, e2fsck clean, wall 536s
+linux differential boot 1: same (DIFF-LINUX programs=1 compared_lines=29 differences=0)
+linux differential boot 2: same (DIFF-LINUX programs=17 compared_lines=229 differences=0)
+errno inventory: 15 entries (abi.txt)
+logs: artifacts/logs/amd64/m07h-20261227T152746Z
+
+real	10m51.928s
+user	16m20.806s
+sys	3m16.502s
+

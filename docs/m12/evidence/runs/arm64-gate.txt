@@ -1,0 +1,13 @@
+./scripts/tier.sh gate
+tier=gate arch=arm64  (1381 s total)
+m00  quick PASS    4s  TOTAL pass=7 fail=0 boots=7 logs=cookie/artifacts/logs/m00-20261227T145541Z
+m01  quick PASS    4s  TOTAL pass=11 fail=0 skip=1 logs=cookie/artifacts/logs/m01-20261227T145545Z
+m02  quick PASS   36s  TOTAL pass=7 fail=0 skip=1 logs=cookie/artifacts/logs/m02-20261227T145550Z
+m03  gate  PASS   19s  TOTAL pass=7 fail=0 skip=1 logs=cookie/artifacts/logs/m03-20261227T145626Z
+m04  gate  PASS   20s  TOTAL pass=7 fail=0 skip=1 logs=cookie/artifacts/logs/m04-20261227T145645Z
+m05  gate  PASS   18s  TOTAL pass=7 fail=0 skip=1 logs=cookie/artifacts/logs/m05-20261227T145705Z
+m06  gate  PASS   56s  TOTAL pass=8 fail=0 skip=1 logs=cookie/artifacts/logs/m06-20261227T145723Z
+m07  gate  PASS  282s  TOTAL pass=8 fail=0 skip=1 logs=cookie/artifacts/logs/m07-20261227T145819Z
+m08  gate  PASS  151s  TOTAL pass=27 fail=0 logs=cookie/artifacts/logs/m08-20261227T150301Z
+m09  gate  PASS  572s  TOTAL pass=7 fail=0 skip=0 logs=cookie/artifacts/logs/m09-20261227T150533Z
+m10  gate  PASS  182s  TOTAL pass=7 fail=0 skip=0 logs=cookie/artifacts/logs/m10-20261227T151506Z

@@ -1,0 +1,22 @@
+PASS the disk with Debian's programs is there
+PASS wayland-info reads all globals
+PASS and the display, the seat and the pixel formats
+PASS weston-simple-shm shows its window
+PASS it animates (frame callbacks)
+PASS its window goes with it
+PASS weston-flower shows its window
+PASS it can be moved (xdg_toplevel.move)
+PASS weston-terminal shows its window
+PASS typing works through libxkbcommon
+PASS it follows a maximize
+PASS and ends
+PASS weston-eventdemo shows its window
+PASS Alt+F4 closes it
+PASS it gets buttons and keys
+PASS simple-shm: no protocol error
+PASS flower: no protocol error
+PASS weston-terminal: no protocol error
+PASS eventdemo: no protocol error
+PASS the compositor complains about nobody
+DESKTOP checks=20 failed=0 pictures=5 accel=tcg seconds=84
+PASS the file system is clean after the shutdown

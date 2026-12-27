@@ -193,11 +193,13 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - Alpine x86_64 ve Debian 13 amd64 programları (değiştirilmemiş paketler, yalnızca test girdisi) Linux 6.12 amd64 ile karşılaştırılır. Cookie OS'nin bütün paketleri amd64 için de derlenir; masaüstü, App Store, canlı ISO ve kurulum sihirbazı orada da çalışır; depo iki mimariyi taşır. Standart Arch Linux M11'e geçti.
 - **Adımlar:** (1) fizibilite: stok Go runtime ring 0'da, M00–M02'nin x86 karşılığı; geçmeden (2) başlamaz. (2) Çekirdek: ring 3, syscall, sinyal, FPU, vDSO, VirtIO PCI, ext4, ağ, SMP, efivarfs, A/B. (3) Linux, Alpine ve Debian karşılaştırması. (4) Cookie OS.
 - **Exit:** x86-64 ve ARM64 tam takımı aynı kodla PASS; Linux 6.12 amd64 karşılaştırmasında açıklanmamış fark yok; ISO'dan kurulum, App Store ve çekirdek güncellemesi ekran görüntüleriyle. TCG kanıttır, KVM geri bildirim.
+- **Durum (2026-12-27):** işlevler iki mimaride geçti ([rapor](docs/m12/REPORT.md)). Tam takım iki mimaride 11'de 9 PASS verdi; M08 ve M09'un nedenleri giderildi ve proje sahibinin kararıyla tam takım yerine `gate` yinelendi: iki mimaride 11/11. Açık kalan: Go araçlarıyla derleme x86-64 TCG'de 600 s sınırına sığmıyor (sonuç doğru); M13'te. İmza ve yayım bekliyor.
 
 ## M13 — Performans turu (proje sahibi kararı, 2026-12-27)
 
 - Önce ölçüm: açılış, program başlatma, disk, ağ, Go ve GCC derlemesi, masaüstü gecikmesi; aynı makinede Linux 6.12 ile yan yana, iki mimaride. TCG ile gerçek işlemci (HVF, KVM) sonuçları ayrı yazılır.
-- Sonra en büyük birkaç neden. İlk aday: Debian'ın Go araçlarıyla derleme, 4 işlemci ve TCG'de Linux'tan yaklaşık 3,6 kat yavaş (M12 raporu).
+- Test süresi: x86-64 için KVM ile hızlı geliştirme döngüsü, takımların yan yana koşması.
+- Sonra en büyük birkaç neden. İlk aday: Debian'ın Go araçlarıyla derleme, 4 işlemci ve TCG'de Linux'tan ARM64'te 3,6, x86-64'te 7 kat yavaş; gerçek işlemcide (KVM) 16 kat (M12 raporu).
 - **Exit:** Hedef sayılar ölçümden sonra, düzeltmelerden önce yazılır ve tutturulur; doğruluk testlerinde gerileme yok.
 
 ## M14 — Gerçek donanım A (proje sahibi kararı, 2026-12-27)

@@ -1,0 +1,26 @@
+PASS the live desktop starts by itself, with the wizard
+PASS its root is in memory
+INFO Mem:            936          93         763          80          80         699
+PASS the first program found nothing wrong
+PASS the empty disk is there
+PASS the image's files are undamaged
+PASS the Turkish keyboard is used at once
+PASS it shows the disk and not the medium
+PASS two different passwords are refused
+PASS it asks before it erases
+PASS without the word nothing happens
+INFO installed in 12 s
+PASS it is installed
+PASS no mount is left behind
+PASS the new system starts from the disk
+PASS the account can log in
+PASS nothing of the live system is left
+PASS every file is as its package has it
+PASS the time zone is set
+PASS who may read what
+PASS the kernel can be updated (its slots are found)
+INFO /dev/vda2                 2910       178      2587   6% /
+PASS it turns off
+DESKTOP checks=20 failed=0 pictures=10 accel=tcg seconds=104
+PASS the new file system is clean
+PASS the EFI system partition is clean

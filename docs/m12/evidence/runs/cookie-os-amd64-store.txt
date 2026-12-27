@@ -1,0 +1,25 @@
+PASS the account and its desktop
+PASS App Store starts
+PASS it fetches the list and shows what there is
+PASS a category shows its programs only
+PASS the search finds the calculator
+PASS a wrong password changes nothing, and is asked for again
+PASS the right one installs it
+PASS it opens from the store
+PASS another account is refused ("do":"install","names)
+PASS another account is refused ("do":"kernel-rollback)
+PASS updates are found, a kernel too
+PASS the desktop's hint has their number
+PASS all of it is updated
+PASS it says that a restart is needed
+PASS the service goes on with its new version
+PASS nothing is damaged
+PASS it removes a program
+PASS it goes back to the state before
+PASS a channel that is not there is refused
+PASS the new kernel is put beside the old
+PASS it runs and has passed its trial
+PASS the desktop comes back
+PASS it shuts down
+DESKTOP checks=23 failed=0 pictures=17 accel=tcg seconds=168
+PASS the file system is clean after the shutdown

@@ -1,0 +1,11 @@
+e2fsck 1.47.4 (6-Mar-2025)
+PASS use == CPK used
+PASS cut-1-0.6-after == CPK after: version 1; copkg had: current gens index.json lock serial-nightly-amd64 
+PASS cut-1-1.4-after == CPK after: version 1; copkg had: current gens index.json lock serial-nightly-amd64 staging 
+PASS cut-1-2.2-after == CPK after: version 1; copkg had: current gens index.json lock serial-nightly-amd64 staging 
+PASS cut-1-3.8-after == CPK after: version 1; copkg had: current gens index.json lock serial-nightly-amd64 staging 
+PASS cut-1-3-after == CPK after: version 1; copkg had: current gens index.json lock serial-nightly-amd64 staging 
+PASS cut-2-0.8-after == CPK after: version 2; copkg had: current gens index.json lock serial-nightly-amd64 staging 
+PASS cut-2-1.6-after == CPK after: version 2; copkg had: current gens index.json lock serial-nightly-amd64 staging 
+PASS cut-2-2.4-after == CPK after: version 2; copkg had: current gens index.json lock serial-nightly-amd64 staging 
+PASS cut-2-3.2-after == CPK after: version 2; copkg had: current gens index.json lock serial-nightly-amd64 staging 

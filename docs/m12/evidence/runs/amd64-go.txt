@@ -1,0 +1,15 @@
+DIFF-LINUX programs=1 compared_lines=15 differences=0
+DIFF-LINUX programs=1 compared_lines=15 differences=0
+build/amd64/go80-kvm/cookie.log:== STATUS 80-go.sh status=0
+build/amd64/go80-kvm/cookie.log:== TIME 80-go.sh start=1.70 end=151.99
+build/amd64/go80-kvm/cookie.log:COOKIE-M07 disk0 reads=6506 writes=24454 flushes=95 dma_pages=44829
+build/amd64/go80-kvm/cookie.log:COOKIE-M00 RESULT: PASS
+build/amd64/go80-kvm/linux.log:== STATUS 80-go.sh status=0
+build/amd64/go80-kvm/linux.log:== TIME 80-go.sh start=0.36 end=9.56
+build/amd64/go80-long/cookie.log:== STATUS 80-go.sh status=0
+build/amd64/go80-long/cookie.log:== TIME 80-go.sh start=7.24 end=1115.11
+build/amd64/go80-long/cookie.log:COOKIE-M07 disk0 reads=6477 writes=30469 flushes=656 dma_pages=44935
+build/amd64/go80-long/cookie.log:COOKIE-M00 RESULT: PASS
+build/amd64/go80-long/linux.log:== STATUS 80-go.sh status=0
+build/amd64/go80-long/linux.log:== TIME 80-go.sh start=3.05 end=157.03
+

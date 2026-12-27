@@ -1,0 +1,13 @@
+DIFF-LINUX programs=1 compared_lines=15 differences=0
+build/hunt/ab/fixhvf/cookie.log:== STATUS 80-go.sh status=0
+build/hunt/ab/fixhvf/cookie.log:== TIME 80-go.sh start=0.19 end=30.07
+build/hunt/ab/fixhvf/cookie.log:COOKIE-M07 disk0 reads=6418 writes=21602 flushes=23 dma_pages=44169
+build/hunt/ab/fixhvf/linux.log:== STATUS 80-go.sh status=0
+build/hunt/ab/fixhvf/linux.log:== TIME 80-go.sh start=0.10 end=5.69
+DIFF-LINUX programs=1 compared_lines=15 differences=0
+build/hunt/ab/fixtcg/cookie.log:== STATUS 80-go.sh status=0
+build/hunt/ab/fixtcg/cookie.log:== TIME 80-go.sh start=2.65 end=545.64
+build/hunt/ab/fixtcg/cookie.log:COOKIE-M07 disk0 reads=6369 writes=27646 flushes=329 dma_pages=44477
+build/hunt/ab/fixtcg/linux.log:== STATUS 80-go.sh status=0
+build/hunt/ab/fixtcg/linux.log:== TIME 80-go.sh start=1.92 end=150.86
+

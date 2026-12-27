@@ -1,0 +1,17 @@
+./scripts/tier.sh full
+  m08: FAIL release-pack-verify (see pack.txt, verify.txt, verify-openssh.txt)
+  m08: FAIL ab-summary: exit status 1 (ab-summary.err)
+  m09: FAIL TCG, 4 vCPUs, scenarios 10 15 20 25 30 40 50 60 70 80 : cookie: not every scenario ended with status 0; DIFF-LINUX programs=10 compared_lines=437 differences=1; DIFF-LINUX programs=10 compared_lines=437 differences=1
+tier=full arch=arm64  (3768 s total)
+m00  full  PASS    7s  TOTAL pass=15 fail=0 boots=15 logs=cookie/artifacts/logs/m00-20261227T131318Z
+m01  full  PASS   28s  TOTAL pass=32 fail=0 skip=0 logs=cookie/artifacts/logs/m01-20261227T131325Z
+m02  full  PASS  819s  TOTAL pass=33 fail=0 skip=0 logs=cookie/artifacts/logs/m02-20261227T131353Z
+m03  full  PASS   55s  TOTAL pass=17 fail=0 skip=0 logs=cookie/artifacts/logs/m03-20261227T132732Z
+m04  full  PASS   91s  TOTAL pass=17 fail=0 skip=0 logs=cookie/artifacts/logs/m04-20261227T132827Z
+m05  full  PASS   80s  TOTAL pass=17 fail=0 skip=0 logs=cookie/artifacts/logs/m05-20261227T132958Z
+m06  full  PASS  213s  TOTAL pass=12 fail=0 skip=0 logs=cookie/artifacts/logs/m06-20261227T133118Z
+m07  full  PASS  340s  TOTAL pass=5 fail=0 skip=0 logs=cookie/artifacts/logs/m07-20261227T133451Z
+m08  full  FAIL  121s  TOTAL pass=14 fail=2 logs=cookie/artifacts/logs/m08-20261227T134031Z
+m09  full  FAIL 1402s  TOTAL pass=3 fail=1 skip=0 logs=cookie/artifacts/logs/m09-20261227T134232Z
+m10  full  PASS  604s  TOTAL pass=8 fail=0 skip=0 logs=cookie/artifacts/logs/m10-20261227T140554Z
+make: *** [full] Error 1

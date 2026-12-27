@@ -1,0 +1,10 @@
+PASS cut1-after: power cut at "0.1.7-r0 -> 0.1.90-r0:1.5"; then: b: empty
+PASS cut2-after: power cut at "0.1.7-r0 -> 0.1.90-r0:3"; then: b: empty
+PASS cut3-after: power cut at "0.1.7-r0 -> 0.1.90-r0:4.5"; then: b: empty
+PASS main: trial, default, damaged kernel, rollback
+PASS again: six power cuts in a row, then an update
+PASS hang: a kernel that hangs is reset by the watchdog and given up
+PASS cut4-after: power cut at "restart to try:0"; then: b: 0.1.90-r0, running, default
+PASS cut5-after: power cut at "watchdog taken over:0.4"; then: b: 0.1.90-r0, did not pass its trial
+PASS cut6-after: power cut at "watchdog taken over:1.5"; then: b: 0.1.90-r0, did not pass its trial
+193 s
