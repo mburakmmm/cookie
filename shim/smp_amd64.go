@@ -23,17 +23,21 @@ func setWord(p *uint32, v uint32) { *p = v }
 func cpuIndex() int { return arch.CPUIndex() }
 
 // spinLock takes bigLock; it returns how often it found the lock held. The
-// holder may wait for this CPU's TLB meanwhile (mmu_amd64.go).
+// holder may wait for this CPU's TLB meanwhile (mmu_amd64.go). The owner is
+// noted at once: the calls after that may be the first to touch a page of a
+// goroutine's stack, and the trap handler must know who holds the lock.
 //
 //go:nosplit
 func spinLock() uint64 {
 	var n uint64
-	b := blk(cpuIndex())
+	me := cpuIndex()
+	b := blk(me)
 	for !arch.TrySpinLock(&bigLock) {
 		n++
 		flushPoll(b)
 		arch.Pause()
 	}
+	lockOwner = int32(me) + 1
 	flushPoll(b)
 	if b.flushAll != 0 {
 		b.flushAll = 0

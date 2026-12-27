@@ -2,8 +2,6 @@ package shim
 
 import (
 	"unsafe"
-
-	"cookie/arch"
 )
 
 // Stats is a snapshot of shim counters for the kernel's normal Go code.
@@ -27,15 +25,14 @@ type Stats struct {
 // goroutine context (EL1t): with IRQs masked on this CPU it takes bigLock, so
 // no trap handler on any CPU updates the counters while they are copied. The
 // destination is written before the lock is taken so that copying cannot
-// demand-fault (a fault while holding bigLock would deadlock this CPU).
+// demand-fault.
 func Snapshot() Stats {
 	var s Stats
 	b := (*[unsafe.Sizeof(s)]byte)(unsafe.Pointer(&s))
 	for i := range b {
 		b[i] = 0
 	}
-	daif := arch.IRQSave()
-	spinLock()
+	daif := apiLock()
 	for i := range s.CPUBusyNs {
 		s.CPUBusyNs[i] = ticksToNs(cpuBusy[i&(maxCPUs-1)])
 	}
@@ -48,7 +45,6 @@ func Snapshot() Stats {
 	s.HWCAP, s.CNTFreq = hwcap, cntFreq
 	s.IRQs, s.TimerIRQs, s.Preemptions = irqsTaken, timerIRQs, preemptions
 	s.PTFrames, s.TablesFreed, s.CPUs = ptFrames, tablesFreed, onlineCPUs
-	arch.SpinUnlock(&bigLock)
-	arch.IRQRestore(daif)
+	apiUnlock(daif)
 	return s
 }

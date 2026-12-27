@@ -128,6 +128,35 @@ func spinners(n int) (stop func(), cnt []atomic.Uint64) {
 	return func() { halt.Store(1); wg.Wait() }, cnt
 }
 
+// lockAt takes the shim's lock n times, each time with the stack a page and
+// 16 bytes further down: whatever the lock's code pushes comes to lie on the
+// far side of a page nobody has touched once, and faults there. (M13: on
+// x86-64 such a fault between taking the lock and noting its owner waited for
+// that lock for ever.)
+//
+//go:noinline
+func lockAt(n int) byte {
+	var b [4096 - 32]byte
+	b[n&1023] = byte(n)
+	shim.Snapshot()
+	if n > 0 {
+		b[n&511] += lockAt(n - 1)
+	}
+	return b[n&1023]
+}
+
+func testLockOnNewStack() {
+	const each, rounds = 300, 6
+	hold := make(chan struct{})
+	done := make(chan struct{}, rounds)
+	for i := 0; i < rounds; i++ { // one after the other, all kept: no stack is used again
+		go func() { lockAt(each); done <- struct{}{}; <-hold }()
+		<-done
+	}
+	close(hold)
+	check("lock-on-new-stack", true, fmt.Sprintf("%d lock acquisitions at %d stack depths", rounds*(each+1), each+1))
+}
+
 func testAsyncPreempt() {
 	n := runtime.GOMAXPROCS(0)
 	s0 := shim.Snapshot()
@@ -509,6 +538,7 @@ func testFrameAtStackTop() {
 }
 
 func runM02() {
+	testLockOnNewStack()
 	testAsyncPreempt()
 	testFaultSignals()
 	testSignalSemantics()
