@@ -121,11 +121,11 @@ case $stage in
 2)	read A B C D < /cookie/ab.slots
 	put16 BootNext $D
 	echo "== AB rolled back to $ver, trial D next=$(hex $V/BootNext-$G)"
-	finish; reboot -f; fail "reboot returned"; exit ;;
+	finish; exec reboot -f ;;
 3)	read A B C D < /cookie/ab.slots
 	put16 BootNext $B
 	echo "== AB rolled back to $ver, trial B next=$(hex $V/BootNext-$G)"
-	finish; reboot -f; fail "reboot returned"; exit ;;
+	finish; exec reboot -f ;;
 4)	read A B C D < /cookie/ab.slots
 	[ "$slot" = b ] || fail "trial did not boot slot B"
 	put16 BootOrder $B $(order | grep -v "^$B$")
@@ -134,4 +134,7 @@ case $stage in
 	echo "== AB updated slot A from $ver in slot $slot" ;;
 esac
 finish
+case $stage in 4|5) # the new kernel: the call does not return (up to 0.1.7 it did)
+	poweroff -f; fail "poweroff returned"; exit ;;
+esac
 exec poweroff -f
