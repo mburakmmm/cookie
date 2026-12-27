@@ -456,6 +456,11 @@ func (k *Kernel) sysReboot(t *Thread, m1, m2, cmd uint32) int64 {
 		if k.OnReboot != nil {
 			k.rebootCmd = cmd
 			go k.OnReboot(cmd)
+			for !t.p.exiting && !t.exit { // it does not return: an init that goes on, and exits, is not a panic
+				k.mu.Unlock()
+				<-t.intr
+				k.mu.Lock()
+			}
 		}
 		return 0
 	}

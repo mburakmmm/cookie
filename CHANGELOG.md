@@ -5,13 +5,17 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
-## Unreleased
+## 0.1.8
 
 - **Faster:** the Debian scenarios (Go, GCC, Git, SQLite, Python and others)
   on a real CPU take 1.5 times what they take on Linux on arm64, 4.6 before,
   and 1.6 times on x86-64. See docs/m13/REPORT.md.
-- **Fixed (x86-64, since 0.1.7's first x86 builds):** the kernel could stop
-  for good when taking its lock was the first use of a page of stack.
+- **Fix (x86-64):** the kernel could stop for good when taking its lock was
+  the first use of a page of stack, about once in 350 boots of a test. 0.1.7
+  is affected: update.
+- **Fix:** a successful `reboot` returned to the program. An init that then
+  exited could end in a kernel panic instead of the restart. All earlier
+  releases are affected.
 - **Faster:** large files are written to the disk in large requests, TCP has
   window scaling, and copies between the kernel and programs on arm64 move 64
   bytes at a time.

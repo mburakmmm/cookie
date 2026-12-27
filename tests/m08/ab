@@ -121,11 +121,11 @@ case $stage in
 2)	read A B C D < /cookie/ab.slots
 	put16 BootNext $D
 	echo "== AB rolled back to $ver, trial D next=$(hex $V/BootNext-$G)"
-	finish; exec reboot -f ;;
+	finish; reboot -f; fail "reboot returned"; exit ;;
 3)	read A B C D < /cookie/ab.slots
 	put16 BootNext $B
 	echo "== AB rolled back to $ver, trial B next=$(hex $V/BootNext-$G)"
-	finish; exec reboot -f ;;
+	finish; reboot -f; fail "reboot returned"; exit ;;
 4)	read A B C D < /cookie/ab.slots
 	[ "$slot" = b ] || fail "trial did not boot slot B"
 	put16 BootOrder $B $(order | grep -v "^$B$")

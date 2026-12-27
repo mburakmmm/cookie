@@ -3,7 +3,7 @@
 ```text
 Milestone / date: M12 / 2026-12-27 (temel: M10.5, ceb3a66)
 Toolchain:        go1.27.5 resmi arşiv, GOROOT byte-identical; runtime fork/patch yok
-Çekirdek:         0.1.7 (imza ve yayım proje sahibini bekliyor)
+Çekirdek:         0.1.7 (imzalı; paketler depoda. x86-64 kilit hatası nedeniyle yerini 0.1.8 alır, docs/m13/REPORT.md)
 Cookie OS:        cookie-os deposu, yalnızca yerelde
 QEMU / profiles:  q35, UEFI (OVMF), virtio-pci, TCG = kanıt; KVM = geri bildirim
 Linux reference:  6.12 amd64 (Debian çekirdek paketi)
@@ -114,7 +114,7 @@ Ham çıktılar: [evidence/runs](evidence/runs).
 - **Hız:** Go araçlarıyla derleme, 4 işlemcide TCG'de ARM64'te 543 s (Linux 149 s). x86-64'te daha kötü: TCG'de 1108 s (Linux 154 s), gerçek işlemcide (KVM) 150 s (Linux 9 s). Sonuçlar Linux'la aynı, süreler değil. Kalan farkın nedeni araştırılmadı, M13'ün ilk işi.
 - **QEMU hatası** (bölüm 2) TCG koşularında kalır; QEMU düzeltene kadar tek kesin çözüm gerçek işlemcide (KVM) koşmaktır.
 - **A/B testi:** amd64'te daha eski yayımlanmış sürüm olmadığı için "eski" ve "yeni" çekirdek aynı kaynaktan, farklı numarayla üretildi.
-- **Sunucu:** Mac mini'deki depo eski sürümde ve amd64 paketlerini reddeder; yayından önce güncellenmeli.
+- **Sunucu:** Mac mini'deki depo güncellendi; iki mimarinin paketleri yayında.
 
 ## 7. Sınırlar
 

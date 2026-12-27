@@ -134,6 +134,7 @@ Açılış: ilk senaryonun başladığı an 0,08 s, Linux 0,09 s (ARM64, HVF).
 | Hata | Düzeltme | Test |
 |---|---|---|
 | x86-64, M12'den beri (0.1.7 dahil): `spinLock` kilidi aldıktan sonra, sahibini yazmadan `flushPoll` çağırıyordu. Bu çağrı goroutine yığınının hiç dokunulmamış bir sayfasına denk gelirse sayfa hatası kendi kilidini bekliyor, sistem duruyordu. vfat kontrol açılışında yaklaşık 350 açılışta bir görüldü | Sahip, kilit alınır alınmaz yazılır; `Snapshot` da aynı yolu kullanır | M02 `lock-on-new-stack`: eski çekirdekte takılır |
+| Eski: başarılı `reboot` programa geri dönüyordu; `init` hemen çıkarsa yeniden başlatma yerine "init öldü" paniği seçilebiliyordu | Çağrı artık Linux'taki gibi dönmez | `tests/m08/ab`: "reboot returned" |
 | Bu bölümün toplu yazması: başarısız istekten sonra sayfalar tek tek yazılınca hata `fsync`'e bildirilmiyordu | Hata bildirilir, sonraki `fsync` başarılı olur | `TestWriteRunError`; disk hatası ve ani kapanma testleri 4 KiB blokla da koşar |
 
 M08'deki ext4 yazma hatası testi yazmaları sayar; dosya verisi artık daha az istek olduğu için bozulan yazma 26.'dan 24.'ye alındı. x86-64 M07 bir kez zaman aşımına uğradı: 180. saniyedeki gözcü dökümü, besleyicinin beklediği ekran yazısını böldü (test düzeneği, çekirdek değil).
