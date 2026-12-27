@@ -15,6 +15,12 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **New (x86-64):** the kernel's console is also drawn on the screen the UEFI
   firmware set up. On a machine without a serial port, a kernel panic without
   `panic=` stays on the screen; the machine does not power off then.
+- **New (x86-64):** without virtio-gpu that screen is `/dev/dri/card0`, in its
+  one size, and the desktop runs on it. The driver calls itself `simpledrm`,
+  as Linux's does; it was compared with Linux's virtio-gpu, not with Linux's
+  simpledrm.
+- **Fix (x86-64):** a machine with two or more CPUs and no serial port stopped
+  while starting.
 
 ## 0.1.8
 

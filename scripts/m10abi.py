@@ -1,7 +1,8 @@
 """m10abi.py OUT [cookie|linux]...: the display and input ABI test
 (tests/m10/abi) on Cookie and on Linux 6.12 with a screen, keyboard, mouse
 and tablet; sends the input it asks for, takes the screen shots, compares
-lines and pixels. Env: ACCEL, CPU, SMP, QEMU, BUILD, ARCH, BUS=pci (Cookie's devices on PCI). Exit 1 on a difference."""
+lines and pixels. Env: ACCEL, CPU, SMP, QEMU, BUILD, ARCH, BUS=pci (Cookie's devices on PCI). "screen" is Cookie on the framebuffer
+of the firmware instead of virtio-gpu (x86-64). Exit 1 on a difference."""
 import hashlib, os, re, shutil, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # (not run with -I: qmp.py is beside it)
 import qmp
@@ -45,7 +46,7 @@ def reference():
 def boot(kind, out, prog):
     sock = tempfile.mkdtemp(prefix="ck", dir="/tmp") + "/q"
     accel = os.environ.get("ACCEL", "tcg")
-    pci = AMD64 or kind == "cookie" and os.environ.get("BUS") == "pci"
+    pci = AMD64 or kind != "linux" and os.environ.get("BUS") == "pci"
     # (without the PC's own keyboard controller and display)
     machine = ["-M", "q35,i8042=off", "-vga", "none", "-cpu", os.environ.get("CPU", "max")] if AMD64 else ["-M", "virt,gic-version=3", "-cpu", os.environ.get("CPU", "cortex-a72"), "-global", "virtio-mmio.force-legacy=false"]
     args = [QEMU] + machine + [ "-accel", accel, "-m", "1G", "-smp", os.environ.get("SMP", "2"),
@@ -63,7 +64,7 @@ def boot(kind, out, prog):
             for n in ("dev", "proc", "sbin"):
                 os.mkdir(d + "/" + n)
             shutil.copy(prog, d + "/sbin/init")
-            disk = os.path.join(out, "cookie.img")
+            disk = os.path.join(out, kind + ".img")
             subprocess.run([E2 + "/mke2fs", "-q", "-F", "-t", "ext4", "-E", "root_owner=0:0", "-d", d, disk, "32M"], check=True)
         args += ["-kernel", BUILD + "/cookie-m00.img", "-append", "boot root=/dev/vda rootfstype=ext4 rw",
                  "-drive", "file=%s,if=none,format=raw,id=d0" % disk, "-device", "virtio-blk-device,drive=d0"]
@@ -74,7 +75,10 @@ def boot(kind, out, prog):
     args = args + second if pci else args[:1] + second + args[1:]  # (the last virtio-mmio device is the first disk, on PCI the first)
     log = open(os.path.join(out, kind + ".log"), "w")
     args += DEVICES
-    if AMD64 and kind == "cookie":
+    if kind == "screen":
+        i = args.index("-vga"); del args[i:i + 2]
+        args[args.index("virtio-gpu-device,xres=1280,yres=800")] = "VGA"
+    if AMD64 and kind != "linux":
         args += ["-drive", "if=pflash,format=raw,readonly=on,file=" + os.environ["EDK2_CODE"]]
     if pci:
         args = [re.sub("^(virtio-[a-z]+)-device", r"\1-pci", a) for a in args]
@@ -109,7 +113,7 @@ def boot(kind, out, prog):
     timer.cancel()
     shutil.rmtree(os.path.dirname(sock))
     os.unlink(scratch)
-    if kind == "cookie":
+    if kind != "linux":
         os.unlink(disk)
 
 
@@ -118,6 +122,12 @@ def section(path):
     if "== START" not in t or "== END" not in t:
         return None
     return [l for l in t[t.index("== START"):t.index("== END")].split("\n") if not re.match(r"^\[(shim|linux|virtio)\]|^\[ *\d+\.\d+\]|^qmp:|^COOKIE", l)]
+
+
+# What the firmware's screen says differently from virtio-gpu.
+SCREEN = {"version ok virtio_gpu": "version ok simpledrm",
+          "connector ok encoders 1 modes>0 true type 15 1 status 1": "connector ok encoders 1 modes>0 true type 0 1 status 1",
+          "encoder ok type 5 possible 1": "encoder ok type 0 possible 1"}
 
 
 def main():
@@ -129,20 +139,24 @@ def main():
     ts = [threading.Thread(target=boot, args=(k, out, prog)) for k in kinds]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    logs = {k: section("%s/%s.log" % (out, k)) for k in ("cookie", "linux") if os.path.exists("%s/%s.log" % (out, k))}
-    if None in logs.values() or len(logs) < 2:
+    logs = {k: section("%s/%s.log" % (out, k)) for k in ("cookie", "linux", "screen") if k in kinds and os.path.exists("%s/%s.log" % (out, k))}
+    if None in logs.values() or len(logs) < max(2, len(kinds)) or "linux" not in logs:
         sys.exit("m10abi: a run is missing or did not finish")
     import difflib
-    diff = [l for l in difflib.unified_diff(logs["linux"], logs["cookie"], "linux", "cookie", lineterm="", n=0) if not l.startswith("7d13cd82a1d377e40826c313f5dbbdb2edf1b48c713a375e4cfe5e207749cb4e")]
-    shots = 0
-    for s in ("gradient", "plain", "box"):
-        a, b = (qmp.png("%s/%s-%s.png" % (out, k, s)) for k in ("cookie", "linux"))
-        shots += a == b
-        if a != b:
-            diff.append("screen shot %s differs" % s)
+    diff, shots = [], 0
+    for k in kinds:
+        if k == "linux":
+            continue
+        want = [SCREEN.get(l, l) for l in logs["linux"]] if k == "screen" else logs["linux"]
+        diff += [l for l in difflib.unified_diff(want, logs[k], "linux", k, lineterm="", n=0) if not l.startswith(("---", "+++"))]
+        for s in ("gradient", "plain", "box"):
+            a, b = (qmp.png("%s/%s-%s.png" % (out, n, s)) for n in (k, "linux"))
+            shots += a == b
+            if a != b:
+                diff.append("%s: screen shot %s differs" % (k, s))
     open(out + "/diff.txt", "w").write("\n".join(diff) + "\n")
     print("\n".join(diff[:60]))
-    print("DIFF-LINUX compared_lines=%d screens=%d differences=%d" % (len(logs["linux"]), shots, len([d for d in diff if not d.startswith(("---", "+++"))])))
+    print("DIFF-LINUX compared_lines=%d screens=%d differences=%d" % (len(logs["linux"]), shots, len(diff)))
     sys.exit(bool(diff))
 
 

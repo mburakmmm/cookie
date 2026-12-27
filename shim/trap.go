@@ -188,6 +188,9 @@ func panicReset() {
 //
 //go:nosplit
 func finalMain() {
+	if finalCode != 0 {
+		screenLast()
+	}
 	if killSignal != 0 {
 		puts("\n[shim] KILLED signal=")
 		putDec(killSignal)

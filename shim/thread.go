@@ -348,10 +348,13 @@ func accountCur(now uint64) {
 //go:nosplit
 func anyState(st uint32) bool { return nextIn(st, 0) >= 0 }
 
+const consolePollNs = 10e6
+
 // idle sleeps this CPU until a thread becomes runnable. It releases the shim
 // lock around WFI; it is woken by its virtual timer (earliest deadline), the
 // console RX interrupt or a wake-up SGI from another CPU. Without a console
-// interrupt it polls while a console reader waits.
+// interrupt it looks every consolePollNs while a console reader waits, if
+// there is a port at all; the lock is free in between.
 //
 //go:nosplit
 func idle() {
@@ -371,11 +374,17 @@ func idle() {
 		}
 		consoleIRQ(console)
 		rx := console && consoleRxReady()
-		if !rx && (earliest == 0 || monoTicks() < earliest) && (!console || uartHasIRQ()) {
+		wake := earliest
+		if console && !uartHasIRQ() && uartPresent() {
+			if at := monoTicks() + nsToTicks(consolePollNs); wake == 0 || at < wake {
+				wake = at
+			}
+		}
+		if !rx && (earliest == 0 || monoTicks() < earliest) {
 			if !pollIdle(earliest) {
 				cpuAt(thisCPU).idle = true
 				unlockShim()
-				setTimer(earliest)
+				setTimer(wake)
 				arch.WFI()
 				ackEarly()
 				lockShim()

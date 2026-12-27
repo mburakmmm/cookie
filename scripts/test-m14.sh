@@ -3,6 +3,12 @@
 # does not show.
 #   - the kernel's console on the UEFI framebuffer, on a machine without a
 #     serial port: read back character by character (scripts/screen.py)
+#   - the same framebuffer as /dev/dri/card0: tests/m10/abi against Linux
+#     6.12 with virtio-gpu, line by line and pixel by pixel; what differs by
+#     name is in scripts/m10abi.py (SCREEN). Linux's own driver for such a
+#     screen, simpledrm, is not in the reference kernel: not compared
+#   - a kernel that ends while a picture is shown brings its text back
+#   - full tier: the desktop of Cookie OS on it
 # x86-64 only: arm64 machines have a serial port and virtio-gpu.
 # Raw logs and pictures: artifacts/logs/m14-<stamp>/.
 . "$(dirname "$0")/common.sh"
@@ -39,6 +45,22 @@ for c in $CPU_PROFILES; do SMP=$c spawn screen "smoke-$c" VGA smoke; done
 SMP=2 spawn screen fhd $fhd smoke
 SMP=2 UNTIL="can be switched off" spawn screen panic VGA panic
 SMP=2 spawn screen reset VGA panic panic=-1
+picture() {
+  local t; t=$(mktemp -d /tmp/ckp.XXXXXX); mkdir -p "$t/r"/{sbin,dev,proc}
+  probe "$t/r/sbin/init" tests/m14/picture && "${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}/mke2fs" -q -F -t ext4 -d "$t/r" "$t/disk.img" 32M &&
+    SMP=2 DISK="$t/disk.img" PICTURE=3366cc UNTIL="can be switched off" screen picture VGA boot root=/dev/vda rootfstype=ext4 rw
+  rm -rf "${t:?}"
+}
+spawn picture
+abi=0; desktop=0
+other() { local n=$1 rc=0; shift; "$@" > "$out/$n.txt" 2>&1 || rc=$?; echo $rc > "$out/$n.rc"; }
+if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
+  abi=1; export EDK2_CODE="$fw"; SMP=2 spawn other abi python3 "$ROOT/scripts/m10abi.py" "$out/abi" linux screen
+fi
+OS=${COOKIE_OS:-$ROOT/../cookie-os}
+if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/amd64/packages" ]; then
+  desktop=1; SMP=2 SCREEN=VGA KERNEL="$BUILD/cookie-m00.img" COOKIE="$ROOT" spawn other desktop "$OS/tests/kernel/desktop.sh" "$out/desktop"
+fi
 settle
 for c in $CPU_PROFILES; do
   expect "smoke-$c" "console on the screen, no serial port, $c vCPUs" "COOKIE-M00 RESULT: PASS" "[shim] EXIT code=0" "[shim] POWEROFF" "SCREEN 1280x800, power shutdown" "!$bad"
@@ -46,5 +68,10 @@ done
 expect fhd "the same at 1920x1080" "COOKIE-M00 RESULT: PASS" "SCREEN 1920x1080, power shutdown" "!$bad"
 expect panic "a kernel panic stays on the screen, with everything since the start" "[shim] screen: console on the firmware's framebuffer" "panic: cookie m00 deliberate panic" "main.main()" "[shim] EXIT code=2 reason=exit_group" "power running" "![shim] POWEROFF" "!STATS" "!$bad"
 expect reset "a kernel panic with panic= resets the machine" "panic: cookie m00 deliberate panic" "[shim] RESET" "!can be switched off"
+expect picture "a kernel that ends under a picture brings its text back" "COOKIE-M00 RESULT" "[shim] EXIT code=1" "power running" "!$bad"
+if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6.12" "screens=3 differences=0"
+else skip=$((skip+1)); record "SKIP ABI: no reference kernel; scripts/m10abi.py fetches it"; fi
+if [ $desktop = 1 ]; then expect desktop "the desktop on the firmware's screen" " failed=0 "
+else skip=$((skip+1)); record "SKIP desktop on the firmware's screen: full tier, with cookie-os beside this repository"; fi
 echo "TOTAL pass=$pass fail=$fail skip=$skip logs=$out" | tee -a "$summary"
 [ "$fail" = 0 ]

@@ -193,7 +193,12 @@ func irqInit() uintptr {
 			}
 		}
 	}
-	if pc.UARTPresent(uint16(bi(biUARTPA))) && ioapic.Base != 0 {
+	if !uartPresent() {
+		uartNone = true
+		logs("no serial port")
+		return 0
+	}
+	if ioapic.Base != 0 {
 		uartRxIRQEnable(false)
 		uartIRQ = ioapic.Route(gsi, vecUART, level, low, lapic.ID())
 	}

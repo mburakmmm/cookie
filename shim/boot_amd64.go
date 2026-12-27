@@ -199,6 +199,7 @@ func screenBoot() {
 			return
 		}
 	}
+	screenRGB = uint32(efiRead64(ho+efiHoFBFmt)>>32) == 0
 	screenOn(physOff+pa, uint32(geo), uint32(geo>>32), stride)
 	logs("screen: console on the firmware's framebuffer")
 }

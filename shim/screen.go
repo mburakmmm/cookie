@@ -26,6 +26,7 @@ func screenHold() {
 	if screenVA == 0 || uartPresent() || finalCode == 0 || resetRequested {
 		return
 	}
+	screenRedraw() // (another CPU may have been copying a picture)
 	puts("[shim] stopped; the machine can be switched off\n")
 	arch.Halt()
 }
@@ -38,6 +39,10 @@ var (
 	screenH      int
 	screenX      int // the cursor
 	screenY      int
+	screenPixW   uintptr // pixels
+	screenPixH   uintptr
+	screenRGB    bool
+	screenTaken  bool                         // a picture is shown: the text is only kept
 	screenEsc    uint8                        // 1: after ESC, 2: in ESC [ ...
 	screenText   [screenRows][screenCols]byte // what is drawn (0 as ' '): reading the framebuffer is slow
 )
@@ -61,15 +66,67 @@ func screenOn(va uintptr, w, h, stride uint32) {
 	screenW = min(int(w)>>3>>(screenShift&1), screenCols)
 	screenH = min(int(h)>>4>>(screenShift&1), screenRows)
 	screenX, screenY, screenEsc = 0, 0, 0
-	for y := uintptr(0); y < uintptr(h); y++ {
-		for x := uintptr(0); x < uintptr(w); x++ {
-			*(*uint32)(unsafe.Pointer(va + y*screenStride + x*4)) = screenPaper
-		}
-	}
+	screenPixW, screenPixH, screenTaken = uintptr(w), uintptr(h), false
 	for i := uintptr(0); i < screenRows*screenCols; i++ {
 		*(*byte)(unsafe.Pointer(uintptr(unsafe.Pointer(&screenText)) + i)) = ' '
 	}
 	screenVA = va
+	screenRedraw()
+}
+
+// screenRedraw draws everything again.
+//
+//go:nosplit
+func screenRedraw() {
+	for y := uintptr(0); y < screenPixH; y++ {
+		for x := uintptr(0); x < screenPixW; x++ {
+			*(*uint32)(unsafe.Pointer(screenVA + y*screenStride + x*4)) = screenPaper
+		}
+	}
+	for y := 0; y < screenH; y++ {
+		for x := 0; x < screenW; x++ {
+			if c := *screenCell(x, y); c != ' ' {
+				screenDraw(x, y, c)
+			}
+		}
+	}
+}
+
+// screenLast gives the screen back to the console for the last words of a
+// kernel that ends abnormally.
+//
+//go:nosplit
+func screenLast() {
+	if screenVA != 0 && screenTaken {
+		screenTaken = false
+		screenRedraw()
+	}
+}
+
+// ScreenInfo is the framebuffer the firmware left: 32-bit pixels, blue in
+// the lowest byte, or red (RGB).
+type ScreenInfo struct {
+	VA           uintptr
+	W, H, Stride int // Stride: bytes
+	RGB          bool
+}
+
+// Screen returns the framebuffer the console is on; false: none.
+func Screen() (ScreenInfo, bool) {
+	return ScreenInfo{VA: screenVA, W: int(screenPixW), H: int(screenPixH), Stride: int(screenStride), RGB: screenRGB}, screenVA != 0
+}
+
+// ScreenTake stops the console's drawing (true), or lets it draw all of its
+// text again.
+func ScreenTake(on bool) {
+	d := apiLock()
+	if screenVA != 0 && on != screenTaken {
+		screenTaken = on
+		if !on {
+			screenRedraw()
+		}
+	}
+	apiUnlock(d)
 }
 
 // screenCell is where the character of a cell is kept.
@@ -79,7 +136,7 @@ func screenCell(x, y int) *byte {
 	return (*byte)(unsafe.Pointer(uintptr(unsafe.Pointer(&screenText)) + uintptr(y)*screenCols + uintptr(x)))
 }
 
-// screenSet draws c in a cell unless it is there already.
+// screenSet puts c in a cell unless it is there already.
 //
 //go:nosplit
 func screenSet(x, y int, c byte) {
@@ -91,6 +148,13 @@ func screenSet(x, y int, c byte) {
 		return
 	}
 	*cell = c
+	if !screenTaken {
+		screenDraw(x, y, c)
+	}
+}
+
+//go:nosplit
+func screenDraw(x, y int, c byte) {
 	if c < ' ' || c > '~' {
 		c = '?'
 	}

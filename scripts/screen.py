@@ -7,7 +7,8 @@ Boots the x86-64 image on a machine without a serial port, stops it where it
 powers off, takes the picture and compares each 8x16 cell with the kernel's
 own font. Prints the text; OUT.png is the picture. Environment: QEMU, ACCEL,
 CPU, SMP, WAIT (seconds), UNTIL: do not wait for the power-off but for this
-text on the screen, with the machine still on."""
+text on the screen, with the machine still on; PICTURE (rrggbb): the whole
+screen must have had this colour before; DISK: an image, virtio-blk."""
 import os, re, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -46,14 +47,21 @@ def main():
                               "-cpu", os.environ.get("CPU", "max"), "-m", "1G", "-smp", os.environ.get("SMP", "2"),
                               "-nodefaults", "-serial", "none", "-display", "none", "-device", display, "-no-reboot", "-no-shutdown",
                               "-drive", "if=pflash,format=raw,readonly=on,file=" + firmware, "-kernel", image,
+                              *(["-drive", "if=none,format=raw,id=d0,file=" + os.environ["DISK"], "-device", "virtio-blk-pci,drive=d0"] if os.environ.get("DISK") else []),
                               "-append", " ".join(args), "-qmp", "unix:" + sock + ",server=on,wait=off"], stdin=subprocess.DEVNULL)
         try:
             m = qmp.QMP(sock)
             end = time.time() + float(os.environ.get("WAIT", "90"))
             until = os.environ.get("UNTIL")
+            colour = os.environ.get("PICTURE")
             while until and time.time() < end:
                 m.shot(out + ".png")
-                if any(until in l for l in text(qmp.png(out + ".png"))):
+                if colour:
+                    one = bytes.fromhex(colour)
+                    if all(r == one * (len(r) // 3) for r in qmp.png(out + ".png")[2]):
+                        os.replace(out + ".png", out + "-picture.png")
+                        colour = None
+                elif any(until in l for l in text(qmp.png(out + ".png"))):
                     break
                 time.sleep(1)
             while not until and (state := m.cmd("query-status")["status"]) != "shutdown" and time.time() < end:
@@ -69,6 +77,8 @@ def main():
     print("SCREEN %dx%d, power %s" % (len(img[2][0]) // 3, img[1], state))
     if state != ("running" if until else "shutdown"):
         raise SystemExit("screen.py: the machine is " + state)
+    if until and colour:
+        raise SystemExit("screen.py: the picture was not shown")
     if until and not any(until in l for l in lines):
         raise SystemExit("screen.py: not on the screen: " + until)
 

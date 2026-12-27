@@ -12,6 +12,7 @@ import (
 
 	"cookie/kernel/linux"
 	knet "cookie/kernel/net"
+	"cookie/kernel/screen"
 	"cookie/kernel/virtio"
 	"cookie/shim"
 )
@@ -183,6 +184,11 @@ func attachDesktop(k *linux.Kernel) {
 			break // one display
 		}
 		fmt.Printf("[virtio] gpu %#x: %v\n", d.PA, err)
+	}
+	if s, ok := screen.Open(); ok && !k.HasDisplay() {
+		if err := k.AttachDisplay(s); err != nil {
+			fmt.Printf("[screen] %v\n", err)
+		}
 	}
 	for n, d := range shim.Devices() {
 		if d.ID != virtio.DeviceInput {

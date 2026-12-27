@@ -25,6 +25,14 @@ type Display interface {
 	Post(id uint32, x, y, w, h, stride int) bool // Update without waiting; false: not sent
 }
 
+// DisplayInfo is what the driver says of itself; a Display without an Info
+// method is virtio-gpu.
+type DisplayInfo struct {
+	Name, Date, Desc string
+	Major, Minor     uint32
+	Fixed            bool // one size, which cannot change; what is attached to it is unknown
+}
+
 const (
 	drmMajor     = 226
 	drmCrtc      = 36 // object ids, apart from each other and from fb ids
@@ -49,6 +57,7 @@ const (
 type drmDev struct {
 	k        *Kernel
 	d        Display
+	info     DisplayInfo
 	scanout  int
 	w, h     int // the size the display prefers
 	files    map[*drmFile]bool
@@ -116,12 +125,23 @@ func (k *Kernel) AttachDisplay(d Display) error {
 		return err
 	}
 	dd := &drmDev{k: k, d: d, scanout: s, w: w, h: h, files: map[*drmFile]bool{}, fbs: map[uint32]*drmFB{}, nextFB: drmFirstFB, kick: make(chan struct{}, 1)}
+	dd.info = DisplayInfo{Name: "virtio_gpu", Date: "0", Desc: "virtio GPU", Minor: 1}
+	if i, ok := d.(interface{ Info() DisplayInfo }); ok {
+		dd.info = i.Info()
+	}
 	k.mu.Lock()
 	k.drm = dd
 	k.mu.Unlock()
 	go dd.worker()
 	fmt.Fprintf(k.log, "[linux] card0: %dx%d\n", w, h)
 	return nil
+}
+
+// HasDisplay: there is a card0.
+func (k *Kernel) HasDisplay() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.drm != nil
 }
 
 func (d *drmDev) worker() {
@@ -230,6 +250,9 @@ func (d *drmDev) rmFB(fb *drmFB) {
 // modes: the preferred size of the display and common smaller ones.
 func (d *drmDev) modes() []drmMode {
 	out := []drmMode{mkMode(d.w, d.h, true)}
+	if d.info.Fixed {
+		return out
+	}
 	for _, m := range [][2]int{{1920, 1200}, {1920, 1080}, {1680, 1050}, {1600, 900}, {1440, 900}, {1280, 1024}, {1280, 800}, {1280, 720}, {1024, 768}, {800, 600}, {640, 480}} {
 		if m != [2]int{d.w, d.h} && m[0] <= max(d.w, 1920) && m[1] <= max(d.h, 1200) {
 			out = append(out, mkMode(m[0], m[1], false))
@@ -380,10 +403,10 @@ func (df *drmFile) call(k *Kernel, t *Thread, nr uint32, b []byte) int64 {
 	}
 	switch nr {
 	case 0x00: // VERSION
-		put32(b, 0)
-		put32(b[4:], 1)
+		put32(b, d.info.Major)
+		put32(b[4:], d.info.Minor)
 		put32(b[8:], 0)
-		for i, s := range []string{"virtio_gpu", "0", "virtio GPU"} {
+		for i, s := range []string{d.info.Name, d.info.Date, d.info.Desc} {
 			at := 16 + 16*i
 			n := le64(b[at:])
 			put64(b[at:], uint64(len(s)))
@@ -417,9 +440,9 @@ func (df *drmFile) call(k *Kernel, t *Thread, nr uint32, b []byte) int64 {
 		maj, min, dmaj, dmin := int32(le32(b)), int32(le32(b[4:])), int32(le32(b[8:])), int32(le32(b[12:]))
 		put32(b, 1)
 		put32(b[4:], 4)
-		put32(b[8:], 0)
-		put32(b[12:], 1)
-		if maj != -1 && (maj != 1 || min < 0 || min > 4) || dmaj != -1 && (dmaj != 0 || dmin < 0 || dmin > 1) {
+		put32(b[8:], d.info.Major)
+		put32(b[12:], d.info.Minor)
+		if maj != -1 && (maj != 1 || min < 0 || min > 4) || dmaj != -1 && (dmaj != int32(d.info.Major) || dmin < 0 || dmin > int32(d.info.Minor)) {
 			return -EINVAL
 		}
 		return 0
@@ -501,6 +524,9 @@ func (df *drmFile) call(k *Kernel, t *Thread, nr uint32, b []byte) int64 {
 			return -ENOENT
 		}
 		put32(b[4:], drmEncVirtual)
+		if d.info.Fixed {
+			put32(b[4:], 0) // NONE
+		}
 		put32(b[8:], 0)
 		if d.mode.h[0] != 0 {
 			put32(b[8:], drmCrtc)
@@ -689,7 +715,11 @@ func (df *drmFile) getConnector(k *Kernel, t *Thread, b []byte) int64 {
 	if d.mode.h[0] != 0 {
 		enc = drmEncoder
 	}
-	for i, v := range []uint32{enc, drmConnector, drmConnVirtual, 1, 1, 0, 0, 1, 0} {
+	typ := uint32(drmConnVirtual)
+	if d.info.Fixed {
+		typ = 0 // Unknown
+	}
+	for i, v := range []uint32{enc, drmConnector, typ, 1, 1, 0, 0, 1, 0} {
 		put32(b[44+4*i:], v)
 	}
 	return 0
@@ -776,7 +806,7 @@ func (df *drmFile) setCrtc(k *Kernel, t *Thread, b []byte) int64 {
 	if x > uint32(fb.w) || y > uint32(fb.h) || w > uint32(fb.w)-x || h > uint32(fb.h)-y {
 		return -ENOSPC
 	}
-	if n != 1 {
+	if n != 1 || d.info.Fixed && (int(w) != d.w || int(h) != d.h) {
 		return -EINVAL
 	}
 	var c [4]byte
