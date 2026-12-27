@@ -99,3 +99,7 @@ Gerçek işlemci, 4 CPU, saniye, birer koşu; program çıktıları Linux ile ay
 - Başlangıçla karşılaştırma: ARM64 4,6× → 1,5×. x86-64'ün 0.1.7 çekirdeğiyle tam ölçümü yok.
 - Kalan maliyetler: her sistem çağrısı bir iş parçacığı değişimi (1,9 µs), program başlatma, journal commit.
 - Bilinen fark: dosya kısaltıldığında özel eşlemedeki sayfalar kalır; Linux bunları geri alır (SIGBUS).
+
+## 7. Doğruluk testleri
+
+`quick` katmanı, TCG, iki mimaride. x86-64: 11/11 PASS. ARM64: ilk koşuda 10/11; M10'un iki işi başarısız sayıldı, çünkü takımlar yan yana koşarken ana makinenin diski doldu ("no space left on device"). M10 tek başına yinelendi: 5/5 PASS. `gate` ve `full` bu değişikliklerle koşmadı; `full` CI'dadır.

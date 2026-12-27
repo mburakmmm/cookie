@@ -129,6 +129,9 @@ int main(void) {
 	no = mremap(no, 3 * PG, 600 * PG, MREMAP_MAYMOVE);
 	ok("mremap of PROT_NONE pages", no != MAP_FAILED && faults(no, 0) == SEGV_ACCERR && !mprotect(no, 600 * PG, PROT_READ) && no[0] == 'p' && no[PG] == 0 && no[2 * PG] == 'q');
 	ok("mremap keeps both", mv[0] == 'X' && mv[2 * PG] == 'd' && mv[4 * PG] == 'e' && mv[19 * PG + 7] == 'Y');
+	char *h = mmap(0, 19 * PG, PROT_READ, MAP_PRIVATE, fd, 0);
+	h = mremap(h + 5 * PG, 14 * PG, 30 * PG, MREMAP_MAYMOVE | MREMAP_FIXED, anon(30 * PG));
+	ok("mremap from the middle of a file mapping", h != MAP_FAILED && h[0] == 'f' && h[13 * PG] == 's');
 	unlink("f"); close(fd);
 	ok("own pages outlive the file", mv[0] == 'X' && mv[2 * PG] == 'd');
 
