@@ -1,4 +1,5 @@
 # Cookie developer entry points (macOS Apple Silicon host).
+SHELL := /bin/bash
 .PHONY: dev kernel test-m08 release quick gate full host-tests toolchain verify-goroot build test-host test-m00 test-m01 test-m02 test-m03 test-m04 test-m05 test-m06 test-m07 env clean graph
 
 toolchain:
@@ -35,7 +36,7 @@ test-host: build # kernel/m00 embeds the user ELFs that build compiles
 
 host-tests:
 	. ./scripts/common.sh && go vet -unsafeptr=false ./platform/... ./arch/... ./cmd/... \
-	  && GOOS=linux GOARCH=arm64 go vet -unsafeptr=false -framepointer=false ./shim/ ./kernel/... \
+	  && GOOS=linux GOARCH=arm64 go vet -unsafeptr=false -framepointer=false $$([ -f kernel/m00/payload/arm64/initramfs/initramfs.cpio ] || echo "-tags nopayload") ./shim/ ./kernel/... \
 	  && GOOS=linux GOARCH=amd64 go vet -unsafeptr=false -framepointer=false -tags nopayload ./platform/... ./arch/... ./shim/ ./kernel/... \
 	  && go test ./platform/... ./arch/... ./cmd/... ./shim/... ./kernel/linux/... ./kernel/net/...
 	@if arch -x86_64 true 2>/dev/null; then . ./scripts/common.sh && GOARCH=amd64 go test ./platform/... ./shim/... ./kernel/linux/...; \
