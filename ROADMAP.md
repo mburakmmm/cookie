@@ -209,6 +209,16 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - DMA sınırları (IOMMU) ve aygıt hataları güven sınırıdır. Linux'un GPL sürücüleri kopyalanmaz; belgeler ve izin veren lisanslı kaynaklar kullanılır, notice yükümlülüğü yazılır.
 - Deneme makinesi: proje sahibinin bu iş için ayıracağı ayrı bir x86-64 bilgisayar. Faz başında modeli, diskleri ve ağ kartı sorulur; diskin silinebileceği yazılı onayla kesinleşmeden kurulum yapılmaz.
 - Hızlandırılmış ekran kartı ve Secure Boot kapsam dışıdır. Fiziksel Apple donanımı kapsam dışı kalır.
+- **Deneme makinesi:** Acer Swift 3 SF314-42 (Ryzen 5 4500U, 6 çekirdek; NVMe disk; iki AMD xHCI; PS/2 klavye; I2C dokunmatik yüzey; Intel AX200 Wi-Fi; kablolu ağ yok). Diskin silinmesi henüz onaylanmadı: onaya kadar yalnızca USB'den açılış, iç diske yazılmaz.
+- **Sıra** (her adım önce QEMU'da, sonra makinede):
+  1. Ekranda çekirdek günlüğü (UEFI ekranı): makinede seri port yok, onsuz hiçbir hata görülemez. Ardından aynı ekran masaüstü için `/dev/dri/card0`.
+  2. PCI köprüleri ve bütün veri yolları (bugün yalnızca 0. yol taranıyor, en fazla 32 işlev); MSI (bugün yalnızca MSI-X).
+  3. PS/2 klavye.
+  4. xHCI, USB hub, HID (fare, klavye) ve USB depolama: canlı ortamın USB'den açılması.
+  5. NVMe, sonra AHCI. Makinede önce salt okunur; yazma ancak silme onayından sonra.
+  6. Ağ: USB üzerinden (CDC). Yaygın kablolu kartlar (e1000e, igb) yalnızca QEMU'da denenebilir, desteklenen diye yazılmaz.
+  7. Güç düğmesi, kapatma, yeniden başlatma; kurulum ve güncelleme.
+- Bu makinede kapsam dışı: Wi-Fi (firmware ve WPA gerektirir), hızlandırılmış grafik, uyku. Dokunmatik yüzey 7. adımdan sonra değerlendirilir; o zamana kadar USB fare.
 - **Exit:** İçinde önemli veri olmayan en az bir gerçek x86-64 bilgisayarda USB'den açılış, diske kurulum, yeniden açılış, masaüstü, ağ ve güncelleme. Yalnızca denenen modeller desteklenen olarak yazılır.
 
 ## M15 — Modernizasyon (proje sahibi kararı, 2026-12-27)
