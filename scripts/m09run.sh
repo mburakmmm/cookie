@@ -2,6 +2,7 @@
 # m09run.sh OUTDIR [cookie|linux]...: boot the M09 Debian disk on Cookie and
 # on the Linux 6.12 reference (side by side, a disk each), check the file
 # systems, and compare. ONLY="70 80": just those scenarios. Env as run.sh.
+# KARGS: more kernel arguments (shim.prof=1; then scripts/prof.py LOG ELF).
 . "$(dirname "$0")/common.sh"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 mkdir -p "$1"; out=$(cd "$1" && pwd); shift; [ $# -gt 0 ] || set -- cookie linux
@@ -10,7 +11,7 @@ export NETFWD=",guestfwd=tcp:10.0.2.100:80-cmd:$ROOT/tests/m07/host-peer.sh" NET
 one() {
   local k=$1 l; "$ROOT/scripts/m09disk.sh" "$out/$k.img"
   if [ "$k" = linux ]; then l=$(DISK="$out/$k.img" "$ROOT/scripts/linux-ref.sh" m07 2>"$out/linux.err") && cp "$l" "$out/linux.log" || cat "$out/linux.err"
-  else DISK="$out/$k.img" RNG=1 TIMEOUT="${TIMEOUT:-1800}" LOG="$out/cookie.log" "$ROOT/scripts/run.sh" m07 > /dev/null 2>&1 || echo "cookie: exit $?"; fi
+  else DISK="$out/$k.img" RNG=1 TIMEOUT="${TIMEOUT:-1800}" LOG="$out/cookie.log" "$ROOT/scripts/run.sh" m07 ${KARGS:-} > /dev/null 2>&1 || echo "cookie: exit $?"; fi
   LC_ALL=C "$E2/e2fsck" -fn "$out/$k.img" > "$out/$k.fsck" 2>&1 || echo "$k: e2fsck reports errors"
   rm -f "${out:?}/$k.img"
 }

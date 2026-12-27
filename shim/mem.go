@@ -29,6 +29,19 @@ func p2v(pa uintptr) uintptr { return pa + physOff }
 //
 //go:nosplit
 func allocFrame() uintptr {
+	pa := allocFrameRaw()
+	if pa != 0 {
+		arch.ZeroPage(p2v(pa))
+	}
+	return pa
+}
+
+// allocFrameRaw is allocFrame without the zeroing: the frame holds what its
+// last owner left, so the caller must overwrite all of it before anyone else
+// can see it.
+//
+//go:nosplit
+func allocFrameRaw() uintptr {
 	var pa uintptr
 	if freeHead != 0 {
 		pa = freeHead
@@ -40,7 +53,6 @@ func allocFrame() uintptr {
 	} else {
 		return 0
 	}
-	arch.ZeroPage(p2v(pa))
 	framesUsed++
 	if framesUsed > framesPeak {
 		framesPeak = framesUsed

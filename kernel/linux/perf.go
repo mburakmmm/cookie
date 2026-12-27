@@ -103,7 +103,7 @@ func (k *Kernel) PerfReport(w io.Writer, top int) {
 	fmt.Fprintf(w, "[perf] upcall syscalls=%d syscall_ms=%d faults=%d fault_ms=%d lock_waits=%d lock_wait_ms=%d service_ms=%d\n",
 		total.n, total.ns.Milliseconds(), pf.fault.n, pf.fault.ns.Milliseconds(), pf.lockWaits, pf.lockWait.Milliseconds(), pf.service.Milliseconds())
 	fmt.Fprintf(w, "[perf] fault_around pages=%d\n", faultAroundMapped.Load())
-	fmt.Fprintf(w, "[perf] fast_faults n=%d ms=%d\n", fastFaults.Load(), fastFaultNs.Load()/1e6)
+	fmt.Fprintf(w, "[perf] fast_faults n=%d ms=%d anon_around=%d\n", fastFaults.Load(), fastFaultNs.Load()/1e6, anonAroundMapped.Load())
 	fmt.Fprintf(w, "[perf] prefetch pages=%d dropped=%d unlocked_ms=%d\n", prefetchPages.Load(), prefetchDropped.Load(), prefetchNs.Load()/1e6)
 	if n := pf.takes.Load(); n > 0 {
 		fmt.Fprintf(w, "[perf] dispatch take_avg_us=%d takes=%d", pf.takeNs.Load()/n/1000, n)

@@ -312,41 +312,88 @@ func Map(id int, va uintptr, prot int, src unsafe.Pointer, n uintptr) int {
 		touch(src, n, false)
 	}
 	d := apiLock()
-	r := 0
-	m := mmAt(id)
-	if !m.used {
-		r = 1
-	} else if framesTotal-framesUsed < userReserveFrames {
-		r = 3 // the kernel's reserve: a process cannot starve the runtime domain
-		userOOM++
-	} else if pa := allocFrame(); pa == 0 {
-		r = 3
-	} else {
-		if n > 0 {
-			memmoveBytes(p2v(pa), uintptr(src), n)
+	r := mapUserPage(id, va, prot, src, n)
+	apiUnlock(d)
+	return r
+}
+
+// MapZero maps a zero page at va, as Map does (r is what Map would return),
+// and then zero pages at the other absent pages of [at, at+pages*4096), as
+// long as there are frames. mapped counts them all.
+//
+//go:nosplit
+func MapZero(id int, va, at uintptr, pages, prot int) (mapped, r int) {
+	if (va|at)&(arch.PageSize-1) != 0 || at < arch.PageSize || pages < 1 || pages > MaxMapZero ||
+		at >= userVATop || uintptr(pages)*arch.PageSize > userVATop-at ||
+		va < at || va-at >= uintptr(pages)*arch.PageSize || id <= 0 || id >= maxMMs {
+		return 0, 1
+	}
+	d := apiLock()
+	r = mapUserPage(id, va, prot, nil, 0)
+	if r == 0 {
+		mapped = 1
+	}
+	for i := 0; i < pages && (r == 0 || r == 2); i++ {
+		p := at + uintptr(i)*arch.PageSize
+		if p == va {
+			continue
 		}
-		if prot&ProtExec != 0 {
-			arch.CleanCode(uint64(p2v(pa)), arch.PageSize)
-		}
-		slot, ok, _ := walk(m.root, va, true)
-		if !ok {
-			freeFrame(pa)
-			r = 3
-		} else if *slot&arch.PTEValid != 0 {
-			freeFrame(pa)
-			r = 2
-		} else {
-			*slot = uint64(pa) | arch.PTEUser(prot&ProtWrite != 0, prot&ProtExec != 0)
-			arch.PTEStoreBarrier()
-			if prot&ProtExec != 0 {
-				arch.SyncCode()
-			}
-			m.pages++
-			userPages++
+		q := mapUserPage(id, p, prot, nil, 0)
+		if q == 0 {
+			mapped++
+		} else if q != 2 { // no frame left: the neighbours can wait
+			break
 		}
 	}
 	apiUnlock(d)
-	return r
+	return mapped, r
+}
+
+// MaxMapZero bounds one MapZero: the lock is held, with interrupts masked,
+// while the pages are zeroed.
+const MaxMapZero = 16
+
+// mapUserPage does the work of Map (lock held, arguments checked).
+//
+//go:nosplit
+func mapUserPage(id int, va uintptr, prot int, src unsafe.Pointer, n uintptr) int {
+	m := mmAt(id)
+	if !m.used {
+		return 1
+	}
+	if framesTotal-framesUsed < userReserveFrames {
+		userOOM++
+		return 3 // the kernel's reserve: a process cannot starve the runtime domain
+	}
+	slot, ok, _ := walk(m.root, va, true)
+	if !ok {
+		return 3
+	}
+	if *slot&arch.PTEValid != 0 {
+		return 2
+	}
+	var pa uintptr
+	if n == arch.PageSize { // all of the frame is overwritten: no need to clear it
+		if pa = allocFrameRaw(); pa != 0 {
+			arch.CopyPage(p2v(pa), uintptr(src))
+		}
+	} else if pa = allocFrame(); pa != 0 && n > 0 {
+		memmoveBytes(p2v(pa), uintptr(src), n)
+	}
+	if pa == 0 {
+		return 3
+	}
+	if prot&ProtExec != 0 {
+		arch.CleanCode(uint64(p2v(pa)), arch.PageSize)
+	}
+	*slot = uint64(pa) | arch.PTEUser(prot&ProtWrite != 0, prot&ProtExec != 0)
+	arch.PTEStoreBarrier()
+	if prot&ProtExec != 0 {
+		arch.SyncCode()
+	}
+	m.pages++
+	userPages++
+	return 0
 }
 
 //go:nosplit

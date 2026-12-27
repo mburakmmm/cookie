@@ -201,6 +201,7 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - Test süresi: x86-64 için KVM ile hızlı geliştirme döngüsü, takımların yan yana koşması.
 - Sonra en büyük birkaç neden. İlk aday: Debian'ın Go araçlarıyla derleme, 4 işlemci ve TCG'de Linux'tan ARM64'te 3,6, x86-64'te 7 kat yavaş; gerçek işlemcide (KVM) 16 kat (M12 raporu).
 - **Exit:** Hedef sayılar ölçümden sonra, düzeltmelerden önce yazılır ve tutturulur; doğruluk testlerinde gerileme yok.
+- **Hedefler (2026-12-27, ilk ölçümden sonra, düzeltmelerden önce):** Debian senaryoları (`scripts/m09run.sh`, gerçek işlemci, 4 CPU) toplamda Linux'un en fazla 2,5 katı, hiçbiri 4 katından fazla değil. Başlangıç ARM64: toplam 4,6×, en kötüsü 11,8× (Git). Ölçümler: `docs/m13/REPORT.md`.
 
 ## M14 — Gerçek donanım A (proje sahibi kararı, 2026-12-27)
 

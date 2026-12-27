@@ -293,19 +293,28 @@ func (m *addrSpace) faultAround(v vma, va uintptr) {
 		if fo >= size {
 			return
 		}
-		var page [pageSize]byte
+		var src unsafe.Pointer
 		if x != nil {
 			c := x.pages[int64(fo/pageSize)]
 			if c == nil {
 				continue // not cached: left to a real fault (no read-ahead here)
 			}
-			copy(page[:], pageBytes(c)[:min(size-fo, pageSize)])
-		} else if v.file.mem != nil {
-			copy(page[:], v.file.mem.read(int64(fo), pageSize))
+			src = unsafe.Pointer(&pageBytes(c)[0])
+			if size-fo < pageSize { // what lies past the end reads as zeros
+				var page [pageSize]byte
+				copy(page[:], pageBytes(c)[:size-fo])
+				src = unsafe.Pointer(&page[0])
+			}
 		} else {
-			copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
+			var page [pageSize]byte
+			if v.file.mem != nil {
+				copy(page[:], v.file.mem.read(int64(fo), pageSize))
+			} else {
+				copy(page[:], v.file.data[fo:min(size, fo+pageSize)])
+			}
+			src = unsafe.Pointer(&page[0])
 		}
-		switch shim.Map(m.id, p, v.prot, unsafe.Pointer(&page[0]), pageSize) {
+		switch shim.Map(m.id, p, v.prot, src, pageSize) {
 		case 0:
 			m.pagesMapped.Add(1)
 			faultAroundMapped.Add(1)
