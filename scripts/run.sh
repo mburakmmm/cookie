@@ -2,7 +2,8 @@
 # Boot the M00 image on QEMU virt, with ARCH=amd64 on q35 (TCG). Extra args are passed as kernel bootargs.
 # Env: TIMEOUT (seconds, default 120), LOG (raw serial log path), SMP, ACCEL,
 #      MACHINE (-M override), CPU (-cpu override), RNG=1 (virtio-rng device), QEMU_ARGS,
-#      MEM (guest RAM), INPUT (file fed to the serial console after INPUT_DELAY s),
+#      MEM (guest RAM), INPUT (file fed to the serial console INPUT_DELAY s after the
+#      start or, with INPUT_AFTER="<text>", once the console shows <text>),
 #      DISK (raw image: virtio-blk), NET=1 (virtio-net on QEMU user networking;
 #      NETFWD extra ",guestfwd=..." / ",hostfwd=..." options).
 #      EFI=1: boot through UEFI firmware (EDK2, the image as an EFI
@@ -67,7 +68,11 @@ if [ -n "${FEED:-}" ]; then
   python3 -I "$(dirname "$0")/feed.py" "$log.fifo" "$log.tmp" "$FEED" & feeder=$!
   "$QEMU" "${args[@]}" < "$log.fifo" >"$log.tmp" 2>&1 &
 elif [ -n "${INPUT:-}" ]; then
-  "$QEMU" "${args[@]}" < <(sleep "${INPUT_DELAY:-2}"; cat "$INPUT"; sleep "$timeout_s") >"$log.tmp" 2>&1 &
+  "$QEMU" "${args[@]}" < <(
+    if [ -n "${INPUT_AFTER:-}" ]; then # (firmware still running would take the input for itself)
+      for ((i = 0; i < timeout_s * 5; i++)); do grep -aqsF "$INPUT_AFTER" "$log.tmp" && break; sleep 0.2; done
+    else sleep "${INPUT_DELAY:-2}"; fi
+    cat "$INPUT"; sleep "$timeout_s") >"$log.tmp" 2>&1 &
 else
   "$QEMU" "${args[@]}" </dev/null >"$log.tmp" 2>&1 &
 fi

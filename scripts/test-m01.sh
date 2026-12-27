@@ -82,7 +82,7 @@ spawn boot no-entropy ACCEL="$QEMU_ACCEL" RNG=0 CPU=$CPU_OLD --
 later expect no-entropy-refused "$out/no-entropy.log" "FATAL: no entropy source" "[shim] POWEROFF" '!COOKIE-M00 RESULT'
 
 printf 'cookie-rx-line\n' > "$out/console-input.txt"
-spawn boot console INPUT="$out/console-input.txt" -- console
+spawn boot console INPUT="$out/console-input.txt" INPUT_AFTER="waiting for one line" -- console
 later expect console-rx-irq "$out/console.log" "${OK[@]}" 'got "cookie-rx-line\n"'
 
 spawn boot oom MEM=256M -- oom
