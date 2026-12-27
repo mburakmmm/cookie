@@ -39,6 +39,7 @@ type cpuState struct {
 	online    bool
 	idle      bool
 	polling   bool // idle, and watches pollKick
+	kicked    bool // was idle, has been woken and has not looked at the run queue yet
 	sgis      uint64
 	pollTicks uint64 // how long it does so before it sleeps
 	entries   uint64 // times this CPU took bigLock at trap entry (membarrier)
@@ -99,13 +100,27 @@ func unlockShim() {
 //
 //go:nosplit
 func kickIdle() (wake uint64) {
-	n := 0
+	// A CPU on its way takes a thread each; what it leaves is looked at again
+	// when it releases the lock.
+	n, coming := 0, uint64(0)
 	for i := nextIn(tsRunnable, 0); i >= 0; i = nextIn(tsRunnable, i+1) {
+		if n == 0 && coming == 0 {
+			for j := 0; j < onlineCPUs; j++ {
+				if cpuAt(j).kicked {
+					coming |= 1 << uint(j&63)
+				}
+			}
+		}
 		if t := th(i); t.allowed != 0 { // one of its own CPUs, not just any
-			wake |= kickIdleOf(t.allowed, 1)
+			if t.allowed&coming == 0 {
+				wake |= kickIdleOf(t.allowed, 1)
+			}
 			continue
 		}
 		n++
+	}
+	for ; coming != 0 && n > 0; coming &= coming - 1 {
+		n--
 	}
 	if n > 0 {
 		wake |= kickIdleOf(^uint64(0), n)
@@ -118,7 +133,7 @@ func kickIdleOf(cpus uint64, n int) (wake uint64) {
 	for i := 0; i < onlineCPUs && n > 0; i++ { // those that need no interrupt first
 		if c := cpuAt(i); c.polling && c.idle && i != thisCPU && cpus>>uint(i&63)&1 != 0 {
 			atomic.StoreUint32(&pollKick[i&(maxCPUs-1)].v, 1)
-			c.idle = false
+			c.idle, c.kicked = false, true
 			pollKicks++
 			n--
 		}
@@ -126,7 +141,7 @@ func kickIdleOf(cpus uint64, n int) (wake uint64) {
 	for i := 0; i < onlineCPUs && n > 0; i++ {
 		if i != thisCPU && cpus>>uint(i&63)&1 != 0 && cpuAt(i).online && cpuAt(i).idle {
 			wake |= 1 << uint(i&63)
-			cpuAt(i).idle = false // one kick per idle period
+			cpuAt(i).idle, cpuAt(i).kicked = false, true // one kick per idle period
 			n--
 		}
 	}
@@ -184,7 +199,7 @@ func pollIdle(at uint64) bool {
 	}
 	lockShim()
 	hit := irq || !c.idle // kicked, perhaps just now
-	c.polling, c.idle = false, false
+	c.polling, c.idle, c.kicked = false, false, false
 	if hit {
 		pollHits++
 	}
