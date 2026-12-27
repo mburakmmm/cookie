@@ -4,6 +4,7 @@
 #                                    Linux 6.12 differentials, short stress)
 #   nightly, m*-pass tags,   full   (the milestone gates: RUNS 5, serialised
 #   manual dispatch (input)          TCG, 600 s stress)
+# Both architectures run the same suites (ARCH=arm64, amd64).
 # A milestone is closed on a green full run (dispatch it before tagging).
 # CI results complement, never replace, the local evidence runs.
 name: m00
@@ -23,6 +24,12 @@ jobs:
   m00:
     runs-on: macos-15
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    env:
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
       - run: brew install qemu lld dtc llvm e2fsprogs
@@ -32,8 +39,8 @@ jobs:
       # verified by sha256 against tests/m07/packages.lock.
       - uses: actions/cache@v4
         with:
-          path: build/alpine
-          key: alpine-${{ hashFiles('tests/m07/packages.lock') }}
+          path: ${{ matrix.arch == 'arm64' && 'build/alpine' || 'build/amd64/alpine' }}
+          key: alpine-${{ matrix.arch }}-${{ hashFiles(matrix.arch == 'arm64' && 'tests/m07/packages.lock' || 'tests/m07/packages.amd64.lock') }}
       - name: select tier
         run: |
           t=quick
@@ -48,5 +55,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: m00-raw-logs
+          name: m00-raw-logs-${{ matrix.arch }}
           path: artifacts/logs/

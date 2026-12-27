@@ -1,5 +1,5 @@
 #!/bin/sh
-# Page-cache reclaim: cache a 96 MiB file, then have processes take more
+# Page-cache reclaim: cache a 160 MiB file, then have processes take more
 # than the free memory, within MemAvailable (which counts reclaimable
 # cache, as on Linux): the allocations must succeed by evicting the cache,
 # not OOM, and the file must read back intact afterwards (from disk).
@@ -8,7 +8,7 @@
 F=/var/tmp/reclaim.bin
 cached() { awk '/^Cached:/{print $2}' /proc/meminfo; }
 c0=$(cached)
-dd if=/dev/zero bs=1M count=96 2>/dev/null | tr '\0' 'c' > $F && sync
+dd if=/dev/zero bs=1M count=160 2>/dev/null | tr '\0' 'c' > $F && sync
 s1=$(sha256sum < $F | cut -c1-16)
 cat $F > /dev/null; c1=$(cached)
 [ $((c1 - c0)) -gt 60000 ] && echo "file cached: yes" || echo "file cached: no ($c0 -> $c1 kB)"

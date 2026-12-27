@@ -725,6 +725,26 @@ const MaxTasks = maxThreads
 // PANEnabled reports whether privileged access to EL0 memory faults.
 func PANEnabled() bool { return panEnabled }
 
+// enterMM and leaveMM give the calling thread the address space of a process
+// and take it away again. Others look at copyMM to know which CPUs may hold
+// translations of it (flushDone, FreeMM): it is set, and seen by them, before
+// the first access, and cleared only once the root is out of use.
+//
+//go:nosplit
+func enterMM(t *thread, id int) {
+	t.copyMM = id
+	arch.Barrier()
+	arch.SetRoot(mmRoot(id))
+}
+
+//go:nosplit
+func leaveMM(t *thread) {
+	d := arch.IRQSave() // a switch in between would load the root again
+	arch.SetRoot(rootValue(0))
+	t.copyMM = 0
+	arch.IRQRestore(d)
+}
+
 // CopyIn copies n bytes from user address src of mm into dst. It returns
 // the number of bytes copied (short on a fault: bad pointer, kernel
 // address, absent page). Runs without bigLock; the calling thread's TTBR0
@@ -739,11 +759,9 @@ func CopyIn(id int, dst unsafe.Pointer, src, n uintptr) uintptr {
 		return 0
 	}
 	t := (*thread)(unsafe.Pointer(uintptr(arch.Thread())))
-	t.copyMM = id
-	arch.SetRoot(mmRoot(id))
+	enterMM(t, id)
 	left := arch.CopyFromUser(uintptr(dst), src, n)
-	t.copyMM = 0
-	arch.SetRoot(rootValue(0))
+	leaveMM(t)
 	return n - left
 }
 
@@ -758,11 +776,9 @@ func CopyOut(id int, dst uintptr, src unsafe.Pointer, n uintptr) uintptr {
 		return 0
 	}
 	t := (*thread)(unsafe.Pointer(uintptr(arch.Thread())))
-	t.copyMM = id
-	arch.SetRoot(mmRoot(id))
+	enterMM(t, id)
 	left := arch.CopyToUser(dst, uintptr(src), n)
-	t.copyMM = 0
-	arch.SetRoot(rootValue(0))
+	leaveMM(t)
 	return n - left
 }
 
