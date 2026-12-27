@@ -1152,6 +1152,11 @@ func (k *Kernel) AddDisk(d BlockDevice) { k.addDisk(d, 254, letters("vd")) }
 // returns its name.
 func (k *Kernel) AddSCSIDisk(d BlockDevice) string { return k.addDisk(d, 8, letters("sd")) }
 
+// AddNVMeDisk registers namespace ns of the controller c, as nvme0n1...
+func (k *Kernel) AddNVMeDisk(d BlockDevice, c, ns int) string {
+	return k.addDisk(d, 259, func(int) string { return fmt.Sprintf("nvme%dn%d", c, ns) })
+}
+
 func letters(prefix string) func(int) string {
 	return func(i int) string { return prefix + string(rune('a'+i)) }
 }

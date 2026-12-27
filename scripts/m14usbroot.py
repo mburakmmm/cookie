@@ -11,27 +11,30 @@ ROOT_TYPE = uuid.UUID("4f68bce3-e8cd-4db1-96e7-fbcaf984b709")  # Linux root, x86
 MIB = 1 << 20
 
 
-def gpt(path, fs, size):
-    """A disk of the given size with fs as its only partition, at 1 MiB."""
-    n, sectors = os.path.getsize(fs), size // 512
-    entry = ROOT_TYPE.bytes_le + uuid.uuid4().bytes_le + struct.pack("<QQQ", 2048, 2048 + n // 512 - 1, 0) + "root".encode("utf-16le").ljust(72, b"\0")
-    entries = entry.ljust(128 * 128, b"\0")
+def table(d, parts):
+    """Writes a GPT with these partitions (first sector, sectors) on the disk
+    d, a bytearray."""
+    sectors, entries = len(d) // 512, b""
+    for i, (a, n) in enumerate(parts):
+        entries += ROOT_TYPE.bytes_le + uuid.uuid4().bytes_le + struct.pack("<QQQ", a, a + n - 1, 0) + ("part%d" % i).encode("utf-16le").ljust(72, b"\0")
+    entries = entries.ljust(128 * 128, b"\0")
     guid = uuid.uuid4().bytes_le
 
     def header(at, other, table):
         h = struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0, at, other, 34, sectors - 34, guid, table, 128, 128, zlib.crc32(entries))
         return (h[:16] + struct.pack("<I", zlib.crc32(h)) + h[20:]).ljust(512, b"\0")
-    with open(path, "wb") as f:
-        f.truncate(size)
-        f.seek(446)
-        f.write(struct.pack("<B3sB3sII", 0, b"", 0xee, b"", 1, sectors - 1))
-        f.seek(510)
-        f.write(b"\x55\xaa" + header(1, sectors - 1, 2) + entries)
-        f.seek((sectors - 33) * 512)
-        f.write(entries + header(sectors - 1, 1, sectors - 33))
-        f.seek(MIB)
-        with open(fs, "rb") as g:
-            shutil.copyfileobj(g, f)
+    struct.pack_into("<B3sB3sII", d, 446, 0, b"", 0xee, b"", 1, sectors - 1)
+    first, last = b"\x55\xaa" + header(1, sectors - 1, 2) + entries, entries + header(sectors - 1, 1, sectors - 33)
+    d[510:510 + len(first)] = first
+    d[-len(last):] = last
+
+
+def gpt(path, fs, size):
+    """A disk of the given size with fs as its only partition, at 1 MiB."""
+    d, b = bytearray(size), open(fs, "rb").read()
+    d[MIB:MIB + len(b)] = b
+    table(d, [(2048, len(b) // 512)])
+    open(path, "wb").write(d)
 
 
 def main():

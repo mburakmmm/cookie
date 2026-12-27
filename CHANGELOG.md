@@ -32,6 +32,13 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   and memory sticks, plugged in and pulled out at any time. A stick is
   `/dev/sda` and so on, and can hold the root file system. Not supported:
   other USB devices, UAS, blocks other than 512 bytes, more than one unit.
+- **New (x86-64):** the disks inside a PC: NVMe (`/dev/nvme0n1`) and SATA on
+  AHCI controllers (`/dev/sda`). **They are read-only** unless the kernel gets
+  the boot argument `cookie.disks=rw`. A command that is not answered within
+  30 s resets the controller and is repeated. Not supported: blocks other than
+  512 bytes, optical drives, port multipliers, RAID modes, disks plugged in
+  later.
+- **New:** a read that meets a bad sector returns what lies before its page.
 - **New:** partitions of disks with an MBR (the four primary ones).
 - **Fix:** `/dev/input`: no empty reports stay in the queue after
   `EVIOCGLED` and its like; a long packet is cut where Linux cuts it.

@@ -13,12 +13,12 @@ MODS = ["usb/common/usb-common", "usb/core/usbcore", "usb/host/xhci-hcd", "usb/h
 MIB = 1 << 20
 
 
-def modules():
+def modules(mods=MODS):
     ref = m10abi.reference()
-    have = {m: "%s/mods/%s.ko" % (ref, os.path.basename(m)) for m in MODS}
+    have = {m: "%s/mods/%s.ko" % (ref, os.path.basename(m)) for m in mods}
     missing = [m for m, p in have.items() if not os.path.exists(p)]
     if missing:
-        want = ["./usr/lib/modules/6.12.107+deb13-amd64/kernel/drivers/%s.ko.xz" % m for m in missing]
+        want = ["./usr/lib/modules/6.12.107+deb13-amd64/kernel/%s.ko.xz" % (m[1:] if m[0] == "/" else "drivers/" + m) for m in missing]
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["ar", "x", ref + "/k.deb", "data.tar.xz"], cwd=d, check=True)
             subprocess.run(["tar", "-xf", "data.tar.xz"] + want, cwd=d, check=True)

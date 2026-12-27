@@ -56,6 +56,18 @@ func (k *Kernel) blkReadLocked(t *Thread, b *blockDev, off int64, buf, n uint64)
 		p := make([]byte, length)
 		k.mu.Unlock()
 		err := b.dev.ReadAt(p, first)
+		if err != nil && length > pageSize { // a part that cannot be read does not take the pages before it along
+			good := 0
+			for ; good < length; good += pageSize {
+				if e := b.dev.ReadAt(p[good:min(good+pageSize, length)], first+int64(good)); e != nil {
+					err = e
+					break
+				}
+			}
+			if n := int64(good) - skip; n > 0 { // (the next round meets the error)
+				err, count = nil, min(count, n)
+			}
+		}
 		k.mu.Lock()
 		e := int64(0)
 		if err != nil {

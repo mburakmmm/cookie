@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"cookie/kernel/disks"
 	"cookie/kernel/linux"
 	knet "cookie/kernel/net"
 	"cookie/kernel/ps2"
@@ -248,7 +249,10 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 			}
 		}
 	}
+	powerDown := func() {}
 	runRootfsWith(tag, cpio, initPath, func(k *linux.Kernel) {
+		limit, _ := time.ParseDuration(os.Getenv("cookie.disk_timeout"))
+		powerDown = disks.Attach(k, os.Stdout, os.Getenv("cookie.disks") == "rw", limit)
 		hosts := usb.Attach(k, os.Stdout)
 		usb.Settle(hosts, 5*time.Second)
 		for _, b := range blks {
@@ -263,6 +267,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 			after(k)
 		}
 	})
+	powerDown()
 	for _, d := range shim.Devices() {
 		fmt.Printf("COOKIE-%s virtio %#x id=%d intid=%d irqs=%d\n", tag, d.PA, d.ID, d.INTID, shim.DevIRQs(d.PA))
 	}
