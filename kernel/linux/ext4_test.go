@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -582,5 +584,77 @@ func TestSharedMappingWriteback(t *testing.T) {
 	h = mountTest(t, img)
 	if b := h.read(h.dir().ents["f"]); b[3*4096+7] != 0xa5 || b[4*4096+9] != 0x5a {
 		t.Fatal("a store through the mapping was lost")
+	}
+}
+
+// A commit writes only the inodes that changed (inode.settled). Whatever is
+// done to a volume, a commit that looks at every inode again must find
+// nothing the one before it left out.
+func TestCommitMissesNoInode(t *testing.T) {
+	for _, bs := range []int{1024, 4096} {
+		img := mkfsExt4(t, bs, "32M")
+		h := mountTest(t, img)
+		rng := rand.New(rand.NewSource(int64(bs)))
+		var files []*inode
+		names := map[*inode]string{}
+		for step := 0; step < 1500; step++ {
+			var f *inode
+			if len(files) > 0 {
+				f = files[rng.Intn(len(files))]
+			}
+			switch op := rng.Intn(11); {
+			case f == nil || op == 0 && len(files) < 200:
+				n := fmt.Sprintf("f%d", step)
+				f = h.create(h.root, n, sIFREG|0644, pattern(rng.Intn(20000), step))
+				files, names[f] = append(files, f), n
+			case op == 1:
+				f.mode = f.mode&^0777 | uint32(rng.Intn(0777))
+			case op == 2:
+				f.uid = rng.Uint32()
+			case op == 3:
+				f.gid = rng.Uint32()
+			case op == 4:
+				f.atime = time.Unix(rng.Int63n(1<<33), rng.Int63n(1e9))
+			case op == 5:
+				f.mtime = f.mtime.Add(1)
+			case op == 6:
+				f.ctime = f.ctime.Add(time.Second)
+			case op == 7:
+				if err := h.fs.writeFile(f.x, rng.Int63n(200000), pattern(rng.Intn(9000)+1, step)); err != nil {
+					t.Fatal(err)
+				}
+			case op == 8:
+				f.x.flags ^= 0x80 // FS_NOATIME_FL
+			case op == 9 && len(files) > 20:
+				h.remove(h.root, names[f])
+				for k := range files {
+					if files[k] == f {
+						files = append(files[:k], files[k+1:]...)
+						break
+					}
+				}
+			}
+			if rng.Intn(12) != 0 {
+				continue
+			}
+			if err := h.fs.commit(); err != nil {
+				t.Fatal(err)
+			}
+			for _, i := range h.fs.inodes {
+				if !i.settled() {
+					t.Fatalf("step %d: inode %d is unsettled after a commit", step, i.x.no)
+				}
+				i.x.wroteOK = false
+			}
+			w := h.fs.io.inoW
+			if err := h.fs.commit(); err != nil {
+				t.Fatal(err)
+			}
+			if h.fs.io.inoW != w {
+				t.Fatalf("step %d: the commit had left out %d inodes", step, h.fs.io.inoW-w)
+			}
+		}
+		h.unmount()
+		fsck(t, img)
 	}
 }

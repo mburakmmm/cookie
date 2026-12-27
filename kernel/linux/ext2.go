@@ -114,6 +114,9 @@ type extInode struct {
 	fresh                      bool // never written: the on-disk inode starts zeroed
 	onOrphan                   bool
 	orphanNext                 uint32
+
+	wrote   inodeRecord // the on-disk inode as last written (settled)
+	wroteOK bool
 }
 
 func le16(b []byte) uint16 { return binary.LittleEndian.Uint16(b) }
@@ -1027,13 +1030,18 @@ func (fs *ext2FS) writeInode(i *inode) error {
 	fs.setInodeCsum(x, r)
 	if bytes.Equal(r, cur) {
 		fs.io.inoSkip++
+		x.wrote, x.wroteOK = i.recorded(), true
 		return nil // the disk already holds exactly these bytes
 	}
 	x.fresh = false
 	if fs.j != nil { // journal: the whole inode-table block joins the transaction
 		copy(cur, r)
 		fs.io.inoW++
-		return fs.metaWrite(uint32(loc/fs.bs), blk)
+		if err := fs.metaWrite(uint32(loc/fs.bs), blk); err != nil {
+			return err
+		}
+		x.wrote, x.wroteOK = i.recorded(), true
+		return nil
 	}
 	// Write the 512-byte sectors that hold the inode, from a copy of the
 	// cached block with the new bytes; the cache changes only on success.
@@ -1045,7 +1053,40 @@ func (fs *ext2FS) writeInode(i *inode) error {
 		return err
 	}
 	copy(cur, r)
+	x.wrote, x.wroteOK = i.recorded(), true
 	return nil
+}
+
+// inodeRecord is everything writeInode makes the on-disk inode from.
+// extInode.wrote keeps what it last wrote, so that a sync finds the inodes
+// that changed without encoding all of them, and without a mark at every
+// place that changes one, which could be forgotten (M13).
+type inodeRecord struct {
+	mode, uid, gid, nlink, rdev  uint32
+	atime, mtime, ctime          time.Time
+	target                       string
+	size                         int64
+	flags, blocks512, gen, xattr uint32
+	block                        [15]uint32
+	root                         [60]byte
+	orphanNext                   uint32
+	freed, onOrphan, isExt       bool
+}
+
+func (i *inode) recorded() inodeRecord {
+	x := i.x
+	return inodeRecord{i.mode, i.uid, i.gid, i.nlink, i.rdev, i.atime, i.mtime, i.ctime, i.target, x.size,
+		x.flags, x.blocks512, x.gen, x.xattr, x.block, x.root, x.orphanNext, x.freed, x.onOrphan, x.isExt}
+}
+
+// settled reports whether syncInode has nothing to write for i.
+func (i *inode) settled() bool {
+	x := i.x
+	if !x.wroteOK || x.fresh || x.extDirty || x.dirDirty || x.dirtyPg || x.wshared {
+		return false
+	}
+	w := &x.wrote
+	return x.size == w.size && i.mtime == w.mtime && i.atime == w.atime && *w == i.recorded()
 }
 
 // adopt gives a new VFS inode created in an ext2 directory its on-disk
@@ -1231,9 +1272,11 @@ func (fs *ext2FS) commit() error {
 	}
 	fs.syncing = true
 	defer func() { fs.syncing = false }()
-	nos := make([]uint32, 0, len(fs.inodes))
-	for no := range fs.inodes {
-		nos = append(nos, no)
+	nos := make([]uint32, 0, 64)
+	for no, i := range fs.inodes {
+		if !i.settled() {
+			nos = append(nos, no)
+		}
 	}
 	sort.Slice(nos, func(a, b int) bool { return nos[a] < nos[b] })
 	for _, no := range nos {
