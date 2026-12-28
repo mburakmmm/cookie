@@ -249,6 +249,8 @@ func (c *Card) Scan() ([]wlan.Network, error) {
 	return l, nil
 }
 
+// scanCommand is the order to search. While we are in a network the card goes
+// back to its channel after at most 120 ms, for as long.
 func (c *Card) scanCommand() []byte {
 	le, b := binary.LittleEndian, make([]byte, scanSize)
 	const priority = 6
@@ -257,6 +259,12 @@ func (c *Card) scanCommand() []byte {
 	le.PutUint16(g, 1<<1|1<<2|1<<7|1<<11)           // all networks, tell of the end, adapt the time, only listen
 	g[4], g[5], g[6], g[7], g[8] = 10, 10, 2, 8, 10 // ms where one asks; how many networks to expect
 	le.PutUint16(g[10:], 300)
+	if c.station != nil && c.station.Up() {
+		le.PutUint16(g[10:], 100)
+		for i := 12; i < 28; i += 4 {
+			le.PutUint32(g[i:], 120)
+		}
+	}
 	le.PutUint32(g[28:], priority)
 	g[32], g[33] = 110, 110 // ms to listen on a channel
 	h := g[36:]             // the channels

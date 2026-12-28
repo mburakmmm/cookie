@@ -9,15 +9,17 @@ import (
 )
 
 // NIC is a network card that a driver has given the kernel. The kernel has
-// one interface, eth0 (index 2): the first card is it, the others wait
-// until it is taken out.
+// one interface, eth0 (index 2), and one of the cards is it: the first, until
+// it has no cable (or, with Wi-Fi, no network) and another has.
 type NIC struct {
-	k      *Kernel
-	link   knet.Link
-	mac    [6]byte
-	info   NICInfo
-	on     bool // carrier
-	active atomic.Bool
+	k       *Kernel
+	link    knet.Link
+	mac     [6]byte
+	info    NICInfo
+	on      bool  // carrier
+	wifi    *wifi // nil: it has a cable
+	changes int   // of the carrier
+	active  atomic.Bool
 }
 
 // NICInfo is what /sys says about a card.
@@ -31,16 +33,46 @@ type NICInfo struct {
 // AddNIC registers a card, whose cable is plugged in. link.Send must not
 // wait for long.
 func (k *Kernel) AddNIC(link knet.Link, mac [6]byte, info NICInfo) *NIC {
-	n := &NIC{k: k, link: link, mac: mac, info: info, on: true}
+	n := &NIC{k: k, link: link, mac: mac, info: info, on: true, changes: 1}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.nics = append(k.nics, n)
-	if len(k.nics) == 1 {
-		k.useNIC(n)
-	} else {
-		fmt.Fprintf(k.log, "[linux] a second network card, %x: not used while eth0 is there\n", mac)
-	}
+	k.addNIC(n)
 	return n
+}
+
+func (k *Kernel) addNIC(n *NIC) {
+	k.nics = append(k.nics, n)
+	k.pickNIC()
+	if !n.active.Load() {
+		fmt.Fprintf(k.log, "[linux] another network card, %x: it is used when eth0 has no connection\n", n.mac)
+	}
+}
+
+// pickNIC makes the right card eth0.
+func (k *Kernel) pickNIC() {
+	var now, best *NIC
+	for _, n := range k.nics {
+		if n.active.Load() {
+			now = n
+		}
+		if n.on && (best == nil || best.wifi != nil && n.wifi == nil) {
+			best = n
+		}
+	}
+	switch {
+	case now != nil && (now.on || best == nil):
+		return
+	case best == nil && len(k.nics) > 0:
+		best = k.nics[0]
+	}
+	if now != nil {
+		k.dropNIC(now)
+	}
+	if best != nil {
+		k.useNIC(best)
+	} else {
+		k.anyChangedLocked()
+	}
 }
 
 // Input takes a frame that arrived; it is only read during the call.
@@ -52,15 +84,25 @@ func (n *NIC) Input(frame []byte) {
 
 // Carrier says whether the cable is plugged in, and how fast it is.
 func (n *NIC) Carrier(on bool, speed int, duplex string) {
+	n.k.mu.Lock()
+	defer n.k.mu.Unlock()
+	n.carrier(on, speed, duplex)
+}
+
+func (n *NIC) carrier(on bool, speed int, duplex string) {
 	k := n.k
-	k.mu.Lock()
-	defer k.mu.Unlock()
 	changed := on != n.on
 	n.on, n.info.Speed, n.info.Duplex = on, speed, duplex
-	if n.active.Load() && changed {
+	if !changed {
+		return
+	}
+	n.changes++
+	if n.active.Load() {
 		k.net.SetCarrier(on)
 		k.nlLinkChanged(rtmNewlink)
 	}
+	k.pickNIC()
+	k.anyChangedLocked()
 }
 
 // Remove: the card is gone.
@@ -71,20 +113,25 @@ func (n *NIC) Remove() {
 	for i, x := range k.nics {
 		if x == n {
 			k.nics = append(k.nics[:i:i], k.nics[i+1:]...)
+			break
 		}
 	}
-	if !n.active.Swap(false) {
-		return
+	if n.wifi != nil {
+		k.wifiEnd(n.wifi)
 	}
+	if n.active.Load() {
+		k.dropNIC(n)
+		k.pickNIC()
+		k.anyChangedLocked()
+	}
+}
+
+func (k *Kernel) dropNIC(n *NIC) {
+	n.active.Store(false)
 	k.net.SetLink(nil, [6]byte{})
 	k.nlLinkChanged(rtmDellink)
 	k.netNIC = false
 	k.sysNICs(n, nil)
-	if len(k.nics) > 0 {
-		k.useNIC(k.nics[0])
-	} else {
-		k.anyChangedLocked()
-	}
 }
 
 func (k *Kernel) useNIC(n *NIC) {
@@ -135,4 +182,14 @@ func (k *Kernel) sysEth(n *NIC) (dev, class *inode) {
 		dev = k.staticDir(map[string]*inode{p[i]: dev})
 	}
 	return dev, link("../../devices/" + strings.Join(p, "/") + "/net/eth0")
+}
+
+// activeNIC is the card that is eth0, if there is one.
+func (k *Kernel) activeNIC() *NIC {
+	for _, n := range k.nics {
+		if n.active.Load() {
+			return n
+		}
+	}
+	return nil
 }

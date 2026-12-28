@@ -116,11 +116,7 @@ type Card struct {
 	undo []func() error // what it takes to leave the channel
 
 	station *wlan.Station
-	k       *linux.Kernel
-	info    linux.NICInfo
-	nicMu   sync.Mutex
-	nic     *linux.NIC
-	input   atomic.Pointer[linux.NIC]
+	nic     atomic.Pointer[linux.NIC]
 
 	scanning sync.Mutex
 	scanned  chan bool
@@ -177,7 +173,7 @@ func Attach(k *linux.Kernel, log io.Writer) (cards []*Card) {
 			continue
 		}
 		c.reg = reg
-		c.attach(k, &d)
+		c.attach()
 		if err = c.start(d.Open); err == nil {
 			err = c.setup()
 		}
@@ -187,11 +183,7 @@ func Attach(k *linux.Kernel, log io.Writer) (cards []*Card) {
 			continue
 		}
 		c.logf("%s, firmware %s, %d channels", m.name, c.fw.name, len(c.allowed))
-		if l, err := c.Scan(); err != nil {
-			c.logf("%v", err)
-		} else {
-			c.logf("%d access points in reach", len(l))
-		}
+		c.register(k, &d)
 		cards = append(cards, c)
 	}
 	return
@@ -429,6 +421,7 @@ func (c *Card) fail(err error) {
 	}
 	c.answered(reply{err: err})
 	c.logf("%v", err)
+	go c.unregister() // (whoever noticed may hold what that needs)
 }
 
 // receive takes the buffers that are full.

@@ -7,11 +7,21 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
-- **Work in progress (x86-64):** the kernel drives Intel's Wi-Fi 6 card
-  AX200: it finds the networks around and joins one with WPA2. Tried on the
-  real card: address by DHCP, downloads from the internet at 18 Mbit/s (it
-  uses the old rates, up to 54 Mbit/s). Nothing in the system can ask for a
-  network yet.
+- **New (x86-64):** Wi-Fi with Intel's AX200, for networks with WPA2 and open
+  ones. Programs use Linux's nl80211 (generic netlink, new too): search, join
+  with the key of the password (the kernel does the handshake), leave, and
+  hear of what happens; iw(8) works for that. Tried on the real card with
+  Cookie OS: 18 Mbit/s, no packet lost, also while it searches. Not there
+  yet: the fast rates (it uses the old ones, up to 54 Mbit/s), WPA3, searching
+  for a name or on some channels only, station information (`iw link` ends
+  with an error after it showed the network). The card needs Intel's
+  firmware file, `/lib/firmware/iwlwifi-cc-a0-77.ucode`.
+- **Changed:** with several network cards, eth0 is one that has a connection
+  (one with a cable first), and another only when that one's is gone. It was
+  the first card, until it was taken out. New: `carrier_changes` in
+  `/sys/class/net`.
+- **Fixed:** a netlink socket that nobody reads could take all memory; it now
+  loses messages with ENOBUFS, as on Linux, from 4 MiB.
 - **Fixed:** connecting a UDP socket to where there is no way failed only
   when sending. Programs use this to choose among a name's addresses, and
   took IPv6 in networks that have it only inside. The socket now also tells

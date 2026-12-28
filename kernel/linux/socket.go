@@ -902,6 +902,13 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 	if r, ok := s.ops.(*rawSock); ok && level != solSocket {
 		return r.setsockopt(level, name, b)
 	}
+	if nl, ok := s.ops.(*netlinkSock); ok && level == solNetlink && (name == netlinkAddMembership || name == netlinkDropMembership) {
+		v, e := ival()
+		if e != 0 {
+			return e
+		}
+		return nl.member(uint32(v), name == netlinkAddMembership)
+	}
 	switch {
 	case level == solSocket && name == soBindtodevice && (s.family == afInet || s.family == afInet6):
 		// With one NIC and loopback, eth0 is where every non-loopback

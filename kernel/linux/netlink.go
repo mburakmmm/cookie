@@ -60,6 +60,8 @@ type netlinkSock struct {
 	portID uint32
 	groups uint32
 	q      [][]byte // queued datagrams (one per reply or notification)
+	held   int      // bytes in q
+	lost   bool     // more than fits: the next recv says ENOBUFS
 }
 
 // nlNet is the kernel-side netlink state the stack does not keep.
@@ -68,14 +70,15 @@ type nlNet struct {
 	loAddr   bool   // 127.0.0.1/8 on lo (added, or lo brought up: as Linux)
 	gwMetric uint32 // RTA_PRIORITY of the default route
 	nextPort uint32
+	wiphys   uint32 // Wi-Fi cards so far
 }
 
 func (k *Kernel) newNetlink(t *Thread, typ, proto int) (*netlinkSock, int64) {
 	if typ != sockRaw && typ != sockDgram {
 		return nil, -ESOCKTNOSUPPORT
 	}
-	if proto != netlinkRoute {
-		return nil, -EPROTONOSUPPORT // NETLINK_ROUTE only (no uevent, audit, generic...)
+	if proto != netlinkRoute && proto != netlinkGeneric {
+		return nil, -EPROTONOSUPPORT // (no uevent, audit...)
 	}
 	n := &netlinkSock{k: k, proto: proto}
 	k.nl.socks = append(k.nl.socks, n)
@@ -88,7 +91,7 @@ func (n *netlinkSock) autobind(pid int) {
 	}
 	used := func(id uint32) bool {
 		for _, o := range n.k.nl.socks {
-			if o.portID == id {
+			if o.portID == id && o.proto == n.proto {
 				return true
 			}
 		}
@@ -120,7 +123,7 @@ func (n *netlinkSock) bind(t *Thread, a []byte) int64 {
 		return -EINVAL
 	}
 	pid, groups := le32(a[4:]), le32(a[8:])
-	if groups&^(rtmgrpLink|rtmgrpIPv4Ifaddr|rtmgrpIPv4Route) != 0 {
+	if groups&^n.known() != 0 {
 		return -EOPNOTSUPP // other multicast groups carry nothing here
 	}
 	if pid != 0 {
@@ -128,7 +131,7 @@ func (n *netlinkSock) bind(t *Thread, a []byte) int64 {
 			return -EINVAL
 		}
 		for _, o := range n.k.nl.socks {
-			if o != n && o.portID == pid {
+			if o != n && o.portID == pid && o.proto == n.proto {
 				return -EADDRINUSE
 			}
 		}
@@ -140,9 +143,39 @@ func (n *netlinkSock) bind(t *Thread, a []byte) int64 {
 	return 0
 }
 
+// known are the multicast groups that there are, one bit each.
+func (n *netlinkSock) known() uint32 {
+	if n.proto == netlinkGeneric {
+		return genlGroups
+	}
+	return rtmgrpLink | rtmgrpIPv4Ifaddr | rtmgrpIPv4Route
+}
+
+// member joins the group of this number, or leaves it.
+func (n *netlinkSock) member(group uint32, in bool) int64 {
+	if group < 1 || group > 32 || n.known()>>(group-1)&1 == 0 {
+		return -EINVAL
+	}
+	if n.groups &^= 1 << (group - 1); in {
+		n.groups |= 1 << (group - 1)
+	}
+	return 0
+}
+
+// put queues a datagram; one that is not read must not take all memory.
+func (n *netlinkSock) put(d []byte) {
+	const most = 4 << 20
+	if n.held+len(d) > most {
+		n.lost = true
+		return
+	}
+	n.held += len(d)
+	n.q = append(n.q, d)
+}
+
 func (n *netlinkSock) ready() uint32 {
 	r := uint32(epollOut)
-	if len(n.q) > 0 {
+	if len(n.q) > 0 || n.lost {
 		r |= epollIn
 	}
 	return r
@@ -160,13 +193,18 @@ func (n *netlinkSock) close() {
 }
 
 func (n *netlinkSock) recv(k *Kernel, t *Thread, f *openFile, s *socket, size, flags int) ([]byte, []byte, int, int64) {
-	ok, e := k.waitSock(t, f, flags&msgDontwait != 0, s.rcvtimeo, func() bool { return len(n.q) > 0 })
+	ok, e := k.waitSock(t, f, flags&msgDontwait != 0, s.rcvtimeo, func() bool { return len(n.q) > 0 || n.lost })
 	if !ok {
 		return nil, nil, 0, e
+	}
+	if n.lost {
+		n.lost = false
+		return nil, nil, 0, -ENOBUFS
 	}
 	d := n.q[0]
 	if flags&msgPeek == 0 {
 		n.q = n.q[1:]
+		n.held -= len(d)
 	}
 	from := make([]byte, 12) // the kernel: port 0, no groups
 	binary.LittleEndian.PutUint16(from, afNetlink)
@@ -184,7 +222,11 @@ func (n *netlinkSock) send(t *Thread, b []byte, to []byte) int64 {
 		if l < 16 || off+l > len(b) {
 			break
 		}
-		n.k.nlRequest(t, n, b[off:off+l])
+		if n.proto == netlinkGeneric {
+			n.k.genlRequest(t, n, b[off:off+l])
+		} else {
+			n.k.nlRequest(t, n, b[off:off+l])
+		}
 		off += (l + 3) &^ 3
 	}
 	n.k.anyChangedLocked()
@@ -248,7 +290,7 @@ func (k *Kernel) nlErr(n *netlinkSock, req []byte, errno int64) {
 	body := make([]byte, 4, 20)
 	put32(body, uint32(int32(errno)))
 	body = append(body, req[:16]...)
-	n.q = append(n.q, newNlMsg(nlmsgError, 0, le32(req[8:]), n.portID, body).bytes())
+	n.put(newNlMsg(nlmsgError, 0, le32(req[8:]), n.portID, body).bytes())
 }
 
 // --- the model ---
@@ -399,8 +441,8 @@ func (k *Kernel) nlRouteMsg(typ, flags uint16, seq, pid uint32, rt nlRoute) []by
 // nlNotify sends a change to the sockets in group.
 func (k *Kernel) nlNotify(group uint32, msg func(seq, pid uint32) []byte) {
 	for _, s := range k.nl.socks {
-		if s.groups&group != 0 {
-			s.q = append(s.q, msg(0, 0))
+		if s.proto == netlinkRoute && s.groups&group != 0 {
+			s.put(msg(0, 0))
 		}
 	}
 }
@@ -427,7 +469,7 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 			d = append(d, done.bytes()...)
 		}
 		if len(d) > 0 {
-			n.q = append(n.q, d)
+			n.put(d)
 		}
 	}
 	result := func(e int64) {

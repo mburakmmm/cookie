@@ -47,6 +47,7 @@ type Network struct {
 	RSN      []byte // its element, as it was
 	Rates    []byte // in 500 kbit/s; the high bit: everyone must know it
 	DTIM     int    // every so many beacons come messages for all
+	Elements []byte // all of them, up to the first broken one
 }
 
 const (
@@ -86,7 +87,9 @@ func ParseBeacon(b []byte, channel, signal int) (n Network, ok bool) {
 	n.Caps = binary.LittleEndian.Uint16(b[34:])
 	private, bad, named := b[34]&0x10 != 0, false, false
 	// (what follows a broken element is lost; many send rubbish at the end)
+	whole := 0
 	elements(b[36:], func(id byte, d []byte) {
+		whole += 2 + len(d)
 		switch {
 		case id == elementSSID && !named:
 			if named = true; len(d) > 32 {
@@ -110,6 +113,7 @@ func ParseBeacon(b []byte, channel, signal int) (n Network, ok bool) {
 	if private && n.Security == Open {
 		n.Security = WEP
 	}
+	n.Elements = append([]byte{}, b[36:36+whole]...)
 	return n, named && !bad
 }
 

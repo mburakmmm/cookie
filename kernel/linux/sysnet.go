@@ -77,11 +77,18 @@ func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
 	is("netdev_group", "%d", 0)
 	is("uevent", "%s", fmt.Sprintf("INTERFACE=%s\nIFINDEX=%d", pick("lo", "eth0"), idx))
 	nic := func() (speed any, duplex string) { // of the card at the time of the question
-		if len(k.nics) == 0 || k.nics[0].info.Speed == 0 || !k.net.Carrier() {
+		n := k.activeNIC()
+		if n == nil || n.info.Speed == 0 || !k.net.Carrier() {
 			return -1, "unknown"
 		}
-		return k.nics[0].info.Speed, k.nics[0].info.Duplex
+		return n.info.Speed, n.info.Duplex
 	}
+	file("carrier_changes", "%d", func(bool) any {
+		if n := k.activeNIC(); !lo && n != nil {
+			return n.changes
+		}
+		return 0
+	})
 	file("carrier", "%d", func(up bool) any {
 		if !up {
 			return nil
