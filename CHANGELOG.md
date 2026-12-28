@@ -57,11 +57,12 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **New:** partitions of disks with an MBR (the four primary ones).
 - **Fix:** `/dev/input`: no empty reports stay in the queue after
   `EVIOCGLED` and its like; a long packet is cut where Linux cuts it.
-- **Known issue (x86-64):** in QEMU with two CPUs, about one in ten to
-  fifteen starts of the live system with the desktop ended in a kernel panic
-  ("exception while this CPU holds the shim lock", address
-  0xffffc000cccccccc). Four bytes of a page of memory that was free had been
-  written to. The cause is not known yet.
+- **Known issue (x86-64, QEMU without KVM only):** now and then the live
+  system stops with "exception while this CPU holds the shim lock" at
+  0xffffc000cccccccc. This is a bug of QEMU's CPU emulation, not of the
+  kernel: an 80-bit x87 store over the end of a page writes into memory of
+  somebody else (docs/m12/qemu-x87; Linux 6.12 is hit as well). It does not
+  happen on a real CPU.
 
 ## 0.1.8
 
