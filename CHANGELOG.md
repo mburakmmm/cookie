@@ -15,8 +15,8 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   are found (ELAN0504; SYNA7DB5 is in the same machines' description and was
   not tried). The driver was run on the real hardware as a program on Linux
   (it answers, tells what it is and takes its settings), and then in Cookie OS
-  on the machine: pointer, taps, clicks and dragging work. **Not confirmed
-  there yet: scrolling with two fingers, and that the interrupt comes** (without
+  on the machine: pointer, taps, clicks, dragging and scrolling with two
+  fingers work. **Not confirmed there yet: that the interrupt comes** (without
   it the driver asks the touchpad 100 times a second).
 - evdev knows slots (`ABS_MT_*`, `EVIOCGMTSLOTS`), as Linux: before, a device
   that tells several fingers lost some of their movements.
