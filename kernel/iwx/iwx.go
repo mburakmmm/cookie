@@ -11,12 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
 
 	"cookie/arch"
 	"cookie/kernel/event"
+	"cookie/kernel/wlan"
 	"cookie/shim"
 )
 
@@ -30,6 +32,7 @@ const (
 	regPrphWAddr, regPrphRAddr     = 0x444, 0x448
 	regPrphWData, regPrphRData     = 0x44c, 0x450
 	regMemRAddr, regMemRData       = 0x40c, 0x41c
+	regWrite                       = 0x460  // the next command; the queue's number is above
 	regRxFree                      = 0x1c80 // the end of the empty buffers
 	regFHCause, regFHMask          = 0x2800, 0x2804
 	regHWCause, regHWMask          = 0x2808, 0x280c
@@ -83,6 +86,8 @@ type Files interface {
 
 // Card is one that works.
 type Card struct {
+	Address [6]byte
+
 	name string
 	log  io.Writer
 	fw   *firmware
@@ -100,6 +105,21 @@ type Card struct {
 	fhMask, hwMask uint32
 	alive          chan error
 	dead           atomic.Bool
+
+	sending    sync.Mutex
+	out, outPA uintptr // the command on its way
+	cmdAt      uint32
+	replies    chan reply
+	ready      chan struct{}
+
+	tx, rx             uint32 // antennas
+	has5GHz, regulated bool
+	allowed            []uint8 // channels
+
+	scanning sync.Mutex
+	scanned  chan bool
+	found    sync.Mutex
+	networks map[[6]byte]wlan.Network // while it searches
 }
 
 func (c *Card) logf(f string, a ...any) {
@@ -136,7 +156,7 @@ func Attach(files Files, log io.Writer) (cards []*Card) {
 			fmt.Fprintf(log, "[wifi] %s: no driver for this Intel card, %04x\n", d.Name(), d.Device)
 			continue
 		}
-		c := &Card{name: d.Name(), log: log, alive: make(chan error, 1)}
+		c := &Card{name: d.Name(), log: log, alive: make(chan error, 1), replies: make(chan reply, 4), ready: make(chan struct{}, 1), scanned: make(chan bool, 1)}
 		b, err := files.ReadFirmware(m.firmware, maxFile)
 		if err == nil {
 			c.fw, err = parseFirmware(b)
@@ -151,12 +171,20 @@ func Attach(files Files, log io.Writer) (cards []*Card) {
 			continue
 		}
 		c.reg = reg
-		if err := c.start(d.Open); err != nil {
+		if err = c.start(d.Open); err == nil {
+			err = c.setup()
+		}
+		if err != nil {
 			c.logf("%s: %v", m.name, err)
 			c.stop()
 			continue
 		}
-		c.logf("%s, firmware %s", m.name, c.fw.name)
+		c.logf("%s, firmware %s, %d channels", m.name, c.fw.name, len(c.allowed))
+		if l, err := c.Scan(); err != nil {
+			c.logf("%v", err)
+		} else {
+			c.logf("%d access points in reach", len(l))
+		}
 		cards = append(cards, c)
 	}
 	return
@@ -186,7 +214,7 @@ func (c *Card) start(open func() *uint32) error {
 // memory takes what the card and we share.
 func (c *Card) memory() error {
 	page := func(pa, va *uintptr) bool { *pa, *va = shim.DMAAlloc(); return *pa != 0 }
-	ok := page(&c.contextPA, &c.context) && page(&c.freePA, &c.free) && page(&c.usedPA, &c.used) && page(&c.statPA, &c.stat)
+	ok := page(&c.contextPA, &c.context) && page(&c.freePA, &c.free) && page(&c.usedPA, &c.used) && page(&c.statPA, &c.stat) && page(&c.outPA, &c.out)
 	for i := range c.buf {
 		ok = ok && page(&c.buf[i].pa, &c.buf[i].va)
 	}
@@ -336,6 +364,9 @@ func (c *Card) load() error {
 	}
 	select {
 	case err := <-c.alive:
+		if err == nil {
+			c.mask(fhAll, hwAll)
+		}
 		return err
 	case <-time.After(2 * time.Second):
 		return fmt.Errorf("the firmware does not start (control %#x, causes %#x %#x, buffers %d)", c.rd(regControl), c.rd(regFHCause), c.rd(regHWCause), *(*uint16)(unsafe.Pointer(c.stat)))
@@ -389,6 +420,7 @@ func (c *Card) fail(err error) {
 	case c.alive <- err:
 	default:
 	}
+	c.answered(reply{err: err})
 	c.logf("%v", err)
 }
 
@@ -419,14 +451,38 @@ func (c *Card) packets(b []byte) {
 		if head == 0x55550000 || n < 4 || 4+n > len(b) || b[4]|b[5]|b[6]|b[7]&0x7f == 0 {
 			return
 		}
-		c.message(b[5], b[4], b[8:4+n])
+		if d := b[8 : 4+n]; b[7] == 0 { // an answer, of the queue of commands
+			r := reply{at: b[6], data: append([]byte{}, d...)}
+			if b[5]&failed != 0 {
+				r.err = fmt.Errorf("the firmware refuses command %#x:%#x", b[5]&^failed, b[4])
+			}
+			c.answered(r)
+		} else {
+			c.message(b[5], b[4], d)
+		}
 		b = b[min((4+n+63)&^63, len(b)):]
 	}
 }
 
 func (c *Card) message(group, code uint8, d []byte) {
 	le := binary.LittleEndian
-	if group == 0 && code == aliveCode {
+	if group > groupLong {
+		return
+	}
+	switch code {
+	case msgInitComplete:
+		select {
+		case c.ready <- struct{}{}:
+		default:
+		}
+	case msgFrame:
+		c.frame(d)
+	case msgScanDone:
+		select {
+		case c.scanned <- len(d) >= 8 && d[6] == 1:
+		default:
+		}
+	case aliveCode:
 		var err error
 		if len(d) < 116 {
 			err = fmt.Errorf("the firmware's first message has %d bytes", len(d))
@@ -439,9 +495,7 @@ func (c *Card) message(group, code uint8, d []byte) {
 		case c.alive <- err:
 		default:
 		}
-		return
 	}
-	c.logf("message %#x:%#x, %d bytes", group, code, len(d))
 }
 
 // stop turns the card off; it then no longer touches memory.

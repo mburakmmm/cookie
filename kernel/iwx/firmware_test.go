@@ -12,13 +12,6 @@ func record(typ uint32, d []byte) []byte {
 	return append(b, make([]byte, -len(d)&3)...)
 }
 
-func words(l ...uint32) (b []byte) {
-	for _, w := range l {
-		b = binary.LittleEndian.AppendUint32(b, w)
-	}
-	return
-}
-
 func file(records ...[]byte) []byte {
 	b := append(words(0, fileMagic), make([]byte, fileHeader-8)...)
 	copy(b[8:], "test")

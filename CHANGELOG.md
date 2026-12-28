@@ -7,8 +7,9 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
-- **Work in progress (x86-64):** the kernel starts the firmware of Intel's
-  Wi-Fi 6 card AX200, tried on the real card. There is no Wi-Fi yet.
+- **Work in progress (x86-64):** the kernel starts Intel's Wi-Fi 6 card
+  AX200 and finds the networks around, tried on the real card. It cannot
+  join one yet.
 
 ## 0.1.9
 
