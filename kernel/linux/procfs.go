@@ -213,7 +213,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		root = r
 		root.parent = root
 		mExt = &fs.volume
-	case "vfat":
+	case "vfat", "exfat":
 		dev, e := k.blockSource(t, src)
 		if e != 0 {
 			return e
@@ -231,9 +231,14 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 			}
 		}
 		o, err := parseFatOptions(opts, t.p)
+		mountFat := k.mountFat
+		if fstype == "exfat" {
+			o, err = parseExfatOptions(opts, t.p)
+			mountFat = k.mountExfat
+		}
 		var fs *fatFS
 		if err == nil {
-			fs, root, err = k.mountFat(dev, k.diskID(dev), flags&msRdonly != 0, o)
+			fs, root, err = mountFat(dev, k.diskID(dev), flags&msRdonly != 0, o)
 		}
 		if err != nil {
 			fmt.Fprintf(k.log, "[linux] mount %s %s: %v\n", fstype, src, err)
@@ -684,7 +689,7 @@ func (k *Kernel) procRoot() *inode {
 		"mounts":     k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
 		"partitions": k.dynFile(procPartitions, 0444),
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
-			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n"
+			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n\texfat\n"
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444),

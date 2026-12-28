@@ -50,7 +50,7 @@ const (
 	soundTick    = 4 * time.Millisecond
 	soundAhead   = 20 * soundRate / 1000 // frames between the card and the mixer, at first
 	soundMost    = 5 * soundAhead        // when the mixer has come late: at most
-	soundStuck   = 10 * time.Second // a card that does not move
+	soundStuck   = 10 * time.Second      // a card that does not move
 	soundLinger  = 2 * time.Second       // the card goes on without a program
 	playSubs     = 16
 	captureSubs  = 8
@@ -80,24 +80,24 @@ type soundDir struct {
 
 // pcmFile is an open subdevice.
 type pcmFile struct {
-	d         *soundDir
-	f         *openFile
-	n         int // of the subdevice
-	state     int
-	buf       *shmObj
-	size      uint64 // of the buffer, frames
-	period    uint64
-	appl, hw  uint64 // positions, below boundary
-	boundary  uint64
-	availMin  uint64
-	start     uint64
-	stop      uint64
-	tstamp    uint32 // mode
-	clock     uint32
-	trigger   time.Duration
-	at        time.Duration // of the last look
-	availMax  uint64
-	rw        bool // the buffer is not for mapping
+	d        *soundDir
+	f        *openFile
+	n        int // of the subdevice
+	state    int
+	buf      *shmObj
+	size     uint64 // of the buffer, frames
+	period   uint64
+	appl, hw uint64 // positions, below boundary
+	boundary uint64
+	availMin uint64
+	start    uint64
+	stop     uint64
+	tstamp   uint32 // mode
+	clock    uint32
+	trigger  time.Duration
+	at       time.Duration // of the last look
+	availMax uint64
+	rw       bool // the buffer is not for mapping
 }
 
 // AttachSound makes a card known; there is one.

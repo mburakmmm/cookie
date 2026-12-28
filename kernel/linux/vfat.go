@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// vfat: FAT12/16/32 with long names, read and write, on the shared page
+// vfat (and, with exfat.go, exFAT): FAT12/16/32 with long names, read and write, on the shared page
 // cache (volume.go). The EFI system partition is FAT, so this is how an
 // installed system puts a new kernel image there (M08, A/B updates).
 // Written from the FAT specification (Microsoft FAT32 File System
@@ -83,7 +83,8 @@ type fatFS struct {
 	wasDirty bool              // the volume was not cleanly unmounted before
 	nextNo   uint32
 	syncing  bool
-	wrote    bool // something was written since the last flush
+	wrote    bool   // something was written since the last flush
+	ex       *exfat // set on exFAT (exfat.go)
 }
 
 // fatNode is the vfat side of an inode.
@@ -94,6 +95,9 @@ type fatNode struct {
 	raw     [32]byte // the short entry as last read or written
 	created time.Time
 	attr    byte
+	valid   int64  // exFAT: what follows was never written (filled)
+	count   uint32 // exFAT: how many clusters, until chain is loaded
+	whole   bool   // exFAT: they are in one piece, and not in the FAT
 
 	// Directories: their bytes in memory and as on disk, and the place of
 	// each name.
@@ -113,10 +117,16 @@ type fatSlot struct {
 	lfn    []byte
 	short  [11]byte
 	lcase  byte
-	pinned bool // reserved for a name about to be linked
+	pinned bool   // reserved for a name about to be linked
+	set    []byte // exFAT: all of them, and nothing of the above
 }
 
-func (s *fatSlot) n() int { return len(s.lfn)/32 + 1 }
+func (s *fatSlot) n() int {
+	if s.set != nil {
+		return len(s.set) / 32
+	}
+	return len(s.lfn)/32 + 1
+}
 
 func (fs *fatFS) clusterSize() int64 { return int64(fs.spc) * fs.bs }
 
@@ -256,12 +266,12 @@ func (fs *fatFS) attach(i *inode, n *fatNode) {
 func (fs *fatFS) fail(format string, a ...any) error {
 	fs.errs++
 	msg := fmt.Sprintf(format, a...)
-	fmt.Fprintf(fs.k.log, "[linux] FAT-fs error: %s\n", msg)
+	fmt.Fprintf(fs.k.log, "[linux] %s-fs error: %s\n", fs.name, msg)
 	err := fmt.Errorf("%w: %s", errFat, msg)
 	if !fs.opts.errContinue && !fs.readOnly {
 		fs.readOnly = true
 		fs.failed = err // changes in memory will not reach the disk: sync reports it
-		fmt.Fprintf(fs.k.log, "[linux] FAT-fs: filesystem has been set read-only\n")
+		fmt.Fprintf(fs.k.log, "[linux] %s-fs: filesystem has been set read-only\n", fs.name)
 	}
 	return err
 }
@@ -332,6 +342,15 @@ func (fs *fatFS) alloc(prev uint32) (uint32, error) {
 	if prev != 0 {
 		c = prev + 1
 	}
+	if fs.ex != nil {
+		if c = fs.exFree(c); c == 0 {
+			return 0, fs.fail("free cluster count %d is wrong", fs.free)
+		}
+		fs.exMark(c, true)
+		fs.free--
+		fs.hint = c + 1
+		return c, nil // (grow links it)
+	}
 	for range fs.clusters {
 		if !fs.valid(c) {
 			c = 2
@@ -354,6 +373,19 @@ func (fs *fatFS) alloc(prev uint32) (uint32, error) {
 func (fs *fatFS) loadChain(x *extInode) error {
 	n := x.fat
 	if n.loaded || n.fixed {
+		return nil
+	}
+	if fs.ex != nil {
+		if root := x.no == fatRootIno; root || n.count > 0 {
+			ch, err := fs.exChain(n.start, n.count, n.whole)
+			if errors.Is(err, errFat) {
+				return fs.fail("inode %d: %v", x.no, err)
+			} else if err != nil {
+				return err
+			}
+			n.chain = ch
+		}
+		n.loaded = true
 		return nil
 	}
 	var ch []uint32
@@ -382,6 +414,12 @@ func (fs *fatFS) grow(x *extInode) error {
 		prev = n.chain[len(n.chain)-1]
 	}
 	c, err := fs.alloc(prev)
+	if err == nil && fs.ex != nil {
+		if err = fs.exGrow(n, c); err != nil {
+			fs.exMark(c, false)
+			fs.free++
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -395,6 +433,9 @@ func (fs *fatFS) bmap(x *extInode, fb int64, alloc bool) (uint32, error) {
 		return 0, err
 	}
 	n, idx := x.fat, fb/int64(fs.spc)
+	if !alloc && fb*fs.bs >= x.filled() && fb*fs.bs < x.size {
+		return 0, nil // never written: as a hole
+	}
 	for idx >= int64(len(n.chain)) {
 		if !alloc {
 			if fb*fs.bs < x.size {
@@ -435,8 +476,10 @@ func (fs *fatFS) freeFrom(x *extInode, keep int64) {
 		fs.free++
 	}
 	n.chain = n.chain[:k:k]
-	if k > 0 {
+	if k > 0 && fs.ex == nil {
 		fs.late[n.chain[k-1]] = fs.eoc()
+	} else if k > 0 && !n.whole {
+		fs.late[n.chain[k-1]] = 0xFFFFFFFF
 	}
 	x.blocks512 = uint32(int64(len(n.chain)) * fs.clusterSize() / 512)
 }
@@ -499,6 +542,9 @@ func (fs *fatFS) extend(x *extInode, size int64) error {
 	if need := (size+cs-1)/cs - int64(len(x.fat.chain)); need > int64(fs.free) {
 		return errNoSpace
 	}
+	if fs.ex != nil {
+		return fs.exExtend(x, size)
+	}
 	old, zero := x.size, make([]byte, 64<<10)
 	for x.size < size {
 		if err := fs.writeFile(x, x.size, zero[:min(int64(len(zero)), size-x.size)]); err != nil {
@@ -548,11 +594,11 @@ func (fs *fatFS) dirImage(i *inode) error {
 		if err := fs.loadChain(x); err != nil {
 			return err
 		}
-		if len(n.chain) == 0 {
+		if len(n.chain) == 0 && fs.ex == nil {
 			return fs.fail("directory %d has no clusters", x.no)
 		}
-		if int64(len(n.chain))*fs.clusterSize() > max(fatMaxDir, fs.clusterSize()) {
-			return fs.fail("directory %d is larger than %d bytes", x.no, fatMaxDir)
+		if int64(len(n.chain))*fs.clusterSize() > max(int64(fs.maxDir()), fs.clusterSize()) {
+			return fs.fail("directory %d is larger than %d bytes", x.no, fs.maxDir())
 		}
 		size = len(n.chain) * int(fs.clusterSize())
 	}
@@ -568,7 +614,7 @@ func (fs *fatFS) dirImage(i *inode) error {
 	x.blocks512 = uint32((x.size + fs.clusterSize() - 1) / fs.clusterSize() * fs.clusterSize() / 512)
 	i.nlink = 2
 	fs.scan(n, func(s *fatSlot, _ string, raw []byte) {
-		if raw[11]&fatAttrDir != 0 {
+		if fs.ex != nil && exDir(raw) || fs.ex == nil && raw[11]&fatAttrDir != 0 {
 			i.nlink++
 		}
 	})
@@ -578,6 +624,10 @@ func (fs *fatFS) dirImage(i *inode) error {
 // scan calls f for every named entry of a directory image except "." and
 // "..", with its short entry raw; it (re)builds n.busy.
 func (fs *fatFS) scan(n *fatNode, f func(s *fatSlot, name string, raw []byte)) {
+	if fs.ex != nil {
+		fs.exScan(n, f)
+		return
+	}
 	n.busy = make([]bool, len(n.img)/32)
 	var long []byte // collected long-name entries, in disk order
 	for e := range n.busy {
@@ -643,7 +693,7 @@ func (fs *fatFS) loadDir(i *inode) error {
 			return
 		}
 		n.slots[name] = s
-		n.alias(name, s)
+		fs.alias(n, name, s)
 		i.ents[name] = c
 		dirAppend(i, name)
 		if c.isDir() {
@@ -659,13 +709,32 @@ func (fs *fatFS) loadDir(i *inode) error {
 	return nil
 }
 
-func (n *fatNode) alias(name string, s *fatSlot) {
-	n.aliases[foldASCII(shortDisplay(s.short, 0))] = name
-	n.aliases[foldASCII(name)] = name
+func (fs *fatFS) maxDir() int {
+	if fs.ex != nil {
+		return exMaxDir
+	}
+	return fatMaxDir
+}
+
+// answersTo are the names that lead to slot s, folded.
+func (fs *fatFS) answersTo(name string, s *fatSlot) []string {
+	if s.set != nil {
+		return []string{fs.fold(name)}
+	}
+	return []string{fs.fold(shortDisplay(s.short, 0)), fs.fold(name)}
+}
+
+func (fs *fatFS) alias(n *fatNode, name string, s *fatSlot) {
+	for _, a := range fs.answersTo(name, s) {
+		n.aliases[a] = name
+	}
 }
 
 // child makes the inode of a directory entry.
 func (fs *fatFS) child(raw []byte) (*inode, error) {
+	if fs.ex != nil {
+		return fs.exChild(raw)
+	}
 	n := &fatNode{attr: raw[11], start: uint32(le16(raw[26:]))}
 	copy(n.raw[:], raw)
 	if fs.bits == 32 {
@@ -701,7 +770,7 @@ func (fs *fatFS) entryName(d *inode, name string) string {
 	if s == "" {
 		return name
 	}
-	if a, ok := d.x.fat.aliases[foldASCII(s)]; ok && d.ents[a] != nil {
+	if a, ok := d.x.fat.aliases[fs.fold(s)]; ok && d.ents[a] != nil {
 		return a
 	}
 	return s
@@ -735,7 +804,7 @@ func (fs *fatFS) reserve(d *inode, name string) error {
 		return false
 	}
 	for !find() {
-		if n.fixed || len(n.img)+int(fs.clusterSize()) > fatMaxDir {
+		if n.fixed || len(n.img)+int(fs.clusterSize()) > fs.maxDir() {
 			gone := false // names removed since the last sync still hold their entries
 			for nm, o := range n.slots {
 				gone = gone || !o.pinned && d.ents[nm] == nil
@@ -763,7 +832,7 @@ func (fs *fatFS) reserve(d *inode, name string) error {
 	}
 	s.pinned = true
 	n.slots[name] = s
-	n.alias(name, s)
+	fs.alias(n, name, s)
 	return nil
 }
 
@@ -796,7 +865,9 @@ func (fs *fatFS) adopt(dir, i *inode) error {
 	}
 	n.img, n.fresh = make([]byte, fs.clusterSize()), true
 	n.busy = make([]bool, len(n.img)/32)
-	n.busy[0], n.busy[1] = true, true
+	if fs.ex == nil {
+		n.busy[0], n.busy[1] = true, true // "." and ".."
+	}
 	n.slots, n.aliases = map[string]*fatSlot{}, map[string]string{}
 	i.x.size = int64(len(n.img))
 	return nil
@@ -852,7 +923,7 @@ func (fs *fatFS) dirent(i *inode, s *fatSlot) [32]byte {
 // layDir puts the current entries of directory i into its image.
 func (fs *fatFS) layDir(i *inode) error {
 	n := i.x.fat
-	if i.x.no != fatRootIno {
+	if i.x.no != fatRootIno && fs.ex == nil {
 		self, up := uint32(0), uint32(0)
 		if len(n.chain) > 0 {
 			self = n.chain[0]
@@ -876,7 +947,9 @@ func (fs *fatFS) layDir(i *inode) error {
 	for name, s := range n.slots { // never written and already removed (or not yet linked): no end mark in the middle
 		if i.ents[name] == nil {
 			for e := s.first; e < s.first+s.n(); e++ {
-				if n.img[e*32] == 0 {
+				if n.img[e*32] == 0 && fs.ex != nil {
+					n.img[e*32] = 0x05 // a file's, not in use
+				} else if n.img[e*32] == 0 {
 					n.img[e*32] = 0xE5
 				}
 			}
@@ -886,6 +959,10 @@ func (fs *fatFS) layDir(i *inode) error {
 		s := n.slots[name]
 		if s == nil || c.x == nil || c.x.fat == nil {
 			return fs.fail("directory %d: no entry for a linked name", i.x.no)
+		}
+		if fs.ex != nil {
+			copy(n.img[s.first*32:], fs.exDirent(c, s))
+			continue
 		}
 		r := fs.dirent(c, s)
 		copy(n.img[s.first*32:], s.lfn)
@@ -903,11 +980,13 @@ func (fs *fatFS) dropNames(i *inode) bool {
 			continue
 		}
 		for e := s.first; e < s.first+s.n(); e++ {
-			n.img[e*32] = 0xE5
+			if n.img[e*32] &^= 0x80; fs.ex == nil {
+				n.img[e*32] = 0xE5
+			}
 			n.busy[e] = false
 		}
 		delete(n.slots, name)
-		for _, a := range []string{foldASCII(shortDisplay(s.short, 0)), foldASCII(name)} {
+		for _, a := range fs.answersTo(name, s) {
 			if n.aliases[a] == name {
 				delete(n.aliases, a)
 			}
@@ -962,6 +1041,8 @@ func (fs *fatFS) flush() error {
 	return nil
 }
 
+var noData [pageSize]byte
+
 // flushData writes the dirty pages of a file, neighbouring sectors in one
 // request.
 func (fs *fatFS) flushData(x *extInode) error {
@@ -986,8 +1067,7 @@ func (fs *fatFS) flushData(x *extInode) error {
 		buf = buf[:0]
 		return err
 	}
-	for _, pg := range pgs {
-		b := pageBytes(x.pages[pg])
+	put := func(pg int64, b []byte) error {
 		for o := int64(0); o < pageSize && pg*pageSize+o < x.size; o += fs.bs {
 			sec, err := fs.bmap(x, (pg*pageSize+o)/fs.bs, true)
 			if err != nil {
@@ -1003,9 +1083,33 @@ func (fs *fatFS) flushData(x *extInode) error {
 			}
 			buf = append(buf, b[o:o+fs.bs]...)
 		}
+		return nil
+	}
+	gap := x.filled() / pageSize // exFAT: up to the last page that is written, all of them are
+	for _, pg := range pgs {
+		for ; gap < pg; gap++ {
+			b := noData[:]
+			if x.pages[gap] != nil || gap*pageSize < x.filled() {
+				c, err := fs.page(x, gap)
+				if err != nil {
+					return err
+				}
+				b = pageBytes(c)
+			}
+			if err := put(gap, b); err != nil {
+				return err
+			}
+		}
+		if err := put(pg, pageBytes(x.pages[pg])); err != nil {
+			return err
+		}
+		gap = max(gap, pg+1)
 	}
 	if err := flush(); err != nil {
 		return err
+	}
+	if len(pgs) > 0 {
+		x.fat.valid = max(x.fat.valid, min(x.size, (pgs[len(pgs)-1]+1)*pageSize))
 	}
 	for _, pg := range pgs {
 		x.pages[pg].dirty = false
@@ -1028,13 +1132,24 @@ func (fs *fatFS) flushFAT() error {
 			for e < len(secs) && secs[e] == secs[e-1]+1 {
 				e++
 			}
-			if err := fs.write(base+secs[a], fs.table[secs[a]*bs:(secs[e-1]+1)*bs]); err != nil {
+			var b []byte
+			if fs.ex == nil {
+				b = fs.table[secs[a]*bs : (secs[e-1]+1)*bs]
+			} else {
+				for _, s := range secs[a:e] {
+					b = append(b, fs.ex.fat[s]...)
+				}
+			}
+			if err := fs.write(base+secs[a], b); err != nil {
 				return err
 			}
 			a = e
 		}
 	}
 	clear(fs.dirtyFAT)
+	if fs.ex != nil {
+		return fs.flushBitmap()
+	}
 	return nil
 }
 
@@ -1118,7 +1233,13 @@ func (fs *fatFS) commit() error {
 		return err
 	}
 	for c, v := range fs.late { // 5. frees
-		fs.put(c, v)
+		if fs.ex == nil {
+			fs.put(c, v)
+		} else if v == 0 {
+			fs.exMark(c, false)
+		} else if err := fs.exLink(c, v); err != nil {
+			return err
+		}
 	}
 	clear(fs.late)
 	fs.lateFree = 0
@@ -1156,6 +1277,9 @@ func (fs *fatFS) fsync(i *inode) error {
 
 // stateOff is the boot sector byte whose bit 0 marks a mounted volume.
 func (fs *fatFS) stateOff() int {
+	if fs.ex != nil {
+		return 106
+	}
 	if fs.bits == 32 {
 		return 0x41
 	}
@@ -1172,10 +1296,15 @@ func (fs *fatFS) setDirty(on bool) error {
 	if err := fs.dev.ReadAt(b, 0); err != nil {
 		return err
 	}
+	bit := byte(1)
+	if fs.ex != nil {
+		bit = 2
+		b[112] = byte(uint64(fs.clusters-fs.free) * 100 / uint64(fs.clusters)) // percent in use
+	}
 	if on {
-		b[fs.stateOff()] |= 1
+		b[fs.stateOff()] |= bit
 	} else {
-		b[fs.stateOff()] &^= 1
+		b[fs.stateOff()] &^= bit
 	}
 	if err := fs.dev.WriteAt(b, 0); err != nil {
 		return err
@@ -1245,6 +1374,9 @@ func (fs *fatFS) statfs() []byte {
 	put64(b[24:], uint64(fs.free))
 	put64(b[32:], uint64(fs.free))
 	put64(b[64:], 255*6) // FAT_LFN_LEN * NLS_MAX_CHARSET_SIZE
+	if fs.ex != nil {
+		put64(b[0:], exMagic)
+	}
 	put64(b[72:], uint64(fs.clusterSize()))
 	return b
 }

@@ -7,6 +7,12 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
+- **New:** exFAT, reading and writing: what memory sticks and cards above
+  32 GB carry. It shares the vfat driver's order of writes, so that a stick
+  that is pulled out loses at most what was being written. The same
+  operations give what Linux 6.12 gives (`scripts/fsdiff.sh`, 460 lines), each
+  kernel reads what the other wrote, and macOS's `fsck_exfat` finds nothing
+  wrong. Not there: volumes of more than 2^32 sectors (2 TB) and TexFAT.
 - **New:** sound. A driver for HD Audio controllers (`hda`), the kind of
   nearly every PC, and ALSA's interface: `/dev/snd/controlC0`, `pcmC0D0p`
   and `pcmC0D0c`, `/proc/asound`. The kernel mixes what up to 16 programs

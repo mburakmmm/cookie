@@ -105,6 +105,9 @@ func shortDisplay(s [11]byte, lcase byte) string {
 // name alone when the name is a valid upper-case 8.3 name, else long-name
 // entries and a unique 8.3 alias (shortname=mixed).
 func (fs *fatFS) newSlot(d *inode, name string) (*fatSlot, error) {
+	if fs.ex != nil {
+		return fs.exNewSlot(name)
+	}
 	if stripDots(name) == "" {
 		return nil, errnoError(-ENOENT)
 	}
@@ -268,6 +271,21 @@ type fatOptions struct {
 	uid, gid     uint32
 	fmask, dmask uint32
 	errContinue  bool
+	exfat        bool
+}
+
+// parseExfatOptions reads the mount data of exFAT: vfat's, less what has to
+// do with 8.3 names.
+func parseExfatOptions(s string, p *Process) (fatOptions, error) {
+	for _, f := range strings.Split(s, ",") {
+		switch key, _, _ := strings.Cut(f, "="); key {
+		case "codepage", "shortname", "utf8":
+			return fatOptions{}, fmt.Errorf("%w %q", errFatOption, f)
+		}
+	}
+	o, err := parseFatOptions(s, p)
+	o.exfat = true
+	return o, err
 }
 
 // parseFatOptions reads the mount data. Names are always UTF-8 (utf8, the
@@ -340,7 +358,12 @@ func (o fatOptions) text() string {
 	if o.gid != 0 {
 		s += fmt.Sprintf(",gid=%d", o.gid)
 	}
-	s += fmt.Sprintf(",fmask=%04o,dmask=%04o,codepage=437,iocharset=ascii,shortname=mixed,utf8", o.fmask, o.dmask)
+	if o.exfat {
+		s += fmt.Sprintf(",fmask=%04o,dmask=%04o", o.fmask, o.dmask)
+		s += ",iocharset=utf8"
+	} else {
+		s += fmt.Sprintf(",fmask=%04o,dmask=%04o,codepage=437,iocharset=ascii,shortname=mixed,utf8", o.fmask, o.dmask)
+	}
 	if o.errContinue {
 		return s + ",errors=continue"
 	}

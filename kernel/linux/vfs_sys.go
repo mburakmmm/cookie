@@ -275,8 +275,10 @@ func statBytes(i *inode) []byte {
 	at, mt, ct := i.atime, i.mtime, i.ctime
 	if i.x != nil && i.x.fs.fat != nil {
 		put32(b[56:], uint32(i.x.fs.fat.clusterSize()))
-		at, mt = fatAtime(at), fatMtime(mt)
-		ct = mt // one on-disk field
+		at, mt = i.x.fs.fat.times(at, mt)
+		if ct = mt; i.x.fs.fat.ex != nil { // one on-disk field, but only read there the next time
+			_, ct = i.x.fs.fat.times(at, i.ctime)
+		}
 	}
 	ts(b[72:], at)
 	ts(b[88:], mt)
