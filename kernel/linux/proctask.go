@@ -40,10 +40,10 @@ func (t *Thread) state() string {
 	switch {
 	case t.p.stopped:
 		return "T"
-	case t.inSys < 0 || t == t.p.reader:
-		return "R"
+	case t.asleep:
+		return "S"
 	}
-	return "S"
+	return "R"
 }
 
 func threadCPU(t *Thread) time.Duration {

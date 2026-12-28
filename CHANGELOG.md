@@ -13,6 +13,11 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   operations give what Linux 6.12 gives (`scripts/fsdiff.sh`, 460 lines), each
   kernel reads what the other wrote, and macOS's `fsck_exfat` finds nothing
   wrong. Not there: volumes of more than 2^32 sectors (2 TB) and TexFAT.
+- **Fixed:** `/proc/stat`, `/proc/loadavg` and `/proc/uptime` say what is true:
+  the time of each CPU in programs, in the kernel and idle, how many threads
+  run, and load averages (they were fixed numbers, or missing). A thread that
+  once looked up a path is no longer "running" in `/proc` for ever, and the time
+  of a thread that runs right now counts at once.
 - **New (`iwx` 0.2.0):** Wi-Fi 6 (802.11ax), if card, firmware and network
   know it; small bundles go out as one message (A-MSDU) when much waits,
   which is what Linux does and we did not; and a program can ask how it goes

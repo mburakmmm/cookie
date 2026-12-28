@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	knet "cookie/kernel/net"
+	"math"
 	"runtime"
 	"slices"
 	"sort"
@@ -1066,11 +1067,15 @@ func procMeminfo(k *Kernel, p *Process) string {
 
 func procUptime(k *Kernel, p *Process) string {
 	up := time.Since(bootTime).Seconds()
-	return fmt.Sprintf("%.2f %.2f\n", up, up*float64(runtime.NumCPU()))
+	idle := 0.0
+	for _, c := range cpuTimes() {
+		idle += c.idle.Seconds()
+	}
+	return fmt.Sprintf("%.2f %.2f\n", up, idle)
 }
 
 func procLoadavg(k *Kernel, p *Process) string {
-	running, total, last := 0, 0, 0
+	total, last := 0, 0
 	for pid, o := range k.procs {
 		if o.zombie {
 			continue
@@ -1078,18 +1083,72 @@ func procLoadavg(k *Kernel, p *Process) string {
 		total += len(o.threads)
 		last = max(last, pid)
 	}
-	running = 1
-	return fmt.Sprintf("0.00 0.00 0.00 %d/%d %d\n", running, total, last)
+	l := k.load
+	return fmt.Sprintf("%.2f %.2f %.2f %d/%d %d\n", l[0], l[1], l[2], max(1, k.runningThreads()), total, last)
+}
+
+// runningThreads counts those that run or could.
+func (k *Kernel) runningThreads() (n int) {
+	for _, o := range k.procs {
+		if o.zombie || o.stopped {
+			continue
+		}
+		for _, t := range o.threads {
+			if t.state() == "R" {
+				n++
+			}
+		}
+	}
+	return
+}
+
+const loadEvery = 5 * time.Second
+
+// countLoad keeps the load averages: over 1, 5 and 15 minutes.
+func (k *Kernel) countLoad() {
+	for range time.Tick(loadEvery) {
+		k.mu.Lock()
+		k.addLoad(k.runningThreads())
+		k.mu.Unlock()
+	}
+}
+
+func (k *Kernel) addLoad(n int) {
+	for i, minutes := range []float64{1, 5, 15} {
+		keep := math.Exp(-loadEvery.Minutes() / minutes)
+		k.load[i] = k.load[i]*keep + float64(n)*(1-keep)
+	}
+}
+
+// cpuTime is what a CPU has done: programs, the kernel, nothing.
+type cpuTime struct{ user, system, idle time.Duration }
+
+func cpuTimes() []cpuTime {
+	s, up := shim.Snapshot(), time.Since(bootTime)
+	l := make([]cpuTime, min(runtime.NumCPU(), len(s.CPUBusyNs)))
+	for i := range l {
+		busy, user := time.Duration(s.CPUBusyNs[i]), time.Duration(s.CPUUserNs[i])
+		l[i] = cpuTime{user, busy - user, max(0, up-busy)}
+	}
+	return l
 }
 
 func procStat(k *Kernel, p *Process) string {
 	var b strings.Builder
-	up := ticks(time.Since(bootTime))
-	fmt.Fprintf(&b, "cpu  0 0 0 %d 0 0 0 0 0 0\n", up*uint64(runtime.NumCPU()))
-	for i := 0; i < runtime.NumCPU(); i++ {
-		fmt.Fprintf(&b, "cpu%d 0 0 0 %d 0 0 0 0 0 0\n", i, up)
+	var all cpuTime
+	l, s := cpuTimes(), shim.Snapshot()
+	for _, c := range l {
+		all = cpuTime{all.user + c.user, all.system + c.system, all.idle + c.idle}
 	}
-	fmt.Fprintf(&b, "intr 0\nctxt 0\nbtime %d\nprocesses %d\nprocs_running 1\nprocs_blocked 0\n", wallNow().Add(-time.Since(bootTime)).Unix(), k.nextPID-1)
+	line := func(name string, c cpuTime) {
+		fmt.Fprintf(&b, "%s %d 0 %d %d 0 0 0 0 0 0\n", name, ticks(c.user), ticks(c.system), ticks(c.idle))
+	}
+	line("cpu ", all)
+	for i, c := range l {
+		line("cpu"+strconv.Itoa(i), c)
+	}
+	fmt.Fprintf(&b, "intr %d\nctxt %d\nbtime %d\nprocesses %d\nprocs_running %d\nprocs_blocked 0\n",
+		s.IRQs, s.ContextSwitches, wallNow().Add(-time.Since(bootTime)).Unix(), k.nextPID-1, max(1, k.runningThreads()))
 	return b.String()
 }
 

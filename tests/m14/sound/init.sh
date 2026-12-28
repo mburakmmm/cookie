@@ -16,7 +16,7 @@ aplay -q -D plughw:0 /t/a.wav; echo "exit $?"
 echo "=== resampled"; aplay -q -D plughw:0 /t/c.wav; echo "exit $?"
 if [ ! -d /mods ]; then
   echo "=== two at once"; aplay -q -D plughw:0 /t/a.wav & sleep 0.5; aplay -q -D plughw:0 /t/b.wav; echo "exit $?"; wait
-  echo "=== default"; aplay -q /t/b.wav; echo "exit $?"
+  echo "=== default"; sleep 0.5; aplay -q /t/b.wav; echo "exit $?"
 fi
 echo "=== mmap"; aplay -q -M -D hw:0 /t/a.wav; echo "exit $?"
 echo "=== abi"; /t/abi

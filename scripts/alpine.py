@@ -24,9 +24,9 @@ if GOARCH != "arm64":
 
 def get(url, path):
     if not os.path.exists(path):
-        with urllib.request.urlopen(url) as r, open(path + ".part", "wb") as f:
+        with urllib.request.urlopen(url) as r, open(f"{path}.{os.getpid()}.part", "wb") as f:
             f.write(r.read())
-        os.rename(path + ".part", path)
+        os.rename(f"{path}.{os.getpid()}.part", path)
     return path
 
 def sha256(path):

@@ -339,8 +339,27 @@ func accountCur(now uint64) {
 	if curAcct && now > runStart {
 		th(cur).cpuTicks += now - runStart
 		cpuBusy[thisCPU&(maxCPUs-1)] += now - runStart
+		if th(cur).user {
+			cpuUser[thisCPU&(maxCPUs-1)] += now - runStart
+		}
 	}
 	runStart = now
+}
+
+// running is what CPU i runs, for how long, and has not been charged for
+// yet: its last trap may be long ago. -1: nothing.
+//
+//go:nosplit
+func running(i int, now uint64) (thread int, ticks uint64) {
+	c := cpuAt(i)
+	on, t, start := c.curAcct, c.cur, c.runStart
+	if i == thisCPU {
+		on, t, start = curAcct, cur, runStart
+	}
+	if !on || now <= start {
+		return -1, 0
+	}
+	return t, now - start
 }
 
 // anyState reports whether some thread is in state st.

@@ -87,6 +87,7 @@ type Thread struct {
 	exit       bool   // thread leaves after the current kernel entry
 	name       [16]byte
 	sigWaiters []chan struct{} // rt_sigtimedwait sleepers (woken on any new signal)
+	asleep     bool            // it waits in a system call
 	inSys      int64           // syscall being served (-1: none), for DumpProcs
 	exited     bool
 	savedMask  *uint64 // mask to restore after a temporary one (none in M03 syscalls)

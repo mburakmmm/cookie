@@ -32,6 +32,7 @@ type Kernel struct {
 	procs       map[int]*Process
 	byTask      [shim.MaxTasks]atomic.Pointer[Thread] // written with mu held; the dispatcher reads it without mu
 	nextPID     int
+	load        [3]float64 // averages of what runs (countLoad)
 	waitq       *sync.Cond // process state changes (exit, stop, continue)
 	gen         uint64     // bumped with every waitq broadcast
 	futex       map[futexKey][]*futexWaiter
@@ -133,6 +134,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 	go k.readInput(k.stdin)
 	k.wbEvery, k.wbSet = defaultWriteback, make(chan int, 1)
 	go k.writeback()
+	go k.countLoad()
 	k.klog = k.log.(*klog)
 	return k
 }

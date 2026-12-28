@@ -546,6 +546,8 @@ func (k *Kernel) blockLocked(t *Thread, wake <-chan struct{}, timeout time.Durat
 		defer tm.Stop()
 		tc = tm.C
 	}
+	t.asleep = true
+	defer func() { t.asleep = false }()
 	for {
 		k.mu.Unlock()
 		select {

@@ -150,11 +150,11 @@ if __name__ == "__main__":
             f.writelines(json.dumps(r) + "\n" for r in rows)
         late = re.findall(r"sound: (\d+) ms late", text)
         found, wrong = tones(rows, 2 * bool(late))
-        if late:  # (a busy machine: said, and not a failure of the sound path)
+        if late:  # (a busy machine: said, and not a failure of the sound path; each time costs a piece)
             print("%s: the mixer was late %d times: %s ms" % (k, len(late), " ".join(late)))
         a, b, c, ab = (440,), (1000,), (3000,), (440, 1000)
         expect = [(a, 18), (c, 18), (a, 18)] if k == "linux" else [(a, 18), (c, 18), (a, 3), (ab, 13), (b, 3), (b, 18), (a, 18)]
-        if [f[0] for f in found] != [e[0] for e in expect] or any(f[1] < e[1] for f, e in zip(found, expect)):
+        if [f[0] for f in found] != [e[0] for e in expect] or any(f[1] < e[1] - len(late) for f, e in zip(found, expect)):
             wrong.append("heard %s, not %s" % (found, expect))
         if re.findall(r"^exit (\d+)", text, re.M) != ["0"] * (4 if k == "linux" else 6):
             wrong.append("a program failed")

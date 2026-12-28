@@ -454,7 +454,7 @@ func (k *Kernel) sysReboot(t *Thread, m1, m2, cmd uint32) int64 {
 	case rebootRestart, rebootHalt, rebootPowerOff:
 		stopWatchdog()
 		if k.OnReboot != nil {
-			k.rebootCmd = cmd
+			k.rebootCmd, t.asleep = cmd, true
 			go k.OnReboot(cmd)
 			for !t.p.exiting && !t.exit { // it does not return: an init that goes on, and exits, is not a panic
 				k.mu.Unlock()
@@ -656,7 +656,7 @@ func (k *Kernel) sysRtSigtimedwait(t *Thread, setVA, infoVA, tsVA, size uint64) 
 		}
 		// Wake on any new signal; a handled one outside set interrupts.
 		ch := make(chan struct{})
-		t.sigWaiters = append(t.sigWaiters, ch)
+		t.sigWaiters, t.asleep = append(t.sigWaiters, ch), true
 		k.mu.Unlock()
 		var to <-chan time.Time
 		if wait >= 0 {
@@ -670,6 +670,7 @@ func (k *Kernel) sysRtSigtimedwait(t *Thread, setVA, infoVA, tsVA, size uint64) 
 		case <-to:
 		}
 		k.mu.Lock()
+		t.asleep = false
 		if k.signalPendingLocked(t) && (t.pending|t.p.pending)&set == 0 {
 			return -EINTR
 		}

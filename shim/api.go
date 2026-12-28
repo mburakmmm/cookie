@@ -18,7 +18,8 @@ type Stats struct {
 	IRQs, TimerIRQs, Preemptions              uint64
 	PTFrames, TablesFreed                     uint64
 	CPUs                                      int
-	CPUBusyNs                                 [maxCPUs]uint64 // settled only at trap boundaries: coarse, diagnostics only
+	CPUUserNs                                 [maxCPUs]uint64 // of CPUBusyNs: programs
+	CPUBusyNs                                 [maxCPUs]uint64 // time that it ran threads
 }
 
 // Snapshot returns a consistent copy of the shim counters. It runs in normal
@@ -33,8 +34,15 @@ func Snapshot() Stats {
 		b[i] = 0
 	}
 	daif := apiLock()
+	now := monoTicks()
 	for i := range s.CPUBusyNs {
-		s.CPUBusyNs[i] = ticksToNs(cpuBusy[i&(maxCPUs-1)])
+		busy, user := cpuBusy[i&(maxCPUs-1)], cpuUser[i&(maxCPUs-1)]
+		if t, n := running(i, now); t >= 0 {
+			if busy += n; th(t).user {
+				user += n
+			}
+		}
+		s.CPUBusyNs[i], s.CPUUserNs[i] = ticksToNs(busy), ticksToNs(user)
 	}
 	s.Syscalls, s.ContextSwitches, s.Clones, s.Faults = totalSyscalls, ctxSwitches, clones, faultsServiced
 	s.FramesTotal, s.FramesUsed, s.FramesPeak = framesTotal, framesUsed, framesPeak
