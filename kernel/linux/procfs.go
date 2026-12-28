@@ -1113,6 +1113,7 @@ func (k *Kernel) sysRoot() *inode {
 		"module":   k.sysModules(),
 	})
 	root.parent = root
+	k.sysDevices(root)
 	return root
 }
 
@@ -1147,22 +1148,24 @@ func (k *Kernel) diskID(d BlockDevice) uint32 {
 
 // AddDisk registers a block device (vda, vdb... in devtmpfs) and the
 // partitions of its GPT (vda1...; gpt.go).
-func (k *Kernel) AddDisk(d BlockDevice) { k.addDisk(d, 254, letters("vd")) }
+func (k *Kernel) AddDisk(d BlockDevice, info DiskInfo) { k.addDisk(d, 254, letters("vd"), info) }
 
 // AddSCSIDisk registers one as sda, sdb... (the first free letter), and
 // returns its name.
-func (k *Kernel) AddSCSIDisk(d BlockDevice) string { return k.addDisk(d, 8, letters("sd")) }
+func (k *Kernel) AddSCSIDisk(d BlockDevice, info DiskInfo) string {
+	return k.addDisk(d, 8, letters("sd"), info)
+}
 
 // AddNVMeDisk registers namespace ns of the controller c, as nvme0n1...
-func (k *Kernel) AddNVMeDisk(d BlockDevice, c, ns int) string {
-	return k.addDisk(d, 259, func(int) string { return fmt.Sprintf("nvme%dn%d", c, ns) })
+func (k *Kernel) AddNVMeDisk(d BlockDevice, c, ns int, info DiskInfo) string {
+	return k.addDisk(d, 259, func(int) string { return fmt.Sprintf("nvme%dn%d", c, ns) }, info)
 }
 
 func letters(prefix string) func(int) string {
 	return func(i int) string { return prefix + string(rune('a'+i)) }
 }
 
-func (k *Kernel) addDisk(d BlockDevice, major uint32, name func(int) string) string {
+func (k *Kernel) addDisk(d BlockDevice, major uint32, name func(int) string, info DiskInfo) string {
 	parts, _ := readPartitions(d)
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -1173,9 +1176,11 @@ func (k *Kernel) addDisk(d BlockDevice, major uint32, name func(int) string) str
 		}
 	}
 	w := newDisk(major<<8|uint32(idx*16), name(idx), d)
+	w.info = info
 	k.blocks = append(k.blocks, w)
 	k.addPartitions(w, parts)
 	k.diskNodes(d, nil)
+	k.sysDisk(w)
 	return w.name
 }
 
@@ -1214,6 +1219,7 @@ func (k *Kernel) RemoveDisk(d BlockDevice) {
 	}
 	k.blocks = keep
 	k.diskNodes(d, gone)
+	k.sysDiskGone(gone)
 }
 
 // /proc/net/route: the default route and the local subnet (hex, host order).

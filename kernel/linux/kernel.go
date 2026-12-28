@@ -82,6 +82,8 @@ type Kernel struct {
 	netNIC      bool
 	nics        []*NIC            // the first is eth0
 	drivers     map[string]string // those in use, and their versions (drivers.go)
+	sysDevs     []*SysDevice      // sysdev.go: what is below comes later
+	ueventSeq   uint64
 	abstract    map[string]*unixSock
 	unixBound   map[*inode]*unixSock
 	hostname    string

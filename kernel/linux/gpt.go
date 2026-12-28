@@ -215,6 +215,8 @@ type blockDev struct {
 	dev  BlockDevice
 	part *partition
 	disk BlockDevice // the whole disk under it
+	info DiskInfo    // of a whole disk (sysdev.go)
+	sys  []string    // its place below /sys/devices
 
 	opens, writers int         // open files, and those that may write (blkfile.go)
 	rmw            *sync.Mutex // one per disk: writes of parts of sectors

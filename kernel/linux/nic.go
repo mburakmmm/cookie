@@ -167,38 +167,54 @@ func (k *Kernel) nlLinkChanged(typ uint16) {
 
 // sysNICs changes the mounted /sys: old goes, now comes.
 func (k *Kernel) sysNICs(old, now *NIC) {
-	for _, m := range k.mounts {
-		if m.fstype != "sysfs" || m.root.ents["class"] == nil {
-			continue
+	k.eachSys(func(root *inode) {
+		if old != nil {
+			k.sysNoEth(root, old)
 		}
-		dev, class := m.root.ents["devices"], m.root.ents["class"].ents["net"]
-		if old != nil && class.ents["eth0"] != nil {
-			k.fs.unlink(class, "eth0")
-			k.fs.unlink(dev, old.info.Path[0])
+		if now != nil {
+			k.sysEth(root, now)
 		}
-		if now != nil && len(now.info.Path) > 0 {
-			d, c := k.sysEth(now)
-			k.fs.link(dev, now.info.Path[0], d)
-			k.fs.link(class, "eth0", c)
-		}
-	}
+	})
 }
 
-// sysEth makes the card's directory below /sys/devices (the first part of
-// its path) and the link to it in /sys/class/net.
-func (k *Kernel) sysEth(n *NIC) (dev, class *inode) {
-	link := func(to string) *inode { return k.dynLink(func(*Kernel, *Process) string { return to }) }
+// sysEth puts the card into /sys/devices, where its driver may have told of a
+// device already (AddDevice), and the link to it into /sys/class/net.
+func (k *Kernel) sysEth(root *inode, n *NIC) {
 	p := n.info.Path
-	eth := k.sysNetDev(2, map[string]*inode{"subsystem": link(strings.Repeat("../", len(p)+3) + "class/net"), "device": link("../../../" + p[len(p)-1])})
-	ents := map[string]*inode{"net": k.staticDir(map[string]*inode{"eth0": eth})}
+	if len(p) == 0 {
+		return
+	}
+	link := func(to string) *inode { return k.dynLink(func(*Kernel, *Process) string { return to }) }
+	dir := k.sysDir(root, append([]string{"devices"}, p...)...)
+	k.sysPut(dir, "net", k.staticDir(map[string]*inode{"eth0": k.sysNetDev(2, map[string]*inode{
+		"subsystem": link(strings.Repeat("../", len(p)+3) + "class/net"), "device": link("../../../" + p[len(p)-1])})}))
 	for name, v := range n.info.Attrs {
-		ents[name] = k.dynFile(func(*Kernel, *Process) string { return v + "\n" }, 0444)
+		k.sysPut(dir, name, k.dynFile(func(*Kernel, *Process) string { return v + "\n" }, 0444))
 	}
-	dev = k.staticDir(ents)
-	for i := len(p) - 1; i > 0; i-- {
-		dev = k.staticDir(map[string]*inode{p[i]: dev})
+	k.sysPut(k.sysDir(root, "class", "net"), "eth0", link("../../devices/"+strings.Join(p, "/")+"/net/eth0"))
+}
+
+// sysNoEth takes away what sysEth put there: the device, others beside it and
+// their files stay. All of it may be gone already, with the device.
+func (k *Kernel) sysNoEth(root *inode, n *NIC) {
+	if len(n.info.Path) == 0 {
+		return
 	}
-	return dev, link("../../devices/" + strings.Join(p, "/") + "/net/eth0")
+	k.sysDrop(root, "class/net/eth0")
+	at := "devices/" + strings.Join(n.info.Path, "/")
+	if i := k.sysFind(n.info.Path); i < 0 {
+		for name := range n.info.Attrs {
+			k.sysDrop(root, at+"/"+name)
+		}
+	} else {
+		for name := range n.info.Attrs {
+			if _, own := k.sysDevs[i].Attrs[name]; !own {
+				k.sysDrop(root, at+"/"+name)
+			}
+		}
+	}
+	k.sysDrop(root, at+"/net")
+	k.sysPrune(root, at)
 }
 
 // activeNIC is the card that is eth0, if there is one.

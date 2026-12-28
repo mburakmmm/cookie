@@ -55,6 +55,8 @@ type Host struct {
 	sys            []string // the PCI functions down to it
 	log            io.Writer
 	drivers        func(*Device, *Interface) bool
+	found          func(*Device) func()
+	numbers        [2]int // of devices so far, by bus
 	op, run, bell  uintptr
 	ctxSize        uintptr
 	ports          int
@@ -75,13 +77,14 @@ type Host struct {
 func (h *Host) logf(f string, a ...any) { fmt.Fprintf(h.log, "[usb] "+f+"\n", a...) }
 
 // Start starts every controller of the machine. drivers is asked for each
-// interface of a new device, on a goroutine of the device's own hub.
-func Start(log io.Writer, drivers func(*Device, *Interface) bool) (hosts []*Host) {
+// interface of a new device, on a goroutine of the device's own hub; before,
+// found is told of the device, and what it returns is called when it is gone.
+func Start(log io.Writer, found func(*Device) func(), drivers func(*Device, *Interface) bool) (hosts []*Host) {
 	for _, d := range shim.PCIDevices() {
 		if d.Class != classXHCI {
 			continue
 		}
-		h := &Host{name: d.Name(), index: len(hosts), sys: d.Path(), log: log, drivers: drivers, cmdAt: -1, cmdDone: make(chan trb, 1)}
+		h := &Host{name: d.Name(), index: len(hosts), sys: d.Path(), log: log, found: found, drivers: drivers, cmdAt: -1, cmdDone: make(chan trb, 1)}
 		if err := h.start(d); err != nil {
 			h.logf("%s: %v", h.name, err)
 			continue

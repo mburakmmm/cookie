@@ -9,7 +9,11 @@ import (
 // Attach starts the machine's controllers; what is on them, now or later,
 // becomes the kernel's.
 func Attach(k *linux.Kernel, log io.Writer) []*Host {
-	return Start(log, func(d *Device, f *Interface) bool {
+	return Start(log, func(d *Device) func() {
+		d.tell(k)
+		p := d.sysPath(0)
+		return func() { k.RemoveDevice(p[:len(p)-1]) }
+	}, func(d *Device, f *Interface) bool {
 		var err error
 		switch {
 		case f.Class == classHID:

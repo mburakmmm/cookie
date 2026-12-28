@@ -18,6 +18,13 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   on the machine: pointer, taps, clicks, dragging and scrolling with two
   fingers work. **Not confirmed there yet: that the interrupt comes** (without
   it the driver asks the touchpad 100 times a second).
+- `/sys` shows the devices of the machine as Linux does: PCI functions, USB
+  devices and their interfaces, disks and partitions (`/sys/bus`, `/sys/block`,
+  `/sys/class/block`, `/sys/dev/block`), and programs hear of those that come
+  and go (`NETLINK_KOBJECT_UEVENT`). Compared with Linux 6.12 for USB devices
+  and disks, with plugging and unplugging. A subset: fewer files, all
+  read-only; no messages from programs; the USB controllers' own hubs and
+  `/dev/bus/usb` are not there.
 - evdev knows slots (`ABS_MT_*`, `EVIOCGMTSLOTS`), as Linux: before, a device
   that tells several fingers lost some of their movements.
 - **New (x86-64):** Wi-Fi with Intel's AX200, for networks with WPA2 or WPA3

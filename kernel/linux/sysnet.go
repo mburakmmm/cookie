@@ -21,9 +21,6 @@ func (k *Kernel) sysNet(devices map[string]*inode) *inode {
 	devices["virtual"] = k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{
 		"lo": k.sysNetDev(1, map[string]*inode{"subsystem": link("../../../../class/net")})})})
 	class["lo"] = link("../../devices/virtual/net/lo")
-	if len(k.nics) > 0 && len(k.nics[0].info.Path) > 0 {
-		devices[k.nics[0].info.Path[0]], class["eth0"] = k.sysEth(k.nics[0])
-	}
 	return k.staticDir(class)
 }
 

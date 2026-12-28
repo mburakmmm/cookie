@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"cookie/arch"
+	"cookie/kernel/linux"
 	"cookie/shim"
 )
 
@@ -35,6 +36,38 @@ func listIdle(log io.Writer) {
 		default:
 			fmt.Fprintf(log, "[pci] %v %s: NO DRIVER\n", d, pciKind(d.Class))
 		}
+	}
+}
+
+// pciDrivers are the drivers of what is in use, by class and by vendor
+// (class 0xffffff: any).
+var pciDrivers = []struct {
+	class, mask uint32
+	vendor      uint16
+	name        string
+}{
+	{0, 0, 0x1af4, "virtio-pci"}, {0x010601, 0xffffff, 0, "ahci"}, {0x010802, 0xffffff, 0, "nvme"}, {0x0c0330, 0xffffff, 0, "xhci_hcd"},
+	{0x020000, 0xffff00, 0x8086, "intelnet"}, {0x028000, 0xffff00, 0x8086, "iwx"}, {0x088000, 0xffff00, 0x8086, "i6300esb"},
+}
+
+// tellPCI shows the machine's functions in /sys/bus/pci/devices. The names of
+// the drivers of Intel's network cards are Cookie's own.
+func tellPCI(k *linux.Kernel) {
+	for _, d := range shim.PCIDevices() {
+		hex := func(n int, v any) string { return fmt.Sprintf("0x%0*x", n, v) }
+		sv, sd := uint16(d.Subsystem), uint16(d.Subsystem>>16)
+		s := linux.SysDevice{Path: append([]string{"pci0000:00"}, d.Path()...), Bus: "pci",
+			Attrs: map[string]string{"vendor": hex(4, d.Vendor), "device": hex(4, d.Device), "class": hex(6, d.Class), "revision": hex(2, d.Revision),
+				"subsystem_vendor": hex(4, sv), "subsystem_device": hex(4, sd)},
+			Env: []string{fmt.Sprintf("PCI_CLASS=%X", d.Class), fmt.Sprintf("PCI_ID=%04X:%04X", d.Vendor, d.Device), fmt.Sprintf("PCI_SUBSYS_ID=%04X:%04X", sv, sd),
+				"PCI_SLOT_NAME=0000:" + d.Name(), fmt.Sprintf("MODALIAS=pci:v%08Xd%08Xsv%08Xsd%08Xbc%02Xsc%02Xi%02X", d.Vendor, d.Device, sv, sd, d.Class>>16, d.Class>>8&0xff, d.Class&0xff)}}
+		for _, p := range pciDrivers {
+			if d.InUse() && d.Class&p.mask == p.class && (p.vendor == 0 || p.vendor == d.Vendor) {
+				s.Driver = p.name
+				break
+			}
+		}
+		k.AddDevice(s)
 	}
 }
 

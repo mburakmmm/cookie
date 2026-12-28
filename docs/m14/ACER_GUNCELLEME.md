@@ -35,6 +35,8 @@ umount /mnt
 svc reboot
 ```
 
+Sonraki sürümlerde masaüstü belleği kendisi bağlar ve `mount` "busy" der. O zaman `mount` ile `umount` gerekmez: `sh /run/media/*/*/update.sh` yaz.
+
 `mount` hata verirse `cat /proc/partitions` yaz: bellek `sda1` yerine başka adla (`sdb1`, bölümsüzse `sda`) görünebilir.
 
 ## Sonrakiler

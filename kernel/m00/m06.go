@@ -166,10 +166,10 @@ func runBoot() {
 // runVirtio attaches the virtio disks and NIC, then boots cpio's init.
 func runVirtio(tag string, cpio []byte, initPath string) { runVirtioWith(tag, cpio, initPath, nil) }
 
-// nicPath names the first NIC as Linux's /sys/devices does.
-func nicPath() []string {
+// virtioPath names a VirtIO device as Linux's /sys/devices does.
+func virtioPath(pa uint64) []string {
 	for i, d := range shim.Devices() {
-		if d.ID == virtio.DeviceNet {
+		if uint64(d.PA) == pa {
 			if p := d.PCIPath(); p != nil {
 				return append(append([]string{"pci0000:00"}, p...), fmt.Sprintf("virtio%d", i))
 			}
@@ -244,8 +244,9 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 	check("virtio-blk-open", len(blks) > 0 || len(vds) == 0, fmt.Sprintf("disks=%d", len(blks)))
 	var nic *virtio.Net
 	var card atomic.Pointer[linux.NIC]
-	drop := 0
+	drop, nets0 := 0, uintptr(0)
 	if nets := virtio.Find(virtio.DeviceNet); len(nets) > 0 {
+		nets0 = uintptr(nets[0].PA)
 		var err error
 		nic, err = virtio.OpenNet(nets[0], func(frame []byte) {
 			if c := card.Load(); c != nil {
@@ -269,7 +270,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		st = k.Net()
 		st.DropEvery = max(drop, 0)
 		if nic != nil {
-			card.Store(k.AddNIC(nic, nic.MAC, linux.NICInfo{Path: nicPath(), Attrs: map[string]string{"device": "0x0001", "vendor": "0x554d4551"}}))
+			card.Store(k.AddNIC(nic, nic.MAC, linux.NICInfo{Path: virtioPath(uint64(nets0)), Attrs: map[string]string{"device": "0x0001", "vendor": "0x554d4551"}}))
 		}
 		limit, _ := time.ParseDuration(os.Getenv("cookie.disk_timeout"))
 		powerDown = disks.Attach(k, log, os.Getenv("cookie.disks") == "rw", limit)
@@ -282,8 +283,8 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 			k.UseDriver("usb", usb.Version)
 		}
 		usb.Settle(hosts, 5*time.Second)
-		for _, b := range blks {
-			k.AddDisk(b)
+		for i, b := range blks {
+			k.AddDisk(b, linux.DiskInfo{Path: virtioPath(uint64(vds[i].PA))})
 		}
 		attachDesktop(k)
 		attachPowerButton(k)
@@ -291,6 +292,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 			k.UseDriver("i6300esb", i6300esb.Version)
 		}
 		listIdle(log)
+		tellPCI(k)
 		if after != nil {
 			after(k)
 		}

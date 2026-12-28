@@ -132,8 +132,9 @@ func (s *disk) start(k *linux.Kernel) error {
 	if n, err := s.command([]byte{0x1a, 0, 0x3f, 0, 192, 0}, m, false); err == nil && n >= 4 {
 		s.readOnly = m[2]&0x80 != 0
 	}
-	name := k.AddSCSIDisk(s)
-	s.d.h.logf("%s: %s: %s %s, %d MB%s", s.d.path, name, strings.TrimSpace(string(inq[8:16])), strings.TrimSpace(string(inq[16:32])), s.Size()/1e6,
+	word := func(from, to int) string { return strings.TrimSpace(string(inq[from:to])) }
+	name := k.AddSCSIDisk(s, linux.DiskInfo{Path: s.d.sysPath(uint8(s.f)), Vendor: word(8, 16), Model: word(16, 32), Rev: word(32, 36), Removable: inq[1]&0x80 != 0})
+	s.d.h.logf("%s: %s: %s %s, %d MB%s", s.d.path, name, word(8, 16), word(16, 32), s.Size()/1e6,
 		map[bool]string{true: ", read-only"}[s.readOnly])
 	go func() {
 		<-s.d.gone

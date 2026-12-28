@@ -86,6 +86,8 @@ type slot struct {
 // Controller is an NVMe controller.
 type Controller struct {
 	name, Model, Serial string
+	Revision            string   // of its firmware
+	Path                []string // below /sys/devices
 	log                 io.Writer
 	limit               time.Duration // for a command
 	reg, size           uintptr
@@ -144,6 +146,7 @@ func Start(log io.Writer) (out []*Controller) {
 			continue
 		}
 		c.logf("%s, serial %s, %d namespaces", c.Model, c.Serial, len(c.Disks))
+		c.Path = append([]string{"pci0000:00"}, d.Path()...)
 		out = append(out, c)
 	}
 	return
@@ -434,7 +437,7 @@ func (c *Controller) identify() error {
 		dmaFree(pa)
 		return fmt.Errorf("identify: %w", err)
 	}
-	c.Serial, c.Model = text(b[4:24]), text(b[24:64])
+	c.Serial, c.Model, c.Revision = text(b[4:24]), text(b[24:64]), text(b[64:72])
 	c.most = slotPages * shim.PageSize
 	if n := b[77]; n != 0 && n < 20 {
 		c.most = min(c.most, shim.PageSize<<n)

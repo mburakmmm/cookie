@@ -47,6 +47,8 @@ type Device struct {
 	Maker, Name, Serial      string
 	Interfaces               []Interface
 	lang                     uint16 // of its texts
+	desc                     []byte // the device descriptor
+	forget                   func() // /sys/devices
 
 	ctxPA, inPA, inVA, bufPA, bufVA uintptr
 	eps                             [32]*endpoint // by context index
@@ -438,6 +440,9 @@ func (d *Device) fail() {
 func (d *Device) remove() {
 	d.fail()
 	d.h.logf("%s: gone", d.path)
+	if d.forget != nil {
+		d.forget()
+	}
 	d.release()
 }
 
@@ -539,6 +544,9 @@ func (h *Host) attach(d *Device, reset func() (int, error)) (*Device, error) {
 		return nil, err
 	}
 	h.logf("%s: %04x:%04x %q %q speed %d", d.path, d.Vendor, d.Product, d.Maker, d.Name, d.speed)
+	if h.found != nil {
+		d.forget = h.found(d)
+	}
 	for i := range d.Interfaces {
 		f := &d.Interfaces[i]
 		if f.Setting != 0 {
@@ -637,6 +645,7 @@ func (d *Device) describe() error {
 		return fmt.Errorf("no device descriptor: %d bytes, %v", n, err)
 	}
 	le := binary.LittleEndian
+	d.desc = b
 	d.Vendor, d.Product, d.Release, d.Class = le.Uint16(b[8:]), le.Uint16(b[10:]), le.Uint16(b[12:]), b[4]
 	lang := make([]byte, 4)
 	if n, err := d.Control(dirIn, reqDescriptor, descString<<8, 0, lang); err == nil && n == 4 {

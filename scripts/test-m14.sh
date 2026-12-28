@@ -13,7 +13,7 @@
 #     bridge in a PCI bridge), started from by UEFI, on both architectures;
 #     x86-64: more functions than a small table holds, and QEMU's edu devices
 #     at five places, with MSI and DMA of their own (kernel/m00/m14.go)
-#   - USB: scripts/m14usb.py (against Linux), m14usbroot.py
+#   - USB: scripts/m14usb.py (against Linux), m14usbroot.py; /sys and uevents: m14dev.py
 #   - the PC's own disks (NVMe, SATA): scripts/m14disks.py, against Linux, with
 #     a bad sector, disks that stop answering, and read-only as by default
 #   - network cards (e1000e, igb, a USB adapter): scripts/m14net.py, against
@@ -102,6 +102,7 @@ abi=0; desktop=0
 if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
   abi=1; export EDK2_CODE="$fw"; SMP=2 spawn other abi python3 "$ROOT/scripts/m10abi.py" "$out/abi" linux screen
   for c in $CPU_PROFILES; do SMP=$c spawn other keyboard-$c python3 "$ROOT/scripts/m14kbd.py" "$out/keyboard-$c"; SMP=$c spawn other usb-$c python3 "$ROOT/scripts/m14usb.py" "$out/usb-$c"
+    SMP=$c spawn other devices-$c python3 "$ROOT/scripts/m14dev.py" "$out/devices-$c"
     SMP=$c spawn other disks-$c python3 "$ROOT/scripts/m14disks.py" "$out/disks-$c"
     SMP=$c spawn other net-$c python3 "$ROOT/scripts/m14net.py" "$out/net-$c"; SMP=$c spawn other power-$c python3 "$ROOT/scripts/m14power.py" "$out/power-$c"; done
 fi
@@ -128,6 +129,7 @@ expect picture "a kernel that ends under a picture brings its text back" "COOKIE
 if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6.12" "screens=3 differences=0"
   for c in $CPU_PROFILES; do expect keyboard-$c "the PC's own keyboard (PS/2) against Linux 6.12: keys, lights, rate, $c vCPUs" "KEYBOARD events=470" " differences=0"; done
   for c in $CPU_PROFILES; do expect usb-$c "USB against Linux 6.12: keyboard, mouse, tablet, memory stick behind hubs, unplugged and back, $c vCPUs" "USB events=" " differences=0"; done
+  for c in $CPU_PROFILES; do expect devices-$c "/sys/devices and uevents of USB devices and disks against Linux 6.12, $c vCPUs" "uevents=" " differences=0"; done
   for c in $CPU_PROFILES; do
     expect disks-$c "NVMe and SATA disks against Linux 6.12: names, partitions, contents, writes, a bad sector, $c vCPUs" "DISKS lines=" " differences=0"
     expect disks-$c "NVMe and SATA disks that stop answering are reset and lose nothing, $c vCPUs" "stalled /dev/nvme0n1p1 65536 <nil> <nil> 65536 <nil> true waited true" "stalled /dev/sda1 65536 <nil> <nil> 65536 <nil> true waited true"

@@ -231,6 +231,8 @@ func (k *Kernel) rereadPartitions(w *blockDev) int64 {
 	k.blocks = keep
 	k.addPartitions(w, parts)
 	k.diskNodes(w.dev, gone)
+	k.sysDiskGone(gone)
+	k.sysDisk(w)
 	return 0
 }
 

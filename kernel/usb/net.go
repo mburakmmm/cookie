@@ -357,14 +357,33 @@ func startNet(k *linux.Kernel, d *Device) error {
 	return c.start()
 }
 
+// bus is the number that Linux gives the part of the controller that d is on,
+// and the number of the root port there: a controller is two buses, one for
+// USB 2 and one for USB 3, each with ports of its own.
+func (d *Device) bus() (bus, port int) {
+	three := func(p int) bool { return p < len(d.h.usb3) && d.h.usb3[p] }
+	for p := 1; p <= d.rootPort; p++ {
+		if three(p) == three(d.rootPort) {
+			port++
+		}
+	}
+	bus = 2*d.h.index + 1
+	if three(d.rootPort) {
+		bus++
+	}
+	return bus, port
+}
+
 // sysPath is where Linux's /sys/devices has the interface.
 func (d *Device) sysPath(number uint8) []string {
 	_, ports, _ := strings.Cut(d.path, "-")
-	bus := d.h.index + 1
+	bus, port := d.bus()
 	p := []string{"pci0000:00"}
 	p = append(p, d.h.sys...)
 	p = append(p, fmt.Sprintf("usb%d", bus))
 	l := strings.Split(ports, ".")
+	l[0] = fmt.Sprint(port)
+	ports = strings.Join(l, ".")
 	for i := range l {
 		p = append(p, fmt.Sprintf("%d-%s", bus, strings.Join(l[:i+1], ".")))
 	}

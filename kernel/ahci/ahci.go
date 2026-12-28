@@ -95,7 +95,10 @@ type Port struct {
 	Gone   chan struct{}
 	Model  string
 	Serial string
-	Resets atomic.Uint32
+	Path   []string // below /sys/devices
+
+	Revision string // of its firmware
+	Resets   atomic.Uint32
 }
 
 // (for the tests)
@@ -134,6 +137,9 @@ func Start(log io.Writer) (out []*Port) {
 		if err := c.start(reg, size, ok, d.Open); err != nil {
 			c.logf("%v", err)
 			continue
+		}
+		for _, p := range c.ports {
+			p.Path = append(append([]string{"pci0000:00"}, d.Path()...), fmt.Sprintf("ata%d", p.n+1))
 		}
 		out = append(out, c.ports...)
 	}
@@ -450,7 +456,7 @@ func (p *Port) identify() error {
 		return err
 	}
 	b := bytesAt(p.dataVA[0], sectorSize)
-	p.blocks, p.Serial, p.Model = blocks, text(b[20:40]), text(b[54:94])
+	p.blocks, p.Serial, p.Revision, p.Model = blocks, text(b[20:40]), text(b[46:54]), text(b[54:94])
 	return nil
 }
 

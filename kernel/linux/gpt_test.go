@@ -135,7 +135,7 @@ func TestMountRoot(t *testing.T) {
 	}
 	copy(disk[foreignStart*512:], fsb)
 	k := rootTestKernel(t)
-	k.AddDisk(&ramDisk{disk})
+	k.AddDisk(&ramDisk{disk}, DiskInfo{})
 	if err := k.MountRoot("PARTUUID="+strings.ToUpper(foreignUUID), "ext4", false); err != nil {
 		t.Fatalf("MountRoot: %v", err)
 	}

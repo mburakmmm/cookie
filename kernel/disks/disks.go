@@ -63,14 +63,14 @@ func (g *guarded) Flush() error {
 // is called when the machine is about to lose its power.
 func Attach(k *linux.Kernel, log io.Writer, writable bool, limit time.Duration) (shutdown func()) {
 	var stop []func()
-	add := func(d linux.BlockDevice, gone <-chan struct{}, register func(linux.BlockDevice) string) {
+	add := func(d linux.BlockDevice, gone <-chan struct{}, register func(linux.BlockDevice, linux.DiskInfo) string, info linux.DiskInfo) {
 		if !writable {
 			g := &guarded{BlockDevice: d, log: log}
 			d = g
-			g.name = register(d)
+			g.name = register(d, info)
 			fmt.Fprintf(log, "[disks] %s: read-only (cookie.disks=rw allows writing)\n", g.name)
 		} else {
-			register(d)
+			register(d, info)
 		}
 		go func() {
 			<-gone
@@ -80,14 +80,15 @@ func Attach(k *linux.Kernel, log io.Writer, writable bool, limit time.Duration) 
 	for _, p := range ahci.Start(log) {
 		k.UseDriver("ahci", ahci.Version)
 		p.SetLimit(limit)
-		add(p, p.Gone, k.AddSCSIDisk)
+		add(p, p.Gone, k.AddSCSIDisk, linux.DiskInfo{Path: p.Path, Vendor: "ATA", Model: p.Model, Rev: p.Revision})
 		stop = append(stop, p.Shutdown)
 	}
 	for i, c := range nvme.Start(log) {
 		k.UseDriver("nvme", nvme.Version)
 		c.SetLimit(limit)
 		for _, d := range c.Disks {
-			add(d, c.Gone, func(b linux.BlockDevice) string { return k.AddNVMeDisk(b, i, int(d.NS)) })
+			add(d, c.Gone, func(b linux.BlockDevice, info linux.DiskInfo) string { return k.AddNVMeDisk(b, i, int(d.NS), info) },
+				linux.DiskInfo{Path: c.Path, Model: c.Model, Serial: c.Serial, Rev: c.Revision})
 		}
 		stop = append(stop, c.Shutdown)
 	}

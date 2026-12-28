@@ -21,7 +21,8 @@ import (
 const (
 	afPacket = 17
 
-	netlinkRoute = 0
+	netlinkRoute  = 0
+	netlinkUevent = 15 // sysdev.go
 
 	nlmsgNoop, nlmsgError, nlmsgDone = 1, 2, 3
 
@@ -77,8 +78,8 @@ func (k *Kernel) newNetlink(t *Thread, typ, proto int) (*netlinkSock, int64) {
 	if typ != sockRaw && typ != sockDgram {
 		return nil, -ESOCKTNOSUPPORT
 	}
-	if proto != netlinkRoute && proto != netlinkGeneric {
-		return nil, -EPROTONOSUPPORT // (no uevent, audit...)
+	if proto != netlinkRoute && proto != netlinkGeneric && proto != netlinkUevent {
+		return nil, -EPROTONOSUPPORT // (no audit...)
 	}
 	n := &netlinkSock{k: k, proto: proto}
 	k.nl.socks = append(k.nl.socks, n)
@@ -148,6 +149,9 @@ func (n *netlinkSock) known() uint32 {
 	if n.proto == netlinkGeneric {
 		return genlGroups
 	}
+	if n.proto == netlinkUevent {
+		return 1
+	}
 	return rtmgrpLink | rtmgrpIPv4Ifaddr | rtmgrpIPv4Route
 }
 
@@ -208,6 +212,9 @@ func (n *netlinkSock) recv(k *Kernel, t *Thread, f *openFile, s *socket, size, f
 	}
 	from := make([]byte, 12) // the kernel: port 0, no groups
 	binary.LittleEndian.PutUint16(from, afNetlink)
+	if n.proto == netlinkUevent {
+		from[8] = 1
+	}
 	return d[:min(size, len(d))], from, len(d), 0
 }
 
@@ -215,6 +222,9 @@ func (n *netlinkSock) recv(k *Kernel, t *Thread, f *openFile, s *socket, size, f
 func (n *netlinkSock) send(t *Thread, b []byte, to []byte) int64 {
 	if len(to) >= 12 && le32(to[4:]) != 0 {
 		return -EOPNOTSUPP // only the kernel (port 0) is reachable here
+	}
+	if n.proto == netlinkUevent {
+		return -EOPNOTSUPP // (the kernel only tells; Linux lets root make messages up)
 	}
 	n.autobind(t.p.pid)
 	for off := 0; off+16 <= len(b); {

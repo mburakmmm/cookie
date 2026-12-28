@@ -13,6 +13,8 @@ type PCIDev struct {
 	PA             uintptr // of its configuration space; names the device
 	Vendor, Device uint16
 	Class          uint32 // class << 16 | subclass << 8 | interface
+	Subsystem      uint32 // device << 16 | vendor; of a normal function
+	Revision       uint8
 	at             uint32 // as pci.Fn.Dev
 	i              int
 }
@@ -40,7 +42,11 @@ func PCIDevices() []PCIDev {
 	for i := 0; i < nPCI; i++ {
 		f := pciAt(i)
 		id := f.ID()
-		out = append(out, PCIDev{PA: pciPA(f), Vendor: uint16(id), Device: uint16(id >> 16), Class: f.Class(), at: f.Dev, i: i})
+		p := PCIDev{PA: pciPA(f), Vendor: uint16(id), Device: uint16(id >> 16), Class: f.Class(), Revision: f.Read8(8), at: f.Dev, i: i}
+		if _, bridge := f.Bridge(); !bridge {
+			p.Subsystem = f.Read32(0x2c)
+		}
+		out = append(out, p)
 	}
 	return out
 }
