@@ -33,5 +33,6 @@ intelnet kernel/intelnet
 iwx kernel/iwx kernel/wlan
 virtio kernel/virtio
 i6300esb platform/i6300esb
+hda kernel/hda
 L
 exit $bad

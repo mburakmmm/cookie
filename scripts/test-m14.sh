@@ -22,6 +22,8 @@
 #   - full tier: installation from a USB stick on NVMe and SATA disks, network,
 #     kernel update and rollback, power button (cookie-os tests/kernel/pc.sh)
 #   - the PC's own keyboard (PS/2) against Linux: scripts/m14kbd.py
+#   - sound (HD Audio) with Alpine's ALSA tools, on both architectures:
+#     scripts/m14sound.py; what a program meets as on Linux (tests/m14/sound)
 # The screen is x86-64 only: arm64 machines have a serial port and virtio-gpu.
 # Raw logs and pictures: artifacts/logs/m14-<stamp>/.
 . "$(dirname "$0")/common.sh"
@@ -82,9 +84,11 @@ check_bridges() {
       "BRIDGES address 52:54:00:12:34:56" "BRIDGES subsystem ../../../../../../../class/net <nil> <nil>" "BRIDGES device <nil>" "BRIDGES disk <nil> true <nil>" "BRIDGES network 6 <nil>"
   done
 }
+sound() { for c in $CPU_PROFILES; do EDK2_CODE="$fw" SMP=$c TIMEOUT=300 spawn other sound-$c python3 "$ROOT/scripts/m14sound.py" "$out/sound-$c" cookie; done; }
+check_sound() { for c in $CPU_PROFILES; do expect sound-$c "sound: Alpine's ALSA tools, two programs at once, recording, /dev/snd as on Linux 6.12, $c vCPUs" "cookie: 121 results, heard [((440,), "; done; }
 total() { echo "TOTAL pass=$pass fail=$fail skip=$skip logs=$out" | tee -a "$summary"; [ "$fail" = 0 ]; }
 if [ $ARCH != amd64 ]; then
-  settle; check_bridges; skip=1; record "SKIP the screen, MSI: x86-64 only"; total; exit
+  sound; settle; check_bridges; check_sound; skip=1; record "SKIP the screen, MSI: x86-64 only"; total; exit
 fi
 for c in $CPU_PROFILES; do spawn edu $c; done
 for c in $CPU_PROFILES; do SMP=$c spawn screen "smoke-$c" VGA smoke; done
@@ -112,8 +116,9 @@ if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ 
   for c in "nvme e1000e" "sata usb-net" "nvme igb"; do KERNEL="$BUILD/cookie-m00.img" COOKIE="$ROOT" spawn other "pc-${c/ /-}" "$OS/tests/kernel/pc.sh" "$out/pc-${c/ /-}" ${c% *} ${c#* }; done
 fi
 for c in $CPU_PROFILES; do EDK2_CODE="$fw" SMP=$c spawn other usbroot-$c python3 "$ROOT/scripts/m14usbroot.py" "$out/usbroot-$c"; done
+sound
 settle
-check_bridges
+check_bridges; check_sound
 for c in $CPU_PROFILES; do
   expect usbroot-$c "root on a memory stick; another one pulled out while written to and put back, $c vCPUs" "USBROOT write <nil> read the device <nil>" "USBROOT pulled true" "USBROOT node gone true" \
     "USBROOT mount again <nil>" "USBROOT still there <nil> true write <nil> umount <nil>" "USBROOT END" "FSCK fs clean" "FSCK second clean"

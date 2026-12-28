@@ -1,0 +1,121 @@
+S open: hw_free errno 77
+S open: prepare errno 77
+S open: start errno 77
+S open: drop errno 77
+S open: drain errno 77
+S open: hwsync errno 77
+S open: reset errno 77
+S open: resume errno 77
+S open: xrun errno 77
+S open: pause errno 38
+S open: sync_ptr open 0 0 errno 77
+S open: writei errno 77
+S open: write errno 77
+S open: status ok open
+S open: delay errno 77
+S open: software errno 77
+S open: a wrong ioctl errno 25
+S open: another kind errno 25
+S open: mmap errno 77
+S refine ok
+S refined sample bits 16 16 4
+S refined frame bits 32 32 4
+S refined channels 2 2 4
+S refined rate 48000 48000 4
+S refined period time 21333 21334 3
+S refined period size 1024 1024 4
+S refined period bytes 4096 4096 4
+S refined periods 4 4 4
+S refined buffer time 85333 85334 3
+S refined buffer size 4096 4096 4
+S refined buffer bytes 16384 16384 4
+S refine a form that it has not errno 22
+S refine 5000/1024 errno 22
+S params ok
+S state setup
+S start in setup errno 77
+S writei in setup errno 77
+S params again ok
+S channel 1 ok 0 16 32
+S channel 2 errno 22
+S software: avail_min 0 errno 22
+S software ok
+S prepare ok prepared
+S start without data errno 32
+S pause errno 77
+S poll 4 ok
+S writei 1024 ok prepared
+S writei from nowhere 10 ok
+S write half a frame -1 errno 22
+S write 4096 ok prepared
+S read -1 errno 22
+S status ok prepared 2058 0 0 2038
+S rewind ok 100
+S then 1958
+S forward ok 100
+S writei until it starts 2038 ok running
+S poll for a period 4 ok about right
+S prepare while it runs errno 16
+S params while it runs errno 77
+S hw_free while it runs errno 77
+S pause ok paused
+S while paused it moves 0
+S on ok running
+S nothing written for 200 ms open errno 32
+S writei then -32 errno 32
+S poll then 12 ok
+S delay then errno 32
+S start then errno 77
+S prepare then ok prepared
+S writing 49152 frames 49152 ok about right
+S drain ok setup about right
+S drain again ok setup
+S drop ok setup
+S 100 frames prepared
+S drain ok setup
+S writei without waiting 4096 ok running
+S again: at most a few true
+S drain without waiting errno 11 draining
+S hwsync, delay, write, start, pause while it drains ok ok errno 77 errno 77
+S writei while it drains -77 errno 77
+S prepare, reset, drop while it drains errno 16 errno 77
+S poll until drained 12 ok setup
+S software: never stops ok
+S 300 ms after 21 ms of sound running true ok
+S drop ok setup
+S mmap with the wrong access errno 22
+S params for mmap ok
+S mmap ok
+S mmap of more errno 22
+S hw_free while mapped errno 77
+S params while mapped errno 77
+S sync_ptr with a new position ok prepared 1024
+S start ok running
+S played open errno 32 true
+S hw_free ok open
+S control ok
+S read without subscribing errno 77
+S subscribe ok
+S read errno 11
+S amixer sset Master 30,40 true Simple mixer control 'Master',0; Front Left: Playback 30; Front Right: Playback 40
+S event 72 ok 0 1 Master Playback Volume
+S amixer sset Master 74 true Simple mixer control 'Master',0; Front Left: Playback 74; Front Right: Playback 74
+S amixer sset Master 50% true Simple mixer control 'Master',0; Front Left: Playback 37; Front Right: Playback 37
+S amixer sset Master 100% true Simple mixer control 'Master',0; Front Left: Playback 74; Front Right: Playback 74
+S amixer sget Capture true Simple mixer control 'Capture',0; Front Left: Capture 0; Front Right: Capture 0
+S a volume out of range errno 22
+S an element that is not there errno 2
+S capture: params ok
+S capture: software ok
+S capture: prepare ok prepared
+S capture: to nowhere -22 errno 22
+S capture: drop, prepare ok ok prepared
+S capture: half a second true ok about right running
+S capture: too late -32 errno 32 xrun
+S capture: prepare, start ok ok running
+S capture: poll 1 ok
+S capture: drain ok draining
+S capture: hwsync, delay then errno 77 errno 77
+S capture: poll then 1 ok
+S capture: the rest false errno 77 draining
+S capture: drop ok setup

@@ -622,6 +622,9 @@ func (k *Kernel) populateDev(d *inode) {
 		i.rdev = drmMajor << 8
 		k.fs.link(k.devDir(d, "dri"), "card0", i)
 	}
+	if k.sound != nil {
+		k.soundNodes(d)
+	}
 	for _, in := range k.inputs {
 		if in != nil {
 			k.inputNode(d, in)
@@ -675,6 +678,7 @@ func (k *Kernel) procRoot() *inode {
 		"uptime":     k.dynFile(procUptime, 0444),
 		"cmdline":    k.dynFile(func(k *Kernel, _ *Process) string { return k.Cmdline + "\n" }, 0444),
 		"loadavg":    k.dynFile(procLoadavg, 0444),
+		"asound":     k.procSound(),
 		"version":    k.dynFile(func(*Kernel, *Process) string { return procVersion() }, 0444),
 		"stat":       k.dynFile(procStat, 0444),
 		"mounts":     k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),

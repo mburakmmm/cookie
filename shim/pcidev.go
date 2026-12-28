@@ -119,3 +119,25 @@ func (d PCIDev) open(msix bool) *uint32 {
 	nDevs++
 	return &v.events
 }
+
+// Master lets the device access memory without an interrupt of its own: for
+// a driver that looks by the clock.
+func (d PCIDev) Master() {
+	l := apiLock()
+	f := d.fn()
+	pciPath(f)
+	f.Start(true)
+	apiUnlock(l)
+}
+
+// SetConfig8 changes the bits of mask in a byte of the device's own part of
+// its configuration space (from 0x40).
+func (d PCIDev) SetConfig8(off uintptr, mask, v uint8) {
+	if off < 0x40 {
+		return
+	}
+	l := apiLock()
+	f := d.fn()
+	f.Write8(off, f.Read8(off)&^mask|v&mask)
+	apiUnlock(l)
+}

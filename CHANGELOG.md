@@ -7,6 +7,17 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
+- **New:** sound. A driver for HD Audio controllers (`hda`), the kind of
+  nearly every PC, and ALSA's interface: `/dev/snd/controlC0`, `pcmC0D0p`
+  and `pcmC0D0c`, `/proc/asound`. The kernel mixes what up to 16 programs
+  play, so no sound server is needed. Alpine's `aplay`, `arecord` and
+  `amixer` work unchanged, and what `/dev/snd` answers was compared with
+  Linux 6.12 (`scripts/m14sound.py`). One form only, two channels of 16 bits
+  at 48000 Hz (the C library converts others). **Tried on QEMU's cards only,
+  not on a real one.** Not there: HDMI and digital outputs, more than two
+  channels, microphones that hang on another chip than the codec, MIDI, the
+  sequencer and timers.
+
 ## 0.1.10
 
 - **New (x86-64):** touchpads of the kind that an Acer Swift 3 SF314-42 has

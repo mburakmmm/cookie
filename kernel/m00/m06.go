@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cookie/kernel/disks"
+	"cookie/kernel/hda"
 	"cookie/kernel/intelnet"
 	"cookie/kernel/linux"
 	knet "cookie/kernel/net"
@@ -282,6 +283,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		if len(hosts) > 0 {
 			k.UseDriver("usb", usb.Version)
 		}
+		hda.Attach(k, log)
 		usb.Settle(hosts, 5*time.Second)
 		for i, b := range blks {
 			k.AddDisk(b, linux.DiskInfo{Path: virtioPath(uint64(vds[i].PA))})

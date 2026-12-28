@@ -63,6 +63,7 @@ type Kernel struct {
 	devpts      []*devpts    // mounted devpts instances
 	watchdog    *watchdogDev // /dev/watchdog; nil until it is first opened
 	drm         *drmDev      // /dev/dri/card0 (drm.go)
+	sound       *soundCard   // /dev/snd (sound.go)
 	inputs      []*inputDev  // /dev/input/eventN (evdev.go)
 	enosys      map[uint64]bool
 

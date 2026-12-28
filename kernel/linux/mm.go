@@ -509,7 +509,8 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		if e == nil || e.f.pathOnly {
 			return -EBADF
 		}
-		if df, ok := e.f.dev.(*drmFile); ok && e.f.kind == fileDevice {
+		df, drm := e.f.dev.(*drmFile)
+		if pf, sound := e.f.dev.(*pcmFile); (drm || sound) && e.f.kind == fileDevice {
 			if !e.f.readable() || !e.f.writable() && prot&shim.ProtWrite != 0 {
 				return -EACCES
 			}
@@ -517,7 +518,12 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 				return -EINVAL
 			}
 			var r int64
-			if devMem, r = df.mapFor(off, uint64(n)); r != 0 {
+			if sound {
+				devMem, off, r = pf.mapFor(off, uint64(n))
+			} else if devMem, r = df.mapFor(off, uint64(n)); r == 0 {
+				off = 0
+			}
+			if r != 0 {
 				return r
 			}
 		} else if e.f.kind != fileInode || !e.f.ino.isReg() {
@@ -611,7 +617,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 	}
 	switch {
 	case devMem != nil:
-		nv.shm, nv.off, nv.shared, nv.mayWrite = devMem, 0, false, t.p.fds.fd[int(fd)].f.writable()
+		nv.shm, nv.off, nv.shared, nv.mayWrite = devMem, off, false, t.p.fds.fd[int(fd)].f.writable()
 	case shared && file == nil:
 		nv.shm, nv.off, nv.shared, nv.mayWrite = newShm(uint64(n)), 0, false, true
 	case shared && file.x == nil:
