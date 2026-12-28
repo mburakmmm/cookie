@@ -7,7 +7,7 @@ Yeniden kurulum gerekmez: hesabın, dosyaların ve ayarların yerinde kalır. Pa
 - **Kolay yol:** belleği FAT32 biçimlendir (exFAT ve NTFS olmaz), `cookie-updates` klasörünü ve `update.sh` dosyasını en üst dizine kopyala.
 - **Ya da** `.img` dosyasını Rufus ile yaz.
 
-## İlk kez (0.1.8'den 0.1.9'a)
+## İlk kez (0.1.8'den 0.1.10'a)
 
 Kurulu sürümde "From USB stick" düğmesi henüz yok, bu yüzden bir kez Terminal gerekir. Belleği tak, **Windows tuşu + T** ile Terminal'i aç:
 
@@ -50,3 +50,18 @@ Settings → **Date and time** → **Correct that** → **Set the clock** → pa
 ## Yeni çekirdek açılmazsa
 
 Yeni çekirdek yalnızca bir kez denenir. Bu bilgisayarda donmayı fark edecek bekçi (watchdog) yok: ekran takılırsa güç düğmesini 10 saniye basılı tut, sonraki açılışta eski çekirdek gelir.
+
+## 0.1.10'da denenecekler
+
+Her satırın yanına oldu, olmadı ya da yok yazmak yeter. Ağ adı ve parola yazma.
+
+1. **Açılış:** Ayarlar → Hakkında'da çekirdek 0.1.10 yazıyor mu? Giriş, hesap ve dosyalar yerinde mi?
+2. **Wi-Fi:** App Store'dan `firmware-intel-wifi` kurulu mu (güncellemeyle gelmezse Kurulu → Sistemin parçaları)? Yeniden başlatınca kontrol merkezinde Wi-Fi çıkıyor mu? Ağa bağlan, bir sayfa ya da güncelleme indir, kapat ve yeniden aç, bilgisayarı yeniden başlat: kendiliğinden bağlanıyor mu?
+3. **Dokunmatik yüzey:** hareket, dokunarak tıklama, iki parmakla kaydırma, sürükleme. Terminal'de `dmesg | grep -i touchpad` ne diyor (kesme geliyor mu)?
+4. **USB bellek (FAT32):** bildirim çıkıyor mu, Dosyalar'da açılıyor mu, kontrol merkezinden çıkarılabiliyor mu?
+5. **Dil:** Ayarlar → Dil ve klavye → Türkçe. Kesilen ya da İngilizce kalan metin var mı?
+6. **Stil:** Klasik ve Modern, açık ve koyu.
+7. **Kilit:** Super+L; yanlış ve doğru parola. Bir de 5 dakika dokunmadan bekle.
+8. **Saat ve takvim:** saat doğru mu, saate tıklayınca takvim ve bildirimler açılıyor mu?
+9. **Dosyalar:** ızgara görünüm, çift tık.
+10. **Kapatma:** yeniden başlatma, kapatma ve güç düğmesi.

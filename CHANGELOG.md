@@ -7,6 +7,8 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
+## 0.1.10
+
 - **New (x86-64):** touchpads of the kind that an Acer Swift 3 SF314-42 has
   (ELAN0504: HID over I2C, on AMD's I2C and GPIO controllers), as an evdev
   device like Linux's: up to five fingers, palms, the click of the pad. Where
@@ -81,7 +83,7 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   took IPv6 in networks that have it only inside. The socket now also tells
   the address that it would send from.
 
-## 0.1.9
+## 0.1.9 (never published; its changes come with 0.1.10)
 
 - **Fix:** a sleeping program could wake up to 20 ms late, most often with
   two CPUs.
