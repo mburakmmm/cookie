@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux || hosttest
 
 package event
 
@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// Waiter on a host that tests the kernel's packages: there are no events.
+// Waiter on a host that tests the kernel's packages: there are no events
+// (on Linux the tests are built with the tag hosttest, see the Makefile).
 type Waiter struct{ word *uint32 }
 
 func New(word *uint32) *Waiter { return &Waiter{word} }

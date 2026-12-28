@@ -1,3 +1,5 @@
+//go:build !hosttest
+
 package event
 
 import (
