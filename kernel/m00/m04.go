@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"cookie/kernel/iwx"
 	"cookie/kernel/linux"
 	"cookie/shim"
 )
@@ -77,6 +78,10 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 	}()
 	reboot := make(chan uint32, 1)
 	k.OnReboot = func(cmd uint32) { reboot <- cmd }
+	if tag == "BOOT" {
+		log, _ := k.Log()
+		go iwx.Attach(k, log) // (its firmware is a file of the system)
+	}
 	p, err := k.SpawnInit(initPath, []string{initPath}, []string{"HOME=/", "TERM=linux"})
 	if err != nil {
 		check("init-spawn", false, err.Error())

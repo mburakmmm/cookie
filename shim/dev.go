@@ -171,6 +171,28 @@ func DMAAlloc() (pa, va uintptr) {
 	return p, p2v(p)
 }
 
+// DMARun returns n zeroed frames that follow one another, for a device that
+// wants larger pieces than a page; 0 when there are none. They come from
+// memory nobody has had yet, of which little may be left on a machine that
+// has run for long: a driver takes them once and keeps them.
+func DMARun(n uintptr) (pa, va uintptr) {
+	d := apiLock()
+	if n > 0 && n <= (memEnd-bumpNext)>>arch.PageShift && framesTotal-framesUsed >= userReserveFrames+uint64(n) {
+		pa = bumpNext
+		bumpNext += n << arch.PageShift
+		framesUsed += uint64(n)
+		framesPeak = max(framesPeak, framesUsed)
+		dmaPages += uint64(n)
+	}
+	apiUnlock(d)
+	if pa == 0 {
+		return 0, 0
+	}
+	va = p2v(pa) // (nobody else knows these frames)
+	clear(unsafe.Slice((*byte)(unsafe.Pointer(va)), n<<arch.PageShift))
+	return pa, va
+}
+
 // UserFrameAlloc returns a zeroed frame for memory a process shares
 // (MAP_SHARED|MAP_ANONYMOUS) and maps with MapFrame, or 0 when only the
 // kernel's reserve is left (the same rule as Map: a process cannot starve

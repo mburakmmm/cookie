@@ -5,6 +5,11 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
+## Unreleased
+
+- **Work in progress (x86-64):** the kernel starts the firmware of Intel's
+  Wi-Fi 6 card AX200, tried on the real card. There is no Wi-Fi yet.
+
 ## 0.1.9
 
 - **Fix:** a sleeping program could wake up to 20 ms late, most often with
