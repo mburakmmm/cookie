@@ -6,6 +6,8 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -16,14 +18,50 @@ import (
 
 // listPCI says what the machine consists of: the first thing to know about
 // one that does not work.
-func listPCI() {
+func listPCI(log io.Writer) {
 	for _, d := range shim.PCIDevices() {
-		fmt.Printf("[pci] %v\n", d)
+		fmt.Fprintf(log, "[pci] %v %s\n", d, pciKind(d.Class))
 	}
 }
 
+// listIdle says what no driver took, after all have looked: what does not
+// work on this machine. (Bridges and the like need none.)
+func listIdle(log io.Writer) {
+	for _, d := range shim.PCIDevices() {
+		switch c := d.Class >> 16; {
+		case d.InUse() || c == 5 || c == 6 || c == 8 && d.Class>>8 != 0x0805 || c == 0xff && d.Vendor == 0x1af4:
+		case c == 3:
+			fmt.Fprintf(log, "[pci] %v %s: no driver; the picture is the firmware's\n", d, pciKind(d.Class))
+		default:
+			fmt.Fprintf(log, "[pci] %v %s: NO DRIVER\n", d, pciKind(d.Class))
+		}
+	}
+}
+
+// pciKind names a class of devices (class, subclass, interface).
+func pciKind(c uint32) string {
+	for n := 24; n >= 8; n -= 8 { // the interface, else the subclass, else the class
+		if s := pciKinds[c>>(24-n)|uint32(n)<<24]; s != "" {
+			return s
+		}
+	}
+	return "device of an unknown kind"
+}
+
+var pciKinds = map[uint32]string{
+	24<<24 | 0x010601: "SATA (AHCI)", 24<<24 | 0x010802: "NVMe disk", 24<<24 | 0x0c0330: "USB (xHCI)", 24<<24 | 0x0c0320: "USB 2 (EHCI)",
+	24<<24 | 0x0c0310: "USB 1 (OHCI)", 24<<24 | 0x0c0300: "USB 1 (UHCI)", 24<<24 | 0x0c0340: "USB4",
+	16<<24 | 0x0101: "IDE disks", 16<<24 | 0x0104: "RAID disks", 16<<24 | 0x0106: "SATA", 16<<24 | 0x0107: "SAS disks", 16<<24 | 0x0108: "NVMe",
+	16<<24 | 0x0200: "Ethernet", 16<<24 | 0x0280: "network (Wi-Fi)", 16<<24 | 0x0403: "sound", 16<<24 | 0x0401: "sound", 16<<24 | 0x0480: "sound processor",
+	16<<24 | 0x0600: "host bridge", 16<<24 | 0x0601: "ISA bridge", 16<<24 | 0x0604: "PCI bridge", 16<<24 | 0x0805: "SD cards", 16<<24 | 0x0806: "IOMMU",
+	16<<24 | 0x0c03: "USB", 16<<24 | 0x0c05: "SMBus", 16<<24 | 0x0d11: "Bluetooth", 16<<24 | 0x1080: "encryption",
+	8<<24 | 0x01: "disk controller", 8<<24 | 0x02: "network", 8<<24 | 0x03: "display", 8<<24 | 0x04: "sound or video", 8<<24 | 0x05: "memory",
+	8<<24 | 0x06: "bridge", 8<<24 | 0x07: "serial or modem", 8<<24 | 0x08: "system device", 8<<24 | 0x0c: "serial bus", 8<<24 | 0x0d: "radio",
+	8<<24 | 0x10: "encryption", 8<<24 | 0x11: "signal processing", 8<<24 | 0x12: "accelerator", 8<<24 | 0x13: "instrumentation",
+}
+
 func runM14() {
-	listPCI()
+	listPCI(os.Stdout)
 	n := 0
 	for _, d := range shim.PCIDevices() {
 		if d.Vendor == 0x1234 && d.Device == 0x11e8 {

@@ -20,6 +20,7 @@ import (
 // read), and the ioctls that change single partitions.
 
 const (
+	blkRoSet      = 0x125d
 	blkRoGet      = 0x125e
 	blkRrPart     = 0x125f
 	blkFlsBuf     = 0x1261
@@ -256,6 +257,20 @@ func (k *Kernel) blkIoctl(t *Thread, b *blockDev, cmd uint32, arg uint64) int64 
 			return k.rereadPartitions(b)
 		}
 		return 0 // nothing is kept
+	case blkRoSet:
+		if t.p.cred.EUID != 0 {
+			return -EACCES
+		}
+		if k.copyInLocked(t.p, arg, out) != nil {
+			return -EFAULT
+		}
+		if v != [8]byte{} { // what is mounted for writing goes on, as on Linux
+			softReadOnly.Store(b.dev, true)
+		} else {
+			softReadOnly.Delete(b.dev)
+			unlock(b.dev, "BLKROSET")
+		}
+		return 0
 	case blkGetSize64:
 		out = v[:]
 		put64(out, uint64(b.dev.Size()))

@@ -1205,6 +1205,7 @@ func (k *Kernel) RemoveDisk(d BlockDevice) {
 	var keep, gone []*blockDev
 	for _, b := range k.blocks {
 		if b.disk == d {
+			softReadOnly.Delete(b.dev)
 			gone = append(gone, b)
 		} else {
 			keep = append(keep, b)

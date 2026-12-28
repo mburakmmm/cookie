@@ -27,6 +27,10 @@ func (k *Kernel) MountRoot(src, fstype string, rw bool) error {
 	if k.initRoot != nil {
 		return fmt.Errorf("root already mounted")
 	}
+	// The disk that Cookie was installed on, and runs from, is its own.
+	if p, ok := dev.(*partition); ok && p.name == "cookie" && p.typ == rootType {
+		unlock(p.disk, "Cookie runs from it")
+	}
 	fs, root, err := k.mountExt2(dev, k.diskID(dev), !rw, fstype)
 	if err != nil {
 		return fmt.Errorf("root=%s: %v", src, err)

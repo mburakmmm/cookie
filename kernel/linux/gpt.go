@@ -61,9 +61,23 @@ func (p *partition) Size() int64  { return p.size }
 
 func (p *partition) IsReadOnly() bool { return readOnlyDev(p.disk) }
 
+// softReadOnly are the devices that BLKROSET made read-only.
+var softReadOnly sync.Map
+
+// unlock allows writing to a disk that the kernel keeps read-only by itself
+// (kernel/disks).
+func unlock(d BlockDevice, why string) {
+	if u, ok := d.(interface{ Unlock(string) }); ok {
+		u.Unlock(why)
+	}
+}
+
 // readOnlyDev reports whether the device itself refuses writes; one that
 // does not say is writable.
 func readOnlyDev(d BlockDevice) bool {
+	if _, soft := softReadOnly.Load(d); soft {
+		return true
+	}
 	r, ok := d.(interface{ IsReadOnly() bool })
 	return ok && r.IsReadOnly()
 }

@@ -111,6 +111,7 @@ type FADT struct {
 	SMICmd        uint16
 	Enable        uint8 // written to SMICmd to turn ACPI mode on
 	PM1aEvt       uint16
+	PM1bEvt       uint16
 	PM1aCnt       uint16
 	PM1bCnt       uint16
 	PMTimer       uint16
@@ -119,6 +120,7 @@ type FADT struct {
 	ResetReg      uint64 // 0: no reset register
 	ResetValue    uint8
 	HWReduced     bool
+	AMLButton     bool  // the power button is described by a control method
 	CenturyInCMOS uint8 // index of the century's byte; 0: none
 }
 
@@ -134,6 +136,7 @@ func ReadFADT(t uintptr, f *FADT) {
 	f.SMICmd = uint16(R32(t + 48))
 	f.Enable = R8(t + 52)
 	f.PM1aEvt = uint16(R32(t + 56))
+	f.PM1bEvt = uint16(R32(t + 60))
 	f.PM1aCnt = uint16(R32(t + 64))
 	f.PM1bCnt = uint16(R32(t + 68))
 	f.PMTimer = uint16(R32(t + 76))
@@ -143,6 +146,7 @@ func ReadFADT(t uintptr, f *FADT) {
 	}
 	flags := R32(t + 112)
 	f.PMTimer32 = flags&(1<<8) != 0
+	f.AMLButton = flags&(1<<4) != 0
 	f.HWReduced = flags&(1<<20) != 0
 	if flags&(1<<10) != 0 && n >= 129 {
 		f.ResetSpace, f.ResetReg, f.ResetValue = R8(t+116), R64(t+120), R8(t+128)

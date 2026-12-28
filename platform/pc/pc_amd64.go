@@ -214,6 +214,50 @@ func PMTimer(port uint16, n uint32) uint32 {
 	return 0
 }
 
+// ACPIMode takes the power hardware over from the firmware, if it has it
+// still; false: it does not let go.
+//
+//go:nosplit
+func ACPIMode(f *acpi.FADT) bool {
+	if arch.In16(f.PM1aCnt)&sciEnable == 0 && f.SMICmd != 0 && f.Enable != 0 {
+		arch.Out8(f.SMICmd, f.Enable)
+		for i := 0; i < 1<<20 && arch.In16(f.PM1aCnt)&sciEnable == 0; i++ {
+		}
+	}
+	return arch.In16(f.PM1aCnt)&sciEnable != 0
+}
+
+// powerButton is the button's bit in the status and enable registers.
+const powerButton = 1 << 8
+
+// ButtonOn makes the chipset note presses of the power button. The interrupt
+// this asks for (SCI) stays masked: ButtonPressed has to be asked.
+//
+//go:nosplit
+func ButtonOn(f *acpi.FADT) {
+	for _, r := range [2]uint16{f.PM1aEvt, f.PM1bEvt} {
+		if r != 0 {
+			arch.Out16(r, powerButton) // (writing 1 clears it)
+			arch.Out16(r+2, arch.In16(r+2)|powerButton)
+		}
+	}
+}
+
+// ButtonPressed: the button was pressed since the last call.
+//
+//go:nosplit
+func ButtonPressed(f *acpi.FADT) (pressed bool) {
+	for _, r := range [2]uint16{f.PM1aEvt, f.PM1bEvt} {
+		if r != 0 {
+			if s := arch.In16(r); s != 0xffff && s&powerButton != 0 {
+				arch.Out16(r, powerButton)
+				pressed = true
+			}
+		}
+	}
+	return pressed
+}
+
 // PowerOff enters the sleep state S5 with the types of \_S5; returns only on
 // failure.
 //
@@ -222,11 +266,7 @@ func PowerOff(f *acpi.FADT, a, b uint8) {
 	if f.PM1aCnt == 0 {
 		return
 	}
-	if v := arch.In16(f.PM1aCnt); v&sciEnable == 0 && f.SMICmd != 0 && f.Enable != 0 {
-		arch.Out8(f.SMICmd, f.Enable)
-		for i := 0; i < 1<<20 && arch.In16(f.PM1aCnt)&sciEnable == 0; i++ {
-		}
-	}
+	ACPIMode(f)
 	const keep = 0xffff &^ (7<<10 | slpEnable)
 	va := arch.In16(f.PM1aCnt)&keep | uint16(a&7)<<10
 	if f.PM1bCnt != 0 {

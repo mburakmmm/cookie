@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -165,6 +166,47 @@ func mounted(p string) {
 	fmt.Printf("mounted %s %v %v %q %v, umount %v\n", name(p), err, err2, old, err3, syscall.Unmount("/mnt", 0))
 }
 
+func rwset(p string, ro uint32) error {
+	fd, err := syscall.Open(p, syscall.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), 0x125d, uintptr(unsafe.Pointer(&ro))); e != 0 {
+		return e
+	}
+	return nil
+}
+
+// locked makes a disk read-only and writable again (BLKROSET).
+func locked(disk, part string) {
+	try := func(what string) {
+		for _, p := range []string{disk, part} {
+			fd, err := syscall.Open(p, syscall.O_RDWR, 0)
+			ro, _ := ioctl(fd, 0x125e)
+			b := make([]byte, 512)
+			syscall.Pread(fd, b, 0)
+			n, err2 := syscall.Pwrite(fd, b, 0)
+			syscall.Close(fd)
+			fmt.Println("BLKROSET", what, name(p), "read-only", ro, err, n, err2)
+		}
+	}
+	fmt.Println(rwset(disk, 1))
+	try("disk 1")
+	fmt.Println(rwset(part, 0))
+	try("disk 1, partition 0")
+	fmt.Println(rwset(disk, 0), rwset(part, 1))
+	try("disk 0, partition 1")
+	fmt.Println(rwset(part, 0))
+	try("both 0")
+	f, _ := os.Open(disk)
+	defer f.Close()
+	c := exec.Command("/proc/self/exe", "nobody")
+	c.Stdout, c.ExtraFiles = os.Stdout, []*os.File{f}
+	c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+	fmt.Println(c.Run())
+}
+
 func bad(p string) { // sector 5000 cannot be read (scripts/m14disks.py)
 	fd, err := syscall.Open(p, syscall.O_RDONLY, 0)
 	if err != nil {
@@ -213,6 +255,20 @@ func readonly() {
 		syscall.Close(fd)
 		fmt.Println("read-only", p, err, err2, err3)
 	}
+	for _, p := range []string{"/dev/nvme0n1", "/dev/sda"} { // root allows it for a disk; the others stay as they are
+		part := p + map[bool]string{true: "p1", false: "1"}[strings.Contains(p, "nvme")]
+		defer func() {
+			b := make([]byte, 512)
+			err := rwset(part, 0)
+			fd, _ := syscall.Open(part, syscall.O_RDWR, 0)
+			syscall.Pread(fd, b, 0)
+			_, err2 := syscall.Pwrite(fd, b, 0)
+			err3 := rwset(p, 0)
+			n, err4 := syscall.Pwrite(fd, b, 0)
+			fmt.Println("allowed", p, err, err2, err3, n, err4, syscall.Fsync(fd))
+			syscall.Close(fd)
+		}()
+	}
 	os.Mkdir("/mnt", 0755)
 	for _, p := range []string{"/dev/nvme0n1p2", "/dev/sda2"} {
 		err := syscall.Mount(p, "/mnt", "ext4", 0, "")
@@ -224,6 +280,12 @@ func readonly() {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "nobody" { // has a disk that root opened
+		var ro uint32
+		_, _, e := syscall.Syscall(syscall.SYS_IOCTL, 3, 0x125d, uintptr(unsafe.Pointer(&ro)))
+		fmt.Println("BLKROSET by nobody", e)
+		return
+	}
 	for _, d := range []string{"dev", "proc"} {
 		os.Mkdir("/"+d, 0755)
 	}
@@ -264,6 +326,8 @@ func main() {
 		for _, p := range []string{"/dev/" + ctrl["A"] + "n1p2", "/dev/sda2"} {
 			mounted(p)
 		}
+		locked("/dev/"+ctrl["A"]+"n1", "/dev/"+ctrl["A"]+"n1p1")
+		locked("/dev/sda", "/dev/sda1")
 		bad("/dev/" + ctrl["A"] + "n2")
 		bad("/dev/sdc")
 	}

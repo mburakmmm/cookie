@@ -45,6 +45,17 @@ func PCIDevices() []PCIDev {
 	return out
 }
 
+// pciTaken: a driver has looked into it.
+var pciTaken [maxPCI]bool
+
+// InUse: there is a driver for it.
+func (d PCIDev) InUse() bool {
+	l := apiLock()
+	u := pciTaken[d.i&(maxPCI-1)] || devIndex(d.PA) >= 0
+	apiUnlock(l)
+	return u
+}
+
 //go:nosplit
 func (d PCIDev) fn() *pci.Fn { return pciAt(d.i) }
 
@@ -55,6 +66,7 @@ func (d PCIDev) Map(bar uint8) (va, size uintptr, ok bool) {
 	pciPath(f)
 	pa, n, ok := pciHost.BAR(*f, bar)
 	if ok {
+		pciTaken[d.i&(maxPCI-1)] = true
 		va, ok = mapDevice(uintptr(pa), uintptr(n))
 		f.Start(false)
 	}

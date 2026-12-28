@@ -219,7 +219,7 @@ func attachDesktop(k *linux.Kernel) {
 }
 
 func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.Kernel)) {
-	listPCI()
+	listPCI(os.Stdout)
 	vds := virtio.Find(virtio.DeviceBlock)
 	var blks []*virtio.Blk
 	for _, d := range vds {
@@ -253,7 +253,8 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 	powerDown := func() {}
 	var st *knet.Stack
 	runRootfsWith(tag, cpio, initPath, func(k *linux.Kernel) {
-		log, _ := k.Log()
+		log, record := k.Log()
+		listPCI(record)
 		st = k.Net()
 		st.DropEvery = max(drop, 0)
 		if nic != nil {
@@ -268,6 +269,8 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 			k.AddDisk(b)
 		}
 		attachDesktop(k)
+		attachPowerButton(k)
+		listIdle(log)
 		if after != nil {
 			after(k)
 		}

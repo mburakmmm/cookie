@@ -33,8 +33,11 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   `/dev/sda` and so on, and can hold the root file system. Not supported:
   other USB devices, UAS, blocks other than 512 bytes, more than one unit.
 - **New (x86-64):** the disks inside a PC: NVMe (`/dev/nvme0n1`) and SATA on
-  AHCI controllers (`/dev/sda`). **They are read-only** unless the kernel gets
-  the boot argument `cookie.disks=rw`. A command that is not answered within
+  AHCI controllers (`/dev/sda`). **They are read-only** until writing is
+  allowed: for all by the boot argument `cookie.disks=rw`, for one by root
+  with the ioctl `BLKROSET`, as the installation wizard does when the user has
+  allowed it. The disk that Cookie was installed on, and runs from, is
+  writable. A command that is not answered within
   30 s resets the controller and is repeated. Not supported: blocks other than
   512 bytes, optical drives, port multipliers, RAID modes, disks plugged in
   later.
@@ -45,6 +48,11 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   supported: RNDIS, adapters with a protocol of their own, other cards.
 - **New:** a cable that is pulled out, and a card that comes or goes, are seen
   in `/sys/class/net`, by `SIOCGIFFLAGS` and on rtnetlink.
+- **New (x86-64):** the power button is an input device, `Power Button`, as on
+  Linux. Where the firmware describes the button in ACPI bytecode, which is
+  not read, it may not work; the kernel says so.
+- **New:** the ioctl `BLKROSET`.
+- **New (x86-64):** the kernel log says which devices have no driver.
 - **New:** a read that meets a bad sector returns what lies before its page.
 - **New:** partitions of disks with an MBR (the four primary ones).
 - **Fix:** `/dev/input`: no empty reports stay in the queue after

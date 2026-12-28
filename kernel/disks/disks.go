@@ -1,7 +1,9 @@
 // Package disks gives the kernel the disks inside a PC: NVMe and SATA.
 // They hold what was on the machine before Cookie came, so they are
-// read-only unless the boot argument cookie.disks=rw says otherwise; an
-// installed system has it in its boot entry.
+// read-only until somebody says otherwise: the boot argument cookie.disks=rw
+// for all of them, root with the ioctl BLKROSET for one (the installation
+// wizard does, when the user has allowed it), or a root file system that the
+// wizard put there and that the kernel runs from (linux.MountRoot).
 package disks
 
 import (
@@ -9,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cookie/kernel/ahci"
@@ -16,14 +19,44 @@ import (
 	"cookie/kernel/nvme"
 )
 
-var errReadOnly = errors.New("the machine's own disks are read-only without the boot argument cookie.disks=rw")
+var errReadOnly = errors.New("this disk of the machine is read-only: nobody has allowed writing")
 
-// guarded refuses every write before a driver sees it.
-type guarded struct{ linux.BlockDevice }
+// guarded refuses every write before a driver sees it, until it is unlocked.
+type guarded struct {
+	linux.BlockDevice
+	log      io.Writer
+	name     string
+	unlocked atomic.Bool
+}
 
-func (guarded) IsReadOnly() bool            { return true }
-func (guarded) WriteAt([]byte, int64) error { return errReadOnly }
-func (guarded) Flush() error                { return nil }
+func (g *guarded) IsReadOnly() bool {
+	if !g.unlocked.Load() {
+		return true
+	}
+	r, ok := g.BlockDevice.(interface{ IsReadOnly() bool })
+	return ok && r.IsReadOnly()
+}
+
+// Unlock allows writing, for as long as the kernel runs.
+func (g *guarded) Unlock(why string) {
+	if !g.unlocked.Swap(true) {
+		fmt.Fprintf(g.log, "[disks] %s: writing is allowed now (%s)\n", g.name, why)
+	}
+}
+
+func (g *guarded) WriteAt(b []byte, off int64) error {
+	if !g.unlocked.Load() {
+		return errReadOnly
+	}
+	return g.BlockDevice.WriteAt(b, off)
+}
+
+func (g *guarded) Flush() error {
+	if !g.unlocked.Load() {
+		return nil // (nothing was written)
+	}
+	return g.BlockDevice.Flush()
+}
 
 // Attach starts the drivers and registers what they find, before the first
 // process. limit is for one command (0: the drivers' own). What it returns
@@ -32,11 +65,12 @@ func Attach(k *linux.Kernel, log io.Writer, writable bool, limit time.Duration) 
 	var stop []func()
 	add := func(d linux.BlockDevice, gone <-chan struct{}, register func(linux.BlockDevice) string) {
 		if !writable {
-			d = guarded{d}
-		}
-		name := register(d)
-		if !writable {
-			fmt.Fprintf(log, "[disks] %s: read-only (cookie.disks=rw allows writing)\n", name)
+			g := &guarded{BlockDevice: d, log: log}
+			d = g
+			g.name = register(d)
+			fmt.Fprintf(log, "[disks] %s: read-only (cookie.disks=rw allows writing)\n", g.name)
+		} else {
+			register(d)
 		}
 		go func() {
 			<-gone
