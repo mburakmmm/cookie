@@ -14,8 +14,10 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   bytecode still is not run, so only touchpads whose name the driver knows
   are found (ELAN0504; SYNA7DB5 is in the same machines' description and was
   not tried). The driver was run on the real hardware as a program on Linux
-  (it answers, tells what it is and takes its settings); **fingers, and the
-  interrupt, were not tried on the machine yet.**
+  (it answers, tells what it is and takes its settings), and then in Cookie OS
+  on the machine: pointer, taps, clicks and dragging work. **Not confirmed
+  there yet: scrolling with two fingers, and that the interrupt comes** (without
+  it the driver asks the touchpad 100 times a second).
 - evdev knows slots (`ABS_MT_*`, `EVIOCGMTSLOTS`), as Linux: before, a device
   that tells several fingers lost some of their movements.
 - **New (x86-64):** Wi-Fi with Intel's AX200, for networks with WPA2 or WPA3

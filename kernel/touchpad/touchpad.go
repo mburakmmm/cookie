@@ -226,6 +226,8 @@ func (p *Pad) run(word *uint32) {
 	var ev *event.Waiter
 	if word != nil {
 		ev = event.New(word)
+	} else {
+		fmt.Fprintf(p.log, "[touchpad] interrupt %d cannot be used: it is asked 100 times a second\n", p.GSI)
 	}
 	seen, unasked, last := uint32(0), 0, time.Now()
 	for {
@@ -235,6 +237,9 @@ func (p *Pad) run(word *uint32) {
 		if p.Take() {
 			last = time.Now()
 			if ev != nil && atomic.LoadUint32(word) != 0 {
+				if unasked >= 0 {
+					fmt.Fprintf(p.log, "[touchpad] interrupt %d comes\n", p.GSI)
+				}
 				unasked = -1
 			} else if ev != nil && unasked >= 0 {
 				unasked++
