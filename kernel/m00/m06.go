@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cookie/kernel/acpi"
 	"cookie/kernel/disks"
 	"cookie/kernel/hda"
 	"cookie/kernel/intelnet"
@@ -210,6 +211,9 @@ func attachDesktop(k *linux.Kernel) {
 		fmt.Fprintf(log, "[touchpad] %v\n", err)
 	} else if ok {
 		k.UseDriver("touchpad", touchpad.Version)
+	}
+	if os.Getenv("cookie.acpi") != "off" {
+		acpi.Start(k, log, func() { k.UseDriver("acpi", acpi.Version) })
 	}
 	for n, d := range shim.Devices() {
 		if d.ID != virtio.DeviceInput {

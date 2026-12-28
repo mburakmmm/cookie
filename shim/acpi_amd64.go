@@ -3,17 +3,20 @@ package shim
 import (
 	"unsafe"
 
+	"cookie/arch"
 	"cookie/platform/acpi"
 )
 
 // What kernel/ needs for a device that is not on PCI but only described by
 // ACPI: the description itself, its registers, and one interrupt line.
 
-// DSDT returns a copy of the machine's description, a program in AML that
-// nobody here runs; nil: there is none.
-func DSDT() []byte {
+// DSDT returns a copy of the machine's description, a program in AML
+// (kernel/aml runs it); nil: there is none.
+func DSDT() []byte { return tableCopy(fadt.DSDT) }
+
+func tableCopy(pa uint64) []byte {
 	l := apiLock()
-	t := acpiTable(fadt.DSDT)
+	t := acpiTable(pa)
 	apiUnlock(l)
 	if t == 0 {
 		return nil
@@ -21,6 +24,54 @@ func DSDT() []byte {
 	b := make([]byte, acpi.R32(t+4))
 	copy(b, unsafe.Slice((*byte)(unsafe.Pointer(t)), len(b)))
 	return b
+}
+
+// FirmwareTables is the DSDT and what adds to it.
+func FirmwareTables() (l [][]byte) {
+	if b := DSDT(); b != nil {
+		l = append(l, b)
+		for _, pa := range ssdts[:nSSDT] {
+			if b := tableCopy(pa); b != nil {
+				l = append(l, b)
+			}
+		}
+	}
+	return l
+}
+
+// FirmwareMemory maps [pa, pa+size) for the machine's bytecode, not cached;
+// at any time. The memory that Cookie uses itself is refused, and what lies
+// so far away that the processes' tables do not share it.
+func FirmwareMemory(pa, size uintptr) (va uintptr, ok bool) {
+	if pa>>39 != memBase>>39 || (pa+size)>>39 != memBase>>39 {
+		return 0, false
+	}
+	return MapRegisters(pa, size)
+}
+
+// FirmwareLock is the word of the lock that is shared with the firmware (bit
+// 1: taken, bit 0: somebody waits), nil: there is none. FirmwareUnlocked tells
+// the firmware that it may have it.
+func FirmwareLock() *uint32 {
+	l := apiLock()
+	defer apiUnlock(l)
+	if fadt.FACS == 0 || uintptr(fadt.FACS)>>39 != memBase>>39 {
+		return nil
+	}
+	va, ok := physMap(uintptr(fadt.FACS), 64)
+	if !ok || acpi.R32(va) != acpi.Sig("FACS") {
+		return nil
+	}
+	return (*uint32)(unsafe.Pointer(va + 16))
+}
+
+func FirmwareUnlocked() {
+	const release = 1 << 2
+	l := apiLock()
+	if p := fadt.PM1aCnt; p != 0 {
+		arch.Out16(p, arch.In16(p)|release)
+	}
+	apiUnlock(l)
 }
 
 // MapRegisters maps the registers at pa, not cached. For normal Go code

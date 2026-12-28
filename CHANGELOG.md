@@ -17,6 +17,17 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   not on a real one.** Not there: HDMI and digital outputs, more than two
   channels, microphones that hang on another chip than the codec, MIDI, the
   sequencer and timers.
+- **New (x86-64):** battery, charger and lid of a laptop. Firmware describes
+  these only in bytecode, so the kernel now has an interpreter for it
+  (`kernel/aml`, written from the ACPI specification; 934 small programs, with
+  integers of 32 and of 64 bits, give what ACPICA's `acpiexec` gives) and a
+  driver on top (`acpi`: the embedded controller, `/sys/class/power_supply`,
+  the lid as an input device). Compared with Linux 6.12 on QEMU with a made-up
+  battery (`scripts/m14battery.py`); the tables of an Acer Swift 3 load and
+  run in a test on the host. **Not tried on a real machine.** Not there:
+  general purpose events (state is asked for every 5 s, the lid every second,
+  besides what the embedded controller reports by itself), setting a charge
+  limit or alarm. The boot argument `cookie.acpi=off` leaves all of it out.
 
 ## 0.1.10
 

@@ -13,6 +13,9 @@ import (
 // one comes or goes, as on Linux. A subset: files only for what the drivers
 // know, all of them read-only (nothing can be bound, unbound or triggered).
 
+// sysNoDev instead of a file's text: there is no value now.
+const sysNoDev = "\x00ENODEV"
+
 // SysDevice is one that a driver tells of.
 type SysDevice struct {
 	Path   []string          // below /sys/devices
@@ -22,8 +25,10 @@ type SysDevice struct {
 	Attrs  map[string]string // small files
 	Env    []string          // of its uevents, besides the usual ones
 
-	live  map[string]func() string // files whose text changes
-	links map[string]string        // to places below /sys
+	Live    map[string]func() string // files whose text changes; "": reading fails with ENODEV
+	EnvLive func() []string          // variables that change
+
+	links map[string]string // to places below /sys
 }
 
 func (d *SysDevice) name() string    { return d.Path[len(d.Path)-1] }
@@ -37,10 +42,24 @@ func (d *SysDevice) subsystem() string {
 }
 
 func (d *SysDevice) env() []string {
-	if d.Driver == "" {
-		return d.Env
+	l := slices.Clip(d.Env)
+	if d.Driver != "" {
+		l = append(l, "DRIVER="+d.Driver)
 	}
-	return append(slices.Clip(d.Env), "DRIVER="+d.Driver)
+	if d.EnvLive != nil {
+		l = append(l, d.EnvLive()...)
+	}
+	return l
+}
+
+// DeviceChanged tells the programs that a device is not as it was.
+func (k *Kernel) DeviceChanged(p []string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if i := k.sysFind(p); i >= 0 {
+		k.uevent("change", k.sysDevs[i])
+		k.anyChangedLocked()
+	}
 }
 
 // AddDevice makes a device known. The name of a device is its last path
@@ -141,7 +160,7 @@ func (d *SysDevice) places() [][2]string {
 		}
 	}
 	if d.Class == "block" {
-		if d.live["partition"] == nil {
+		if d.Live["partition"] == nil {
 			l = append(l, [2]string{"block", d.name()})
 		}
 		l = append(l, [2]string{"dev/block", d.Attrs["dev"]})
@@ -162,8 +181,13 @@ func (k *Kernel) sysShow(root *inode, d *SysDevice) {
 	for n, v := range d.Attrs {
 		k.sysPut(dir, n, k.dynFile(func(*Kernel, *Process) string { return v + "\n" }, 0444))
 	}
-	for n, f := range d.live {
-		k.sysPut(dir, n, k.dynFile(func(*Kernel, *Process) string { return f() + "\n" }, 0444))
+	for n, f := range d.Live {
+		k.sysPut(dir, n, k.dynFile(func(*Kernel, *Process) string {
+			if s := f(); s != "" {
+				return s + "\n"
+			}
+			return sysNoDev
+		}, 0444))
 	}
 	k.sysPut(dir, "uevent", k.dynFile(func(*Kernel, *Process) string {
 		s := ""
@@ -280,7 +304,7 @@ func (k *Kernel) sysDisk(w *blockDev) {
 		d := &SysDevice{Class: "block", Attrs: map[string]string{"dev": fmt.Sprintf("%d:%d", major, minor)},
 			Env: []string{fmt.Sprintf("MAJOR=%d", major), fmt.Sprintf("MINOR=%d", minor), "DEVNAME=" + b.name}}
 		from, to := b.span()
-		d.live = map[string]func() string{"size": num((to - from) / 512), "ro": func() string {
+		d.Live = map[string]func() string{"size": num((to - from) / 512), "ro": func() string {
 			if readOnlyDev(b.dev) {
 				return "1"
 			}
@@ -293,11 +317,11 @@ func (k *Kernel) sysDisk(w *blockDev) {
 				d.links = map[string]string{"device": "devices/" + strings.Join(dev, "/")}
 			}
 			d.Env = append(d.Env, "DEVTYPE=disk")
-			d.live["removable"] = num(int64(map[bool]int{true: 1}[w.info.Removable]))
+			d.Live["removable"] = num(int64(map[bool]int{true: 1}[w.info.Removable]))
 		} else {
 			d.Path = append(slices.Clip(w.sys), b.name)
 			d.Env = append(d.Env, "DEVTYPE=partition", fmt.Sprintf("PARTN=%d", b.part.index))
-			d.live["partition"], d.live["start"] = num(int64(b.part.index)), num(from/512)
+			d.Live["partition"], d.Live["start"] = num(int64(b.part.index)), num(from/512)
 		}
 		b.sys = d.Path
 		k.sysAdd(d)

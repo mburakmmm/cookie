@@ -11,6 +11,8 @@ var (
 	fadt       acpi.FADT
 	s5a, s5b   uint8
 	hasS5      bool
+	ssdts      [64]uint64 // the other tables with bytecode, in their order
+	nSSDT      int
 )
 
 // acpiTable maps the table at pa whole; 0: it is not there or damaged.
@@ -76,6 +78,11 @@ func acpiInit() uintptr {
 			mcfg = v
 		case acpi.Sig("FACP"):
 			acpi.ReadFADT(v, &fadt)
+		case acpi.Sig("SSDT"):
+			if nSSDT < len(ssdts) {
+				ssdts[nSSDT&(len(ssdts)-1)] = at
+				nSSDT++
+			}
 		}
 	}
 	if madt == 0 {

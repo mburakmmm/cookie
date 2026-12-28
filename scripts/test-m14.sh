@@ -19,6 +19,7 @@
 #   - network cards (e1000e, igb, a USB adapter): scripts/m14net.py, against
 #     Linux; cables and cards that come and go
 #   - the power button, power-off and reset: scripts/m14power.py
+#   - battery, charger, lid: scripts/m14battery.py
 #   - full tier: installation from a USB stick on NVMe and SATA disks, network,
 #     kernel update and rollback, power button (cookie-os tests/kernel/pc.sh)
 #   - the PC's own keyboard (PS/2) against Linux: scripts/m14kbd.py
@@ -108,7 +109,7 @@ if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
   for c in $CPU_PROFILES; do SMP=$c spawn other keyboard-$c python3 "$ROOT/scripts/m14kbd.py" "$out/keyboard-$c"; SMP=$c spawn other usb-$c python3 "$ROOT/scripts/m14usb.py" "$out/usb-$c"
     SMP=$c spawn other devices-$c python3 "$ROOT/scripts/m14dev.py" "$out/devices-$c"
     SMP=$c spawn other disks-$c python3 "$ROOT/scripts/m14disks.py" "$out/disks-$c"
-    SMP=$c spawn other net-$c python3 "$ROOT/scripts/m14net.py" "$out/net-$c"; SMP=$c spawn other power-$c python3 "$ROOT/scripts/m14power.py" "$out/power-$c"; done
+    SMP=$c spawn other net-$c python3 "$ROOT/scripts/m14net.py" "$out/net-$c"; SMP=$c spawn other power-$c python3 "$ROOT/scripts/m14power.py" "$out/power-$c"; SMP=$c spawn other battery-$c python3 "$ROOT/scripts/m14battery.py" "$out/battery-$c"; done
 fi
 OS=${COOKIE_OS:-$ROOT/../cookie-os}
 if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/amd64/packages" ]; then
@@ -140,9 +141,10 @@ if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6
     expect disks-$c "NVMe and SATA disks that stop answering are reset and lose nothing, $c vCPUs" "stalled /dev/nvme0n1p1 65536 <nil> <nil> 65536 <nil> true waited true" "stalled /dev/sda1 65536 <nil> <nil> 65536 <nil> true waited true"
     expect disks-$c "the PC's own disks are read-only without cookie.disks=rw, $c vCPUs" "read-only /dev/nvme0n1 <nil> <nil> operation not permitted" "read-only /dev/sda <nil> <nil> operation not permitted" "READONLY unchanged True" "allowed /dev/sda <nil> operation not permitted <nil> 512 <nil> <nil>" "allowed /dev/nvme0n1 <nil> operation not permitted <nil> 512 <nil> <nil>"
     for n in e1000e igb usb; do expect net-$c "network card $n against Linux 6.12: state, TCP, cable or adapter out and in, $c vCPUs" "NET $n lines=" "NET $n lines=2" "!NET $n: "; done
+    expect battery-$c "battery, charger and lid from ACPI bytecode against Linux 6.12, $c vCPUs" "BATTERY lines=192 differences=0" "OWN BAT1 is away: true"
     expect power-$c "the power button, power-off and reset against Linux 6.12, $c vCPUs" "POWER poweroff lines=21 differences=0" "POWER reboot lines=21 differences=0" "{'guest': True, 'reason': 'guest-shutdown'}" "{'guest': True, 'reason': 'guest-reset'}"
   done
-else skip=$((skip+1)); record "SKIP ABI, keyboard, USB, disks, network cards, power button: no reference kernel; scripts/m10abi.py fetches it"; fi
+else skip=$((skip+1)); record "SKIP ABI, keyboard, USB, disks, network cards, power button, battery: no reference kernel; scripts/m10abi.py fetches it"; fi
 if [ $desktop = 1 ]; then expect desktop "the desktop on the firmware's screen, with the PC's own keyboard and a USB pointer" " failed=0 "
   for c in nvme-e1000e sata-usb-net nvme-igb; do expect pc-$c "from a USB stick to a disk of the PC, network, kernel update and rollback, power button: $c" " failed=0 " "PASS the new file system is clean" "PASS the EFI system partition is clean"; done
 else skip=$((skip+1)); record "SKIP desktop on the firmware's screen: full tier, with cookie-os beside this repository"; fi

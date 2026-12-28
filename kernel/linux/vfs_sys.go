@@ -114,6 +114,8 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		snap.data, snap.gen = []byte(ino.gen(k, p)), nil
 		if string(snap.data) == netAttrErr {
 			snap.data, snap.readErr = nil, EINVAL
+		} else if string(snap.data) == sysNoDev {
+			snap.data, snap.readErr = nil, ENODEV
 		}
 		ino = &snap
 	}
