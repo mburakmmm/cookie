@@ -44,7 +44,9 @@ sudo dd if="$HOME/Documents/cookie-os/build/acer/cookie-os-acer.iso" of=/dev/rdi
 diskutil eject /dev/diskN
 ```
 
-Mac “disk okunamıyor” derse **Yoksay**'ı seç, biçimlendirme. Windows'ta aynı işi Rufus'un **DD** kipi yapar.
+Mac “disk okunamıyor” derse **Yoksay**'ı seç, biçimlendirme.
+
+**Windows'ta (Rufus):** *Aygıt*: USB bellek (boyutunu kontrol et). *SEÇ*: `cookie-os-acer.iso`. *BAŞLAT*'a bas; Rufus sorunca **DD Yansıması kipinde yaz** seçeneğini işaretle. ISO kipi kullanılmaz. Bitince Windows “biçimlendirin” derse **İptal** de.
 
 ## 2. Firmware ayarları (Acer)
 
