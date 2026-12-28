@@ -68,13 +68,22 @@ func (d PCIDev) Map(bar uint8) (va, size uintptr, ok bool) {
 // not know), or is open already.
 func (d PCIDev) Open() *uint32 {
 	l := apiLock()
-	w := d.open()
+	w := d.open(true)
+	apiUnlock(l)
+	return w
+}
+
+// OpenMSI is Open for a device whose causes would have to be spread over
+// the entries of MSI-X: with MSI it has one interrupt for all.
+func (d PCIDev) OpenMSI() *uint32 {
+	l := apiLock()
+	w := d.open(false)
 	apiUnlock(l)
 	return w
 }
 
 //go:nosplit
-func (d PCIDev) open() *uint32 {
+func (d PCIDev) open(msix bool) *uint32 {
 	if nDevs >= maxDevs || devIndex(d.PA) >= 0 {
 		return nil
 	}
@@ -82,7 +91,7 @@ func (d PCIDev) open() *uint32 {
 	pciPath(f)
 	v.PA, v.pci = d.PA, d.i+1
 	v.INTID, v.level, _ = pciIRQ(f)
-	v.MSIX = pciMSIX(f)
+	v.MSIX = msix && pciMSIX(f)
 	if !pciMessages || !devIRQOn(v) {
 		v.PA, v.pci, v.INTID, v.MSIX = 0, 0, 0, false
 		return nil

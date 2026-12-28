@@ -278,8 +278,11 @@ func (k *Kernel) nlLinkMsg(typ uint16, flags uint16, seq, pid uint32, idx int) [
 		name, iff, hw = "eth0", iffBroadcast|iffMulticast, k.net.MAC[:]
 		binary.LittleEndian.PutUint16(body[2:], arphrdEther)
 		if up {
-			iff |= iffUp | iffRunning | iffLowerUp
-			oper = ifOperUp
+			iff |= iffUp
+			if k.net.Carrier() {
+				iff |= iffRunning | iffLowerUp
+				oper = ifOperUp
+			}
 		}
 	}
 	put32(body[4:], uint32(idx))

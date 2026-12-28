@@ -87,14 +87,8 @@ func sockErrno(err error) int64 {
 	return -EINVAL
 }
 
-// AttachNet replaces the loopback-only stack with one on a NIC (before
-// init starts).
-func (k *Kernel) AttachNet(s *knet.Stack) {
-	k.mu.Lock()
-	k.net, k.netNIC = s, true
-	k.mu.Unlock()
-	go k.netEvents(s)
-}
+// Net is the network stack.
+func (k *Kernel) Net() *knet.Stack { return k.net }
 
 func (k *Kernel) netEvents(s *knet.Stack) {
 	for range s.Changed() {
@@ -1163,7 +1157,10 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 		} else {
 			f = iffBroadcast | iffMulticast
 			if up {
-				f |= iffUp | iffRunning
+				f |= iffUp
+				if k.net.Carrier() {
+					f |= iffRunning
+				}
 			}
 		}
 		clear(r[16:])

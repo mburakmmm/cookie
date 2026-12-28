@@ -2,7 +2,6 @@ package linux
 
 import (
 	"fmt"
-	"strings"
 
 	knet "cookie/kernel/net"
 )
@@ -22,17 +21,8 @@ func (k *Kernel) sysNet(devices map[string]*inode) *inode {
 	devices["virtual"] = k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{
 		"lo": k.sysNetDev(1, map[string]*inode{"subsystem": link("../../../../class/net")})})})
 	class["lo"] = link("../../devices/virtual/net/lo")
-	if k.netNIC && len(k.NetDevice) > 0 {
-		n := len(k.NetDevice)
-		eth := k.sysNetDev(2, map[string]*inode{"subsystem": link(strings.Repeat("../", n+3) + "class/net"), "device": link("../../../" + k.NetDevice[n-1])})
-		dir := k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{"eth0": eth}),
-			"device": k.dynFile(func(*Kernel, *Process) string { return "0x0001\n" }, 0444),
-			"vendor": k.dynFile(func(*Kernel, *Process) string { return "0x554d4551\n" }, 0444)})
-		for i := n - 1; i > 0; i-- {
-			dir = k.staticDir(map[string]*inode{k.NetDevice[i]: dir})
-		}
-		devices[k.NetDevice[0]] = dir
-		class["eth0"] = link("../../devices/" + strings.Join(k.NetDevice, "/") + "/net/eth0")
+	if len(k.nics) > 0 && len(k.nics[0].info.Path) > 0 {
+		devices[k.nics[0].info.Path[0]], class["eth0"] = k.sysEth(k.nics[0])
 	}
 	return k.staticDir(class)
 }
@@ -86,10 +76,36 @@ func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
 	is("link_mode", "%d", 0)
 	is("netdev_group", "%d", 0)
 	is("uevent", "%s", fmt.Sprintf("INTERFACE=%s\nIFINDEX=%d", pick("lo", "eth0"), idx))
-	whenUp("carrier", "%d", 1)
+	nic := func() (speed any, duplex string) { // of the card at the time of the question
+		if len(k.nics) == 0 || k.nics[0].info.Speed == 0 || !k.net.Carrier() {
+			return -1, "unknown"
+		}
+		return k.nics[0].info.Speed, k.nics[0].info.Duplex
+	}
+	file("carrier", "%d", func(up bool) any {
+		if !up {
+			return nil
+		}
+		if !lo && !k.net.Carrier() {
+			return 0
+		}
+		return 1
+	})
 	whenUp("dormant", "%d", 0)
-	whenUp("speed", "%d", pick(nil, -1))
-	whenUp("duplex", "%s", pick(nil, "unknown"))
+	file("speed", "%d", func(up bool) any {
+		if lo || !up {
+			return nil
+		}
+		v, _ := nic()
+		return v
+	})
+	file("duplex", "%s", func(up bool) any {
+		if lo || !up {
+			return nil
+		}
+		_, d := nic()
+		return d
+	})
 	file("flags", "0x%x", func(up bool) any {
 		f := pick(iffLoopback, iffBroadcast|iffMulticast).(int)
 		if up {
@@ -98,7 +114,7 @@ func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
 		return f
 	})
 	file("operstate", "%s", func(up bool) any {
-		if !up {
+		if !up || !lo && !k.net.Carrier() {
 			return "down"
 		}
 		return pick("unknown", "up")

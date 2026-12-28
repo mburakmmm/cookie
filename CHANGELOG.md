@@ -38,6 +38,13 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   30 s resets the controller and is repeated. Not supported: blocks other than
   512 bytes, optical drives, port multipliers, RAID modes, disks plugged in
   later.
+- **New (x86-64):** network adapters on USB that speak CDC ECM or NCM, plugged
+  in and pulled out at any time, and two Intel cards, 82574L and 82576, which
+  were tried in QEMU only. NCM was tried with a made-up adapter only. There is
+  one network interface, `eth0`: the first card is it, others wait. Not
+  supported: RNDIS, adapters with a protocol of their own, other cards.
+- **New:** a cable that is pulled out, and a card that comes or goes, are seen
+  in `/sys/class/net`, by `SIOCGIFFLAGS` and on rtnetlink.
 - **New:** a read that meets a bad sector returns what lies before its page.
 - **New:** partitions of disks with an MBR (the four primary ones).
 - **Fix:** `/dev/input`: no empty reports stay in the queue after

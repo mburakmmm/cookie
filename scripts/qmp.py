@@ -18,9 +18,10 @@ class QMP:
                 time.sleep(0.05)
         self.f = self.s.makefile("rw")
         json.loads(self.f.readline())
+        self.seen = []  # events not asked for yet
         self.cmd("qmp_capabilities")
 
-    def cmd(self, name, **args):
+    def cmd(self, name, /, **args):
         self.f.write(json.dumps({"execute": name, "arguments": args}) + "\n")
         self.f.flush()
         while True:
@@ -32,6 +33,20 @@ class QMP:
                 raise RuntimeError(r["error"]["desc"])
             if "return" in r:
                 return r["return"]
+            self.seen.append(r)
+
+    def wait_event(self, name, secs):
+        """The next event of that name."""
+        end = time.time() + secs
+        while True:
+            for i, r in enumerate(self.seen):
+                if r.get("event") == name:
+                    del self.seen[:i + 1]
+                    return r
+            if time.time() > end:
+                raise TimeoutError("no event " + name)
+            self.cmd("query-status")  # (a socket with a timeout cannot be read by line)
+            time.sleep(0.1)
 
     def shot(self, path):
         """A PNG of the screen; returns (width, height)."""

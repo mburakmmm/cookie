@@ -79,6 +79,16 @@ func (r *ring) put(t trb) int {
 // next is where the controller is to go on, as Set TR Dequeue wants it.
 func (r *ring) next() uint64 { return uint64(r.pa) + uint64(r.at)*16 | uint64(r.cycle) }
 
+// after is next for the place that follows the count blocks from first on,
+// which have been put: what was put behind them is still to be done.
+func (r *ring) after(first, count int) uint64 {
+	i, c := (first+count)%(ringLen-1), r.cycle
+	if i > r.at { // from the lap before
+		c ^= 1
+	}
+	return uint64(r.pa) + uint64(i)*16 | uint64(c)
+}
+
 // index says which block of the ring is at pa.
 func (r *ring) index(pa uint64) (int, bool) {
 	d := pa - uint64(r.pa)

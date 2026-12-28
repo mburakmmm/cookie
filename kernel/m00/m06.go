@@ -8,9 +8,11 @@ package main
 import (
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"cookie/kernel/disks"
+	"cookie/kernel/intelnet"
 	"cookie/kernel/linux"
 	knet "cookie/kernel/net"
 	"cookie/kernel/ps2"
@@ -178,6 +180,7 @@ func nicPath() []string {
 // attachDesktop gives the kernel its display and input devices, if any. One
 // that does not work is left out: the system runs without it.
 func attachDesktop(k *linux.Kernel) {
+	log, _ := k.Log()
 	for _, d := range virtio.Find(virtio.DeviceGPU) {
 		g, err := virtio.OpenGPU(d)
 		if err == nil {
@@ -186,15 +189,15 @@ func attachDesktop(k *linux.Kernel) {
 		if err == nil {
 			break // one display
 		}
-		fmt.Printf("[virtio] gpu %#x: %v\n", d.PA, err)
+		fmt.Fprintf(log, "[virtio] gpu %#x: %v\n", d.PA, err)
 	}
 	if s, ok := screen.Open(); ok && !k.HasDisplay() {
 		if err := k.AttachDisplay(s); err != nil {
-			fmt.Printf("[screen] %v\n", err)
+			fmt.Fprintf(log, "[screen] %v\n", err)
 		}
 	}
-	if ok, err := ps2.Start(k, os.Stdout); ok && err != nil {
-		fmt.Printf("[ps2] %v\n", err)
+	if ok, err := ps2.Start(k, log); ok && err != nil {
+		fmt.Fprintf(log, "[ps2] %v\n", err)
 	}
 	for n, d := range shim.Devices() {
 		if d.ID != virtio.DeviceInput {
@@ -210,7 +213,7 @@ func attachDesktop(k *linux.Kernel) {
 				ID: in.ID, Props: in.Props, Bits: in.Bits, Abs: abs, Status: in.Status}))
 		}
 		if err != nil {
-			fmt.Printf("[virtio] input %#x: %v\n", d.PA, err)
+			fmt.Fprintf(log, "[virtio] input %#x: %v\n", d.PA, err)
 		}
 	}
 }
@@ -228,39 +231,41 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		blks = append(blks, b)
 	}
 	check("virtio-blk-open", len(blks) > 0 || len(vds) == 0, fmt.Sprintf("disks=%d", len(blks)))
-	var st *knet.Stack
 	var nic *virtio.Net
+	var card atomic.Pointer[linux.NIC]
+	drop := 0
 	if nets := virtio.Find(virtio.DeviceNet); len(nets) > 0 {
 		var err error
 		nic, err = virtio.OpenNet(nets[0], func(frame []byte) {
-			if s := st; s != nil {
-				s.Input(frame)
+			if c := card.Load(); c != nil {
+				c.Input(frame)
 			}
 		})
 		check("virtio-net-open", err == nil, fmt.Sprintf("err=%v", err))
 		if err == nil {
-			st = knet.New(nic, nic.MAC)
 			// net.drop=N (a k=v boot argument, so an environment variable):
 			// lose every N-th outbound TCP segment (retransmission test).
-			var n int
-			if _, e := fmt.Sscanf(os.Getenv("net.drop"), "%d", &n); e == nil && n > 0 {
-				st.DropEvery = n
-				fmt.Printf("COOKIE-M06 net: dropping every %d-th outbound TCP segment\n", n)
+			if _, e := fmt.Sscanf(os.Getenv("net.drop"), "%d", &drop); e == nil && drop > 0 {
+				fmt.Printf("COOKIE-M06 net: dropping every %d-th outbound TCP segment\n", drop)
 			}
 		}
 	}
 	powerDown := func() {}
+	var st *knet.Stack
 	runRootfsWith(tag, cpio, initPath, func(k *linux.Kernel) {
+		log, _ := k.Log()
+		st = k.Net()
+		st.DropEvery = max(drop, 0)
+		if nic != nil {
+			card.Store(k.AddNIC(nic, nic.MAC, linux.NICInfo{Path: nicPath(), Attrs: map[string]string{"device": "0x0001", "vendor": "0x554d4551"}}))
+		}
 		limit, _ := time.ParseDuration(os.Getenv("cookie.disk_timeout"))
-		powerDown = disks.Attach(k, os.Stdout, os.Getenv("cookie.disks") == "rw", limit)
-		hosts := usb.Attach(k, os.Stdout)
+		powerDown = disks.Attach(k, log, os.Getenv("cookie.disks") == "rw", limit)
+		intelnet.Attach(k, log)
+		hosts := usb.Attach(k, log)
 		usb.Settle(hosts, 5*time.Second)
 		for _, b := range blks {
 			k.AddDisk(b)
-		}
-		if st != nil {
-			k.AttachNet(st)
-			k.NetDevice = nicPath()
 		}
 		attachDesktop(k)
 		if after != nil {

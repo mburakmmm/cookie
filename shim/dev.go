@@ -135,8 +135,13 @@ func devIRQ(intid uint32) (found bool) {
 
 // PCIPath names the functions from bus 0 to the device, as Linux's
 // /sys/devices does; nil: it is on virtio-mmio.
-func (d *Dev) PCIPath() (path []string) {
-	for i := d.pci; i != 0; i = int(pciParent[(i-1)&(maxPCI-1)]) {
+func (d *Dev) PCIPath() []string { return pciPathOf(d.pci) }
+
+// Path is PCIPath.
+func (d PCIDev) Path() []string { return pciPathOf(d.i + 1) }
+
+func pciPathOf(at int) (path []string) {
+	for i := at; i != 0; i = int(pciParent[(i-1)&(maxPCI-1)]) {
 		path = append([]string{"0000:" + pciName(pciAt(i-1).Dev)}, path...)
 	}
 	return path

@@ -68,7 +68,7 @@ func startHub(d *Device, f *Interface) error {
 	time.Sleep(max(time.Duration(b[5])*2*time.Millisecond, 100*time.Millisecond))
 	for _, e := range f.Endpoints {
 		if e.Kind == epInt && e.Address&dirIn != 0 {
-			d.Listen(e.Address, e.MaxPacket&0x7ff, func([]byte) {
+			d.Listen(e.Address, e.MaxPacket&0x7ff, 2, func([]byte) {
 				select {
 				case u.moved <- struct{}{}:
 				default:

@@ -59,6 +59,7 @@ type Stack struct {
 	mask    IP
 	gw      IP
 	up      bool
+	off     bool // no carrier
 	loUp    bool
 	arp     map[IP][6]byte
 	arpWait map[IP]*arpPending
@@ -130,6 +131,24 @@ func (s *Stack) Configure(ip, mask, gw IP, up bool) {
 	}
 	s.setUpLocked(up)
 }
+
+// SetLink puts the stack on another card, or takes it away (nil). The
+// interface is down then and has no address; connections stay, and end as
+// those whose packets are lost.
+func (s *Stack) SetLink(link Link, mac [6]byte) {
+	s.mu.Lock()
+	defer s.unlock()
+	s.setUpLocked(false)
+	s.ip, s.mask, s.gw = Any4, Any4, Any4
+	s.arp, s.arpWait = map[IP][6]byte{}, map[IP]*arpPending{}
+	s.link, s.MAC, s.off = link, mac, false
+}
+
+// SetCarrier says whether the cable is plugged in: without it nothing is sent.
+func (s *Stack) SetCarrier(on bool) { s.mu.Lock(); s.off = !on; s.mu.Unlock() }
+
+// Carrier: the cable is plugged in.
+func (s *Stack) Carrier() bool { s.mu.Lock(); defer s.mu.Unlock(); return !s.off }
 
 // SetLoopback brings lo up or down.
 func (s *Stack) SetLoopback(up bool) { s.mu.Lock(); s.loUp = up; s.mu.Unlock() }
@@ -302,7 +321,7 @@ func (s *Stack) arpInput(p []byte) {
 }
 
 func (s *Stack) sendEth(dst [6]byte, typ uint16, payload []byte) {
-	if s.link == nil {
+	if s.link == nil || s.off {
 		return
 	}
 	f := make([]byte, 14+len(payload))

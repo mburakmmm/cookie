@@ -174,7 +174,7 @@ func startHID(k *linux.Kernel, d *Device, f *Interface) error {
 			var remove func()
 			h.emit, remove = k.AddInputDevice(in)
 			d.whenGone(remove)
-			return d.Listen(e.Address, max(e.MaxPacket&0x7ff, h.longest()), h.report)
+			return d.Listen(e.Address, max(e.MaxPacket&0x7ff, h.longest()), 4, h.report)
 		}
 	}
 	return errors.New("usb: HID without an interrupt endpoint")

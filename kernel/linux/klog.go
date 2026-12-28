@@ -28,6 +28,22 @@ func newKlog(out io.Writer) *klog { return &klog{out: out, wake: make(chan struc
 // Write passes p to the console log and records its complete lines.
 func (l *klog) Write(p []byte) (int, error) {
 	n, err := l.out.Write(p)
+	l.record(p)
+	return n, err
+}
+
+// Log is the kernel log, for drivers: the console and dmesg. The other
+// writer leaves out the console: for what was printed there before k was.
+func (k *Kernel) Log() (log, record io.Writer) { return k.log, recorder{k.klog} }
+
+type recorder struct{ l *klog }
+
+func (r recorder) Write(p []byte) (int, error) {
+	r.l.record(p)
+	return len(p), nil
+}
+
+func (l *klog) record(p []byte) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.partial = append(l.partial, p...)
@@ -48,7 +64,6 @@ func (l *klog) Write(p []byte) (int, error) {
 		close(l.wake)
 		l.wake = make(chan struct{})
 	}
-	return n, err
 }
 
 const (

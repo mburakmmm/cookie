@@ -16,6 +16,8 @@
 #   - USB: scripts/m14usb.py (against Linux), m14usbroot.py
 #   - the PC's own disks (NVMe, SATA): scripts/m14disks.py, against Linux, with
 #     a bad sector, disks that stop answering, and read-only as by default
+#   - network cards (e1000e, igb, a USB adapter): scripts/m14net.py, against
+#     Linux; cables and cards that come and go
 #   - the PC's own keyboard (PS/2) against Linux: scripts/m14kbd.py
 # The screen is x86-64 only: arm64 machines have a serial port and virtio-gpu.
 # Raw logs and pictures: artifacts/logs/m14-<stamp>/.
@@ -97,7 +99,8 @@ abi=0; desktop=0
 if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
   abi=1; export EDK2_CODE="$fw"; SMP=2 spawn other abi python3 "$ROOT/scripts/m10abi.py" "$out/abi" linux screen
   for c in $CPU_PROFILES; do SMP=$c spawn other keyboard-$c python3 "$ROOT/scripts/m14kbd.py" "$out/keyboard-$c"; SMP=$c spawn other usb-$c python3 "$ROOT/scripts/m14usb.py" "$out/usb-$c"
-    SMP=$c spawn other disks-$c python3 "$ROOT/scripts/m14disks.py" "$out/disks-$c"; done
+    SMP=$c spawn other disks-$c python3 "$ROOT/scripts/m14disks.py" "$out/disks-$c"
+    SMP=$c spawn other net-$c python3 "$ROOT/scripts/m14net.py" "$out/net-$c"; done
 fi
 OS=${COOKIE_OS:-$ROOT/../cookie-os}
 if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/amd64/packages" ]; then
@@ -125,8 +128,9 @@ if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6
     expect disks-$c "NVMe and SATA disks against Linux 6.12: names, partitions, contents, writes, a bad sector, $c vCPUs" "DISKS lines=" " differences=0"
     expect disks-$c "NVMe and SATA disks that stop answering are reset and lose nothing, $c vCPUs" "stalled /dev/nvme0n1p1 65536 <nil> <nil> 65536 <nil> true waited true" "stalled /dev/sda1 65536 <nil> <nil> 65536 <nil> true waited true"
     expect disks-$c "the PC's own disks are read-only without cookie.disks=rw, $c vCPUs" "read-only /dev/nvme0n1 <nil> <nil> operation not permitted" "read-only /dev/sda <nil> <nil> operation not permitted" "READONLY unchanged True"
+    for n in e1000e igb usb; do expect net-$c "network card $n against Linux 6.12: state, TCP, cable or adapter out and in, $c vCPUs" "NET $n lines=" "NET $n lines=2" "!NET $n: "; done
   done
-else skip=$((skip+1)); record "SKIP ABI, keyboard, USB, disks: no reference kernel; scripts/m10abi.py fetches it"; fi
+else skip=$((skip+1)); record "SKIP ABI, keyboard, USB, disks, network cards: no reference kernel; scripts/m10abi.py fetches it"; fi
 if [ $desktop = 1 ]; then expect desktop "the desktop on the firmware's screen, with the PC's own keyboard and a USB pointer" " failed=0 "
 else skip=$((skip+1)); record "SKIP desktop on the firmware's screen: full tier, with cookie-os beside this repository"; fi
 total

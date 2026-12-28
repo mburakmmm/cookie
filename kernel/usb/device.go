@@ -46,6 +46,7 @@ type Device struct {
 	Class                    uint8
 	Maker, Name, Serial      string
 	Interfaces               []Interface
+	lang                     uint16 // of its texts
 
 	ctxPA, inPA, inVA, bufPA, bufVA uintptr
 	eps                             [32]*endpoint // by context index
@@ -55,9 +56,10 @@ type Device struct {
 	onGone                          []func()
 }
 
-// Interface is one of the device's functions, in its first setting.
+// Interface is one of the device's functions, in one of its settings.
 type Interface struct {
 	Number, Class, Sub, Proto uint8
+	Setting                   uint8  // 0: as it starts
 	Extra                     []byte // the descriptors of its class
 	Endpoints                 []Endpoint
 }
@@ -71,8 +73,9 @@ type Endpoint struct {
 }
 
 type result struct {
-	n   int
-	err error
+	n    int
+	err  error
+	next uint64 // after an error: where the endpoint goes on
 }
 
 // transfer is one descriptor on an endpoint's ring.
@@ -88,6 +91,7 @@ type endpoint struct {
 	d    *Device
 	id   int // context index
 	addr uint8
+	kind uint8
 	r    ring
 	mps  int
 	pend []*transfer // guarded by the host's lock
@@ -126,9 +130,9 @@ func (ep *endpoint) event(e trb) {
 		case ccSuccess, ccShort:
 			t.done(result{n: n})
 		case ccStall:
-			t.done(result{n: n, err: ErrStall})
+			t.done(result{n: n, err: ErrStall, next: ep.r.after(t.first, t.count)})
 		default:
-			t.done(result{n: n, err: fmt.Errorf("usb: transfer failed with code %d", cc)})
+			t.done(result{n: n, err: fmt.Errorf("usb: transfer failed with code %d", cc), next: ep.r.after(t.first, t.count)})
 		}
 		return
 	}
@@ -183,7 +187,7 @@ func (ep *endpoint) do(blocks []trb, lens []int, control bool, limit time.Durati
 		return r.n, r.err
 	}
 	if r.err != nil && !errors.Is(r.err, ErrGone) {
-		ep.restart()
+		ep.restart(r.next)
 	}
 	return r.n, r.err
 }
@@ -199,11 +203,12 @@ func (ep *endpoint) drop(t *transfer) {
 	ep.d.h.mu.Unlock()
 }
 
-// restart readies the controller's side of an endpoint that halted.
-func (ep *endpoint) restart() {
+// restart readies the controller's side of an endpoint that halted; next is
+// what the failed transfer left.
+func (ep *endpoint) restart(next uint64) {
 	at := uint32(ep.d.slot)<<24 | uint32(ep.id)<<16
 	ep.d.h.command(cmdResetEP, 0, at)
-	ep.d.h.command(cmdSetDequeue, ep.r.next(), at)
+	ep.d.h.command(cmdSetDequeue, next, at)
 }
 
 func (d *Device) isGone() bool {
@@ -313,25 +318,46 @@ func (d *Device) ClearHalt(addr uint8) error {
 	return err
 }
 
-// Listen reads an interrupt endpoint until the device goes: handle gets
-// each report, in order, on a goroutine of its own.
-func (d *Device) Listen(addr uint8, size int, handle func([]byte)) error {
+// Listen reads an interrupt or bulk endpoint until the device goes, with up
+// to n transfers of size bytes under way: handle gets each, in order, on a
+// goroutine of its own, and does not keep it.
+func (d *Device) Listen(addr uint8, size, n int, handle func([]byte)) error {
 	ep := d.endpoint(addr)
-	if ep == nil || size <= 0 || size > shim.PageSize {
+	if ep == nil || size <= 0 || size > 16*shim.PageSize || n > 16 {
 		return errors.New("usb: no such endpoint")
 	}
-	pa, va := shim.DMAAlloc()
-	if pa == 0 {
+	type piece struct {
+		bufs []Buf
+		vas  []uintptr
+	}
+	parts, ok := make([]piece, n), true
+	free := func() {
+		for _, p := range parts {
+			for _, b := range p.bufs {
+				shim.DMAFree(b.PA)
+			}
+		}
+	}
+	for i := range parts {
+		for left := size; left > 0 && ok; left -= shim.PageSize {
+			pa, va := shim.DMAAlloc()
+			if ok = pa != 0; ok {
+				parts[i].bufs = append(parts[i].bufs, Buf{pa, min(left, shim.PageSize)})
+				parts[i].vas = append(parts[i].vas, va)
+			}
+		}
+	}
+	if !ok {
+		free()
 		return errors.New("usb: out of memory")
 	}
-	n := min(shim.PageSize/size, 4)
 	type report struct {
 		i int
 		result
 	}
 	done := make(chan report, n)
 	post := func(i int) error {
-		b, l := ep.blocks([]Buf{{pa + uintptr(i*size), size}})
+		b, l := ep.blocks(parts[i].bufs)
 		_, err := ep.submit(b, l, false, func(r result) { done <- report{i, r} })
 		return err
 	}
@@ -340,9 +366,9 @@ func (d *Device) Listen(addr uint8, size int, handle func([]byte)) error {
 			break
 		}
 	}
-	d.whenGone(func() { shim.DMAFree(pa) })
+	d.whenGone(free)
 	go func() {
-		bad := 0
+		bad, whole := 0, make([]byte, 0, size)
 		for {
 			var r report
 			select {
@@ -351,19 +377,20 @@ func (d *Device) Listen(addr uint8, size int, handle func([]byte)) error {
 				return
 			}
 			if r.err == nil {
-				bad = 0
-				handle(append([]byte(nil), page(va)[r.i*size:][:r.n]...))
+				bad, whole = 0, whole[:0]
+				for k, left := 0, min(r.n, size); left > 0; k++ {
+					l := min(left, shim.PageSize)
+					whole = append(whole, page(parts[r.i].vas[k])[:l]...)
+					left -= l
+				}
+				handle(whole)
 			} else {
 				if bad++; bad > 8 {
 					d.h.logf("%s: endpoint %#x: %v; given up", d.path, addr, r.err)
 					return
 				}
 				time.Sleep(10 * time.Millisecond)
-				ep.restart()
-				if errors.Is(r.err, ErrStall) {
-					d.ClearHalt(addr)
-				}
-				d.h.wr(d.h.bell+uintptr(d.slot)*4, uint32(ep.id))
+				d.goOn(ep, r.result)
 			}
 			if post(r.i) != nil {
 				return
@@ -371,6 +398,15 @@ func (d *Device) Listen(addr uint8, size int, handle func([]byte)) error {
 		}
 	}()
 	return nil
+}
+
+// goOn makes an endpoint work again after a transfer that failed.
+func (d *Device) goOn(ep *endpoint, r result) {
+	ep.restart(r.next)
+	if errors.Is(r.err, ErrStall) {
+		d.ClearHalt(ep.addr)
+	}
+	d.h.wr(d.h.bell+uintptr(d.slot)*4, uint32(ep.id))
 }
 
 // whenGone runs f once the controller no longer touches the device's memory.
@@ -505,6 +541,9 @@ func (h *Host) attach(d *Device, reset func() (int, error)) (*Device, error) {
 	h.logf("%s: %04x:%04x %q %q speed %d", d.path, d.Vendor, d.Product, d.Maker, d.Name, d.speed)
 	for i := range d.Interfaces {
 		f := &d.Interfaces[i]
+		if f.Setting != 0 {
+			continue
+		}
 		if f.Class == classHub {
 			err = startHub(d, f)
 		} else if h.drivers == nil || !h.drivers(d, f) {
@@ -602,28 +641,50 @@ func (d *Device) describe() error {
 	lang := make([]byte, 4)
 	if n, err := d.Control(dirIn, reqDescriptor, descString<<8, 0, lang); err == nil && n == 4 {
 		l := le.Uint16(lang[2:])
+		d.lang = l
 		d.Maker, d.Name, d.Serial = d.str(b[14], l), d.str(b[15], l), d.str(b[16], l)
 	}
-	head := make([]byte, 9)
-	if n, err := d.Control(dirIn, reqDescriptor, descConfig<<8, 0, head); err != nil || n < 9 {
-		return fmt.Errorf("no configuration: %d bytes, %v", n, err)
+	// The first configuration, unless only another one has something to drive.
+	var value uint8
+	for i := uint16(0); i < min(max(uint16(b[17]), 1), 8); i++ {
+		head := make([]byte, 9)
+		if n, err := d.Control(dirIn, reqDescriptor, descConfig<<8|i, 0, head); err != nil || n < 9 {
+			if i > 0 {
+				break
+			}
+			return fmt.Errorf("no configuration: %d bytes, %v", n, err)
+		}
+		conf := make([]byte, min(max(int(le.Uint16(head[2:])), 9), shim.PageSize))
+		n, err := d.Control(dirIn, reqDescriptor, descConfig<<8|i, 0, conf)
+		if err != nil {
+			if i > 0 {
+				break
+			}
+			return err
+		}
+		fs := parseConfig(conf[:n])
+		if i == 0 || known(fs) {
+			d.Interfaces, value = fs, head[5]
+		}
+		if known(fs) {
+			break
+		}
 	}
-	conf := make([]byte, min(max(int(le.Uint16(head[2:])), 9), shim.PageSize))
-	n, err := d.Control(dirIn, reqDescriptor, descConfig<<8, 0, conf)
-	if err != nil {
-		return err
-	}
-	d.Interfaces = parseConfig(conf[:n])
 
 	// Every endpoint, then the device's own switch.
 	add, last := uint32(1), 1
-	for _, f := range d.Interfaces {
+	_, data := findNet(d.Interfaces)
+	for i := range d.Interfaces {
+		f := &d.Interfaces[i]
+		if f.Setting != 0 && f != data {
+			continue
+		}
 		for _, e := range f.Endpoints {
 			i := dci(e.Address)
 			if e.Kind != epBulk && e.Kind != epInt || i < 2 || d.eps[i] != nil || e.MaxPacket&0x7ff == 0 {
 				continue
 			}
-			ep := &endpoint{d: d, id: i, addr: e.Address, mps: e.MaxPacket & 0x7ff}
+			ep := &endpoint{d: d, id: i, addr: e.Address, kind: e.Kind, mps: e.MaxPacket & 0x7ff}
 			if !ep.r.init() {
 				return errors.New("usb: out of memory")
 			}
@@ -638,9 +699,22 @@ func (d *Device) describe() error {
 	if err := d.inputCommand(cmdConfigure, add); err != nil {
 		return err
 	}
-	_, err = d.Control(0, reqConfigure, uint16(head[5]), 0, nil)
+	_, err := d.Control(0, reqConfigure, uint16(value), 0, nil)
 	return err
 }
+
+// known: there is a driver for one of these interfaces.
+func known(fs []Interface) bool {
+	for i := range fs {
+		if f := &fs[i]; f.Setting == 0 && (f.Class == classHub || f.Class == classHID || isStorage(f)) {
+			return true
+		}
+	}
+	ctl, _ := findNet(fs)
+	return ctl != nil
+}
+
+func isStorage(f *Interface) bool { return f.Class == classStorage && f.Sub == 6 && f.Proto == 0x50 }
 
 // parseConfig reads a configuration's descriptors, whatever they hold.
 func parseConfig(b []byte) (out []Interface) {
@@ -650,10 +724,8 @@ func parseConfig(b []byte) (out []Interface) {
 		b = b[b[0]:]
 		switch {
 		case c[1] == descInterface && len(c) >= 9:
-			if f = nil; c[3] == 0 {
-				out = append(out, Interface{Number: c[2], Class: c[5], Sub: c[6], Proto: c[7]})
-				f = &out[len(out)-1]
-			}
+			out = append(out, Interface{Number: c[2], Setting: c[3], Class: c[5], Sub: c[6], Proto: c[7]})
+			f = &out[len(out)-1]
 		case f == nil:
 		case c[1] == descEndpoint && len(c) >= 7:
 			f.Endpoints = append(f.Endpoints, Endpoint{Address: c[2] & 0x8f, Kind: c[3] & 3, MaxPacket: int(c[4]) | int(c[5])<<8, Interval: c[6]})

@@ -80,7 +80,7 @@ type Kernel struct {
 	efi         EFIVars         // its variable store (nil: no runtime services; efivarfs.go)
 	net         *knet.Stack
 	netNIC      bool
-	NetDevice   []string // where /sys/devices shows the NIC: bus, device (behind bridges: several), virtio device
+	nics        []*NIC // the first is eth0
 	abstract    map[string]*unixSock
 	unixBound   map[*inode]*unixSock
 	hostname    string
@@ -121,7 +121,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 	k.mountAt = map[mkey]*mount{}
 	k.waitq = sync.NewCond(&k.mu)
 	k.console = newTTY(k, console)
-	k.net = knet.New(nil, [6]byte{}) // loopback only, until AttachNet
+	k.net = knet.New(nil, [6]byte{}) // loopback only; AddNIC gives it a card
 	k.abstract, k.unixBound = map[string]*unixSock{}, map[*inode]*unixSock{}
 	go k.netEvents(k.net)
 	go k.dispatch()

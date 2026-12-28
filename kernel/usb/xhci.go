@@ -47,6 +47,8 @@ var (
 // Host is a controller.
 type Host struct {
 	name           string
+	index          int      // among the controllers
+	sys            []string // the PCI functions down to it
 	log            io.Writer
 	drivers        func(*Device, *Interface) bool
 	op, run, bell  uintptr
@@ -75,7 +77,7 @@ func Start(log io.Writer, drivers func(*Device, *Interface) bool) (hosts []*Host
 		if d.Class != classXHCI {
 			continue
 		}
-		h := &Host{name: d.Name(), log: log, drivers: drivers, cmdAt: -1, cmdDone: make(chan trb, 1)}
+		h := &Host{name: d.Name(), index: len(hosts), sys: d.Path(), log: log, drivers: drivers, cmdAt: -1, cmdDone: make(chan trb, 1)}
 		if err := h.start(d); err != nil {
 			h.logf("%s: %v", h.name, err)
 			continue

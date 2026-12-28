@@ -216,7 +216,7 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
   3. ✅ (QEMU) PS/2 klavye.
   4. ✅ (QEMU) xHCI, USB hub, HID (fare, klavye, tablet) ve USB depolama; canlı sistem USB bellekten açılıyor, sonradan takılan fareyi masaüstü görüyor.
   5. ✅ (QEMU) NVMe ve AHCI. İç diskler `cookie.disks=rw` verilmedikçe salt okunur; Acer'da yazma ancak silme onayından sonra.
-  6. Ağ: USB üzerinden (CDC). Yaygın kablolu kartlar (e1000e, igb) yalnızca QEMU'da denenebilir, desteklenen diye yazılmaz.
+  6. ✅ (QEMU) Ağ: USB üzerinden CDC ECM; NCM yalnızca taklit aygıtla denendi (QEMU'da yok). Intel 82574L (e1000e) ve 82576 (igb) yalnızca QEMU'da denendi, desteklenen diye yazılmaz.
   7. Güç düğmesi, kapatma, yeniden başlatma; kurulum ve güncelleme.
   8. Wi-Fi (proje sahibi kararı): AX200 sürücüsü ve WPA. İzin veren lisanslı açık kaynak sürücüler temel alınabilir (aday: OpenBSD `iwx`); lisansı ve Intel firmware'inin dağıtım koşulları işe başlarken doğrulanır, notice yazılır. QEMU'da denenemez, yalnızca makinede. Öneri: Acer USB'den Linux ile açılır, kart VFIO ile KVM'deki Cookie'ye verilir; IOMMU desteği makinede doğrulanmadı.
 - Bu makinede kapsam dışı: hızlandırılmış grafik, uyku. Dokunmatik yüzey 7. adımdan sonra değerlendirilir; o zamana kadar USB fare.

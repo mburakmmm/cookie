@@ -96,7 +96,7 @@ func (c *PacketConn) Send(b []byte, dst [6]byte, proto uint16) (int, error) {
 		return 0, ErrMsgSize
 	}
 	f := append([]byte(nil), b...)
-	if s.link.Send(f) == nil {
+	if !s.off && s.link.Send(f) == nil {
 		s.Stats.TxFrames++
 		s.Stats.TxBytes += uint64(len(f))
 	}

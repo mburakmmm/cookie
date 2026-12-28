@@ -14,8 +14,16 @@ func Attach(k *linux.Kernel, log io.Writer) []*Host {
 		switch {
 		case f.Class == classHID:
 			err = startHID(k, d, f)
-		case f.Class == classStorage && f.Sub == 6 && f.Proto == 0x50:
+		case isStorage(f):
 			err = startStorage(k, d, f)
+		case f.Class == classComm || f.Class == classData:
+			ctl, data := findNet(d.Interfaces)
+			if ctl == nil || f != ctl && f.Number != data.Number {
+				return false
+			}
+			if f == ctl {
+				err = startNet(k, d)
+			}
 		default:
 			return false
 		}

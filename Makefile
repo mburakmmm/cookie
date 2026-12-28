@@ -38,7 +38,7 @@ host-tests:
 	. ./scripts/common.sh && go vet -unsafeptr=false ./platform/... ./arch/... ./cmd/... \
 	  && GOOS=linux GOARCH=arm64 go vet -unsafeptr=false -framepointer=false $$([ -f kernel/m00/payload/arm64/initramfs/initramfs.cpio ] || echo "-tags nopayload") ./shim/ ./kernel/... \
 	  && GOOS=linux GOARCH=amd64 go vet -unsafeptr=false -framepointer=false -tags nopayload ./platform/... ./arch/... ./shim/ ./kernel/... \
-	  && go test ./platform/... ./arch/... ./cmd/... ./shim/... ./kernel/linux/... ./kernel/net/... ./kernel/usb/... ./kernel/ps2/... ./kernel/nvme/... ./kernel/ahci/...
+	  && go test ./platform/... ./arch/... ./cmd/... ./shim/... ./kernel/linux/... ./kernel/net/... ./kernel/usb/... ./kernel/ps2/... ./kernel/nvme/... ./kernel/ahci/... ./kernel/intelnet/...
 	@if arch -x86_64 true 2>/dev/null; then . ./scripts/common.sh && GOARCH=amd64 go test ./platform/... ./shim/... ./kernel/linux/...; \
 	  else echo "SKIP amd64 host tests: this machine does not run x86-64 programs"; fi
 

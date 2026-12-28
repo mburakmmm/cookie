@@ -23,9 +23,10 @@ def modules(mods=MODS):
             subprocess.run(["ar", "x", ref + "/k.deb", "data.tar.xz"], cwd=d, check=True)
             subprocess.run(["tar", "-xf", "data.tar.xz"] + want, cwd=d, check=True)
             for m, p in zip(missing, want):
-                with open(have[m] + ".part", "wb") as f:
+                part = "%s.%d-%d" % (have[m], os.getpid(), threading.get_ident())  # (others may do the same at the same time)
+                with open(part, "wb") as f:
                     subprocess.run(["xz", "-dc", os.path.join(d, p)], stdout=f, check=True)
-                os.rename(have[m] + ".part", have[m])
+                os.rename(part, have[m])
     return ref, have
 
 
