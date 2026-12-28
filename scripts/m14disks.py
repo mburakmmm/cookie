@@ -89,11 +89,16 @@ def boot(kind, out, prog, images):
             if line == "STALL\n":
                 def slow(n):
                     q.cmd("qom-set", path="/objects/slow", property="limits", value={"bps-total": n, "bps-total-max": n})
-                slow(1)
-                time.sleep(4.5)
-                slow(0)
+                try:
+                    slow(10000)  # (a 64 KiB command waits longer than the driver does; QEMU 10 waits for it in a reset, so not for ever)
+                    time.sleep(4.5)
+                    slow(0)
+                except (OSError, EOFError) as e:  # (QEMU ended: its status is below)
+                    print("%s: %s" % (kind, e), flush=True)
         p.wait()
         timer.cancel()
+    if p.returncode:
+        print("%s: QEMU ended with %d" % (kind, p.returncode), flush=True)
     with open(base + ".after", "w") as f:
         for n in DISKS:
             d = open(t + "/" + n, "rb").read()

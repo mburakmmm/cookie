@@ -40,29 +40,47 @@ func nodes() (out []string) {
 	return
 }
 
-// name is what to call it: Linux numbers the controllers as they answer. The
-// one with the disk of 32 MiB is A.
+// name is what to call it: Linux numbers the controllers as they answer, and
+// the namespaces of one too. The one with the disk of 32 MiB is A, and that
+// disk is An1.
 func name(p string) string {
-	if strings.HasPrefix(p, "/dev/nvme") {
-		if strings.HasPrefix(p, "/dev/"+ctrl["A"]) {
-			return "A" + p[len("/dev/nvme0"):]
+	for _, c := range []string{"A", "B"} {
+		if rest, ok := strings.CutPrefix(p, "/dev/"+ctrl[c]+"n"); ok && ctrl[c] != "" {
+			return c + "n" + swap(c, rest)
 		}
-		return "B" + p[len("/dev/nvme0"):]
 	}
 	return p
 }
 
-var ctrl = map[string]string{}
+// dev is the other way round: the node of An1p2.
+func dev(n string) string { return "/dev/" + ctrl[n[:1]] + "n" + swap(n[:1], n[2:]) }
+
+func swap(c, rest string) string {
+	if c == "A" && swapped {
+		return string('1'+'2'-rest[0]) + rest[1:]
+	}
+	return rest
+}
+
+var (
+	ctrl    = map[string]string{}
+	swapped bool
+)
 
 func controllers() {
 	for _, c := range []string{"nvme0", "nvme1"} {
-		fd, _ := syscall.Open("/dev/"+c+"n1", syscall.O_RDONLY, 0)
-		if n, _ := ioctl(fd, 0x80081272); n == 32<<20 {
-			ctrl["A"] = c
-		} else {
-			ctrl["B"] = c
+		as := "B"
+		for _, ns := range []string{"n1", "n2"} {
+			fd, err := syscall.Open("/dev/"+c+ns, syscall.O_RDONLY, 0)
+			if err != nil {
+				continue
+			}
+			if n, _ := ioctl(fd, 0x80081272); n == 32<<20 {
+				as, swapped = "A", ns == "n2"
+			}
+			syscall.Close(fd)
 		}
-		syscall.Close(fd)
+		ctrl[as] = c
 	}
 }
 
@@ -319,16 +337,16 @@ func main() {
 		for _, p := range sorted() {
 			describe(p)
 		}
-		for _, p := range []string{"/dev/" + ctrl["A"] + "n1p1", "/dev/" + ctrl["B"] + "n1p2", "/dev/sda1", "/dev/sdb"} {
+		for _, p := range []string{dev("An1p1"), dev("Bn1p2"), "/dev/sda1", "/dev/sdb"} {
 			hammer(p)
 			edges(p)
 		}
-		for _, p := range []string{"/dev/" + ctrl["A"] + "n1p2", "/dev/sda2"} {
+		for _, p := range []string{dev("An1p2"), "/dev/sda2"} {
 			mounted(p)
 		}
-		locked("/dev/"+ctrl["A"]+"n1", "/dev/"+ctrl["A"]+"n1p1")
+		locked(dev("An1"), dev("An1p1"))
 		locked("/dev/sda", "/dev/sda1")
-		bad("/dev/" + ctrl["A"] + "n2")
+		bad(dev("An2"))
 		bad("/dev/sdc")
 	}
 	fmt.Println("== END")

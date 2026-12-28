@@ -2,7 +2,7 @@
 and on Linux 6.12: e1000e (82574L), igb (82576), usb (CDC ECM); cables and
 cards that come and go. Env: SMP, CPU, ACCEL, EDK2_CODE, BUILD. Exit 1 on a
 difference."""
-import difflib, os, shutil, subprocess, sys, tempfile, threading, time
+import difflib, os, re, shutil, subprocess, sys, tempfile, threading, time
 os.environ["ARCH"] = "amd64"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import m10abi, m14usb, qmp
@@ -82,6 +82,8 @@ def main():
         logs = {}
         for k in "cookie", "linux":
             lines = m10abi.section("%s/%s-%s.log" % (out, c, k))
+            if lines is not None:  # (the kernel may speak in the middle of a line of the program)
+                lines = re.sub(r"\[(net|usb)\] [^\n]*\n", "", "\n".join(lines)).split("\n")
             if lines is None:
                 print("NET %s: the run on %s did not finish" % (c, k))
                 bad = 1

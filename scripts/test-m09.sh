@@ -33,11 +33,11 @@ scen() { # NAME "SCENARIOS" [ENV...]
 result() { # NAME "SCENARIOS" LABEL
   local d="$out/$1" want why="" k; want=$(wc -w <<<"$2" | tr -d ' ')
   for k in cookie linux; do
-    [ "$(tr -d '\r' < "$d/$k.log" 2>/dev/null | grep -ac '^== STATUS .* status=0$')" = "$want" ] || why+="$k: not every scenario ended with status 0; "
+    [ "$(cat "$d/$k.log" 2>/dev/null | tr -d '\r' | grep -ac '^== STATUS .* status=0$')" = "$want" ] || why+="$k: not every scenario ended with status 0; "
   done
   grep -aq 'COOKIE-M00 RESULT: PASS' "$d/cookie.log" 2>/dev/null || why+="kernel result not PASS; "
-  grep -q "^DIFF-LINUX programs=$want .* differences=0$" "$d/diff.txt" 2>/dev/null || why+="$(tail -1 "$d/diff.txt" 2>/dev/null); "
-  [ "$(cat "$d.rc" 2>/dev/null)" = 0 ] || why+="$(tail -1 "$d.txt")"
+  grep -q "^DIFF-LINUX programs=$want .* differences=0$" "$d/diff.txt" 2>/dev/null || why+="$(tail -1 "$d/diff.txt" 2>/dev/null || true); "
+  [ "$(cat "$d.rc" 2>/dev/null)" = 0 ] || why+="$(tail -1 "$d.txt" || true)"
   grep -q e2fsck "$d.txt" && why+="; $(grep e2fsck "$d.txt")"
   if [ -z "$why" ]; then pass=$((pass+1)); record "PASS $3: $(tail -1 "$d/diff.txt")"; else fail=$((fail+1)); record "FAIL $3: $why"; fi
 }

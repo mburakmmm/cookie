@@ -37,8 +37,8 @@ elif [ "${1:-}" = m06 ] || [ "${1:-}" = m07 ] || [ "${1:-}" = modules ]; then
   fi
   [ "$1" = modules ] && { rmdir "$ref/lock"; exit 0; } # just the kernel and its modules
   margs=(); for m in "$mods"/*.ko; do margs+=( "/lib/modules/linux/$(basename "$m")=$m" ); done
-  python3 -I "$ROOT/scripts/mkcpio.py" "$ref/mods.cpio" "${margs[@]}"
-  cat "$PAYLOAD/initramfs/$1.cpio" "$ref/mods.cpio" > "$ref/$1-ref.cpio.new"; mv "$ref/$1-ref.cpio.new" "$ref/$1-ref.cpio"
+  python3 -I "$ROOT/scripts/mkcpio.py" "$ref/mods.cpio.$$" "${margs[@]}"
+  cat "$PAYLOAD/initramfs/$1.cpio" "$ref/mods.cpio.$$" > "$ref/$1-ref.cpio.$$"; mv "$ref/$1-ref.cpio.$$" "$ref/$1-ref.cpio"; rm -f "$ref/mods.cpio.$$"
   rmdir "$ref/lock"
   initrd="$ref/$1-ref.cpio" rdinit=/sbin/init
   [ "$1" = m07 ] && rdinit=/init
