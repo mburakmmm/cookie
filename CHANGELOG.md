@@ -7,8 +7,8 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
-- **New (x86-64):** Wi-Fi with Intel's AX200, for networks with WPA2 and open
-  ones. Programs use Linux's nl80211 (generic netlink, new too): search, join
+- **New (x86-64):** Wi-Fi with Intel's AX200, for networks with WPA2 or WPA3
+  and open ones. Programs use Linux's nl80211 (generic netlink, new too): search, join
   with the key of the password (the kernel does the handshake), leave, and
   hear of what happens; iw(8) works for that. It speaks 802.11n and 802.11ac:
   two antennas, channels of up to 160 MHz, data in bundles both ways, and it
@@ -17,12 +17,21 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   1733 Mbit/s on the air; 550 to 640 Mbit/s of data came in and 225 to 360
   went out (Ubuntu on the same computer: about 640 and 580 to 630). At
   2.4 GHz about 100 both ways with one connection. Not there yet: 802.11ax
-  (Wi-Fi 6), WPA3, several messages in one (A-MSDU: refused, as nothing
+  (Wi-Fi 6), several messages in one (A-MSDU: refused, as nothing
   proves that they are that), searching for a name or on some channels only,
   station information (`iw link` ends with an error after it showed the
   network). The card needs Intel's firmware file,
   `/lib/firmware/iwlwifi-cc-a0-77.ucode`; Cookie OS has it as the package
   firmware-intel-wifi.
+- **WPA3:** SAE with P-256, in both ways of making the point of the password
+  (its time does not depend on the password), and protected management
+  messages (802.11w), with the question whether one is still in the network.
+  The program gives the password itself (`NL80211_ATTR_SAE_PASSWORD`), and a
+  network that offers less is then not joined. Tried against wpa_supplicant's
+  access point on a radio that Linux makes up (`tests/m14/air`); **not yet
+  tried on the real card**, as no network with WPA3 was in reach. Other
+  groups than 19 and WPA2 networks that demand protected messages are not
+  supported.
 - **New:** every driver has a version of its own. The log tells it when the
   driver takes a device, and `/sys/module/<name>/version` has it, as on
   Linux, for the drivers in use. They begin with ahci, i6300esb, intelnet,

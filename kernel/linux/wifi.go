@@ -14,10 +14,11 @@ import (
 // Wi-Fi for programs: Linux's nl80211, as far as it takes to find networks,
 // get into one and see what became of it. The proof that one knows the
 // password is done here (NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_PSK): the
-// program gives the key that belongs to the password, not the password.
+// program gives the key that belongs to the password, not the password. For
+// WPA3 it gives the password itself (NL80211_EXT_FEATURE_SAE_OFFLOAD).
 //
 // What is not there says so (EOPNOTSUPP): to search on some channels only or
-// for names, access points, monitoring, WPA3. A search only listens, also
+// for names, access points, monitoring. A search only listens, also
 // where Linux would ask the networks to answer.
 //
 // Linux gives a card its own interface; here one card at a time is eth0. A
@@ -47,7 +48,8 @@ const (
 	nlaGroupCipher, nlaVersions = 74, 75
 	nlaAKM, nlaWdev             = 76, 153
 	nlaOwner, nlaExtFeatures    = 204, 217
-	nlaPMK, nlaMax              = 254, 257
+	nlaPMK, nlaPassword         = 254, 277
+	nlaMax                      = 277
 
 	bssBSSID, bssFreq      = 1, 2
 	bssInterval, bssCaps   = 4, 5
@@ -55,8 +57,12 @@ const (
 	bssStatus, bssSeen     = 9, 10
 	iftypeStation          = 2
 	extHandshake           = 15 // 4WAY_HANDSHAKE_STA_PSK
-	cipherCCMP, akmPSK     = 0x000fac04, 0x000fac02
+	extSAE                 = 38 // SAE_OFFLOAD
+	authSAE, mfpRequired   = 4, 1
+	cipherCCMP, cipherCMAC = 0x000fac04, 0x000fac06
+	akmPSK, akmSAE         = 0x000fac02, 0x000fac08
 	wpaVersion2            = 2
+	wpaVersion3            = 4
 	statusFailed           = 1  // of IEEE 802.11
 	statusChallenge        = 15 // here: the password is wrong
 	reasonLeaving          = 3
@@ -73,9 +79,8 @@ var wifiOps = []genlOp{{cmdGetWiphy, opDo | opDump}, {cmdGetInterface, opDo | op
 type WiFiCard interface {
 	Channels() []int
 	Scan() ([]wlan.Network, error)
-	// Join gets into n; pmk is of its password, unless it is open. The
-	// network that the card is in is left first.
-	Join(ctx context.Context, n wlan.Network, pmk [32]byte) error
+	// Join gets into n. The network that the card is in is left first.
+	Join(ctx context.Context, n wlan.Network, l wlan.Login) error
 	Leave()
 	Up() bool // in a network
 }
@@ -258,7 +263,7 @@ func (w *wifi) describe(flags uint16, seq, pid uint32) []byte {
 	m.attr32(nlaGeneration, 1)
 	m.attr(nlaMaxSSIDs, []byte{1})
 	m.nest(nlaIftypes, func() { m.attr(iftypeStation, nil) })
-	m.attr(nlaCiphers, binary.LittleEndian.AppendUint32(nil, cipherCCMP))
+	m.attr(nlaCiphers, binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, cipherCCMP), cipherCMAC))
 	m.nest(nlaBands, func() {
 		for band, in := range []func(int) bool{func(c int) bool { return c <= 14 }, func(c int) bool { return c > 14 }} {
 			var l []int
@@ -283,7 +288,7 @@ func (w *wifi) describe(flags uint16, seq, pid uint32) []byte {
 			m.attr32(uint16(i+1), uint32(o.id))
 		}
 	})
-	m.attr(nlaExtFeatures, []byte{0, 1 << (extHandshake % 8)})
+	m.attr(nlaExtFeatures, []byte{0, 1 << (extHandshake % 8), 0, 0, 1 << (extSAE % 8)})
 	return m.bytes()
 }
 
@@ -369,31 +374,41 @@ func (k *Kernel) wifiSearch(w *wifi) ([]wlan.Network, error) {
 }
 
 func (k *Kernel) wifiConnect(w *wifi, a map[uint16][]byte) int64 {
-	ssid, key, bssid := string(a[nlaSSID]), a[nlaPMK], a[nlaMAC]
+	ssid, key, password, bssid := string(a[nlaSSID]), a[nlaPMK], a[nlaPassword], a[nlaMAC]
 	is := func(typ uint16, v uint32) bool { return a[typ] == nil || len(a[typ]) == 4 && le32(a[typ]) == v }
+	var l wlan.Login
+	auth, way, mfp := uint32(0), uint32(akmPSK), uint32(0)
 	switch {
-	case ssid == "" || len(ssid) > 32 || key != nil && len(key) != 32 || bssid != nil && len(bssid) != 6:
+	case ssid == "" || len(ssid) > 32 || key != nil && len(key) != 32 || bssid != nil && len(bssid) != 6 ||
+		password != nil && (len(password) == 0 || len(password) > 128 || key != nil):
 		return -EINVAL
-	case key == nil && (a[nlaPrivacy] != nil || a[nlaVersions] != nil || a[nlaAKM] != nil):
+	case password != nil:
+		l.Password = string(password)
+		auth, way, mfp = authSAE, akmSAE, mfpRequired
+	case key != nil:
+		pmk := [32]byte(key)
+		l.PMK = &pmk
+	case a[nlaPrivacy] != nil || a[nlaVersions] != nil || a[nlaAKM] != nil:
 		return -EOPNOTSUPP // the program wants to do the proof itself
-	case !is(nlaAuthType, 0) || !is(nlaMFP, 0) || !is(nlaVersions, wpaVersion2) || !is(nlaPairwise, cipherCCMP) ||
-		!is(nlaGroupCipher, cipherCCMP) || !is(nlaAKM, akmPSK) || a[nlaIE] != nil || a[nlaFreq] != nil || a[nlaOwner] != nil:
+	}
+	switch {
+	case !is(nlaAuthType, auth) || !is(nlaMFP, mfp) || !is(nlaVersions, wpaVersion2) && (password == nil || !is(nlaVersions, wpaVersion3)) || !is(nlaPairwise, cipherCCMP) ||
+		!is(nlaGroupCipher, cipherCCMP) || !is(nlaAKM, way) || a[nlaIE] != nil || a[nlaFreq] != nil || a[nlaOwner] != nil:
 		return -EOPNOTSUPP
 	case w.in != nil || w.joining != nil:
 		return -EALREADY
 	}
-	var pmk [32]byte
-	copy(pmk[:], key)
-	// Never into an open network of the same name when there is a key: then
-	// it is another one.
+	// Never into an open network of the same name when there is a password,
+	// nor by the way of WPA2 when the program wants WPA3: then it is another
+	// one.
 	right := func(n *wlan.Network) bool {
-		return n.SSID == ssid && (key != nil) == (n.Security != wlan.Open) && (bssid == nil || string(n.BSSID[:]) == string(bssid))
+		return n.SSID == ssid && l.Fits(n) && (bssid == nil || string(n.BSSID[:]) == string(bssid))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), joinLimit)
 	w.joining = cancel
 	w.jobs <- func() {
 		defer cancel()
-		n, err := k.wifiJoin(ctx, w, right, pmk)
+		n, err := k.wifiJoin(ctx, w, right, l)
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		w.joining = nil
@@ -414,7 +429,7 @@ func (k *Kernel) wifiConnect(w *wifi, a map[uint16][]byte) int64 {
 		case err == nil:
 			m.attr16(nlaStatus, 0)
 			w.in = n
-			fmt.Fprintf(k.log, "[wifi] phy%d: in a network, channel %d, %d dBm, %v\n", w.id, n.Channel, n.Signal, n.Security)
+			fmt.Fprintf(k.log, "[wifi] phy%d: in a network, channel %d, %d dBm, %v\n", w.id, n.Channel, n.Signal, l)
 			w.nic.carrier(true, 0, "")
 		case errors.Is(err, wlan.ErrPassword):
 			m.attr16(nlaStatus, statusChallenge)
@@ -433,7 +448,7 @@ func (k *Kernel) wifiConnect(w *wifi, a map[uint16][]byte) int64 {
 }
 
 // wifiJoin looks for the best access point and gets into it.
-func (k *Kernel) wifiJoin(ctx context.Context, w *wifi, right func(*wlan.Network) bool, pmk [32]byte) (*wlan.Network, error) {
+func (k *Kernel) wifiJoin(ctx context.Context, w *wifi, right func(*wlan.Network) bool, login wlan.Login) (*wlan.Network, error) {
 	best := func(l []wlan.Network) (b *wlan.Network) {
 		for i := range l {
 			if n := &l[i]; right(n) && (b == nil || n.Worth() > b.Worth()) {
@@ -464,5 +479,5 @@ func (k *Kernel) wifiJoin(ctx context.Context, w *wifi, right func(*wlan.Network
 		return nil, ctx.Err()
 	}
 	c := *n
-	return &c, w.card.Join(ctx, c, pmk)
+	return &c, w.card.Join(ctx, c, login)
 }

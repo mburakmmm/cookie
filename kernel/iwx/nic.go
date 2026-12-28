@@ -19,8 +19,8 @@ func (c *Card) Channels() []int {
 	return l
 }
 
-func (c *Card) Join(ctx context.Context, n wlan.Network, pmk [32]byte) error {
-	return c.station.Join(ctx, n, pmk)
+func (c *Card) Join(ctx context.Context, n wlan.Network, l wlan.Login) error {
+	return c.station.Join(ctx, n, l)
 }
 
 func (c *Card) Leave()   { c.station.Leave() }

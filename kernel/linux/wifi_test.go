@@ -18,6 +18,7 @@ type fakeCard struct {
 	answer chan error
 	left   chan bool
 	up     bool
+	login  wlan.Login
 }
 
 func (c *fakeCard) Channels() []int { return []int{1, 6, 14, 36} }
@@ -30,9 +31,13 @@ func (c *fakeCard) Scan() ([]wlan.Network, error) {
 		{BSSID: [6]byte{5: 2}, SSID: "home", Elements: e("home"), Channel: 36, Signal: -50, Security: wlan.WPA2},
 		{BSSID: [6]byte{5: 3}, SSID: "home", Elements: e("home"), Channel: 1, Signal: -20},
 		{BSSID: [6]byte{5: 4}, SSID: "cafe", Elements: e("cafe"), Channel: 14, Signal: -80},
+		{BSSID: [6]byte{5: 5}, SSID: "vault", Elements: e("vault"), Channel: 1, Signal: -30, Security: wlan.WPA2},
+		{BSSID: [6]byte{5: 6}, SSID: "vault", Elements: e("vault"), Channel: 6, Signal: -60, Security: wlan.WPA2 | wlan.WPA3},
+		{BSSID: [6]byte{5: 7}, SSID: "vault", Elements: e("vault"), Channel: 6, Signal: -20, Security: wlan.WPA3},
 	}, nil
 }
-func (c *fakeCard) Join(ctx context.Context, n wlan.Network, pmk [32]byte) error {
+func (c *fakeCard) Join(ctx context.Context, n wlan.Network, l wlan.Login) error {
+	c.login = l
 	c.in <- n
 	select {
 	case err := <-c.answer:
@@ -132,7 +137,7 @@ func TestWiFi(t *testing.T) {
 	nic := k.AddWiFi(&nopLink{}, [6]byte{2, 0, 0, 0, 0, 9}, NICInfo{}, c)
 	w := ask(genl80211, cmdGetWiphy, nlmFDump)
 	bands := parseAttrs(w[0].a[nlaBands])
-	if len(w) != 2 || len(bands) != 2 || len(parseAttrs(parseAttrs(bands[0])[1])) != 3 || w[0].a[nlaExtFeatures][1]&0x80 == 0 {
+	if len(w) != 2 || len(bands) != 2 || len(parseAttrs(parseAttrs(bands[0])[1])) != 3 || w[0].a[nlaExtFeatures][1]&0x80 == 0 || w[0].a[nlaExtFeatures][4]&0x40 == 0 {
 		t.Fatalf("%+v", w)
 	}
 	if i := ask(genl80211, cmdGetInterface, nlmFDump); string(i[0].a[nlaIfname]) != "eth0\x00" || i[0].a[nlaSSID] != nil {
@@ -154,7 +159,7 @@ func TestWiFi(t *testing.T) {
 	event(cmdNewScanResults)
 	l := ask(genl80211, cmdGetScan, nlmFDump, eth)
 	b := parseAttrs(l[0].a[nlaBSS])
-	if len(l) != 5 || le32(b[bssFreq]) != 2437 || int32(le32(b[bssSignal])) != -7000 || string(b[bssElements]) != "\x00\x04home" || b[bssStatus] != nil {
+	if len(l) != 8 || le32(b[bssFreq]) != 2437 || int32(le32(b[bssSignal])) != -7000 || string(b[bssElements]) != "\x00\x04home" || b[bssStatus] != nil {
 		t.Fatalf("%+v", l)
 	}
 
@@ -187,6 +192,40 @@ func TestWiFi(t *testing.T) {
 	if i := ask(genl80211, cmdGetInterface, 0, eth); string(i[0].a[nlaSSID]) != "home" || le32(i[0].a[nlaFreq]) != 5180 {
 		t.Fatalf("%+v", i)
 	}
+
+	// WPA3: the password itself, and only a network that has this way in.
+	expect(0, ask(genl80211, cmdDisconnect, nlmFAck, eth))
+	event(cmdDisconnect)
+	<-c.left
+	vault, word := at(nlaSSID, []byte("vault")), at(nlaPassword, []byte("pw"))
+	expect(-EINVAL, ask(genl80211, cmdConnect, 0, eth, vault, word, connect))
+	expect(-EINVAL, ask(genl80211, cmdConnect, 0, eth, vault, at(nlaPassword, nil)))
+	expect(-EINVAL, ask(genl80211, cmdConnect, 0, eth, vault, at(nlaPassword, make([]byte, 129))))
+	expect(-EOPNOTSUPP, ask(genl80211, cmdConnect, 0, eth, vault, word, at(nlaMFP, u32(0))))
+	expect(-EOPNOTSUPP, ask(genl80211, cmdConnect, 0, eth, vault, word, at(nlaAKM, u32(akmPSK))))
+	for _, x := range []struct {
+		how  [][]byte
+		want byte
+	}{{[][]byte{word, at(nlaAuthType, u32(authSAE)), at(nlaMFP, u32(1)), at(nlaVersions, u32(4)), at(nlaAKM, u32(akmSAE))}, 7}, {[][]byte{connect}, 5}} {
+		expect(0, ask(genl80211, cmdConnect, nlmFAck, append([][]byte{eth, vault}, x.how...)...))
+		if n := <-c.in; n.BSSID[5] != x.want || (c.login.Password == "pw") != (x.want == 7) || (c.login.PMK == nil) != (x.want == 7) {
+			t.Fatalf("%+v", n)
+		}
+		c.answer <- nil
+		event(cmdConnect)
+		expect(0, ask(genl80211, cmdDisconnect, nlmFAck, eth))
+		event(cmdDisconnect)
+		<-c.left
+	}
+	expect(0, ask(genl80211, cmdConnect, nlmFAck, eth, scan, word)) // it was WPA3 once: not into one of the name with less
+	event(cmdNewScanResults)
+	if m := event(cmdConnect); m.a[nlaTimedOut] == nil {
+		t.Fatalf("%+v", m)
+	}
+	expect(0, ask(genl80211, cmdConnect, nlmFAck, eth, scan, connect))
+	<-c.in
+	c.answer <- nil
+	event(cmdConnect)
 
 	// Lost, joined again and left; given up on the way.
 	nic.Lost(errors.New("(not so)"))

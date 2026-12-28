@@ -118,17 +118,24 @@ func ParseBeacon(b []byte, channel, signal int) (n Network, ok bool) {
 	return n, named && !bad
 }
 
-// rsnLists takes the element apart: after the version and the group's cipher
-// come two lists, of ciphers and of ways, and what else the network can.
-func rsnLists(d []byte) (ciphers, ways []byte, caps uint16) {
-	list := func() []byte {
+// rsn is the element taken apart: after the version and the group's cipher
+// come two lists, of ciphers and of ways, what else the network can, a list
+// of keys that one may know already, and how messages to all are proven.
+type rsn struct {
+	ciphers, ways []byte
+	caps          uint16
+	manage        []byte
+}
+
+func parseRSN(d []byte) (r rsn) {
+	list := func(size int) []byte {
 		if len(d) < 2 {
 			d = nil
 			return nil
 		}
-		n := int(binary.LittleEndian.Uint16(d)) * 4
+		n := int(binary.LittleEndian.Uint16(d)) * size
 		if d = d[2:]; n > len(d) {
-			n = len(d) &^ 3
+			n = len(d) / size * size
 		}
 		l := d[:n]
 		d = d[n:]
@@ -138,9 +145,13 @@ func rsnLists(d []byte) (ciphers, ways []byte, caps uint16) {
 		return
 	}
 	d = d[6:]
-	ciphers, ways = list(), list()
+	r.ciphers, r.ways = list(4), list(4)
 	if len(d) >= 2 {
-		caps = binary.LittleEndian.Uint16(d)
+		r.caps = binary.LittleEndian.Uint16(d)
+		d = d[2:]
+	}
+	if list(16); len(d) >= 4 {
+		r.manage = d[:4]
 	}
 	return
 }
@@ -150,8 +161,7 @@ func rsnSecurity(d []byte) (s Security) {
 	if len(d) < 8 {
 		return WPA2 // (what is left out has this meaning)
 	}
-	_, l, _ := rsnLists(d)
-	for ; len(l) >= 4; l = l[4:] {
+	for l := parseRSN(d).ways; len(l) >= 4; l = l[4:] {
 		if string(l[:3]) != "\x00\x0f\xac" {
 			s |= Other
 			continue

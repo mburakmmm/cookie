@@ -81,6 +81,15 @@ type access struct {
 	fast   int      // so many of data have a class
 	said   [][]byte // our action messages
 	old    bool     // it lets us in as one of the old kind
+	sae    *sae     // with WPA3
+	direct bool
+	token  bool // it first wants a word back
+	later  bool // it first believes that we are still in it
+	pw     string
+	igtk   Key
+	still  int // so often it said that we are in it
+	quiet  bool
+	begun  int
 }
 
 var (
@@ -131,7 +140,7 @@ func (a *access) eapol(b []byte) {
 func (a *access) key(k *session, info uint16, nonce [32]byte, data []byte) []byte {
 	a.count++
 	s := &supplicant{}
-	b := s.message(session{}, info, a.count, nonce, data)
+	b := s.message(session{newer: a.net.Security == WPA3}, info, a.count, nonce, data)
 	copy(b[81:97], make([]byte, 16))
 	if k != nil {
 		copy(b[81:], proof(*k, b))
@@ -148,6 +157,13 @@ func (a *access) groupData(rsn []byte) []byte {
 	}
 	b = append(b, "\xdd\x16\x00\x0f\xac\x01"...)
 	b = append(append(b, a.gtk.ID, 0), a.gtk.Key[:]...)
+	if a.net.Security == WPA3 {
+		if a.direct && rsn != nil {
+			b = append(b, elementRSNX, 1, rsnxDirect)
+		}
+		b = append(append(b, "\xdd\x1c\x00\x0f\xac\x09"...), a.igtk.ID, 0, byte(a.igtk.Seq), 0, 0, 0, 0, 0)
+		b = append(b, a.igtk.Key[:]...)
+	}
 	if n := len(b) % 8; n != 0 {
 		b = append(append(b, 0xdd), make([]byte, 7-n)...)
 	}
@@ -166,16 +182,28 @@ func (a *access) Transmit(f []byte, encrypt bool) error {
 	if a.mute {
 		return nil
 	}
+	if a.net.Security == WPA3 && len(a.got) != 0 && f[0]&0x0c == 0 && (!encrypt || f[1]&flagProtected == 0) {
+		a.t.Errorf("sent in the open % x", f)
+	}
 	switch f[0] {
 	case mgmtAuth:
 		if a.deaf > 0 {
 			a.deaf--
 			return nil
 		}
+		if a.net.Security == WPA3 {
+			a.auth(f[24:])
+			return nil
+		}
 		go a.st.Receive(Heard{Frame: a.air(mgmtAuth, 0, us, []byte{0, 0, 2, 0, 0, 0})})
 	case mgmtJoin:
-		if a.net.Security != Open && !bytes.HasSuffix(f, append(append([]byte{48, 20}, ourRSN...), a.net.link(a.Widest).abilities()...)) {
+		if a.net.Security != Open && !bytes.HasSuffix(f, append(a.wants(), a.net.link(a.Widest).abilities()...)) {
 			a.t.Errorf("request % x", f)
+		}
+		if a.later {
+			a.later = false
+			go a.st.Receive(Heard{Frame: a.air(mgmtJoined, 0, us, []byte{0x11, 0, statusLater, 0, 0, 0, elementLater, 5, 3, 20, 0, 0, 0})})
+			return nil
 		}
 		b := []byte{0x11, 0, 0, 0, 5, 0xc0}
 		if !a.old {
@@ -183,6 +211,15 @@ func (a *access) Transmit(f []byte, encrypt bool) error {
 		}
 		go a.st.Receive(Heard{Frame: a.air(mgmtJoined, 0, us, b)})
 	case mgmtAction:
+		if b := f[24:]; b[0] == categoryStillYou {
+			a.mu.Lock()
+			if a.said = append(a.said, append([]byte{}, b...)); b[1] == stillAsk && !a.quiet {
+				a.still++
+				go a.st.Receive(a.hidden(mgmtAction, uint64(100+a.still), []byte{categoryStillYou, stillYes, b[2], b[3]}))
+			}
+			a.mu.Unlock()
+			return nil
+		}
 		a.mu.Lock()
 		a.said = append(a.said, f[24:])
 		a.mu.Unlock()
@@ -204,7 +241,7 @@ func (a *access) Transmit(f []byte, encrypt bool) error {
 		}
 		if info := binary.BigEndian.Uint16(b[5:]); info&infoPairwise != 0 && info&infoSecure == 0 { // the second
 			a.snonce = [32]byte(b[17:49])
-			a.keys = newSession(a.pmk, bssid, us, a.anonce, a.snonce)
+			a.keys = newSession(a.pmk, bssid, us, a.anonce, a.snonce, a.net.Security == WPA3)
 			if !proven(a.keys, b) {
 				go a.st.Receive(Heard{Frame: a.air(mgmtLeave, 0, us, []byte{15, 0})})
 				return nil
@@ -219,10 +256,82 @@ func (a *access) Transmit(f []byte, encrypt bool) error {
 	return nil
 }
 
+// wants is what the request must have.
+func (a *access) wants() []byte {
+	b := append([]byte{48, 20}, ourRSN...)
+	if a.net.Security == WPA3 {
+		if b = append([]byte{48, 26}, ourRSN3...); a.direct {
+			b = append(b, elementRSNX, 1, rsnxDirect)
+		}
+	}
+	return b
+}
+
+// auth is the network's side of SAE.
+func (a *access) auth(b []byte) {
+	say := func(seq, status byte, body []byte) {
+		go a.st.Receive(Heard{Frame: a.air(mgmtAuth, 0, us, append([]byte{authSAE, 0, seq, 0, status, 0}, body...))})
+	}
+	if b[2] == 2 {
+		if !a.sae.check(b[6:]) {
+			say(2, statusChallenge, nil)
+			return
+		}
+		a.pmk = [32]byte(a.sae.pmk)
+		say(2, 0, a.sae.proof(1))
+		return
+	}
+	a.begun++
+	word, status, m := []byte("a word"), byte(0), b[8:]
+	if a.direct {
+		status = statusDirect
+	}
+	if a.token {
+		var got []byte
+		if a.direct {
+			if got = m[96:]; len(got) > 3 {
+				got = got[3:]
+			}
+		} else if len(m) > 96 {
+			got, m = m[:len(m)-96], m[len(m)-96:]
+		}
+		if string(got) != string(word) {
+			if a.direct {
+				word = append([]byte{elementExtra, byte(1 + len(word)), extraToken}, word...)
+			}
+			say(1, statusToken, append([]byte{19, 0}, word...))
+			return
+		}
+	}
+	a.sae, _ = newSAE(a.pw, "home", bssid, us, a.direct, randomBytes)
+	if b[4] != status || a.sae.peer(m) != nil {
+		a.t.Errorf("SAE % x", b)
+	}
+	say(1, status, append([]byte{19, 0}, a.sae.commit...))
+}
+
+// hidden is a management message that only we can read.
+func (a *access) hidden(kind byte, pn uint64, body []byte) Heard {
+	b := []byte{byte(pn), byte(pn >> 8), 0, 0x20, 0, 0, 0, 0}
+	return Heard{Frame: a.air(kind, flagProtected, us, append(append(b, body...), "12345678"...)), Decrypted: true}
+}
+
+// toAll is one with a proof.
+func (a *access) toAll(kind byte, pn uint64, body []byte) Heard {
+	e := []byte{elementProof, 16, a.igtk.ID, 0, byte(pn), 0, 0, 0, 0, 0}
+	f := a.air(kind, 0, [6]byte{255, 255, 255, 255, 255, 255}, append(append(append([]byte{}, body...), e...), make([]byte, 8)...))
+	copy(f[len(f)-8:], broadcastMAC(a.igtk.Key, f))
+	return Heard{Frame: f}
+}
+
 func newAccess(t *testing.T, s Security) *access {
 	a := &access{t: t, net: Network{BSSID: bssid, SSID: "home", Channel: 6, Security: s}, anonce: [32]byte{1, 2, 3}, gtk: Key{Group: true, ID: 1, Key: [16]byte{7}}}
 	if s != Open {
 		a.net.RSN = []byte(ourRSN)
+	}
+	if s == WPA3 {
+		a.net.RSN = []byte(ourRSN3)
+		a.igtk, a.pw = Key{Group: true, Manage: true, ID: 4, Seq: 5, Key: [16]byte{9}}, "right password"
 	}
 	a.rsn = a.net.RSN
 	a.pmk, _ = PMK("right password", "home")
@@ -255,7 +364,7 @@ func TestJoin(t *testing.T) {
 	a := newAccess(t, WPA2)
 	a.deaf = 1
 	up, down := a.station()
-	if err := a.st.Join(context.Background(), a.net, a.pmk); err != nil {
+	if err := a.st.Join(context.Background(), a.net, Login{PMK: &a.pmk}); err != nil {
 		t.Fatal(err)
 	}
 	if a.joined != 5 || len(a.got) != 2 || a.got[0].Key != a.keys.tk || a.got[0].Group || a.got[1] != a.gtk {
@@ -341,7 +450,7 @@ func TestJoinOpen(t *testing.T) {
 	a := newAccess(t, Open)
 	up, down := a.station()
 	ctx, cancel := context.WithCancel(context.Background())
-	if err := a.st.Join(ctx, a.net, [32]byte{}); err != nil {
+	if err := a.st.Join(ctx, a.net, Login{}); err != nil {
 		t.Fatal(err)
 	}
 	cancel() // it was only about the way in
@@ -359,7 +468,7 @@ func TestJoinRefused(t *testing.T) {
 	a := newAccess(t, WPA2)
 	a.station()
 	wrong, _ := PMK("wrong password", "home")
-	if err := a.st.Join(context.Background(), a.net, wrong); !errors.Is(err, ErrPassword) || len(a.got) != 0 {
+	if err := a.st.Join(context.Background(), a.net, Login{PMK: &wrong}); !errors.Is(err, ErrPassword) || len(a.got) != 0 {
 		t.Error(err)
 	}
 	// Another network of the same name that says it is weaker than it is.
@@ -369,18 +478,18 @@ func TestJoinRefused(t *testing.T) {
 	a.station()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if err := a.st.Join(ctx, a.net, a.pmk); err == nil || len(a.got) != 0 || a.tuned {
+	if err := a.st.Join(ctx, a.net, Login{PMK: &a.pmk}); err == nil || len(a.got) != 0 || a.tuned {
 		t.Error(err)
 	}
 	a = newAccess(t, WPA2)
 	a.mute = true
 	a.station()
-	if err := a.st.Join(context.Background(), a.net, a.pmk); err == nil || a.tuned {
+	if err := a.st.Join(context.Background(), a.net, Login{PMK: &a.pmk}); err == nil || a.tuned {
 		t.Error(err)
 	}
 	for _, n := range []Network{{Security: WPA3}, {Security: WEP}, {Security: WPA2, RSN: []byte("\x01\x00\x00\x0f\xac\x02" + ourRSN[6:])},
 		{Security: WPA2, RSN: []byte(ourRSN[:18] + "\xc0\x00")}} {
-		if n.usable() == nil {
+		if n.usable(Login{PMK: &wrong}) == nil {
 			t.Errorf("%+v", n)
 		}
 	}
@@ -392,8 +501,12 @@ func FuzzReceive(f *testing.F) {
 	f.Add(a.air(0x08, flagFromAP, us, []byte(snap+"\x88\x8e....")))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		s := NewStation(a, func([]byte) {}, func(error) {})
-		s.net, s.open, s.secure, s.keyed, s.in = &a.net, true, true, true, make(chan message, 1)
-		s.Receive(Heard{Frame: b, Decrypted: true})
+		for _, protect := range []bool{false, true} {
+			s.net, s.open, s.secure, s.keyed, s.in = &a.net, true, true, true, make(chan message, 1)
+			s.protect, s.allKeys[0] = protect, &Key{}
+			s.Receive(Heard{Frame: b, Decrypted: true})
+			s.Receive(Heard{Frame: b, Decrypted: true, Stripped: true})
+		}
 	})
 }
 
@@ -404,5 +517,123 @@ func FuzzKeys(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte) {
 		s := &supplicant{random: func([]byte) {}, have: true}
 		s.handle(b)
+		s.newer = true
+		s.handle(b)
 	})
+}
+
+func TestProofs(t *testing.T) { // RFC 4493, 4
+	x := func(s string) []byte { b, _ := hex.DecodeString(s); return b }
+	key := [16]byte(x("2b7e151628aed2a6abf7158809cf4f3c"))
+	m := x("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411")
+	for n, want := range map[int]string{0: "bb1d6929e95937287fa37d129b756746", 16: "070a16b46b4d4144f79bdd9dd04a287c", 40: "dfa66747de9ae63030ca32611497c827"} {
+		if c := cmac(key, m[:n]); !bytes.Equal(c[:], x(want)) {
+			t.Errorf("%d: %x", n, c)
+		}
+	}
+}
+
+func TestJoinWPA3(t *testing.T) {
+	for _, how := range []struct{ direct, token, later bool }{{false, false, false}, {true, false, false}, {false, true, false}, {true, true, true}} {
+		a := newAccess(t, WPA3)
+		a.direct, a.token, a.later = how.direct, how.token, how.later
+		if a.direct {
+			a.net.Elements = append(append([]byte{}, a.net.Elements...), elementRSNX, 1, rsnxDirect)
+		}
+		up, down := a.station()
+		if err := a.st.Join(context.Background(), a.net, Login{Password: a.pw}); err != nil {
+			t.Fatal(how, err)
+		}
+		if len(a.got) != 2 || !a.got[0].Protect || a.got[0].Key != a.keys.tk || a.got[1] != a.gtk {
+			t.Errorf("%+v", a.got)
+		}
+		if a.st.Receive(a.sealed(us, 0, 1, snap+"\x08\x00hi")); len(up) != 1 {
+			t.Error("lost")
+		}
+		out := func(what string, h Heard, want bool) {
+			t.Helper()
+			a.st.Receive(h)
+			select {
+			case err := <-down:
+				if !want {
+					t.Fatalf("%v: %s: out: %v", how, what, err)
+				}
+			case <-time.After(30 * time.Millisecond):
+				if want {
+					t.Fatalf("%v: %s: still in", how, what)
+				}
+			}
+		}
+		bye := []byte{2, 0}
+		// Anyone can say goodbye for the network: then we ask it.
+		out("a false goodbye", Heard{Frame: a.air(mgmtLeave, 0, us, bye)}, false)
+		wait(t, "the network was not asked", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.still == 1 })
+		out("one to all", Heard{Frame: a.air(mgmtLeave, 0, [6]byte{255, 255, 255, 255, 255, 255}, bye)}, false)
+		old := a.toAll(mgmtLeave, 5, bye)
+		out("an old one to all", old, false)
+		bad := a.toAll(mgmtLeave, 6, bye)
+		bad.Frame[headerLen] ^= 1
+		out("a changed one to all", bad, false)
+		undone := a.hidden(mgmtLeave, 200, bye)
+		undone.Decrypted = false
+		out("one that did not open", undone, false)
+		out("an old one", a.hidden(mgmtLeave, 50, bye), false)
+		// It asks us.
+		a.st.Receive(a.hidden(mgmtAction, 201, []byte{categoryStillYou, stillAsk, 7, 8}))
+		wait(t, "no answer", func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return len(a.said) != 0 && string(a.said[len(a.said)-1]) == "\x08\x01\x07\x08"
+		})
+		if how.direct {
+			out("the network's goodbye to all", a.toAll(mgmtLeave, 6, bye), true)
+		} else {
+			out("the network's goodbye", a.hidden(mgmtLeave, 202, bye), true)
+		}
+		if a.tuned {
+			t.Error("not over")
+		}
+	}
+}
+
+func TestWPA3Refused(t *testing.T) {
+	a := newAccess(t, WPA3)
+	a.station()
+	if err := a.st.Join(context.Background(), a.net, Login{Password: "wrong password"}); !errors.Is(err, ErrPassword) || len(a.got) != 0 {
+		t.Error(err)
+	}
+	if err := a.st.Join(context.Background(), a.net, Login{PMK: &a.pmk}); err == nil {
+		t.Error("in with the key of WPA2")
+	}
+	// It says in the beacons that it knows only the older way, and it is not so.
+	a = newAccess(t, WPA3)
+	a.station()
+	a.net.Elements = append(append([]byte{}, a.net.Elements...), elementRSNX, 1, 0)
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	if err := a.st.Join(ctx, a.net, Login{Password: a.pw}); err == nil || len(a.got) != 0 {
+		t.Error("the network's word on its security has changed")
+	}
+	// The network has started anew: it does not answer our question.
+	a = newAccess(t, WPA3)
+	a.quiet = true
+	_, down := a.station()
+	if err := a.st.Join(context.Background(), a.net, Login{Password: a.pw}); err != nil {
+		t.Fatal(err)
+	}
+	a.st.Receive(Heard{Frame: a.air(mgmtLeave, 0, us, []byte{6, 0})})
+	select {
+	case <-down:
+	case <-time.After(6 * time.Second):
+		t.Error("still there")
+	}
+	l := Login{Password: "x"}
+	for i, rsn := range []string{ourRSN3[:18] + "\x00\x00", ourRSN3[:18] + "\xc0\x00\x00\x00\x00\x0f\xac\x0c", ourRSN} {
+		if n := (Network{Security: WPA3, RSN: []byte(rsn)}); n.usable(l) == nil {
+			t.Error(i)
+		}
+	}
+	if n := (Network{Security: WPA2 | WPA3, RSN: []byte(ourRSN3[:20])}); n.usable(l) != nil {
+		t.Error("one that leaves out the usual")
+	}
 }

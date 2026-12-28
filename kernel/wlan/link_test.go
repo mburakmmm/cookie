@@ -153,7 +153,7 @@ func TestBundles(t *testing.T) {
 	a.net = fastNetwork()
 	a.net.Security, a.net.RSN = WPA2, rsn
 	up, down := a.station()
-	if err := a.st.Join(context.Background(), a.net, a.pmk); err != nil {
+	if err := a.st.Join(context.Background(), a.net, Login{PMK: &a.pmk}); err != nil {
 		t.Fatal(err)
 	}
 	eth := "\x02\x00\x00\x00\x00\x07" + string(us[:]) + "\x08\x00hello"
@@ -247,7 +247,7 @@ func TestBundles(t *testing.T) {
 	}
 
 	a.old, a.fast = true, 0 // it does not take us for a fast one
-	if err := a.st.Join(context.Background(), a.net, a.pmk); err != nil {
+	if err := a.st.Join(context.Background(), a.net, Login{PMK: &a.pmk}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.st.Send([]byte(eth)); err != nil || a.fast != 0 {

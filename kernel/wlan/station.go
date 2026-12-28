@@ -72,11 +72,15 @@ type Station struct {
 	secure   bool
 	open     bool // data may pass
 	keyed    bool
-	pn       [17]uint64 // the last numbers of messages to us, for each kind
+	pn       [18]uint64 // the last numbers of messages to us, for each kind
 	groupPN  [4]uint64
 	groupHas [4]bool
+	protect  bool    // management messages are protected
+	allKeys  [2]*Key // that prove those to all
 	heard    time.Time
-	moved    int // so many beacons spoke of another channel
+	question [2]byte // of doubt; it and asked belong to the station's goroutine
+	asked    int     // so many times
+	moved    int     // so many beacons spoke of another channel
 	in       chan message
 	cancel   context.CancelFunc
 	done     chan struct{}
@@ -85,6 +89,7 @@ type Station struct {
 type message struct {
 	keys   bool // a key message; else a management message
 	sealed bool // it came encrypted
+	doubt  bool // it should have been protected: anyone can have sent it
 	data   []byte
 }
 
@@ -94,55 +99,128 @@ func NewStation(r Radio, up func([]byte), down func(error)) *Station {
 	return &Station{radio: r, up: up, down: down}
 }
 
-// ourRSN is what we ask for: AES for everything, and the password.
-const ourRSN = "\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00"
+// ourRSN is what we ask for: AES for everything, and the password; ourRSN3
+// is that with WPA3, where management messages must be protected.
+const (
+	ourRSN  = "\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00"
+	ourRSN3 = "\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x08\xc0\x00\x00\x00\x00\x0f\xac\x06"
 
-// usable says whether we can get into the network.
-func (n *Network) usable() error {
+	capMustProtect, capProtect = 1 << 6, 1 << 7
+)
+
+// Login is what we know of a network's password: for WPA2 the key that
+// belongs to it, for WPA3 the password itself. Which of them there is
+// decides about the way in; neither is for an open network.
+type Login struct {
+	PMK      *[32]byte
+	Password string
+}
+
+// Fits says whether the network has the way in that belongs to the login.
+func (l Login) Fits(n *Network) bool {
+	switch {
+	case l.Password != "":
+		return n.Security&WPA3 != 0
+	case l.PMK != nil:
+		return n.Security&^WPA3 != Open
+	}
+	return n.Security == Open
+}
+
+// (Never the password.)
+func (l Login) String() string {
+	switch {
+	case l.Password != "":
+		return WPA3.String()
+	case l.PMK != nil:
+		return WPA2.String()
+	}
+	return Open.String()
+}
+
+// GoString is for %#v.
+func (l Login) GoString() string { return l.String() }
+
+// usable says whether we can get into the network in this way.
+func (n *Network) usable(l Login) error {
+	if !l.Fits(n) {
+		return fmt.Errorf("the network is of another kind: %v", n.Security)
+	}
 	if n.Security == Open {
 		return nil
 	}
-	if n.Security&WPA2 == 0 || len(n.RSN) < 6 {
+	way := "\x00\x0f\xac\x02"
+	if l.Password != "" {
+		way = "\x00\x0f\xac\x08"
+	} else if n.Security&WPA2 == 0 {
 		return fmt.Errorf("networks with %v are not supported yet", n.Security)
+	}
+	if len(n.RSN) < 6 {
+		return errShort
 	}
 	if string(n.RSN[2:6]) != "\x00\x0f\xac\x04" {
 		return errors.New("the network still uses an old, broken cipher (TKIP)")
 	}
-	aes, psk := false, false
-	pairwise, ways, caps := rsnLists(n.RSN)
-	for ; len(pairwise) >= 4; pairwise = pairwise[4:] {
-		aes = aes || string(pairwise[:4]) == "\x00\x0f\xac\x04"
-	}
-	for ; len(ways) >= 4; ways = ways[4:] {
-		psk = psk || string(ways[:4]) == "\x00\x0f\xac\x02"
-	}
-	if !aes || !psk || caps&(1<<6) != 0 {
+	r := parseRSN(n.RSN)
+	if !has(r.ciphers, "\x00\x0f\xac\x04") || !has(r.ways, way) {
 		return errors.New("the network asks for more than we can do yet")
+	}
+	if l.Password == "" && r.caps&capMustProtect != 0 {
+		return errors.New("the network asks for more than we can do yet")
+	}
+	if l.Password != "" && (r.caps&capProtect == 0 || r.manage != nil && string(r.manage) != "\x00\x0f\xac\x06") {
+		return errors.New("the network does not protect its messages in a way that we know")
 	}
 	return nil
 }
 
+func has(list []byte, one string) bool {
+	for ; len(list) >= 4; list = list[4:] {
+		if string(list[:4]) == one {
+			return true
+		}
+	}
+	return false
+}
+
 // Join gets us into n. It returns when data can pass, or with the reason why
 // not; the network that we were in is left first.
-func (s *Station) Join(ctx context.Context, n Network, pmk [32]byte) error {
+func (s *Station) Join(ctx context.Context, n Network, l Login) error {
 	s.join.Lock()
 	defer s.join.Unlock()
 	s.leave()
-	if err := n.usable(); err != nil {
+	if err := n.usable(l); err != nil {
 		return err
 	}
 	n.Link = n.link(s.radio.Widest)
+	keys := &supplicant{newer: l.Password != "", ap: n.BSSID, own: s.radio.MAC(), theirs: n.RSN, random: randomBytes}
+	ours := ourRSN
+	if l.PMK != nil {
+		keys.pmk = *l.PMK
+	}
+	if keys.newer {
+		ours = ourRSN3
+		elements(n.Elements, func(id byte, d []byte) {
+			if id == elementRSNX && keys.theirsX == nil {
+				keys.theirsX = d
+			}
+		})
+	}
+	keys.ours = append([]byte{elementRSN, byte(len(ours))}, ours...)
+	if keys.direct() {
+		keys.ours = append(keys.ours, elementRSNX, 1, rsnxDirect)
+	}
 	life, cancel := context.WithCancel(context.Background())
 	attached := context.AfterFunc(ctx, cancel) // (ctx is only about the way in)
 	s.mu.Lock()
-	s.net, s.secure, s.open, s.keyed, s.pn = &n, n.Security != Open, false, false, [17]uint64{}
+	s.net, s.secure, s.open, s.keyed, s.pn = &n, n.Security != Open, false, false, [18]uint64{}
 	s.groupPN, s.groupHas = [4]uint64{}, [4]bool{}
+	s.protect, s.allKeys, s.asked = keys.newer, [2]*Key{}, 0
 	s.in, s.done, s.cancel, s.heard = make(chan message, 32), make(chan struct{}), cancel, time.Now()
 	s.moved = 0
 	in, done := s.in, s.done
 	s.mu.Unlock()
-	keys := &supplicant{pmk: pmk, ap: n.BSSID, own: s.radio.MAC(), theirs: n.RSN, ours: append([]byte{elementRSN, byte(len(ourRSN))}, ourRSN...), random: randomBytes}
-	err := s.enter(life, &n, in, keys)
+	err := s.enter(life, &n, in, keys, l.Password)
 	if !attached() && err == nil {
 		err = ctx.Err()
 	}
@@ -186,7 +264,7 @@ func (s *Station) leave() {
 // end closes the way for data and turns the radio away.
 func (s *Station) end(kind byte) {
 	s.mu.Lock()
-	n := s.net
+	n, sealed := s.net, s.protect && s.keyed
 	s.net, s.open, s.keyed = nil, false, false
 	s.mu.Unlock()
 	if n == nil {
@@ -195,9 +273,17 @@ func (s *Station) end(kind byte) {
 	s.rx.Lock()
 	s.orders = [16]order{}
 	s.rx.Unlock()
-	s.radio.Transmit(append(s.header(n, kind), 3, 0), false) // reason 3: we go
+	s.manage(append(s.header(n, kind), 3, 0), sealed) // reason 3: we go
 	time.Sleep(20 * time.Millisecond)
 	s.radio.Untune()
+}
+
+// manage sends a management message; sealed is for those that need it.
+func (s *Station) manage(f []byte, sealed bool) error {
+	if sealed {
+		f[1] |= flagProtected
+	}
+	return s.radio.Transmit(f, sealed)
 }
 
 func (s *Station) header(n *Network, kind byte) []byte {
@@ -210,8 +296,9 @@ func (s *Station) header(n *Network, kind byte) []byte {
 	return b
 }
 
-// ask sends a request until its answer comes.
-func (s *Station) ask(ctx context.Context, in chan message, frame []byte, kind byte, least int) ([]byte, error) {
+// ask sends a request until its answer comes: a message of that kind that
+// right takes.
+func (s *Station) ask(ctx context.Context, in chan message, frame []byte, kind byte, right func([]byte) bool) ([]byte, error) {
 	for try := 0; try < 4; try++ {
 		if err := s.radio.Transmit(frame, false); err != nil {
 			return nil, err
@@ -227,7 +314,7 @@ func (s *Station) ask(ctx context.Context, in chan message, frame []byte, kind b
 				if k := m.data[0]; k == mgmtBye || k == mgmtLeave {
 					late.Stop()
 					return nil, farewell(m.data)
-				} else if k == kind && len(m.data) >= headerLen+least {
+				} else if k == kind && right(m.data[headerLen:]) {
 					late.Stop()
 					return m.data[headerLen:], nil
 				}
@@ -239,8 +326,10 @@ func (s *Station) ask(ctx context.Context, in chan message, frame []byte, kind b
 			}
 		}
 	}
-	return nil, errors.New("the network does not answer")
+	return nil, errSilent
 }
+
+var errSilent = errors.New("the network does not answer")
 
 func farewell(f []byte) error {
 	if len(f) < headerLen+2 {
@@ -249,26 +338,140 @@ func farewell(f []byte) error {
 	return fmt.Errorf("the network has sent us away (reason %d)", binary.LittleEndian.Uint16(f[headerLen:]))
 }
 
-// enter goes through the door: the old, empty question of who we are, the
-// request, and the proof that both sides know the password.
-func (s *Station) enter(ctx context.Context, n *Network, in chan message, keys *supplicant) error {
+// direct says whether the point of the password is made in the newer way.
+func (s *supplicant) direct() bool {
+	return s.newer && len(s.theirsX) > 0 && s.theirsX[0]&rsnxDirect != 0
+}
+
+const (
+	authOpen, authSAE = 0, 3
+
+	statusChallenge = 15 // the proof was wrong
+	statusLater     = 30
+	statusToken     = 76
+	statusDirect    = 126
+	elementLater    = 56
+	elementExtra    = 255 // the next byte says more
+	extraToken      = 93
+)
+
+// know is WPA3's proof that both sides know the password, before anything
+// else; it gives the key for the rest.
+func (s *Station) know(ctx context.Context, n *Network, in chan message, keys *supplicant, password string) error {
+	le := binary.LittleEndian
+	p, err := newSAE(password, n.SSID, keys.own, n.BSSID, keys.direct(), keys.random)
+	if err != nil {
+		return err
+	}
+	status := uint16(0)
+	if p.direct {
+		status = statusDirect
+	}
+	message := func(seq, status uint16, body ...[]byte) []byte {
+		b := le.AppendUint16(le.AppendUint16(le.AppendUint16(s.header(n, mgmtAuth), authSAE), seq), status)
+		for _, x := range body {
+			b = append(b, x...)
+		}
+		return b
+	}
+	is := func(seq uint16) func([]byte) bool {
+		return func(d []byte) bool { return len(d) >= 6 && le.Uint16(d) == authSAE && le.Uint16(d[2:]) == seq }
+	}
+	group, ours := []byte{saeGroup, 0}, p.commit
+	var token []byte
+	for tries := 0; ; tries++ {
+		m := message(1, status, group, token, ours)
+		if p.direct && token != nil {
+			m = append(message(1, status, group, ours), append([]byte{elementExtra, byte(1 + len(token)), extraToken}, token...)...)
+		}
+		d, err := s.ask(ctx, in, m, mgmtAuth, is(1))
+		if err != nil {
+			return err
+		}
+		st, b := le.Uint16(d[4:]), d[6:]
+		if st == statusToken && tries < 3 && len(b) > 2 && len(b) <= 2+254 { // it has much to do: first we show that we hear it
+			if token = b[2:]; p.direct {
+				if len(b) < 6 || b[2] != elementExtra || int(b[3]) != len(b)-4 || b[4] != extraToken {
+					return errSAE
+				}
+				token = b[5:]
+			}
+			continue
+		}
+		if st != status {
+			return fmt.Errorf("the network refuses to know us (status %d)", st)
+		}
+		if len(b) < saeCommit || le.Uint16(b) != saeGroup {
+			return errSAE
+		}
+		if err := p.peer(b[2:]); err != nil {
+			return err
+		}
+		break
+	}
+	d, err := s.ask(ctx, in, message(2, 0, p.proof(1)), mgmtAuth, is(2))
+	switch {
+	case err != nil: // (some say nothing to a wrong proof, some send us away)
+		if ctx.Err() == nil {
+			return fmt.Errorf("%w: %w", ErrPassword, err)
+		}
+		return err
+	case le.Uint16(d[4:]) == statusChallenge:
+		return ErrPassword
+	case le.Uint16(d[4:]) != 0:
+		return fmt.Errorf("the network refuses to know us (status %d)", le.Uint16(d[4:]))
+	case !p.check(d[6:]):
+		return ErrPassword
+	}
+	keys.pmk = [32]byte(p.pmk)
+	return nil
+}
+
+// enter goes through the door: the question of who we are, which is empty
+// but for WPA3, the request, and the keys.
+func (s *Station) enter(ctx context.Context, n *Network, in chan message, keys *supplicant, password string) error {
 	if err := s.radio.Tune(n); err != nil {
 		return err
 	}
 	le := binary.LittleEndian
-	d, err := s.ask(ctx, in, append(s.header(n, mgmtAuth), 0, 0, 1, 0, 0, 0), mgmtAuth, 6)
-	if err != nil {
-		return err
+	if keys.newer {
+		if err := s.know(ctx, n, in, keys, password); err != nil {
+			return err
+		}
+	} else {
+		d, err := s.ask(ctx, in, append(s.header(n, mgmtAuth), authOpen, 0, 1, 0, 0, 0), mgmtAuth, func(d []byte) bool { return len(d) >= 6 })
+		if err != nil {
+			return err
+		}
+		if le.Uint16(d) != authOpen || le.Uint16(d[2:]) != 2 || le.Uint16(d[4:]) != 0 {
+			return fmt.Errorf("the network refuses to know us (status %d)", le.Uint16(d[4:]))
+		}
 	}
-	if le.Uint16(d) != 0 || le.Uint16(d[2:]) != 2 || le.Uint16(d[4:]) != 0 {
-		return fmt.Errorf("the network refuses to know us (status %d)", le.Uint16(d[4:]))
-	}
-	d, err = s.ask(ctx, in, s.request(n, keys.ours), mgmtJoined, 6)
-	if err != nil {
-		return err
-	}
-	if st := le.Uint16(d[2:]); st != 0 {
-		return fmt.Errorf("the network does not let us in (status %d)", st)
+	var d []byte
+	for tries := 0; ; tries++ {
+		var err error
+		if d, err = s.ask(ctx, in, s.request(n, keys.ours), mgmtJoined, func(d []byte) bool { return len(d) >= 6 }); err != nil {
+			return err
+		}
+		st := le.Uint16(d[2:])
+		if st == 0 {
+			break
+		}
+		// It believes that we are still in it, and asks us; nobody answers.
+		wait := time.Duration(0)
+		elements(d[6:], func(id byte, d []byte) {
+			if id == elementLater && len(d) == 5 && d[0] == 3 {
+				wait = time.Duration(le.Uint32(d[1:])) * 1024 * time.Microsecond
+			}
+		})
+		if st != statusLater || tries == 3 || wait > 5*time.Second {
+			return fmt.Errorf("the network does not let us in (status %d)", st)
+		}
+		select {
+		case <-time.After(wait + 10*time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	fast := false
 	elements(d[6:], func(id byte, d []byte) { fast = fast || id == elementHTCaps })
@@ -287,13 +490,13 @@ func (s *Station) enter(ctx context.Context, n *Network, in chan message, keys *
 			select {
 			case m := <-in:
 				if err := s.take(m, n, keys); err != nil {
-					if keys.answered && !m.keys {
+					if keys.answered && !m.keys && !keys.newer {
 						return fmt.Errorf("%w: %w", ErrPassword, err)
 					}
 					return err
 				}
 			case <-late.C:
-				if keys.answered {
+				if keys.answered && !keys.newer {
 					return ErrPassword
 				}
 				return errors.New("the network does not begin with the keys")
@@ -330,13 +533,26 @@ func (s *Station) request(n *Network, rsn []byte) []byte {
 // take handles a message of the network we are in; an error ends that.
 func (s *Station) take(m message, n *Network, keys *supplicant) error {
 	if !m.keys {
+		if m.doubt {
+			s.doubt(n)
+			return nil
+		}
 		switch m.data[0] {
 		case mgmtBye, mgmtLeave:
 			return farewell(m.data)
 		case mgmtBeacon:
 			return errMoved
 		case mgmtAction:
-			return s.bundles(n, m.data[headerLen:])
+			b := m.data[headerLen:]
+			if len(b) >= 4 && b[0] == categoryStillYou && s.protect {
+				if b[1] == stillAsk {
+					s.manage(append(s.header(n, mgmtAction), categoryStillYou, stillYes, b[2], b[3]), true)
+				} else if b[1] == stillYes && [2]byte(b[2:]) == s.question {
+					s.asked = 0
+				}
+				return nil
+			}
+			return s.bundles(n, b)
 		}
 		return nil
 	}
@@ -354,6 +570,12 @@ func (s *Station) take(m message, n *Network, keys *supplicant) error {
 		return err
 	}
 	for _, k := range install {
+		if k.Manage {
+			s.mu.Lock()
+			s.allKeys[k.ID-4] = &k
+			s.mu.Unlock()
+			continue
+		}
 		if err := s.radio.SetKey(k); err != nil {
 			return err
 		}
@@ -361,11 +583,27 @@ func (s *Station) take(m message, n *Network, keys *supplicant) error {
 		if k.Group {
 			s.groupPN[k.ID], s.groupHas[k.ID] = k.Seq, true
 		} else {
-			s.pn, s.keyed = [17]uint64{}, true
+			s.asked = 0
+			s.pn, s.keyed = [18]uint64{}, true
 		}
 		s.mu.Unlock()
 	}
 	return nil
+}
+
+// doubt: somebody says that we are out, and it may be the network, if it has
+// started anew and no longer knows us. So we ask it, in a way that only the
+// network can answer; stay counts the seconds.
+func (s *Station) doubt(n *Network) {
+	if s.asked == 0 {
+		randomBytes(s.question[:])
+		s.asked = 1
+		s.still(n)
+	}
+}
+
+func (s *Station) still(n *Network) {
+	s.manage(append(s.header(n, mgmtAction), categoryStillYou, stillAsk, s.question[0], s.question[1]), true)
 }
 
 // bundles handles the network's wish to send us its data in bundles.
@@ -396,7 +634,7 @@ func (s *Station) bundles(n *Network, b []byte) error {
 		// (Nor do we take several messages in one: nothing proves that they are that.)
 		a := append(s.header(n, mgmtAction), categoryBundles, bundleSay, b[2], status, 0)
 		a = le.AppendUint16(a, 2|uint16(class)<<2|size<<6)
-		s.radio.Transmit(append(a, 0, 0), false) // (it asks again if that is lost)
+		s.manage(append(a, 0, 0), s.protect) // (it asks again if that is lost)
 	case bundleNo:
 		if how := le.Uint16(b[2:]); how>>11&1 != 0 && how>>12 < 8 { // the sender's word
 			s.order(uint8(how>>12), 0, 0)
@@ -435,6 +673,12 @@ func (s *Station) stay(ctx context.Context, n *Network, in chan message, keys *s
 			s.mu.Unlock()
 			if quiet > silence {
 				return errors.New("the network is out of reach")
+			}
+			if s.asked > 3 {
+				return errors.New("the network no longer knows us")
+			} else if s.asked > 0 {
+				s.asked++
+				s.still(n)
 			}
 		case <-ctx.Done():
 			return ctx.Err()
@@ -557,12 +801,34 @@ func (s *Station) pass(h Heard) {
 	mine, group := [6]byte(f[4:10]) == own, f[4]&1 != 0
 	switch f[0] & 0x0c {
 	case 0:
-		if k := f[0]; [6]byte(f[16:22]) == n.BSSID && f[1]&(flagProtected|flagMore) == 0 && f[22]&15 == 0 &&
-			(mine && (k == mgmtAuth || k == mgmtJoined || k == mgmtAction) || (mine || group) && (k == mgmtBye || k == mgmtLeave)) {
-			s.queue(message{data: append([]byte{}, f...)})
-		} else if k == mgmtBeacon && s.open && s.moves(f) {
-			s.queue(message{data: append([]byte{}, f[:headerLen]...)})
+		k := f[0]
+		if k == mgmtBeacon {
+			if s.open && s.moves(f) {
+				s.queue(message{data: append([]byte{}, f[:headerLen]...)})
+			}
+			break
 		}
+		bye := k == mgmtBye || k == mgmtLeave
+		if [6]byte(f[16:22]) != n.BSSID || f[1]&flagMore != 0 || f[22]&15 != 0 || !(mine && (k == mgmtAuth || k == mgmtJoined || k == mgmtAction) || (mine || group) && bye) {
+			break
+		}
+		m := message{sealed: f[1]&flagProtected != 0}
+		if m.sealed {
+			if !s.protect || !mine {
+				break
+			}
+			if m.data = s.private(h); m.data == nil {
+				break
+			}
+		} else {
+			if m.data = append([]byte{}, f...); s.protect && s.keyed && (bye || k == mgmtAction && (len(f) == headerLen || protectedAction(f[headerLen]))) {
+				if group && !s.broadcast(f) || !group && !bye {
+					break
+				}
+				m.doubt = !group
+			}
+		}
+		s.queue(m)
 	case 8:
 		if mine || group {
 			if eth, keys := s.data(h, group, own); keys {
@@ -625,9 +891,8 @@ func (s *Station) data(h Heard, group bool, own [6]byte) (eth []byte, keys bool)
 		if !s.secure || !s.keyed || !h.Decrypted || len(f) < n+8 || f[n+3]&0x20 == 0 {
 			return nil, false
 		}
-		v := f[n:]
-		pn = uint64(v[0]) | uint64(v[1])<<8 | uint64(v[4])<<16 | uint64(v[5])<<24 | uint64(v[6])<<32 | uint64(v[7])<<40
-		id := v[3] >> 6
+		pn = cipherNumber(f[n:])
+		id := f[n+3] >> 6
 		if last = &s.pn[kind]; group {
 			if last = &s.groupPN[id]; !s.groupHas[id] {
 				return nil, false

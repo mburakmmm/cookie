@@ -615,6 +615,9 @@ func (c *Card) SetKey(k wlan.Key) error {
 	if k.Group {
 		flags |= 0x40
 	}
+	if k.Protect {
+		flags |= 0x20
+	}
 	b := append(words(actionAdd, 1<<0, uint32(k.ID), flags), k.Key[:]...)
 	b = append(b, make([]byte, 16+16)...)
 	b = binary.LittleEndian.AppendUint64(b, k.Seq)
