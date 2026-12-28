@@ -230,6 +230,8 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 
 - Ortak tasarım dili ve arayüz kitaplığı, Türkçe arayüz, bildirimler, ekran kilidi, ağ ve ses ayarları, erişilebilirlik.
 - Var olan uygulamaların yenilenmesi; ek adaylar: sistem izleyici, takvim, arşiv açıcı, PDF ve medya oynatıcı, ekran görüntüsü. Tarayıcı ayrı karardır.
+- **Sıra (proje sahibiyle, 2026-12-28):** 0.1.9 (saat düzeltmesi, USB bellekten iç güncelleme) → Wi-Fi (M14'ün 8. adımı) → dokunmatik yüzey → donanımın masaüstünde görünmesi (disk ve USB bildirimleri, takılan bellek, aygıt listesi) → yeni görünüm → temel özellikler → uygulamalar. Güncellemeler yeniden kurulumla değil, copkg ile gelir. M11 bundan sonradır.
+- **Gereksinim (proje sahibi, 2026-12-28):** sürücüler de işletim sistemi ve çekirdek gibi sürümlenir ve güncellenebilir. Nasıl yapılacağı ayrı karardır: bugün sürücüler çekirdeğin içinde derlenir ve onunla güncellenir (ARCHITECTURE.md), stok Go ile çalışan çekirdeğe sonradan kod yüklenemez. **Kabul edilen yol (2026-12-28):** (1) her sürücünün kendi sürüm numarası olur; çekirdek günlüğünde, Ayarlar'da ve sürüm notlarında görünür, güncellemesi çekirdek paketiyle gelir; (2) donanım yazılımları (firmware) ayrı copkg paketidir, ilki Intel Wi-Fi. İkisi Wi-Fi işiyle birlikte yapılır. Sürücülerin çekirdek dışına, ayrı programlara taşınması mimari değişikliktir ve ayrıca onay ister.
 - **Exit:** Uygulama listesi faz başında onaylanır; her biri iki mimaride test ve ekran görüntüsüyle.
 
 ## M16 — Geliştirici platformu (proje sahibi kararı, 2026-12-27)
