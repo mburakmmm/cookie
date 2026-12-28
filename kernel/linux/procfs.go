@@ -1110,6 +1110,7 @@ func (k *Kernel) sysRoot() *inode {
 		"class":    class,
 		"kernel":   k.staticDir(map[string]*inode{"mm": k.staticDir(map[string]*inode{"transparent_hugepage": thp})}),
 		"firmware": k.sysFirmware(),
+		"module":   k.sysModules(),
 	})
 	root.parent = root
 	return root

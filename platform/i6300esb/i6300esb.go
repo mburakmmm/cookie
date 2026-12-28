@@ -13,6 +13,10 @@ package i6300esb
 
 import "cookie/arch"
 
+// Version is this driver's own: a change to it needs a new one
+// (scripts/driver-versions.sh, CHANGELOG.md).
+const Version = "0.1.0"
+
 const (
 	ID = 0x25ab8086 // device id << 16 | vendor id
 

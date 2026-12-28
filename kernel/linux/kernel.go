@@ -80,7 +80,8 @@ type Kernel struct {
 	efi         EFIVars         // its variable store (nil: no runtime services; efivarfs.go)
 	net         *knet.Stack
 	netNIC      bool
-	nics        []*NIC // the first is eth0
+	nics        []*NIC            // the first is eth0
+	drivers     map[string]string // those in use, and their versions (drivers.go)
 	abstract    map[string]*unixSock
 	unixBound   map[*inode]*unixSock
 	hostname    string

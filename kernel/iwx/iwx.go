@@ -23,6 +23,10 @@ import (
 	"cookie/shim"
 )
 
+// Version is this driver's own: a change to it needs a new one
+// (scripts/driver-versions.sh, CHANGELOG.md).
+const Version = "0.1.0"
+
 // The registers (CSR), those reached through a window (PRPH), and bits.
 const (
 	regConfig, regCoalesce, regInt = 0x000, 0x004, 0x008
@@ -162,6 +166,7 @@ func Attach(k *linux.Kernel, log io.Writer) (cards []*Card) {
 			fmt.Fprintf(log, "[wifi] %s: no driver for this Intel card, %04x\n", d.Name(), d.Device)
 			continue
 		}
+		k.UseDriver("iwx", Version) // (also without its firmware: Settings tells of that)
 		c := &Card{name: d.Name(), log: log, alive: make(chan error, 1), replies: make(chan reply, 4), ready: make(chan struct{}, 1), scanned: make(chan bool, 1)}
 		b, err := k.ReadFirmware(m.firmware, maxFile)
 		if err == nil {

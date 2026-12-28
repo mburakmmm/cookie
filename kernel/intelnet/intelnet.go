@@ -20,6 +20,10 @@ import (
 	"cookie/shim"
 )
 
+// Version is this driver's own: a change to it needs a new one
+// (scripts/driver-versions.sh, CHANGELOG.md).
+const Version = "0.1.0"
+
 const (
 	ringLen  = 256 // descriptors of 16 bytes: a page
 	bufSize  = 2048
@@ -105,6 +109,7 @@ func Attach(k *linux.Kernel, log io.Writer) (cards []*Card) {
 			}
 			continue
 		}
+		k.UseDriver("intelnet", Version)
 		c := &Card{name: d.Name(), log: log, f: f}
 		reg, size, ok := d.Map(0)
 		if err := c.start(reg, size, ok, d.OpenMSI); err != nil {

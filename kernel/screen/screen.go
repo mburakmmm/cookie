@@ -13,6 +13,10 @@ import (
 	"cookie/shim"
 )
 
+// Version is this driver's own: a change to it needs a new one
+// (scripts/driver-versions.sh, CHANGELOG.md).
+const Version = "0.1.0"
+
 // Screen implements linux.Display.
 type Screen struct {
 	fb   []byte

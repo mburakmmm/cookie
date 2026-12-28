@@ -18,6 +18,7 @@ commit=$(git -C "$ROOT" rev-parse HEAD)
 date=$(git -C "$ROOT" log -1 --format=%ct)
 dirty=false
 [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] && dirty=true
+[ "$channel" = nightly ] || "$ROOT/scripts/driver-versions.sh" # (each changed driver has a new version)
 [ -f "$BUILD/release/cookie-m00.img" ] || { echo "release: no build (run make kernel)" >&2; exit 1; }
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/cookie-release" ./cmd/cookie-release )
 out="$ROOT/dist/cookie-kernel-$version-$ARCH"

@@ -78,11 +78,13 @@ func Attach(k *linux.Kernel, log io.Writer, writable bool, limit time.Duration) 
 		}()
 	}
 	for _, p := range ahci.Start(log) {
+		k.UseDriver("ahci", ahci.Version)
 		p.SetLimit(limit)
 		add(p, p.Gone, k.AddSCSIDisk)
 		stop = append(stop, p.Shutdown)
 	}
 	for i, c := range nvme.Start(log) {
+		k.UseDriver("nvme", nvme.Version)
 		c.SetLimit(limit)
 		for _, d := range c.Disks {
 			add(d, c.Gone, func(b linux.BlockDevice) string { return k.AddNVMeDisk(b, i, int(d.NS)) })

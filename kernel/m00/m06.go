@@ -19,6 +19,7 @@ import (
 	"cookie/kernel/screen"
 	"cookie/kernel/usb"
 	"cookie/kernel/virtio"
+	"cookie/platform/i6300esb"
 	"cookie/shim"
 )
 
@@ -194,10 +195,14 @@ func attachDesktop(k *linux.Kernel) {
 	if s, ok := screen.Open(); ok && !k.HasDisplay() {
 		if err := k.AttachDisplay(s); err != nil {
 			fmt.Fprintf(log, "[screen] %v\n", err)
+		} else {
+			k.UseDriver("screen", screen.Version)
 		}
 	}
 	if ok, err := ps2.Start(k, log); ok && err != nil {
 		fmt.Fprintf(log, "[ps2] %v\n", err)
+	} else if ok {
+		k.UseDriver("ps2", ps2.Version)
 	}
 	for n, d := range shim.Devices() {
 		if d.ID != virtio.DeviceInput {
@@ -262,14 +267,23 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		}
 		limit, _ := time.ParseDuration(os.Getenv("cookie.disk_timeout"))
 		powerDown = disks.Attach(k, log, os.Getenv("cookie.disks") == "rw", limit)
+		if len(shim.Devices()) > 0 {
+			k.UseDriver("virtio", virtio.Version)
+		}
 		intelnet.Attach(k, log)
 		hosts := usb.Attach(k, log)
+		if len(hosts) > 0 {
+			k.UseDriver("usb", usb.Version)
+		}
 		usb.Settle(hosts, 5*time.Second)
 		for _, b := range blks {
 			k.AddDisk(b)
 		}
 		attachDesktop(k)
 		attachPowerButton(k)
+		if _, ok := shim.WatchdogInfo(); ok {
+			k.UseDriver("i6300esb", i6300esb.Version)
+		}
 		listIdle(log)
 		if after != nil {
 			after(k)

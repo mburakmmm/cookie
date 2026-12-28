@@ -21,7 +21,13 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   proves that they are that), searching for a name or on some channels only,
   station information (`iw link` ends with an error after it showed the
   network). The card needs Intel's firmware file,
-  `/lib/firmware/iwlwifi-cc-a0-77.ucode`.
+  `/lib/firmware/iwlwifi-cc-a0-77.ucode`; Cookie OS has it as the package
+  firmware-intel-wifi.
+- **New:** every driver has a version of its own. The log tells it when the
+  driver takes a device, and `/sys/module/<name>/version` has it, as on
+  Linux, for the drivers in use. They begin with ahci, i6300esb, intelnet,
+  iwx, nvme, ps2, screen, usb and virtio 0.1.0. A release needs a new number
+  for each driver that has changed (`scripts/driver-versions.sh`).
 - **Faster:** TCP from far or fast computers. The window for received data
   grows from 256 KiB to 2 MiB while the program reads, and the buffer for
   data to send to 1 MiB where the way is long; the other side hears
