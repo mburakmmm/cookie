@@ -82,6 +82,23 @@ func (n *NIC) Input(frame []byte) {
 	}
 }
 
+// Begin says that a card has several frames at once, until End.
+func (n *NIC) Begin() {
+	if n.active.Load() {
+		n.k.net.Begin()
+	}
+}
+
+// End is the end of what Begin began. (Also if the card has changed since.)
+func (n *NIC) End() { n.k.net.End() }
+
+// Room: the card, which has answered net.ErrBusy, has room again.
+func (n *NIC) Room() {
+	if n.active.Load() {
+		n.k.net.Room()
+	}
+}
+
 // Carrier says whether the cable is plugged in, and how fast it is.
 func (n *NIC) Carrier(on bool, speed int, duplex string) {
 	n.k.mu.Lock()

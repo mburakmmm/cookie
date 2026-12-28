@@ -48,6 +48,7 @@ type Network struct {
 	Rates    []byte // in 500 kbit/s; the high bit: everyone must know it
 	DTIM     int    // every so many beacons come messages for all
 	Elements []byte // all of them, up to the first broken one
+	Link     Link   // how we talk with it, once we join
 }
 
 const (

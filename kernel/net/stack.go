@@ -35,6 +35,11 @@ var (
 	ErrAlready      = errors.New("EALREADY")
 )
 
+// ErrBusy is a link's answer when it has taken a frame, but its queue is
+// getting full. It calls Room once there is room again: until then TCP waits,
+// and leaves the rest of the queue to others.
+var ErrBusy = errors.New("the link's queue is nearly full")
+
 // Link sends Ethernet frames.
 type Link interface {
 	Send(frame []byte) error
@@ -68,6 +73,10 @@ type Stack struct {
 	listen  map[uint16][]*TCPConn
 	nextEph uint16
 	loopq   [][]byte
+	busy    bool          // the link has just answered ErrBusy
+	blocked []*TCPConn    // they wait for Room
+	batch   bool          // between Begin and End
+	ackDue  []*TCPConn    // they owe an acknowledgement at its end
 	quiet   bool          // (mu) the call found nothing to do: unlock announces nothing
 	packet  []*PacketConn // AF_PACKET sockets (packet.go)
 	raw     []*RawConn    // SOCK_RAW sockets (raw.go)
@@ -329,10 +338,51 @@ func (s *Stack) sendEth(dst [6]byte, typ uint16, payload []byte) {
 	copy(f[6:], s.MAC[:])
 	binary.BigEndian.PutUint16(f[12:], typ)
 	copy(f[14:], payload)
-	if s.link.Send(f) == nil {
-		s.Stats.TxFrames++
-		s.Stats.TxBytes += uint64(len(f))
+	s.transmit(f)
+}
+
+func (s *Stack) transmit(f []byte) {
+	err := s.link.Send(f)
+	if errors.Is(err, ErrBusy) {
+		s.busy = true
+	} else if err != nil {
+		return
 	}
+	s.Stats.TxFrames++
+	s.Stats.TxBytes += uint64(len(f))
+}
+
+// Room says that the link's queue, which was nearly full, has room again.
+func (s *Stack) Room() {
+	s.mu.Lock()
+	defer s.unlock()
+	l := s.blocked
+	s.blocked = nil
+	for _, c := range l {
+		c.blocked = false
+	}
+	for _, c := range l {
+		c.output()
+	}
+}
+
+// Begin says that several frames come at once, until End: one
+// acknowledgement for all of them is enough.
+func (s *Stack) Begin() { s.mu.Lock(); s.batch = true; s.mu.Unlock() }
+
+// End is the end of what Begin began.
+func (s *Stack) End() {
+	s.mu.Lock()
+	defer s.unlock()
+	s.batch = false
+	s.quiet = len(s.ackDue) == 0
+	for _, c := range s.ackDue {
+		if c.owes > 0 && c.state != stClosed {
+			c.send(c.sndNxt, tcpACK, nil, false)
+		}
+		c.owes = 0
+	}
+	s.ackDue = s.ackDue[:0]
 }
 
 func (s *Stack) arpRequest(ip IP) {

@@ -77,6 +77,10 @@ type access struct {
 	rsn    []byte // what the third message says
 	gtk    Key
 	deaf   int // so many requests are not heard
+	orders [][3]int
+	fast   int      // so many of data have a class
+	said   [][]byte // our action messages
+	old    bool     // it lets us in as one of the old kind
 }
 
 var (
@@ -87,6 +91,16 @@ var (
 func (a *access) MAC() [6]byte          { return us }
 func (a *access) Tune(n *Network) error { a.tuned = true; return nil }
 func (a *access) Untune()               { a.tuned = false }
+func (a *access) Widest(int) int        { return 80 }
+func (a *access) Order(class uint8, start, size uint16) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.orders = append(a.orders, [3]int{int(class), int(start), int(size)})
+	if class == 7 {
+		return errShort
+	}
+	return nil
+}
 func (a *access) SetKey(k Key) error {
 	a.mu.Lock()
 	a.got = append(a.got, k)
@@ -160,10 +174,26 @@ func (a *access) Transmit(f []byte, encrypt bool) error {
 		}
 		go a.st.Receive(Heard{Frame: a.air(mgmtAuth, 0, us, []byte{0, 0, 2, 0, 0, 0})})
 	case mgmtJoin:
-		if a.net.Security != Open && !bytes.HasSuffix(f, append([]byte{48, 20}, ourRSN...)) {
+		if a.net.Security != Open && !bytes.HasSuffix(f, append(append([]byte{48, 20}, ourRSN...), a.net.link(a.Widest).abilities()...)) {
 			a.t.Errorf("request % x", f)
 		}
-		go a.st.Receive(Heard{Frame: a.air(mgmtJoined, 0, us, []byte{0x11, 0, 0, 0, 5, 0xc0})})
+		b := []byte{0x11, 0, 0, 0, 5, 0xc0}
+		if !a.old {
+			b = append(b, a.net.Elements...)
+		}
+		go a.st.Receive(Heard{Frame: a.air(mgmtJoined, 0, us, b)})
+	case mgmtAction:
+		a.mu.Lock()
+		a.said = append(a.said, f[24:])
+		a.mu.Unlock()
+	case 0x88:
+		if f[24] != 0 || f[25] != 0 {
+			a.t.Errorf("class % x", f[24:26])
+		}
+		a.mu.Lock()
+		a.data = append(a.data, append(append([]byte{}, f[16:22]...), f[32:]...))
+		a.fast++
+		a.mu.Unlock()
 	case 0x08:
 		b := f[24+8:]
 		if string(f[24:32]) != snap+"\x88\x8e" {

@@ -32,6 +32,7 @@ const (
 	maxCommand                 = shim.PageSize - 8
 	firstPart                  = 20 // the first piece of a command is this long
 	channelValid               = 1 << 0
+	channelWide                = 9 // the bit for 40 MHz, before those for more
 	maxScanChannels            = 67
 	scanSize                   = 8 + 36 + 4 + 8*maxScanChannels + 12 + 532 + 4 + 34*20 + 4*8 + 6*16
 )
@@ -184,13 +185,19 @@ func (c *Card) identity() error {
 }
 
 func (c *Card) setChannels(d []byte) {
-	c.allowed = c.allowed[:0]
+	c.allowed, c.widths = c.allowed[:0], map[uint8]int{}
 	for i, n := range channels {
 		if len(d) < 4*i+4 || i >= channels2GHz && !c.has5GHz {
 			break
 		}
-		if binary.LittleEndian.Uint32(d[4*i:])&channelValid != 0 {
+		if f := binary.LittleEndian.Uint32(d[4*i:]); f&channelValid != 0 {
 			c.allowed = append(c.allowed, n)
+			c.widths[n] = 20
+			for j := range 3 { // 40, 80 and 160 MHz
+				if i >= channels2GHz && f>>(channelWide+j)&1 != 0 {
+					c.widths[n] = 40 << j
+				}
+			}
 		}
 	}
 }
@@ -311,7 +318,7 @@ func (c *Card) frame(d []byte, stripped bool) {
 	le := binary.LittleEndian
 	n := int(le.Uint16(d))
 	status := le.Uint32(d[12:])
-	if status&3 != 3 || n > len(d)-about { // damaged
+	if status&3 != 3 || status&statusAgain != 0 || n > len(d)-about { // damaged, or heard before
 		return
 	}
 	signal := -256
@@ -336,7 +343,12 @@ func (c *Card) frame(d []byte, stripped bool) {
 		f = f[2:]
 	}
 	if c.station != nil {
-		c.station.Receive(wlan.Heard{Frame: f, Decrypted: status&(statusCipher|statusOpened) == statusCCMP|statusOpened, Stripped: stripped, Parts: d[3]&flagParts != 0})
+		if len(f) != 0 && f[0]&0x8c == 0x88 {
+			c.heard.Store(le.Uint32(d[28:]))
+		}
+		sorting := le.Uint32(d[16:]) // the first that may still come, this one, and whose bundles
+		c.station.Receive(wlan.Heard{Frame: f, Decrypted: status&(statusCipher|statusOpened) == statusCCMP|statusOpened, Stripped: stripped, Parts: d[3]&flagParts != 0,
+			Bundled: sorting>>24&0x7f != 0x7f, Next: uint16(sorting & 0xfff)})
 	}
 	c.found.Lock()
 	defer c.found.Unlock()

@@ -110,10 +110,14 @@ type Card struct {
 
 	tx, rx             uint32 // antennas
 	has5GHz, regulated bool
-	allowed            []uint8 // channels
+	allowed            []uint8       // channels
+	widths             map[uint8]int // how wide each may be, MHz
 
-	tx1  txQueue
-	undo []func() error // what it takes to leave the channel
+	tx1, tx2 txQueue        // for what has no class, and for data that has
+	undo     []func() error // what it takes to leave the channel
+	ordered  uint8          // the classes that come in bundles
+	chosen   atomic.Uint32  // the rate of our data, in the firmware's way
+	heard    atomic.Uint32  // and that of the network's
 
 	station *wlan.Station
 	nic     atomic.Pointer[linux.NIC]
@@ -428,6 +432,10 @@ func (c *Card) fail(err error) {
 func (c *Card) receive() {
 	full := uint32(atomic.LoadUint32((*uint32)(unsafe.Pointer(c.stat)))) & (rxLen - 1)
 	shim.Barrier()
+	if n := c.nic.Load(); n != nil && c.rxAt != full {
+		n.Begin()
+		defer n.End()
+	}
 	for c.rxAt != full {
 		n := *(*uint32)(unsafe.Pointer(c.used + uintptr(c.rxAt)*4)) & 0xfff
 		c.rxAt = (c.rxAt + 1) % rxLen
@@ -466,6 +474,9 @@ func (c *Card) packets(b []byte) {
 
 func (c *Card) message(group, code uint8, d []byte, head uint32) {
 	le := binary.LittleEndian
+	if group == groupData && code == msgRate {
+		c.rate(d)
+	}
 	if group > groupLong {
 		return
 	}
@@ -479,6 +490,12 @@ func (c *Card) message(group, code uint8, d []byte, head uint32) {
 		c.frame(d, head&headStripped != 0)
 	case msgTransmit:
 		c.sent(d)
+	case msgBundleSent:
+		c.bundleSent(d)
+	case msgGaveUp:
+		if len(d) >= 8 && c.station != nil {
+			c.station.Release(d[0]&15, uint16(le.Uint32(d[4:])&0xfff))
+		}
 	case msgScanDone:
 		select {
 		case c.scanned <- len(d) >= 8 && d[6] == 1:

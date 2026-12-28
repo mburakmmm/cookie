@@ -28,7 +28,7 @@
    - Kirli sayfalar fsync, umount, sync ve periyodik writeback ile diske yazılır.
 5. **Ağ** (`kernel/net`, normal Go):
    - virtio-net (MAC, MRG_RXBUF yok, csum offload yok), Ethernet, ARP, IPv4 (parçalama yok, DF), ICMP echo;
-   - UDP ve TCP: üç yollu el sıkışma, sıralı teslim, yeniden iletim (RTO), pencere, FIN/RST, TIME_WAIT kısaltılmış;
+   - UDP ve TCP: üç yollu el sıkışma, sıralı teslim, yeniden iletim (RTO), pencere, FIN/RST, TIME_WAIT kısaltılmış; (2026-12-28: alma penceresi 256 KiB'den 2 MiB'ye, gönderme tamponu 1 MiB'ye büyür, SACK gönderilir, pencere yoklaması Linux'taki gibi veri taşımaz, birlikte gelen paketler tek onay alır; karşı tarafın SACK'i ve tıkanıklık denetimi hâlâ yok)
    - AF_INET soketleri: socket/bind/listen/accept4/connect/send/recv/sendto/recvfrom/shutdown/getsockname/getpeername/get/setsockopt (SO_REUSEADDR, SO_RCVTIMEO/SNDTIMEO, TCP_NODELAY), O_NONBLOCK, poll/epoll hazırlığı;
    - AF_UNIX (yerel, akış) BusyBox syslog için.
    - Yapılandırma: QEMU user-net (10.0.2.15/24, ağ geçidi 10.0.2.2, DNS 10.0.2.3); DHCP yerine sabit adres (`ip`/`ifconfig` ioctl'leri sonraki fazda).

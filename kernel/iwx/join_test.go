@@ -43,10 +43,34 @@ func TestJoinCommands(t *testing.T) {
 	if b := c.macContext(actionRemove, n, 5, true); le.Uint32(b[4:]) != actionRemove || !bytes.Equal(b[8:], make([]byte, 140)) {
 		t.Errorf("% x", b)
 	}
-	if b := phyContext(actionAdd, 11); len(b) != 32 || b[8] != 11 || b[12] != 1 {
+	if b := phyContext(actionAdd, &wlan.Network{Channel: 11}, wlan.Link{}); len(b) != 32 || b[8] != 11 || b[12] != 1 || b[13] != 0 || b[14] != 0 {
 		t.Errorf("% x", b)
 	}
-	if len(binding(actionAdd)) != 28 || len(stationCommand(true, n.BSSID)) != 48 {
+	for _, x := range [][5]int{{128, 40, 126, 1, 4}, {128, 80, 122, 2, 5}, {128, 160, 114, 3, 7}, {36, 80, 42, 2, 1}, {36, 160, 50, 3, 3}, {48, 160, 50, 3, 0}, {52, 160, 50, 3, 4}, {128, 20, 128, 0, 0}} {
+		if b := phyContext(actionModify, &wlan.Network{Channel: x[0]}, wlan.Link{Width: x[1], Centre: x[2]}); b[12] != 0 || int(b[13]) != x[3] || int(b[14]) != x[4] {
+			t.Errorf("%v: % x", x, b)
+		}
+	}
+	fast := wlan.Link{Width: 160, Centre: 114, VHT: true, Codings: [2]uint16{0x3ff, 0x1ff}, Short: 15, Length: 7, Spacing: 5, LDPC: true, STBC: true, Guard: true, Queues: [4]wlan.Queue{1: {Min: 31, Max: 63, Slots: 4, Hold: 3000}}}
+	if b := stationCommand(true, n.BSSID, fast); le.Uint32(b[20:]) != 3<<26|1<<28|7<<19|5<<23 || le.Uint32(b[24:]) != 3<<26|3<<28|0xf<<19|7<<23 {
+		t.Errorf("% x", b)
+	}
+	n.Link, n.Rates = fast, []byte{0x8c, 0x98}
+	if b := choose(n); string(b) != "\x00\x00\x00\x00\x03\x02\x03\x0f\x03\x00\x50\x00\xff\x03\xff\x03\x00\x00\xff\x01\xff\x01\x00\x00\x37\x0f\x00\x00" {
+		t.Errorf("% x", b)
+	}
+	if b := c.macContext(actionModify, n, 5, true); le.Uint32(b[40:]) != 3<<23 || le.Uint32(b[56:]) != 3 || string(b[76:84]) != "\x1f\x00\x3f\x00\x04\x04\xff\xff" {
+		t.Errorf("% x", b)
+	}
+	n.Link = wlan.Link{Width: 40, Centre: 38, Codings: [2]uint16{0xff, 0}, Short: 3}
+	if b := choose(n); b[4] != 1 || b[5] != 1 || b[7] != 3 || b[8] != 0 || b[12] != 0xff || b[14] != 0 {
+		t.Errorf("% x", b)
+	}
+	n.Link = wlan.Link{}
+	if b := choose(n); b[4]|b[5] != 0 || b[6] != 1 || le.Uint16(b[24:]) != 2352 {
+		t.Errorf("% x", b)
+	}
+	if len(binding(actionAdd)) != 28 || len(stationCommand(true, n.BSSID, n.Link)) != 48 {
 		t.Error("lengths")
 	}
 }
@@ -54,9 +78,10 @@ func TestJoinCommands(t *testing.T) {
 func TestSent(t *testing.T) {
 	c := testCard()
 	c.tx1.done, c.tx1.next = 250, 4 // ten on their way
+	c.tx1.id, c.tx2.id = 7, 9
 	answer := func(upTo uint32, status byte) []byte {
 		d := make([]byte, 48)
-		d[0], d[40] = 1, status
+		d[0], d[36], d[40] = 1, 7, status
 		binary.LittleEndian.PutUint32(d[44:], upTo)
 		return d
 	}
@@ -67,6 +92,37 @@ func TestSent(t *testing.T) {
 	}
 	if c.sent(answer(4, 0x83)); c.tx1.lost != 1 {
 		t.Error("lost")
+	}
+	// The network's answer to a bundle.
+	c.tx2.done, c.tx2.next = 200, 100
+	d := make([]byte, 32, 48)
+	d[28] = 2
+	d = append(d, 7, 0, 90, 0, 0, 0, 0, 0, 9, 0, 40, 0, 0, 0, 0, 0)
+	for i := range d {
+		c.bundleSent(d[:i])
+	}
+	if c.bundleSent(d); c.tx1.done != 4 || c.tx2.done != 40 {
+		t.Error(c.tx1.done, c.tx2.done)
+	}
+}
+
+func TestSpeed(t *testing.T) {
+	for r, want := range map[uint32]int{0: 1, 3: 11, 1<<8 | 7: 54, 2 << 8: 6, 2<<8 | 1<<4 | 7 | 1<<11 | 1<<20: 300, 3<<8 | 1<<4 | 9 | 2<<11 | 1<<20: 866, 3<<8 | 1<<4 | 9 | 3<<11 | 1<<20: 1733, 4 << 8: 0, 3<<8 | 15: 0, 3<<8 | 7<<11: 0} {
+		if s := speed(r); s != want {
+			t.Errorf("%#x: %d", r, s)
+		}
+	}
+	c := testCard()
+	c.setChannels(words(1, 0, 1))
+	if c.Widest(1) != 20 || c.Widest(2) != 0 || c.Widest(36) != 0 || c.Widest(-1) != 0 || c.Widest(257) != 0 {
+		t.Error(c.widths)
+	}
+	c.has5GHz = true
+	l := make([]uint32, 17)
+	l[14], l[15], l[16] = 1|7<<9, 1|1<<9, 1
+	c.setChannels(words(l...))
+	if c.Widest(36) != 160 || c.Widest(40) != 40 || c.Widest(44) != 20 {
+		t.Error(c.widths)
 	}
 }
 

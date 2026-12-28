@@ -10,18 +10,37 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **New (x86-64):** Wi-Fi with Intel's AX200, for networks with WPA2 and open
   ones. Programs use Linux's nl80211 (generic netlink, new too): search, join
   with the key of the password (the kernel does the handshake), leave, and
-  hear of what happens; iw(8) works for that. Tried on the real card with
-  Cookie OS: 18 Mbit/s, no packet lost, also while it searches. Not there
-  yet: the fast rates (it uses the old ones, up to 54 Mbit/s), WPA3, searching
-  for a name or on some channels only, station information (`iw link` ends
-  with an error after it showed the network). The card needs Intel's
-  firmware file, `/lib/firmware/iwlwifi-cc-a0-77.ucode`.
+  hear of what happens; iw(8) works for that. It speaks 802.11n and 802.11ac:
+  two antennas, channels of up to 160 MHz, data in bundles both ways, and it
+  prefers a fast access point to a slow one that is a little stronger. Tried
+  on the real card with Cookie OS, to a computer in the same Wi-Fi network:
+  1733 Mbit/s on the air; 550 to 640 Mbit/s of data came in and 225 to 360
+  went out (Ubuntu on the same computer: about 640 and 580 to 630). At
+  2.4 GHz about 100 both ways with one connection. Not there yet: 802.11ax
+  (Wi-Fi 6), WPA3, several messages in one (A-MSDU: refused, as nothing
+  proves that they are that), searching for a name or on some channels only,
+  station information (`iw link` ends with an error after it showed the
+  network). The card needs Intel's firmware file,
+  `/lib/firmware/iwlwifi-cc-a0-77.ucode`.
+- **Faster:** TCP from far or fast computers. The window for received data
+  grows from 256 KiB to 2 MiB while the program reads, and the buffer for
+  data to send to 1 MiB where the way is long; the other side hears
+  what has arrived behind a lost packet (SACK), so it repeats only that; and
+  what a card brings at once gets one acknowledgement. With a Wi-Fi card that
+  has much to send TCP waits instead of filling its queue. Still missing: using
+  the other side's SACK, and congestion control.
 - **Changed:** with several network cards, eth0 is one that has a connection
   (one with a cable first), and another only when that one's is gone. It was
   the first card, until it was taken out. New: `carrier_changes` in
   `/sys/class/net`.
 - **Fixed:** a netlink socket that nobody reads could take all memory; it now
   loses messages with ENOBUFS, as on Linux, from 4 MiB.
+- **Fixed:** a TCP connection could stop for good after the other side had no
+  room for a while: the question whether it has room again carried a byte,
+  which came once more with what followed, and not every system bears that
+  (seen with QEMU's network). The question now carries no data, as on Linux.
+- **Fixed:** such questions from others, and those whether a connection is
+  still alive (keepalive), got no answer.
 - **Fixed:** connecting a UDP socket to where there is no way failed only
   when sending. Programs use this to choose among a name's addresses, and
   took IPv6 in networks that have it only inside. The socket now also tells

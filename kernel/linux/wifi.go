@@ -436,7 +436,7 @@ func (k *Kernel) wifiConnect(w *wifi, a map[uint16][]byte) int64 {
 func (k *Kernel) wifiJoin(ctx context.Context, w *wifi, right func(*wlan.Network) bool, pmk [32]byte) (*wlan.Network, error) {
 	best := func(l []wlan.Network) (b *wlan.Network) {
 		for i := range l {
-			if n := &l[i]; right(n) && (b == nil || n.Signal > b.Signal) {
+			if n := &l[i]; right(n) && (b == nil || n.Worth() > b.Worth()) {
 				b = n
 			}
 		}

@@ -13,9 +13,13 @@ import (
 // may wait for the card.
 type Radio interface {
 	MAC() [6]byte
+	Widest(channel int) int              // MHz that one may use there; 0: none
 	Tune(n *Network) error               // go to its channel, to talk to it
 	Joined(n *Network, aid uint16) error // it has let us in
 	SetKey(k Key) error
+	// Order: from message start on, those of the class come in bundles, up to
+	// size on their way at a time; 0: no longer.
+	Order(class uint8, start, size uint16) error
 	// Transmit sends a message; with encrypt the card does that, with the
 	// connection's key. It does not wait.
 	Transmit(frame []byte, encrypt bool) error
@@ -28,6 +32,8 @@ type Heard struct {
 	Decrypted bool   // the card has opened it, and its proof was right
 	Stripped  bool   // the proof is no longer at the end
 	Parts     bool   // it was one of several in one message
+	Bundled   bool   // it belongs to those that Order was called for
+	Next      uint16 // then: the first message that may still come
 }
 
 // The kinds of management messages (the first byte).
@@ -35,7 +41,9 @@ const (
 	mgmtJoin, mgmtJoined    = 0x00, 0x10
 	mgmtBye, mgmtAuth       = 0xa0, 0xb0
 	mgmtLeave               = 0xc0
+	mgmtBeacon, mgmtAction  = 0x80, 0xd0
 	headerLen               = 24
+	classed                 = 0x80 // of data messages: two more bytes say of which class
 	etherKeys               = 0x888e
 	silence                 = 10 * time.Second // then the network is gone
 	flagToAP, flagFromAP    = 1, 2
@@ -45,6 +53,8 @@ const (
 // ErrPassword: the network broke off when we had to prove the password.
 var ErrPassword = errors.New("the network does not take the password")
 
+var errMoved = errors.New("the network goes to another channel")
+
 // Station is a computer in one network at a time.
 type Station struct {
 	radio Radio
@@ -52,6 +62,10 @@ type Station struct {
 	down  func(err error)    // the network is gone
 
 	join sync.Mutex
+
+	rx     sync.Mutex // held while messages go up, before mu
+	orders [16]order  // one for each class
+	late   *time.Timer
 
 	mu       sync.Mutex
 	net      *Network // joined, or trying to
@@ -62,6 +76,7 @@ type Station struct {
 	groupPN  [4]uint64
 	groupHas [4]bool
 	heard    time.Time
+	moved    int // so many beacons spoke of another channel
 	in       chan message
 	cancel   context.CancelFunc
 	done     chan struct{}
@@ -116,12 +131,14 @@ func (s *Station) Join(ctx context.Context, n Network, pmk [32]byte) error {
 	if err := n.usable(); err != nil {
 		return err
 	}
+	n.Link = n.link(s.radio.Widest)
 	life, cancel := context.WithCancel(context.Background())
 	attached := context.AfterFunc(ctx, cancel) // (ctx is only about the way in)
 	s.mu.Lock()
 	s.net, s.secure, s.open, s.keyed, s.pn = &n, n.Security != Open, false, false, [17]uint64{}
 	s.groupPN, s.groupHas = [4]uint64{}, [4]bool{}
 	s.in, s.done, s.cancel, s.heard = make(chan message, 32), make(chan struct{}), cancel, time.Now()
+	s.moved = 0
 	in, done := s.in, s.done
 	s.mu.Unlock()
 	keys := &supplicant{pmk: pmk, ap: n.BSSID, own: s.radio.MAC(), theirs: n.RSN, ours: append([]byte{elementRSN, byte(len(ourRSN))}, ourRSN...), random: randomBytes}
@@ -175,6 +192,9 @@ func (s *Station) end(kind byte) {
 	if n == nil {
 		return
 	}
+	s.rx.Lock()
+	s.orders = [16]order{}
+	s.rx.Unlock()
 	s.radio.Transmit(append(s.header(n, kind), 3, 0), false) // reason 3: we go
 	time.Sleep(20 * time.Millisecond)
 	s.radio.Untune()
@@ -250,6 +270,13 @@ func (s *Station) enter(ctx context.Context, n *Network, in chan message, keys *
 	if st := le.Uint16(d[2:]); st != 0 {
 		return fmt.Errorf("the network does not let us in (status %d)", st)
 	}
+	fast := false
+	elements(d[6:], func(id byte, d []byte) { fast = fast || id == elementHTCaps })
+	if !fast {
+		s.mu.Lock()
+		n.Link = Link{} // it treats us as an old one
+		s.mu.Unlock()
+	}
 	if err := s.radio.Joined(n, le.Uint16(d[4:])&0x3fff); err != nil {
 		return err
 	}
@@ -297,14 +324,19 @@ func (s *Station) request(n *Network, rsn []byte) []byte {
 	if n.Security != Open {
 		b = append(b, rsn...)
 	}
-	return b
+	return append(b, n.Link.abilities()...)
 }
 
 // take handles a message of the network we are in; an error ends that.
 func (s *Station) take(m message, n *Network, keys *supplicant) error {
 	if !m.keys {
-		if k := m.data[0]; k == mgmtBye || k == mgmtLeave {
+		switch m.data[0] {
+		case mgmtBye, mgmtLeave:
 			return farewell(m.data)
+		case mgmtBeacon:
+			return errMoved
+		case mgmtAction:
+			return s.bundles(n, m.data[headerLen:])
 		}
 		return nil
 	}
@@ -318,7 +350,7 @@ func (s *Station) take(m message, n *Network, keys *supplicant) error {
 	// (A network that has not got our last answer has no keys yet, and asks
 	// again in the open: then it cannot read an encrypted one.)
 	eth := append(append(append([]byte{}, n.BSSID[:]...), keys.own[:]...), etherKeys>>8, etherKeys&0xff)
-	if err := s.radio.Transmit(dataFrame(n, append(eth, answer...)), m.sealed); err != nil {
+	if err := s.radio.Transmit(dataFrame(n, append(eth, answer...), false), m.sealed); err != nil {
 		return err
 	}
 	for _, k := range install {
@@ -334,6 +366,58 @@ func (s *Station) take(m message, n *Network, keys *supplicant) error {
 		s.mu.Unlock()
 	}
 	return nil
+}
+
+// bundles handles the network's wish to send us its data in bundles.
+func (s *Station) bundles(n *Network, b []byte) error {
+	if len(b) < 6 || b[0] != categoryBundles || n.Link.Width == 0 {
+		return nil
+	}
+	le := binary.LittleEndian
+	switch b[1] {
+	case bundleAsk:
+		if len(b) < 9 {
+			return nil
+		}
+		how := le.Uint16(b[3:])
+		class, size := uint8(how>>2&15), how>>6
+		if size == 0 || size > window {
+			size = window
+		}
+		status := byte(statusDeclined)
+		if class < 8 && how&2 != 0 { // (each bundle is answered at once)
+			s.order(class, 0, 0)
+			start := le.Uint16(b[7:]) >> 4
+			if err := s.radio.Order(class, start, size); err == nil {
+				s.order(class, start, size)
+				status = 0
+			}
+		}
+		// (Nor do we take several messages in one: nothing proves that they are that.)
+		a := append(s.header(n, mgmtAction), categoryBundles, bundleSay, b[2], status, 0)
+		a = le.AppendUint16(a, 2|uint16(class)<<2|size<<6)
+		s.radio.Transmit(append(a, 0, 0), false) // (it asks again if that is lost)
+	case bundleNo:
+		if how := le.Uint16(b[2:]); how>>11&1 != 0 && how>>12 < 8 { // the sender's word
+			s.order(uint8(how>>12), 0, 0)
+		}
+	}
+	return nil
+}
+
+// order begins to sort the messages of a class, or ends it.
+func (s *Station) order(class uint8, start, size uint16) {
+	s.rx.Lock()
+	o := &s.orders[class]
+	had := o.size != 0
+	if had {
+		o.release((o.head+window)&(numbers-1), s.pass)
+	}
+	*o = order{size: size, head: start}
+	s.rx.Unlock()
+	if had && size == 0 {
+		s.radio.Order(class, 0, 0)
+	}
 }
 
 func (s *Station) stay(ctx context.Context, n *Network, in chan message, keys *supplicant) error {
@@ -360,15 +444,23 @@ func (s *Station) stay(ctx context.Context, n *Network, in chan message, keys *s
 
 const snap = "\xaa\xaa\x03\x00\x00\x00"
 
-// dataFrame makes the message to the access point of an Ethernet frame.
-func dataFrame(n *Network, eth []byte) []byte {
-	b := make([]byte, headerLen+6+len(eth)-12)
+// dataFrame makes the message to the access point of an Ethernet frame. Only
+// one with a class can go in a bundle.
+func dataFrame(n *Network, eth []byte, class bool) []byte {
+	h := headerLen
+	if class {
+		h += 2 // (class 0, the usual)
+	}
+	b := make([]byte, h+6+len(eth)-12)
 	b[0], b[1] = 0x08, flagToAP
+	if class {
+		b[0] |= classed
+	}
 	copy(b[4:], n.BSSID[:])
 	copy(b[10:], eth[6:12])
 	copy(b[16:], eth[:6])
-	copy(b[headerLen:], snap)
-	copy(b[headerLen+6:], eth[12:])
+	copy(b[h:], snap)
+	copy(b[h+6:], eth[12:])
 	return b
 }
 
@@ -379,11 +471,12 @@ func (s *Station) Send(eth []byte) error {
 	}
 	s.mu.Lock()
 	n, open, secure := s.net, s.open, s.secure
+	fast := n != nil && n.Link.Width != 0
 	s.mu.Unlock()
 	if n == nil || !open {
 		return errors.New("not in a network")
 	}
-	return s.radio.Transmit(dataFrame(n, eth), secure)
+	return s.radio.Transmit(dataFrame(n, eth, fast), secure)
 }
 
 // Up says whether data may pass.
@@ -395,6 +488,60 @@ func (s *Station) Up() bool {
 
 // Receive takes everything that the radio hears. It does not wait.
 func (s *Station) Receive(h Heard) {
+	s.rx.Lock()
+	defer s.rx.Unlock()
+	f := h.Frame
+	if h.Bundled && len(f) >= headerLen+2 && f[0]&0xcf == 0x88 && f[4]&1 == 0 && (h.Decrypted || !s.sealed()) {
+		if o := &s.orders[f[headerLen]&15]; o.size != 0 {
+			o.put(h, binary.LittleEndian.Uint16(f[22:])>>4, h.Next&(numbers-1), s.pass)
+			s.wait()
+			return
+		}
+	}
+	s.pass(h)
+}
+
+func (s *Station) sealed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.secure
+}
+
+// Release says that the messages of a class before next will not come any
+// more: the network has given up.
+func (s *Station) Release(class uint8, next uint16) {
+	s.rx.Lock()
+	defer s.rx.Unlock()
+	if o := &s.orders[class&15]; o.size != 0 && before(o.head, next) {
+		o.release(next, s.pass)
+		o.follow(s.pass)
+	}
+}
+
+// wait sees to it that nobody waits for ever for a message that is missing.
+// s.rx is held.
+func (s *Station) wait() {
+	if s.late != nil {
+		return
+	}
+	for i := range s.orders {
+		if s.orders[i].kept != 0 {
+			s.late = time.AfterFunc(patience, func() {
+				s.rx.Lock()
+				defer s.rx.Unlock()
+				for i := range s.orders {
+					s.orders[i].giveUp(time.Now(), s.pass)
+				}
+				s.late = nil
+				s.wait()
+			})
+			return
+		}
+	}
+}
+
+// pass takes a message whose turn it is.
+func (s *Station) pass(h Heard) {
 	f := h.Frame
 	if len(f) < headerLen || f[0]&3 != 0 {
 		return
@@ -411,8 +558,10 @@ func (s *Station) Receive(h Heard) {
 	switch f[0] & 0x0c {
 	case 0:
 		if k := f[0]; [6]byte(f[16:22]) == n.BSSID && f[1]&(flagProtected|flagMore) == 0 && f[22]&15 == 0 &&
-			(mine && (k == mgmtAuth || k == mgmtJoined) || (mine || group) && (k == mgmtBye || k == mgmtLeave)) {
+			(mine && (k == mgmtAuth || k == mgmtJoined || k == mgmtAction) || (mine || group) && (k == mgmtBye || k == mgmtLeave)) {
 			s.queue(message{data: append([]byte{}, f...)})
+		} else if k == mgmtBeacon && s.open && s.moves(f) {
+			s.queue(message{data: append([]byte{}, f[:headerLen]...)})
 		}
 	case 8:
 		if mine || group {
@@ -426,6 +575,23 @@ func (s *Station) Receive(h Heard) {
 		}
 	}
 	s.mu.Unlock()
+}
+
+// moves says whether the network's beacons no longer fit to what we joined.
+// s.mu is held.
+func (s *Station) moves(f []byte) bool {
+	w, ok := ParseBeacon(f, s.net.Channel, 0)
+	if !ok {
+		return false
+	}
+	soon := false
+	elements(w.Elements, func(id byte, _ []byte) { soon = soon || id == elementSwitch || id == elementSwitch2 })
+	if l := s.net.Link; soon || w.Channel != s.net.Channel || l.Width != 0 && w.link(s.radio.Widest).Width < l.Width {
+		s.moved++
+	} else {
+		s.moved = 0
+	}
+	return s.moved == 3
 }
 
 func (s *Station) queue(m message) {

@@ -7,10 +7,10 @@ import (
 )
 
 // TCP (RFC 9293 core): three-way handshake, MSS option, in-order receive
-// (out-of-order segments are dropped and re-ACKed), go-back-N retransmission
+// (what comes after a gap is kept, and the peer told of it: SACK), go-back-N retransmission
 // with exponential RTO backoff, zero-window persist probes, FIN/RST, a short
-// TIME_WAIT, listen backlogs. Window scaling. No SACK, timestamps or
-// congestion control beyond the peer's window (documented in ADR-0007).
+// TIME_WAIT, listen backlogs. Window scaling. No timestamps, no
+// use of the peer's SACK, and no congestion control beyond the peer's window (documented in ADR-0007).
 
 const (
 	tcpFIN, tcpSYN, tcpRST, tcpPSH, tcpACK = 1, 2, 4, 8, 16
@@ -29,7 +29,9 @@ const (
 
 	tcpMSS         = 1460
 	tcpBuf         = 256 << 10
-	tcpWScale      = 3 // what our window field is multiplied by, 1<<3, if the peer scales too (RFC 7323)
+	tcpBufMost     = 2 << 20 // for what comes from other computers, if the program reads fast
+	ackEvery       = 32      // segments, when they come at once
+	tcpWScale      = 6       // what our window field is multiplied by, 1<<6, if the peer scales too (RFC 7323)
 	tcpMSSLocal    = 65535 - 40
 	rtoInit        = time.Second
 	rtoMin         = 200 * time.Millisecond
@@ -80,6 +82,15 @@ type TCPConn struct {
 	ooo         []oooSeg // out-of-order data within the window, by seq
 	finRcvd     bool
 	rdShut      bool
+	rmax        int    // the buffer for received data; 0: tcpBuf
+	taken       int    // read since that last grew
+	smax        int    // the buffer for data to send; 0: tcpBuf
+	edge        uint32 // the end of the window that the peer knows
+	owes        int    // segments without an acknowledgement (Begin)
+	blocked     bool   // the link's queue was nearly full
+	sack        bool   // the peer wants to know what of ooo is there (RFC 2018)
+	newest      uint32 // the last segment that came to ooo
+	dups        int    // segments since the gap
 
 	rto       time.Duration
 	rtoAt     time.Time
@@ -101,6 +112,30 @@ func (c *TCPConn) anyAddr() Addr {
 		return Addr{IP: Any6}
 	}
 	return Addr{IP: Any4}
+}
+
+// room is how much more may be received.
+func (c *TCPConn) room() int { return max(c.rmax, tcpBuf) - c.rbuf.len() }
+
+// sendRoom is how much more may be written. If all that there is is under way
+// to another computer, which would take more, the way is long and needs a
+// larger buffer.
+func (c *TCPConn) sendRoom() int {
+	size, n := max(c.smax, tcpBuf), c.sbuf.len()
+	if n >= size && size < tcpBufMost/2 && int(c.sndNxt-c.sndUna) == n && int(c.sndWnd) > n && !c.recovering && !c.s.local(c.remote.IP) {
+		size *= 2
+		c.smax = size
+	}
+	return size - n
+}
+
+// tell is what the peer can be told of n bytes of room: 64 KiB if it does not
+// know scaled windows.
+func (c *TCPConn) tell(n int) int {
+	if c.scaled {
+		return min(n>>tcpWScale, 65535) << tcpWScale
+	}
+	return min(n, 65535)
 }
 
 // maxMSS is the MSS the link allows: 1500 less the IP and TCP headers.
@@ -343,7 +378,7 @@ func (c *TCPConn) Ready() (rd, wr, hup, errp bool) {
 	}
 	rd = c.rbuf.len() > 0 || c.finRcvd || c.err != nil || c.state == stClosed && c.remote.Port != 0
 	wr = c.state == stEstablished || c.state == stCloseWait
-	wr = wr && c.sbuf.len() < tcpBuf && !c.finQueued || c.err != nil
+	wr = wr && c.sendRoom() > max(c.smax-tcpBuf, 0)/4 && !c.finQueued || c.err != nil
 	hup = c.state == stClosed && c.remote.Port != 0 || c.finRcvd && c.finQueued
 	return rd, wr, hup, c.err != nil
 }
@@ -369,7 +404,7 @@ func (c *TCPConn) Write(b []byte) (int, error) {
 	if c.finQueued {
 		return 0, ErrPipe
 	}
-	room := tcpBuf - c.sbuf.len()
+	room := c.sendRoom()
 	if room <= 0 {
 		s.quiet = true
 		return 0, ErrWouldBlock
@@ -404,10 +439,14 @@ func (c *TCPConn) Read(b []byte) (int, error) {
 		}
 		return 0, nil
 	}
-	wasFull := tcpBuf-c.rbuf.len() < c.mss
+	left := int(int32(c.edge - c.rcvNxt)) // what the peer may still send
+	wasFull := c.room() < c.mss
 	n := copy(b, c.rbuf.b)
 	c.rbuf.drop(n)
-	if wasFull && tcpBuf-c.rbuf.len() >= c.mss { // window update
+	if c.taken += n; c.taken >= 2*max(c.rmax, tcpBuf) && c.rmax < tcpBufMost && !s.local(c.remote.IP) {
+		c.rmax, c.taken = 2*max(c.rmax, tcpBuf), 0 // (a long way needs a large window)
+	}
+	if room, most := c.tell(c.room()), c.tell(max(c.rmax, tcpBuf)); room >= c.mss && (wasFull || left < most/2 && room-left >= most/4) { // window update
 		c.send(c.sndNxt, tcpACK, nil, false)
 	}
 	return n, nil
@@ -494,6 +533,10 @@ func (c *TCPConn) fail(err error) {
 func (c *TCPConn) send(seq uint32, flags byte, data []byte, mssOpt bool) {
 	s := c.s
 	hl := 20
+	var there []byte
+	if c.sack && len(data) == 0 && flags == tcpACK {
+		there = c.held()
+	}
 	wsOpt := mssOpt && (flags&tcpACK == 0 || c.scaled) // in a SYN|ACK only as an answer
 	if mssOpt {
 		hl = 24
@@ -501,6 +544,12 @@ func (c *TCPConn) send(seq uint32, flags byte, data []byte, mssOpt bool) {
 	if wsOpt {
 		hl = 28
 	}
+	sackOpt := mssOpt && (flags&tcpACK == 0 || c.sack)
+	at := hl
+	if sackOpt {
+		hl += 4
+	}
+	hl += len(there)
 	h := make([]byte, hl+len(data))
 	binary.BigEndian.PutUint16(h[0:], c.local.Port)
 	binary.BigEndian.PutUint16(h[2:], c.remote.Port)
@@ -510,17 +559,29 @@ func (c *TCPConn) send(seq uint32, flags byte, data []byte, mssOpt bool) {
 	}
 	h[12] = byte(hl/4) << 4
 	h[13] = flags
-	win := tcpBuf - c.rbuf.len()
+	if flags&tcpACK != 0 {
+		c.owes = 0
+	}
+	win := c.room()
 	if win < 0 {
 		win = 0
 	}
 	if c.scaled && flags&tcpSYN == 0 {
 		win >>= tcpWScale
 	}
-	binary.BigEndian.PutUint16(h[14:], uint16(min(win, 65535)))
+	win = min(win, 65535)
+	binary.BigEndian.PutUint16(h[14:], uint16(win))
+	if c.scaled && flags&tcpSYN == 0 {
+		win <<= tcpWScale
+	}
+	c.edge = c.rcvNxt + uint32(win)
 	if wsOpt {
 		h[24], h[25], h[26], h[27] = 1, 3, 3, tcpWScale
 	}
+	if sackOpt {
+		h[at], h[at+1], h[at+2], h[at+3] = 1, 1, 4, 2
+	}
+	copy(h[at:], there)
 	if mssOpt {
 		h[20], h[21] = 2, 4
 		binary.BigEndian.PutUint16(h[22:], uint16(c.maxMSS()))
@@ -540,6 +601,9 @@ func seqLEQ(a, b uint32) bool { return int32(a-b) <= 0 }
 
 // output sends what the peer's window allows, then a FIN if queued.
 func (c *TCPConn) output() {
+	if c.blocked { // until Room, or the clock
+		return
+	}
 	if c.state != stEstablished && c.state != stCloseWait && c.state != stFinWait1 && c.state != stClosing && c.state != stLastAck {
 		return
 	}
@@ -557,11 +621,17 @@ func (c *TCPConn) output() {
 			break // corked: only full segments go out
 		}
 		n := min(unsent, wnd, c.mss)
+		c.s.busy = false
 		c.send(c.sndNxt, tcpACK|tcpPSH, c.sbuf.b[inFlight:inFlight+n], false)
 		if c.sndUna == c.sndNxt {
 			c.rtoAt = time.Now().Add(c.rto)
 		}
 		c.sndNxt += uint32(n)
+		if c.s.busy {
+			c.blocked = true
+			c.s.blocked = append(c.s.blocked, c)
+			return
+		}
 	}
 	inFlight := int(c.sndNxt - c.sndUna)
 	if c.finQueued && !c.finSent && inFlight == c.sbuf.len() {
@@ -603,7 +673,8 @@ func (c *TCPConn) Corked() bool { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c
 func (c *TCPConn) tick(now time.Time) {
 	c.sbuf.idle()
 	c.rbuf.idle()
-	if c.corked && !now.Before(c.corkUntil) {
+	if c.corked && !now.Before(c.corkUntil) || c.blocked {
+		c.blocked = false
 		c.output() // the cork's 200 ms ceiling
 	}
 	switch {
@@ -617,8 +688,11 @@ func (c *TCPConn) tick(now time.Time) {
 	}
 	if !c.persistAt.IsZero() && now.After(c.persistAt) {
 		inFlight := int(c.sndNxt - c.sndUna)
-		if c.sndWnd == 0 && c.sbuf.len() > inFlight { // one-byte window probe
-			c.send(c.sndNxt, tcpACK, c.sbuf.b[inFlight:inFlight+1], false)
+		if c.sndWnd == 0 && c.sbuf.len() > inFlight {
+			// The window probe, as Linux sends it: a number that the peer has
+			// had already, and no data. (A byte of data that it takes would
+			// come again in the next segment, and not all bear that.)
+			c.send(c.sndUna-1, tcpACK, nil, false)
 			c.persistAt = now.Add(c.rto)
 		} else {
 			c.persistAt = time.Time{}
@@ -686,7 +760,7 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 	seq, ack := binary.BigEndian.Uint32(b[4:]), binary.BigEndian.Uint32(b[8:])
 	flags := b[13]
 	wnd := uint32(binary.BigEndian.Uint16(b[14:]))
-	mss, scale := 536, -1
+	mss, scale, sack := 536, -1, false
 	for o := 20; o < hl; {
 		switch b[o] {
 		case 0:
@@ -704,6 +778,7 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 			if b[o] == 3 && b[o+1] == 3 && o+3 <= hl {
 				scale = min(int(b[o+2]), 14)
 			}
+			sack = sack || b[o] == 4
 			o += int(b[o+1])
 		}
 	}
@@ -738,6 +813,7 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 				parent: l, rto: rtoInit, irs: seq, rcvNxt: seq + 1, sndWnd: wnd, V6: l.V6, V6Only: l.V6Only}
 			n.mss = min(max(mss, 64), n.maxMSS())
 			n.setScale(scale)
+			n.sack = sack
 			n.iss = randU32()
 			n.sndUna, n.sndNxt = n.iss, n.iss+1
 			s.tcp[n.key()] = n
@@ -768,6 +844,7 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 	}
 	if c.state == stSynSent && flags&(tcpSYN|tcpACK) == tcpSYN|tcpACK && ack == c.iss+1 {
 		c.setScale(scale)
+		c.sack = sack
 	}
 	c.segment(seq, ack, flags, wnd, mss, data)
 }
@@ -806,7 +883,7 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 	}
 	// Acceptability: in-window or a duplicate (re-ACK).
 	if flags&tcpRST != 0 {
-		if seq == c.rcvNxt || (seqLEQ(c.rcvNxt, seq) && seqLT(seq, c.rcvNxt+uint32(tcpBuf))) {
+		if seq == c.rcvNxt || (seqLEQ(c.rcvNxt, seq) && seqLT(seq, c.rcvNxt+uint32(max(c.rmax, tcpBuf)))) {
 			if c.state == stSynRcvd && c.parent != nil {
 				c.dropPending()
 				c.remove()
@@ -885,6 +962,9 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 	if wnd > 0 {
 		c.persistAt = time.Time{}
 	}
+	if len(data) == 0 && flags&tcpFIN == 0 && seq == c.rcvNxt-1 {
+		c.send(c.sndNxt, tcpACK, nil, false) // a window or keepalive probe
+	}
 	if len(data) > 0 && seqLT(seq, c.rcvNxt) && seqLT(c.rcvNxt, seq+uint32(len(data))) {
 		data = data[c.rcvNxt-seq:] // partly old: keep the new tail
 		seq = c.rcvNxt
@@ -894,11 +974,12 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 			if len(data) > 0 && seqLT(c.rcvNxt, seq) && !c.finRcvd {
 				c.holdOutOfOrder(seq, data)
 			}
-			c.send(c.sndNxt, tcpACK, nil, false) // duplicate ACK for the gap
+			c.dups++
+			c.acknowledge(!c.sack || c.dups <= 3) // duplicate ACK for the gap: the first ones at once, they make the peer send again
 			return
 		}
 		if len(data) > 0 && !c.finRcvd {
-			room := tcpBuf - c.rbuf.len()
+			room := c.room()
 			n := min(room, len(data))
 			if !c.rdShut {
 				c.rbuf.add(data[:n])
@@ -923,9 +1004,22 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 				c.enterTimeWait()
 			}
 		}
-		c.send(c.sndNxt, tcpACK, nil, false)
+		if len(c.ooo) == 0 {
+			c.dups = 0
+		}
+		c.acknowledge(flags&tcpFIN != 0 || len(c.ooo) != 0 && !c.sack)
 	}
 	c.output()
+}
+
+// acknowledge says what has come: now, or once for all that come together.
+func (c *TCPConn) acknowledge(now bool) {
+	s := c.s
+	if c.owes++; now || !s.batch || c.owes >= ackEvery || s.local(c.remote.IP) {
+		c.send(c.sndNxt, tcpACK, nil, false)
+	} else if c.owes == 1 {
+		s.ackDue = append(s.ackDue, c)
+	}
 }
 
 // holdOutOfOrder keeps data that starts after rcvNxt, if it lies within
@@ -940,7 +1034,7 @@ func (c *TCPConn) holdOutOfOrder(seq uint32, data []byte) {
 		held += len(o.data)
 	}
 	end := int(seq-c.rcvNxt) + len(data)
-	if end > tcpBuf-c.rbuf.len() || held+len(data) > tcpBuf-c.rbuf.len() {
+	if end > c.room() || held+len(data) > c.room() {
 		return // beyond the window: dropped, the peer retransmits
 	}
 	i := 0
@@ -950,6 +1044,37 @@ func (c *TCPConn) holdOutOfOrder(seq uint32, data []byte) {
 	c.ooo = append(c.ooo, oooSeg{})
 	copy(c.ooo[i+1:], c.ooo[i:])
 	c.ooo[i] = oooSeg{seq, append([]byte(nil), data...)}
+	c.newest = seq
+}
+
+// held is the option that says what has come after the gap: up to four
+// pieces, first the one that has just grown (RFC 2018).
+func (c *TCPConn) held() []byte {
+	if len(c.ooo) == 0 {
+		return nil
+	}
+	b := []byte{1, 1, 5, 2}
+	add := func(from, to uint32) {
+		if b[3] < 2+4*8 {
+			b = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(b, from), to)
+			b[3] += 8
+		}
+	}
+	for _, first := range []bool{true, false} {
+		for i := 0; i < len(c.ooo); {
+			from, to, new := c.ooo[i].seq, c.ooo[i].seq, false
+			for ; i < len(c.ooo) && seqLEQ(c.ooo[i].seq, to); i++ {
+				new = new || c.ooo[i].seq == c.newest
+				if end := c.ooo[i].seq + uint32(len(c.ooo[i].data)); seqLT(to, end) {
+					to = end
+				}
+			}
+			if new == first {
+				add(from, to)
+			}
+		}
+	}
+	return b
 }
 
 // drainOutOfOrder appends held data that has become in order.
@@ -965,7 +1090,7 @@ func (c *TCPConn) drainOutOfOrder() {
 			continue // entirely old
 		}
 		d := o.data[c.rcvNxt-o.seq:]
-		n := min(tcpBuf-c.rbuf.len(), len(d))
+		n := min(c.room(), len(d))
 		if !c.rdShut {
 			c.rbuf.add(d[:n])
 		}
