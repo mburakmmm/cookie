@@ -18,6 +18,7 @@ import (
 
 	"cookie/arch"
 	"cookie/kernel/event"
+	"cookie/kernel/linux"
 	"cookie/kernel/wlan"
 	"cookie/shim"
 )
@@ -79,11 +80,6 @@ type model struct{ name, firmware string }
 
 var models = map[uint16]model{0x2723: {"Wi-Fi 6 AX200", "iwlwifi-cc-a0-77.ucode"}}
 
-// Files is what the driver wants of the kernel.
-type Files interface {
-	ReadFirmware(name string, limit int64) ([]byte, error)
-}
-
 // Card is one that works.
 type Card struct {
 	Address [6]byte
@@ -116,6 +112,16 @@ type Card struct {
 	has5GHz, regulated bool
 	allowed            []uint8 // channels
 
+	tx1  txQueue
+	undo []func() error // what it takes to leave the channel
+
+	station *wlan.Station
+	k       *linux.Kernel
+	info    linux.NICInfo
+	nicMu   sync.Mutex
+	nic     *linux.NIC
+	input   atomic.Pointer[linux.NIC]
+
 	scanning sync.Mutex
 	scanned  chan bool
 	found    sync.Mutex
@@ -146,7 +152,7 @@ func (c *Card) poll(r uintptr, want, mask uint32, limit time.Duration) bool {
 }
 
 // Attach starts the machine's cards. It takes a second or two.
-func Attach(files Files, log io.Writer) (cards []*Card) {
+func Attach(k *linux.Kernel, log io.Writer) (cards []*Card) {
 	for _, d := range shim.PCIDevices() {
 		if d.Vendor != 0x8086 || d.Class>>8 != 0x0280 {
 			continue
@@ -157,7 +163,7 @@ func Attach(files Files, log io.Writer) (cards []*Card) {
 			continue
 		}
 		c := &Card{name: d.Name(), log: log, alive: make(chan error, 1), replies: make(chan reply, 4), ready: make(chan struct{}, 1), scanned: make(chan bool, 1)}
-		b, err := files.ReadFirmware(m.firmware, maxFile)
+		b, err := k.ReadFirmware(m.firmware, maxFile)
 		if err == nil {
 			c.fw, err = parseFirmware(b)
 		}
@@ -171,6 +177,7 @@ func Attach(files Files, log io.Writer) (cards []*Card) {
 			continue
 		}
 		c.reg = reg
+		c.attach(k, &d)
 		if err = c.start(d.Open); err == nil {
 			err = c.setup()
 		}
@@ -214,7 +221,7 @@ func (c *Card) start(open func() *uint32) error {
 // memory takes what the card and we share.
 func (c *Card) memory() error {
 	page := func(pa, va *uintptr) bool { *pa, *va = shim.DMAAlloc(); return *pa != 0 }
-	ok := page(&c.contextPA, &c.context) && page(&c.freePA, &c.free) && page(&c.usedPA, &c.used) && page(&c.statPA, &c.stat) && page(&c.outPA, &c.out)
+	ok := page(&c.contextPA, &c.context) && page(&c.freePA, &c.free) && page(&c.usedPA, &c.used) && page(&c.statPA, &c.stat) && page(&c.outPA, &c.out) && c.queueMemory()
 	for i := range c.buf {
 		ok = ok && page(&c.buf[i].pa, &c.buf[i].va)
 	}
@@ -458,13 +465,13 @@ func (c *Card) packets(b []byte) {
 			}
 			c.answered(r)
 		} else {
-			c.message(b[5], b[4], d)
+			c.message(b[5], b[4], d, head)
 		}
 		b = b[min((4+n+63)&^63, len(b)):]
 	}
 }
 
-func (c *Card) message(group, code uint8, d []byte) {
+func (c *Card) message(group, code uint8, d []byte, head uint32) {
 	le := binary.LittleEndian
 	if group > groupLong {
 		return
@@ -476,7 +483,9 @@ func (c *Card) message(group, code uint8, d []byte) {
 		default:
 		}
 	case msgFrame:
-		c.frame(d)
+		c.frame(d, head&headStripped != 0)
+	case msgTransmit:
+		c.sent(d)
 	case msgScanDone:
 		select {
 		case c.scanned <- len(d) >= 8 && d[6] == 1:

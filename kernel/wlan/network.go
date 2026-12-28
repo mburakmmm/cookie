@@ -43,11 +43,16 @@ type Network struct {
 	Signal   int // dBm
 	Interval int // of its beacons, in units of 1024 us
 	Security Security
+	Caps     uint16
 	RSN      []byte // its element, as it was
+	Rates    []byte // in 500 kbit/s; the high bit: everyone must know it
+	DTIM     int    // every so many beacons come messages for all
 }
 
 const (
 	elementSSID, elementChannel = 0, 3
+	elementRates, elementRates2 = 1, 50
+	elementTIM                  = 5
 	elementRSN, elementHT       = 48, 61
 	elementVendor               = 221
 )
@@ -78,6 +83,7 @@ func ParseBeacon(b []byte, channel, signal int) (n Network, ok bool) {
 		return n, false
 	}
 	n.Channel, n.Signal, n.Interval = channel, signal, int(binary.LittleEndian.Uint16(b[32:]))
+	n.Caps = binary.LittleEndian.Uint16(b[34:])
 	private, bad, named := b[34]&0x10 != 0, false, false
 	// (what follows a broken element is lost; many send rubbish at the end)
 	elements(b[36:], func(id byte, d []byte) {
@@ -90,6 +96,10 @@ func ParseBeacon(b []byte, channel, signal int) (n Network, ok bool) {
 			}
 		case (id == elementChannel || id == elementHT) && len(d) > 0 && d[0] != 0:
 			n.Channel = int(d[0])
+		case (id == elementRates || id == elementRates2) && len(n.Rates)+len(d) <= 32:
+			n.Rates = append(n.Rates, d...)
+		case id == elementTIM && len(d) >= 2:
+			n.DTIM = int(d[1])
 		case id == elementRSN && n.RSN == nil:
 			n.RSN = append([]byte{}, d...)
 			n.Security |= rsnSecurity(d)
@@ -103,11 +113,12 @@ func ParseBeacon(b []byte, channel, signal int) (n Network, ok bool) {
 	return n, named && !bad
 }
 
-// rsnSecurity finds the ways in: after the version and the group's cipher come
-// two lists, of ciphers and of ways.
-func rsnSecurity(d []byte) (s Security) {
+// rsnLists takes the element apart: after the version and the group's cipher
+// come two lists, of ciphers and of ways, and what else the network can.
+func rsnLists(d []byte) (ciphers, ways []byte, caps uint16) {
 	list := func() []byte {
 		if len(d) < 2 {
+			d = nil
 			return nil
 		}
 		n := int(binary.LittleEndian.Uint16(d)) * 4
@@ -119,11 +130,22 @@ func rsnSecurity(d []byte) (s Security) {
 		return l
 	}
 	if len(d) < 8 {
-		return WPA2 // (what is left out has this meaning)
+		return
 	}
 	d = d[6:]
-	list()
-	l := list()
+	ciphers, ways = list(), list()
+	if len(d) >= 2 {
+		caps = binary.LittleEndian.Uint16(d)
+	}
+	return
+}
+
+// rsnSecurity finds the ways in.
+func rsnSecurity(d []byte) (s Security) {
+	if len(d) < 8 {
+		return WPA2 // (what is left out has this meaning)
+	}
+	_, l, _ := rsnLists(d)
 	for ; len(l) >= 4; l = l[4:] {
 		if string(l[:3]) != "\x00\x0f\xac" {
 			s |= Other

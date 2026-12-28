@@ -8,8 +8,8 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 ## Unreleased
 
 - **Work in progress (x86-64):** the kernel starts Intel's Wi-Fi 6 card
-  AX200 and finds the networks around, tried on the real card. It cannot
-  join one yet.
+  AX200 and finds the networks around, tried on the real card. It has the
+  code to join one with WPA2, but nothing uses it yet.
 
 ## 0.1.9
 

@@ -295,14 +295,15 @@ func (c *Card) scanCommand() []byte {
 }
 
 // frame takes a message from the air: 48 bytes about it, then itself.
-func (c *Card) frame(d []byte) {
+func (c *Card) frame(d []byte, stripped bool) {
 	const about = 48
 	if len(d) < about {
 		return
 	}
 	le := binary.LittleEndian
 	n := int(le.Uint16(d))
-	if le.Uint32(d[12:])&3 != 3 || n > len(d)-about { // damaged
+	status := le.Uint32(d[12:])
+	if status&3 != 3 || n > len(d)-about { // damaged
 		return
 	}
 	signal := -256
@@ -312,6 +313,23 @@ func (c *Card) frame(d []byte) {
 		}
 	}
 	f := d[about : about+n]
+	if d[3]&flagPad != 0 { // two bytes after the header and the cipher's number
+		h := 24
+		if len(f) > 0 && f[0]&0x8c == 0x88 {
+			h += 2
+		}
+		if status&statusCipher == statusCCMP {
+			h += 8
+		}
+		if len(f) < h+2 {
+			return
+		}
+		copy(f[2:], f[:h])
+		f = f[2:]
+	}
+	if c.station != nil {
+		c.station.Receive(wlan.Heard{Frame: f, Decrypted: status&(statusCipher|statusOpened) == statusCCMP|statusOpened, Stripped: stripped, Parts: d[3]&flagParts != 0})
+	}
 	c.found.Lock()
 	defer c.found.Unlock()
 	if c.networks == nil {
