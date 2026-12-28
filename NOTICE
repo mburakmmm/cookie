@@ -5,7 +5,17 @@ third-party source code is included in this repository.
 
 kernel/iwx, the driver of Intel's Wi-Fi card, is our own code, written after
 OpenBSD's iwx(4) (sys/dev/pci/if_iwx.c, if_iwxreg.h and if_iwxvar.h), which
-is itself based on the BSD-licensed parts of Linux's iwlwifi. Their notices:
+is itself based on the BSD-licensed parts of Linux's iwlwifi. What it does
+for 802.11ax, several messages in one and the rates was written after files
+of Linux 6.12's iwlwifi that are offered under "GPL-2.0 OR BSD-3-Clause", by
+the choice of BSD-3-Clause:
+
+  Copyright (C) 2012-2014, 2018-2024 Intel Corporation
+  Copyright (C) 2013-2015 Intel Mobile Communications GmbH
+  Copyright (C) 2016-2017 Intel Deutschland GmbH
+  (the last terms below)
+
+The notices of OpenBSD's:
 
 
   Copyright (c) 2014, 2016 genua gmbh <info@genua.de>

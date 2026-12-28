@@ -316,11 +316,12 @@ func (k *Kernel) sysDisk(w *blockDev) {
 			if dev != nil {
 				d.links = map[string]string{"device": "devices/" + strings.Join(dev, "/")}
 			}
-			d.Env = append(d.Env, "DEVTYPE=disk")
+			d.Env = append(d.Env, "DEVTYPE=disk", fmt.Sprintf("DISKSEQ=%d", w.seq))
+			d.Attrs["diskseq"] = fmt.Sprint(w.seq)
 			d.Live["removable"] = num(int64(map[bool]int{true: 1}[w.info.Removable]))
 		} else {
 			d.Path = append(slices.Clip(w.sys), b.name)
-			d.Env = append(d.Env, "DEVTYPE=partition", fmt.Sprintf("PARTN=%d", b.part.index))
+			d.Env = append(d.Env, "DEVTYPE=partition", fmt.Sprintf("DISKSEQ=%d", w.seq), fmt.Sprintf("PARTN=%d", b.part.index))
 			d.Live["partition"], d.Live["start"] = num(int64(b.part.index)), num(from/512)
 		}
 		b.sys = d.Path

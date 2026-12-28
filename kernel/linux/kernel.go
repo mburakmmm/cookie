@@ -77,6 +77,7 @@ type Kernel struct {
 	pc          pageCache       // ext2 page-cache reclaim (pagecache.go)
 	mountAt     map[mkey]*mount // top mount attached at (parent mount, point)
 	blocks      []*blockDev     // disks and their partitions, by registration (gpt.go)
+	diskSeq     uint64          // how many disks there ever were
 	efiBoot     bool            // started by UEFI firmware (/sys/firmware/efi)
 	efi         EFIVars         // its variable store (nil: no runtime services; efivarfs.go)
 	net         *knet.Stack

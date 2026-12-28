@@ -563,6 +563,13 @@ func mountOpts(m *mount) string {
 	return o
 }
 
+// The tables of mounts are split at spaces: names in them are written so
+// that they have none. A program must also not take a device for a comment.
+var (
+	mountPath   = strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`)
+	mountSource = strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`, "#", `\043`)
+)
+
 func (k *Kernel) mountsText(p *Process) string {
 	var b strings.Builder
 	if _, ok := k.pathOf(p, k.rootMnt, k.fs.root); ok { // hidden after switch_root/chroot, as on Linux
@@ -577,7 +584,7 @@ func (k *Kernel) mountsText(p *Process) string {
 		if src == "" {
 			src = "none"
 		}
-		fmt.Fprintf(&b, "%s %s %s %s 0 0\n", src, path, m.fstype, mountOpts(m))
+		fmt.Fprintf(&b, "%s %s %s %s 0 0\n", mountSource.Replace(src), mountPath.Replace(path), m.fstype, mountOpts(m))
 	}
 	return b.String()
 }
@@ -1185,7 +1192,8 @@ func (k *Kernel) addDisk(d BlockDevice, major uint32, name func(int) string, inf
 		}
 	}
 	w := newDisk(major<<8|uint32(idx*16), name(idx), d)
-	w.info = info
+	k.diskSeq++
+	w.info, w.seq = info, k.diskSeq
 	k.blocks = append(k.blocks, w)
 	k.addPartitions(w, parts)
 	k.diskNodes(d, nil)
@@ -1288,7 +1296,7 @@ func (k *Kernel) moveMount(t *Thread, srcVA uint64, tm *mount, target *inode) in
 func (k *Kernel) blockBusy(dev BlockDevice) bool {
 	if b := k.blockByDev(dev); b != nil {
 		for _, x := range k.blocks {
-			if x.writers > 0 && x.overlaps(b) {
+			if (x.writers > 0 || x.claimed) && x.overlaps(b) {
 				return true
 			}
 		}

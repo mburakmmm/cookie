@@ -25,7 +25,7 @@ import (
 
 // Version is this driver's own: a change to it needs a new one
 // (scripts/driver-versions.sh, CHANGELOG.md).
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // The registers (CSR), those reached through a window (PRPH), and bits.
 const (
@@ -122,6 +122,9 @@ type Card struct {
 	ordered  uint8          // the classes that come in bundles
 	chosen   atomic.Uint32  // the rate of our data, in the firmware's way
 	heard    atomic.Uint32  // and that of the network's
+	together atomic.Uint32  // the longest message made of several; 0: none
+	longest  atomic.Uint32  // that the network takes
+	hasAX    bool
 
 	station *wlan.Station
 	nic     atomic.Pointer[linux.NIC]

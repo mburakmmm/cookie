@@ -233,6 +233,7 @@ func (a *air) heard(at map[uint16][]byte) {
 
 func (a *air) MAC() [6]byte                       { return a.own }
 func (a *air) Widest(int) int                     { return 20 }
+func (a *air) Newest() bool                       { return false }
 func (a *air) Tune(*wlan.Network) error           { a.set(map[int]wlan.Key{}); return nil }
 func (a *air) Joined(*wlan.Network, uint16) error { return nil }
 func (a *air) Untune()                            { a.set(nil) }

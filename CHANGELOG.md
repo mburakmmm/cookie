@@ -13,6 +13,20 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   operations give what Linux 6.12 gives (`scripts/fsdiff.sh`, 460 lines), each
   kernel reads what the other wrote, and macOS's `fsck_exfat` finds nothing
   wrong. Not there: volumes of more than 2^32 sectors (2 TB) and TexFAT.
+- **New (`iwx` 0.2.0):** Wi-Fi 6 (802.11ax), if card, firmware and network
+  know it; small bundles go out as one message (A-MSDU) when much waits,
+  which is what Linux does and we did not; and a program can ask how it goes
+  with the network (nl80211's `GET_STATION`: signal, rates, counters, time).
+  **Written and tested on the host only, not yet on a real card.** Not there:
+  receiving several messages in one within a bundle, sleeping at agreed times
+  (TWT), 6 GHz.
+- **Fixed:** opening a disk with `O_EXCL` is now what it is on Linux: refused
+  (EBUSY) while the disk or a part of it is mounted or held by another, and
+  nobody can mount it meanwhile. Before, the flag had no effect. Disks have
+  their `diskseq`, in /sys and in the uevent.
+- **Fixed:** names with spaces, tabs, backslashes or `#` are written in
+  `/proc/mounts` and `mountinfo` as on Linux (`\040`); before, a stick called
+  "My files" broke the table for every program that reads it.
 - **New:** sound. A driver for HD Audio controllers (`hda`), the kind of
   nearly every PC, and ALSA's interface: `/dev/snd/controlC0`, `pcmC0D0p`
   and `pcmC0D0c`, `/proc/asound`. The kernel mixes what up to 16 programs

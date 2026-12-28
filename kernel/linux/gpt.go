@@ -216,8 +216,10 @@ type blockDev struct {
 	part *partition
 	disk BlockDevice // the whole disk under it
 	info DiskInfo    // of a whole disk (sysdev.go)
+	seq  uint64      // of a whole disk: how many there were before it (diskseq)
 	sys  []string    // its place below /sys/devices
 
+	claimed        bool        // opened with O_EXCL
 	opens, writers int         // open files, and those that may write (blkfile.go)
 	rmw            *sync.Mutex // one per disk: writes of parts of sectors
 }

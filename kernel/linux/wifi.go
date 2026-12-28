@@ -28,6 +28,7 @@ import (
 const (
 	cmdGetWiphy, cmdNewWiphy         = 1, 3
 	cmdGetInterface, cmdNewInterface = 5, 7
+	cmdGetStation, cmdNewStation     = 17, 19
 	cmdGetScan, cmdTriggerScan       = 32, 33
 	cmdNewScanResults, cmdScanAbort  = 34, 35
 	cmdConnect, cmdDisconnect        = 46, 48
@@ -35,6 +36,7 @@ const (
 	nlaWiphy, nlaWiphyName      = 1, 2
 	nlaIfindex, nlaIfname       = 3, 4
 	nlaIftype, nlaMAC           = 5, 6
+	nlaStation                  = 21
 	nlaBands, nlaIftypes        = 22, 32
 	nlaFreq, nlaIE              = 38, 42
 	nlaMaxSSIDs, nlaScanFreqs   = 43, 44
@@ -47,6 +49,7 @@ const (
 	nlaStatus, nlaPairwise      = 72, 73
 	nlaGroupCipher, nlaVersions = 74, 75
 	nlaAKM, nlaWdev             = 76, 153
+	nlaWidth, nlaCentre         = 159, 160
 	nlaOwner, nlaExtFeatures    = 204, 217
 	nlaPMK, nlaPassword         = 254, 277
 	nlaMax                      = 277
@@ -56,22 +59,36 @@ const (
 	bssElements, bssSignal = 6, 7
 	bssStatus, bssSeen     = 9, 10
 	iftypeStation          = 2
-	extHandshake           = 15 // 4WAY_HANDSHAKE_STA_PSK
-	extSAE                 = 38 // SAE_OFFLOAD
-	authSAE, mfpRequired   = 4, 1
-	cipherCCMP, cipherCMAC = 0x000fac04, 0x000fac06
-	akmPSK, akmSAE         = 0x000fac02, 0x000fac08
-	wpaVersion2            = 2
-	wpaVersion3            = 4
-	statusFailed           = 1  // of IEEE 802.11
-	statusChallenge        = 15 // here: the password is wrong
-	reasonLeaving          = 3
-	reasonGone             = 1
-	freshResults           = 30 * time.Second // as cfg80211 keeps them
-	joinLimit              = 20 * time.Second
+
+	staIdle, staRx32, staTx32 = 1, 2, 3
+	staSignal, staTxRate      = 7, 8
+	staRxCount, staTxCount    = 9, 10
+	staFailed, staRxRate      = 12, 14
+	staConnected, staFlags    = 16, 17
+	staRx, staTx              = 23, 24
+	rate16, rateMCS, rate32   = 1, 2, 5
+	rateShort                 = 4
+	rateVHT, rateVHTStreams   = 6, 7
+	rateHE, rateHEStreams     = 13, 14
+	rateHEPause, rateHETwice  = 15, 16
+	flagIn, flagClasses       = 1<<1 | 1<<5 | 1<<7, 1 << 3 // authorized, authenticated and associated
+	flagProtects              = 1 << 4
+	extHandshake              = 15 // 4WAY_HANDSHAKE_STA_PSK
+	extSAE                    = 38 // SAE_OFFLOAD
+	authSAE, mfpRequired      = 4, 1
+	cipherCCMP, cipherCMAC    = 0x000fac04, 0x000fac06
+	akmPSK, akmSAE            = 0x000fac02, 0x000fac08
+	wpaVersion2               = 2
+	wpaVersion3               = 4
+	statusFailed              = 1  // of IEEE 802.11
+	statusChallenge           = 15 // here: the password is wrong
+	reasonLeaving             = 3
+	reasonGone                = 1
+	freshResults              = 30 * time.Second // as cfg80211 keeps them
+	joinLimit                 = 20 * time.Second
 )
 
-var wifiOps = []genlOp{{cmdGetWiphy, opDo | opDump}, {cmdGetInterface, opDo | opDump}, {cmdGetScan, opDump},
+var wifiOps = []genlOp{{cmdGetWiphy, opDo | opDump}, {cmdGetInterface, opDo | opDump}, {cmdGetStation, opDo | opDump}, {cmdGetScan, opDump},
 	{cmdTriggerScan, opDo | opAdmin}, {cmdConnect, opDo | opAdmin}, {cmdDisconnect, opDo | opAdmin}}
 
 // WiFiCard is a driver's card. Its methods wait, and are called one at a
@@ -83,6 +100,9 @@ type WiFiCard interface {
 	Join(ctx context.Context, n wlan.Network, l wlan.Login) error
 	Leave()
 	Up() bool // in a network
+	// Info is about the network that it is in; false: none. It does not wait,
+	// and is called at any time.
+	Info() (wlan.Info, bool)
 }
 
 // wifi is what the kernel knows of a card. Kernel.mu guards it.
@@ -235,6 +255,24 @@ func (k *Kernel) wifiDo(s *netlinkSock, cmd uint8, dump bool, seq uint32, a map[
 		}
 		return out, 0
 	}
+	if cmd == cmdGetStation { // (the access point is the only one that we talk with)
+		m := a[nlaMAC]
+		if !dump && len(m) != 6 {
+			return nil, -EINVAL
+		}
+		i, ok := w.card.Info()
+		if ok = ok && w.in != nil; !dump && (!ok || i.BSSID != [6]byte(m)) {
+			return nil, -ENOENT
+		}
+		if ok {
+			flags := uint16(0)
+			if dump {
+				flags = nlmFMulti
+			}
+			out = append(out, w.station(&i, flags, seq, s.portID))
+		}
+		return out, 0
+	}
 	if _, _, _, up, _ := k.net.Config(); w.nic.active.Load() && !up {
 		return nil, -ENETDOWN
 	}
@@ -304,8 +342,85 @@ func (w *wifi) face(flags uint16, seq, pid uint32) []byte {
 	if w.in != nil {
 		m.attr(nlaSSID, []byte(w.in.SSID))
 		m.attr32(nlaFreq, frequency(w.in.Channel))
+		if i, ok := w.card.Info(); ok {
+			if n, ok := map[int]uint32{0: 0, 20: 1, 40: 2, 80: 3, 160: 5}[i.Width]; ok {
+				m.attr32(nlaWidth, n)
+			}
+			centre := i.Centre
+			if i.Width == 0 {
+				centre = w.in.Channel
+			}
+			m.attr32(nlaCentre, frequency(centre))
+		}
 	}
 	return m.bytes()
+}
+
+// station tells of the access point that we are with.
+func (w *wifi) station(i *wlan.Info, flags uint16, seq, pid uint32) []byte {
+	le := binary.LittleEndian
+	m := newGenl(genl80211, cmdNewStation, 0, flags, seq, pid)
+	m.wifiNames(w)
+	m.attr(nlaMAC, i.BSSID[:])
+	m.attr32(nlaGeneration, 1)
+	m.nest(nlaStation, func() {
+		m.attr32(staConnected, uint32(time.Since(i.Since)/time.Second))
+		m.attr32(staIdle, uint32(time.Since(i.Heard).Milliseconds()))
+		m.attr32(staRx32, uint32(i.Got.Bytes))
+		m.attr32(staTx32, uint32(i.Sent.Bytes))
+		m.attr(staRx, le.AppendUint64(nil, i.Got.Bytes))
+		m.attr(staTx, le.AppendUint64(nil, i.Sent.Bytes))
+		m.attr32(staRxCount, uint32(i.Got.Messages))
+		m.attr32(staTxCount, uint32(i.Sent.Messages))
+		m.attr32(staFailed, uint32(i.Failed))
+		if i.Signal != 0 {
+			m.attr(staSignal, []byte{byte(int8(max(i.Signal, -128)))})
+		}
+		for typ, r := range map[uint16]wlan.Rate{staTxRate: i.Out, staRxRate: i.In} {
+			if r.Speed != 0 {
+				m.nest(typ, func() { m.rate(r) })
+			}
+		}
+		set := uint32(flagIn)
+		if i.Classes {
+			set |= flagClasses
+		}
+		if i.Protected {
+			set |= flagProtects
+		}
+		m.attr(staFlags, le.AppendUint32(le.AppendUint32(nil, flagIn|flagClasses|flagProtects), set))
+	})
+	return m.bytes()
+}
+
+func (m *nlMsg) rate(r wlan.Rate) {
+	m.attr32(rate32, uint32(r.Speed))
+	if r.Speed < 1<<16 {
+		m.attr16(rate16, uint16(r.Speed))
+	}
+	coding, streams := []byte{byte(r.Coding)}, []byte{byte(r.Streams)}
+	switch r.Kind {
+	case wlan.RateHT:
+		m.attr(rateMCS, []byte{byte(r.Coding + 8*(r.Streams-1))})
+	case wlan.RateVHT:
+		m.attr(rateVHT, coding)
+		m.attr(rateVHTStreams, streams)
+	case wlan.RateHE:
+		m.attr(rateHE, coding)
+		m.attr(rateHEStreams, streams)
+		m.attr(rateHEPause, []byte{map[int]byte{16: 1, 32: 2}[r.Pause]})
+		twice := byte(0)
+		if r.Twice {
+			twice = 1
+		}
+		m.attr(rateHETwice, []byte{twice})
+	}
+	if wide := map[int]uint16{40: 3, 80: 8, 160: 10}[r.Width]; wide != 0 {
+		m.attr(wide, nil)
+	}
+	if r.Pause == 4 {
+		m.attr(rateShort, nil)
+	}
 }
 
 func (w *wifi) network(n *wlan.Network, seq, pid uint32) []byte {

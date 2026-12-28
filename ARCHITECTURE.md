@@ -94,6 +94,8 @@ Linux fd table, file descriptions/refcounts, inode/dentry ve mount namespace'e u
 
 VirtIO transport ve device core; block/net/rng ilk, GPU sonra. MMIO/PCI ve device features doğru negotiation, bounded descriptor validation, memory ordering, timeout/reset. Ağ: Ethernet/ARP, IPv4, ICMP, UDP, TCP; DNS userspace, IPv6 ve gelişmiş netlink/socket özellikleri uyumlulukla artırılır. TLS kullanıcı alanında, crypto/rng kaynakları güvenli seed gerektirir.
 
+Ses (`kernel/hda`, `kernel/linux`): sürücü yalnız donanım tamponunu besler; karıştırma çekirdekte, normal goroutine'dedir ve Linux'un ALSA arayüzünden başka bir arayüz sunulmaz. ACPI (`kernel/aml`, `kernel/acpi`, x86-64): firmware'in bayt kodu güvenilmeyen girdidir; yorumlayıcı adım, derinlik ve bellek sınırıyla çalışır, donanıma yalnız ilan edilen bölgeler üzerinden erişir. Pil, şarj ve kapak standart `/sys/class/power_supply` ve evdev ile görünür.
+
 ## 8. Security ve hata modeli
 
 EL0→EL1: untrusted syscall arguments, arithmetic overflow, buffer ranges, user copy, pointer race, use-after-close, credentials, fd rights, signal authorization, resource limits. MMU ve supervisor permissions ile kernel/user izolasyonu; kernel code W^X, NX, guard pages, kontrollü riski olan unsafe/Assembly. Kernel crash bütün sistem hatası olabilir; modüler monolitik tasarım driver izolasyonunu mikroçekirdek gibi garanti etmez. Hard real-time/GC-free iddiası yok. User process hatası başka process/kernel'i çökertmemeli; fuzz/adversarial guest testleri zorunlu.

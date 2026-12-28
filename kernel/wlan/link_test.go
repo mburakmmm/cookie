@@ -24,7 +24,7 @@ func fastNetwork() Network {
 func TestLink(t *testing.T) {
 	all := func(int) int { return 160 }
 	n := fastNetwork()
-	l := n.link(all)
+	l := n.link(all, false)
 	if l.Width != 160 || l.Centre != 114 || !l.VHT || l.Codings != [2]uint16{0x3ff, 0x3ff} || l.Short != 15 || l.Length != 7 || l.Spacing != 5 || !l.LDPC || !l.STBC || !l.Guard ||
 		l.Queues != [4]Queue{{15, 1023, 7, 0}, {15, 1023, 3, 0}, {7, 15, 2, 94}, {3, 7, 2, 47}} {
 		t.Errorf("%+v", l)
@@ -63,7 +63,7 @@ func TestLink(t *testing.T) {
 				return 80
 			}
 		}
-		if l := n.link(widest); l.Width != c.width || l.Centre != c.centre || l.VHT != c.vht || l.VHT && l.Width == 20 && l.Codings[1] != 0x1ff {
+		if l := n.link(widest, true); l.Width != c.width || l.Centre != c.centre || l.VHT != c.vht || l.VHT && l.Width == 20 && l.Codings[1] != 0x1ff {
 			t.Errorf("%s: %+v", c.name, l)
 		}
 	}
@@ -82,7 +82,71 @@ func TestLink(t *testing.T) {
 	}
 }
 
+// newNetwork is fastNetwork with 802.11ax.
+func newNetwork() Network {
+	n := fastNetwork()
+	n.Elements = append(n.Elements, "\xff\x26\x23"+"\x0d\x01\x08\x9a\x40\x00"+"\x0c\x70\x4c\x89\xfd\xdb\x83\x9c\x11\x10\x00"+"\xfa\xff\xfe\xff\xfa\xff\xfd\xff"+
+		"\x79\x1c\xc7\x71\x1c\xc7\x71\x1c"+"\xc7\x71\x1c"...)
+	n.Elements[len(fastNetwork().Elements)+1] = byte(len(n.Elements) - len(fastNetwork().Elements) - 2)
+	n.Elements = append(n.Elements, "\xff\x07\x24\xf4\x3f\x00\x19\xfc\xff"...)
+	n.Elements = append(n.Elements, "\xff\x0e\x26\x00\x03\xa4\x08\x27\xa5\x09\x42\x43\x0a\x62\x32\x0b"...)
+	return n
+}
+
+func TestNewest(t *testing.T) {
+	all := func(int) int { return 160 }
+	n := newNetwork()
+	if n.link(all, false).HE != nil {
+		t.Error("what the card does not know")
+	}
+	l := n.link(all, true)
+	h := l.HE
+	if h == nil || h.Codings != [2][2]uint16{{0xfff, 0xfff}, {0xfff, 0xfff}} || h.Colour != 0x19 || h.Pause != 4 || h.Guard != 0x3ff || !h.Padded || h.MAC[3] != 0x9a || h.PHY[6] != 0x83 {
+		t.Fatalf("%+v", h)
+	}
+	if *h.Together != [4]Together{{7, 10, 7, 9}, {4, 10, 3, 8}, {3, 4, 2, 10}, {2, 3, 2, 11}} && *h.Together != [4]Together{{5, 10, 7, 9}, {4, 10, 3, 8}, {3, 4, 2, 10}, {2, 3, 2, 11}} {
+		t.Errorf("%+v", h.Together)
+	}
+	if h.Padding != [2][5][2]uint8{{{7, 0}, {7, 0}, {7, 0}, {7, 0}, {7, 7}}, {{7, 0}, {7, 0}, {7, 0}, {7, 0}, {7, 7}}} {
+		t.Errorf("%v", h.Padding)
+	}
+	if l.Longest != 11454 {
+		t.Error(l.Longest)
+	}
+	// What we say about ourselves is read in the same way.
+	found := 0
+	elements(l.abilities(), func(id byte, d []byte) {
+		if id != elementExtra {
+			return
+		}
+		found++
+		me := readHE(d[1:], []byte{0, 0, 0, 0, 0, 0}, nil)
+		if me == nil || me.Codings != h.Codings || me.Padding != [2][5][2]uint8{{{7, 7}, {7, 7}, {7, 0}, {7, 0}, {7, 7}}, {{7, 7}, {7, 7}, {7, 0}, {7, 0}, {7, 7}}} {
+			t.Errorf("%+v", me)
+		}
+	})
+	if found != 1 {
+		t.Error("we do not say that we know it")
+	}
+	h.PHY[6], h.PHY[9] = 0, 1<<6
+	caps := append(append(h.MAC[:], h.PHY[:]...), 0xfe, 0xff, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff)
+	op := []byte{0, 0, 0, 0, 0, 0}
+	if x := readHE(caps, op, nil); x == nil || x.Padding[1][2] != [2]uint8{0, 7} || x.Codings != [2][2]uint16{{0xfff, 0}, {0, 0}} || x.Together != nil {
+		t.Errorf("%+v", x)
+	}
+	for i := range caps {
+		readHE(caps[:i], op, nil)
+	}
+	n.Elements = append(n.Elements[:0:0], newNetwork().Elements...)
+	n.Elements = n.Elements[:len(fastNetwork().Elements)+2+30] // broken off
+	if n.link(all, true).HE != nil {
+		t.Error("half of it is enough")
+	}
+}
+
 func FuzzLink(f *testing.F) {
+	f.Add(newNetwork().Elements, uint8(128))
+	f.Add(newNetwork().Elements, uint8(9))
 	f.Add(fastNetwork().Elements, uint8(128))
 	f.Add(fastNetwork().Elements, uint8(9))
 	f.Add(fastNetwork().Elements, uint8(63))
@@ -95,7 +159,7 @@ func FuzzLink(f *testing.F) {
 			}
 			return 0
 		}
-		l := n.link(allowed)
+		l := n.link(allowed, true)
 		if d := max(l.Centre-n.Channel, n.Channel-l.Centre); l.Width > 20 && (d > l.Width/10-2 || d%4 != 2 || allowed(n.Channel) == 0) {
 			t.Fatalf("%+v", l)
 		}

@@ -42,6 +42,7 @@ type openFile struct {
 	asyncOwner *asyncState // F_SETOWN / O_ASYNC (async.go)
 	pipe       *pipe
 	blk        *blockDev // a block device (kind fileInode, blkfile.go)
+	blkExcl    bool      // opened with O_EXCL
 	pathOnly   bool
 	counted    bool   // counted in ino.openCount (open): uncounted at the last close
 	path       string // resolved name at open (for /proc/<pid>/fd)
@@ -142,7 +143,7 @@ func (f *openFile) release() {
 	}
 	f.closeInode()
 	if f.blk != nil {
-		f.blk.closed(f.flags&oAccmode != oRDONLY)
+		f.blk.closed(f.flags&oAccmode != oRDONLY, f.blkExcl)
 	}
 	if f.k != nil && f.flags&oAsync != 0 {
 		delete(f.k.async, f)
