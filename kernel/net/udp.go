@@ -21,6 +21,7 @@ type UDPConn struct {
 	peer    Addr
 	bound   bool
 	conn    bool
+	src     IP // of a connected one that is bound to none
 	q       []datagram
 	qbytes  int
 	closed  bool
@@ -90,7 +91,7 @@ func (c *UDPConn) Connect(a Addr) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if a.IP.IsZero() && a.Port == 0 { // AF_UNSPEC: disconnect
-		c.conn = false
+		c.conn, c.src = false, IP{}
 		return nil
 	}
 	if !c.V6 && !a.IP.Is4() {
@@ -99,12 +100,18 @@ func (c *UDPConn) Connect(a Addr) error {
 	if c.V6Only && a.IP.Is4() {
 		return ErrNetUnreach
 	}
+	// Programs ask with this, without sending, which way there is and from
+	// which address (C libraries sort a name's addresses so).
+	src, ok := s.srcFor(a.IP)
+	if !ok && !a.IP.IsZero() {
+		return ErrNetUnreach
+	}
 	if !c.bound {
 		if err := c.bindLocked(c.anyAddr()); err != nil {
 			return err
 		}
 	}
-	c.peer, c.conn = a, true
+	c.peer, c.conn, c.src = a, true, src
 	return nil
 }
 
@@ -187,7 +194,16 @@ func (c *UDPConn) Readable() bool {
 }
 
 // LocalAddr / PeerAddr for getsockname / getpeername.
-func (c *UDPConn) LocalAddr() Addr { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.local }
+func (c *UDPConn) LocalAddr() Addr {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	a := c.local
+	if c.conn && a.IP.IsZero() && !c.src.IsZero() {
+		a.IP = c.src
+	}
+	return a
+}
+
 func (c *UDPConn) PeerAddr() (Addr, bool) {
 	c.s.mu.Lock()
 	defer c.s.mu.Unlock()

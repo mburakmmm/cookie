@@ -263,6 +263,18 @@ func TestIPv6(t *testing.T) {
 	if err := a.NewTCP6().Connect(Addr{IP: From16([]byte{0x20, 1, 0xd, 0xb8, 15: 1}), Port: 80}); !errors.Is(err, ErrNetUnreach) {
 		t.Fatalf("global without a router: %v", err)
 	}
+	// The same with UDP, though nothing is sent; and it tells which address
+	// it would use, until it is let go.
+	u := a.NewUDP6()
+	if err := u.Connect(Addr{IP: From16([]byte{0x20, 1, 0xd, 0xb8, 15: 1}), Port: 80}); !errors.Is(err, ErrNetUnreach) {
+		t.Fatalf("UDP, global without a router: %v", err)
+	}
+	if err := u.Connect(Addr{IP: lla(b), Port: 80}); err != nil || u.LocalAddr().IP != lla(a) {
+		t.Fatalf("UDP connect: %v, from %v", err, u.LocalAddr().IP)
+	}
+	if u.Connect(Addr{}); !u.LocalAddr().IP.IsZero() {
+		t.Fatalf("after letting go: %v", u.LocalAddr().IP)
+	}
 }
 
 // A Router Advertisement: default router, on-link prefix and a SLAAC

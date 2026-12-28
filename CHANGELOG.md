@@ -7,9 +7,15 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
-- **Work in progress (x86-64):** the kernel starts Intel's Wi-Fi 6 card
-  AX200 and finds the networks around, tried on the real card. It has the
-  code to join one with WPA2, but nothing uses it yet.
+- **Work in progress (x86-64):** the kernel drives Intel's Wi-Fi 6 card
+  AX200: it finds the networks around and joins one with WPA2. Tried on the
+  real card: address by DHCP, downloads from the internet at 18 Mbit/s (it
+  uses the old rates, up to 54 Mbit/s). Nothing in the system can ask for a
+  network yet.
+- **Fixed:** connecting a UDP socket to where there is no way failed only
+  when sending. Programs use this to choose among a name's addresses, and
+  took IPv6 in networks that have it only inside. The socket now also tells
+  the address that it would send from.
 
 ## 0.1.9
 
