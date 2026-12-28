@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"cookie/kernel/hid"
 )
 
 func unhex(s string) []byte {
@@ -25,14 +27,15 @@ var (
 
 func reports(desc []byte, in ...string) string {
 	var s strings.Builder
-	h := &hid{old: map[*hidField][]int32{}, emit: func(t, c uint16, v int32) {
+	h := &hidDev{old: map[*hid.Field][]int32{}, emit: func(t, c uint16, v int32) {
 		if t != evMsc {
 			fmt.Fprintf(&s, "%d/%d/%d ", t, c, v)
 		}
 	}}
-	h.fields, h.numbered = hidParse(desc)
+	parsed := hid.Parse(desc)
+	h.fields, h.numbered = parsed.Fields, parsed.Numbered
 	for i := range h.fields {
-		h.old[&h.fields[i]] = make([]int32, h.fields[i].count)
+		h.old[&h.fields[i]] = make([]int32, h.fields[i].Count)
 	}
 	for _, r := range in {
 		h.report(unhex(r))
@@ -73,11 +76,12 @@ func FuzzDescriptors(f *testing.F) {
 	f.Add(mouseDesc, []byte("\x02\x01\xff\x0f\x00\x01"))
 	f.Fuzz(func(t *testing.T, desc, rep []byte) {
 		parseConfig(desc)
-		h := &hid{old: map[*hidField][]int32{}, emit: func(uint16, uint16, int32) {}}
-		h.fields, h.numbered = hidParse(desc)
+		h := &hidDev{old: map[*hid.Field][]int32{}, emit: func(uint16, uint16, int32) {}}
+		parsed := hid.Parse(desc)
+		h.fields, h.numbered = parsed.Fields, parsed.Numbered
 		for i := range h.fields {
-			resolution(&h.fields[i])
-			h.old[&h.fields[i]] = make([]int32, h.fields[i].count)
+			h.fields[i].Resolution()
+			h.old[&h.fields[i]] = make([]int32, h.fields[i].Count)
 		}
 		if h.longest() > 4096 {
 			t.Error("a report too long")

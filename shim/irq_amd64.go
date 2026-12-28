@@ -14,6 +14,7 @@ import (
 const (
 	vecUART     = 0x30
 	vecPS2      = 0x31
+	vecLine     = 0x32
 	vecDev      = 0x40 // + index in devs (maxDevs of them)
 	vecTimer    = 0xec
 	vecWake     = 0xf0
@@ -36,6 +37,7 @@ var (
 	lapicMul uint64  // timer ticks per TSC tick, 24 fractional bits
 	eoiVA    uintptr // of the EOI register; 0: x2APIC (entry_amd64.s)
 	uartIRQ  bool
+	uartGSI  uint32
 )
 
 // timerArm sets this CPU's timer to the TSC value at, timerDisarm turns it
@@ -212,6 +214,7 @@ func irqInit() uintptr {
 	}
 	if ioapic.Base != 0 {
 		uartRxIRQEnable(false)
+		uartGSI = uart.gsi
 		uartIRQ = ioapic.Route(uart.gsi, vecUART, uart.level, uart.low, lapic.ID())
 	}
 	if uartIRQ {
@@ -273,6 +276,9 @@ func vector(b *cpuBlock, v uint32) {
 		wakePending = true
 	case v == vecPS2:
 		ps2IRQ()
+		wakePending = true
+	case v == vecLine:
+		lineIRQ()
 		wakePending = true
 	case devIRQ(v):
 		wakePending = true

@@ -195,3 +195,18 @@ func (a *IO) Route(gsi uint32, vector uint8, level, low bool, cpu uint32) bool {
 	a.wr(0x10+2*i, v)
 	return true
 }
+
+// Mask holds interrupt gsi back, which Route has routed; Unmask lets it
+// through again.
+//
+//go:nosplit
+func (a *IO) Mask(gsi uint32) {
+	r := 0x10 + 2*(gsi-a.First)
+	a.wr(r, a.rd(r)|lvtMasked)
+}
+
+//go:nosplit
+func (a *IO) Unmask(gsi uint32) {
+	r := 0x10 + 2*(gsi-a.First)
+	a.wr(r, a.rd(r)&^lvtMasked)
+}

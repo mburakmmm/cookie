@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -408,6 +409,7 @@ func input() {
 			}
 			fmt.Println("event", e.typ, e.code, e.val)
 		}
+		slots(fd)
 		fmt.Println("repeated", reps > 5, "same for a second reader", len(read(fd2, 20*time.Millisecond)) == len(evs))
 		_, _, e1 := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd2), 0x40044590, 1)
 		_, _, e2 := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), 0x40044590, 1)
@@ -422,6 +424,22 @@ func input() {
 		_, err = syscall.Read(fd2, make([]byte, 24))
 		fmt.Println("revoke", e1 == 0, "then", name(err), ioc(fd2, 0x80044501, make([]byte, 4)))
 		syscall.Close(fd2)
+	}
+}
+
+// slots: where the fingers of a touch device are (EVIOCGMTSLOTS).
+func slots(fd int) {
+	for _, axis := range []uint32{0x39, 0x35, 0x36, 0x30, 0x2f, 0} {
+		for _, n := range []uintptr{4 + 4*20, 4 + 4*2, 4, 2} {
+			b := bytes.Repeat([]byte{0xee}, 128)
+			le.PutUint32(b, axis)
+			r, e := iocN(fd, 2<<30|n<<16|'E'<<8|0x0a, b)
+			fmt.Printf("slots %#x %d: %d %s %x\n", axis, n, r, e, b[4:92])
+		}
+	}
+	b := make([]byte, 24)
+	for _, axis := range []uintptr{0x2f, 0x35, 0x39} {
+		fmt.Printf("axis %#x: %s %x\n", axis, ioc(fd, 2<<30|24<<16|'E'<<8|(0x40+axis), b), b)
 	}
 }
 

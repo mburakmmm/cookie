@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"cookie/kernel/hid"
 	"cookie/kernel/linux"
 )
 
@@ -50,16 +51,16 @@ var hidConsumer = map[uint32]uint16{0x30: 116, 0x32: 142, 0x40: 139, 0x6f: 225, 
 	0xe2: 113, 0xe9: 115, 0xea: 114, 0x183: 171, 0x18a: 155, 0x192: 140, 0x194: 144, 0x221: 217, 0x223: 172, 0x224: 158, 0x225: 159, 0x226: 128, 0x227: 173, 0x22a: 156}
 
 // evCode is the event of a usage.
-func evCode(f *hidField, u uint32) (typ, code uint16, ok bool) {
+func evCode(f *hid.Field, u uint32) (typ, code uint16, ok bool) {
 	id := u & 0xffff
 	switch u >> 16 {
 	case pageDesktop:
 		switch {
-		case id >= 0x30 && id <= 0x35 && f.relative:
+		case id >= 0x30 && id <= 0x35 && f.Relative:
 			return evRel, uint16(id - 0x30), true
 		case id >= 0x30 && id <= 0x35:
 			return evAbs, uint16(id - 0x30), true
-		case id == 0x38 && f.relative:
+		case id == 0x38 && f.Relative:
 			return evRel, relWheel, true
 		case id >= 0x81 && id <= 0x83:
 			return evKey, [...]uint16{116, 142, 143}[id-0x81], true
@@ -72,12 +73,12 @@ func evCode(f *hidField, u uint32) (typ, code uint16, ok bool) {
 		if id == 0 || id > 16 {
 			return
 		}
-		if f.app == pageDesktop<<16|1 || f.app == pageDesktop<<16|2 {
+		if f.App == pageDesktop<<16|1 || f.App == pageDesktop<<16|2 {
 			return evKey, uint16(btnMouse + id - 1), true
 		}
 		return evKey, uint16(btnMisc + id - 1), true
 	case pageConsumer:
-		if id == 0x238 && f.relative {
+		if id == 0x238 && f.Relative {
 			return evRel, relHWheel, true
 		}
 		if c := hidConsumer[id]; c != 0 {
@@ -91,12 +92,12 @@ func evCode(f *hidField, u uint32) (typ, code uint16, ok bool) {
 	return
 }
 
-type hid struct {
+type hidDev struct {
 	d        *Device
 	f        *Interface
-	fields   []hidField
+	fields   []hid.Field
 	numbered bool
-	old      map[*hidField][]int32
+	old      map[*hid.Field][]int32
 	emit     func(typ, code uint16, value int32)
 	out      map[uint8][]byte // output reports as last sent
 }
@@ -123,8 +124,9 @@ func startHID(k *linux.Kernel, d *Device, f *Interface) error {
 	if err != nil {
 		return err
 	}
-	h := &hid{d: d, f: f, old: map[*hidField][]int32{}, out: map[uint8][]byte{}}
-	h.fields, h.numbered = hidParse(b[:n])
+	h := &hidDev{d: d, f: f, old: map[*hid.Field][]int32{}, out: map[uint8][]byte{}}
+	parsed := hid.Parse(b[:n])
+	h.fields, h.numbered = parsed.Fields, parsed.Numbered
 	in := linux.InputDevice{Name: strings.TrimSpace(d.Maker + " " + d.Name), Phys: fmt.Sprintf("usb-0000:%s/input%d", d.path, f.Number),
 		Uniq: d.Serial, ID: [4]uint16{3, d.Vendor, d.Product, version}, Bits: map[int][]byte{}, Abs: map[int][5]int32{}}
 	if in.Name == "" {
@@ -133,12 +135,12 @@ func startHID(k *linux.Kernel, d *Device, f *Interface) error {
 	keyboard := false
 	for i := range h.fields {
 		f := &h.fields[i]
-		for j, u := range f.usages {
-			if f.variable && j >= f.count {
+		for j, u := range f.Usages {
+			if f.Variable && j >= f.Count {
 				break
 			}
 			typ, code, ok := evCode(f, u)
-			if !ok || f.output != (typ == evLed) {
+			if !ok || f.Feature || f.Output != (typ == evLed) {
 				continue
 			}
 			setBit(in.Bits, int(typ), int(code))
@@ -147,14 +149,14 @@ func startHID(k *linux.Kernel, d *Device, f *Interface) error {
 				setBit(in.Bits, evMsc, mscScan)
 				keyboard = keyboard || u>>16 == pageKeys
 			case typ == evAbs:
-				in.Abs[int(code)] = [5]int32{f.min, f.max, 0, 0, resolution(f)}
+				in.Abs[int(code)] = [5]int32{f.Min, f.Max, 0, 0, f.Resolution()}
 			case typ == evRel && code == relWheel:
 				setBit(in.Bits, evRel, relWheelHi)
 			case typ == evRel && code == relHWheel:
 				setBit(in.Bits, evRel, relHWHi)
 			}
 		}
-		h.old[f] = make([]int32, f.count)
+		h.old[f] = make([]int32, f.Count)
 	}
 	if in.Bits[evKey] == nil && in.Bits[evRel] == nil && in.Bits[evAbs] == nil {
 		return errors.New("usb: HID with nothing this kernel knows")
@@ -180,38 +182,17 @@ func startHID(k *linux.Kernel, d *Device, f *Interface) error {
 	return errors.New("usb: HID without an interrupt endpoint")
 }
 
-func (h *hid) longest() (n int) {
+func (h *hidDev) longest() (n int) {
 	for _, f := range h.fields {
-		if !f.output {
-			n = max(n, (f.bit+f.size*f.count+7)/8+1)
+		if !f.Output && !f.Feature {
+			n = max(n, (f.Bit+f.Size*f.Count+7)/8+1)
 		}
 	}
 	return min(n, 4096)
 }
 
-// resolution in units per mm, of a field that gives its length.
-func resolution(f *hidField) int32 {
-	mm := 0.0
-	switch f.unit {
-	case 0x11: // cm
-		mm = 10
-	case 0x13: // inch
-		mm = 25.4
-	}
-	for e := f.exp; e > 0; e-- {
-		mm *= 10
-	}
-	for e := f.exp; e < 0; e++ {
-		mm /= 10
-	}
-	if l := float64(f.pmax-f.pmin) * mm; l > 0 {
-		return int32(float64(int64(f.max)-int64(f.min))/l + 0.5)
-	}
-	return 0
-}
-
 // report turns one from the device into events.
-func (h *hid) report(b []byte) {
+func (h *hidDev) report(b []byte) {
 	id := uint8(0)
 	if h.numbered {
 		if len(b) == 0 {
@@ -222,26 +203,26 @@ func (h *hid) report(b []byte) {
 	any := false
 	for i := range h.fields {
 		f := &h.fields[i]
-		if f.output || f.report != id || len(b)*8 < f.bit+f.size*f.count {
+		if f.Output || f.Feature || f.Report != id || len(b)*8 < f.Bit+f.Size*f.Count {
 			continue
 		}
 		any = true
 		old := h.old[f]
-		if f.variable {
+		if f.Variable {
 			for j := range old {
-				v := f.value(b, j)
-				if f.min < f.max && !f.relative && (v < f.min || v > f.max) {
+				v := f.Value(b, j)
+				if f.Min < f.Max && !f.Relative && (v < f.Min || v > f.Max) {
 					continue // no value (HID 1.11 §5.10)
 				}
-				h.event(f, f.usage(j), v, old[j])
+				h.event(f, f.Usage(j), v, old[j])
 				old[j] = v
 			}
 			continue
 		}
-		now := make([]int32, f.count)
+		now := make([]int32, f.Count)
 		full := false
 		for j := range now {
-			now[j] = f.value(b, j)
+			now[j] = f.Value(b, j)
 			full = full || h.named(f, now[j]) == pageKeys<<16|1 // more keys than it can say
 		}
 		if full {
@@ -272,14 +253,14 @@ func has(l []int32, v int32) bool {
 }
 
 // named is the usage that value v of an array names; 0: none.
-func (h *hid) named(f *hidField, v int32) uint32 {
-	if i := int64(v) - int64(f.min); v <= f.max && i >= 0 && i < int64(len(f.usages)) {
-		return f.usages[i]
+func (h *hidDev) named(f *hid.Field, v int32) uint32 {
+	if i := int64(v) - int64(f.Min); v <= f.Max && i >= 0 && i < int64(len(f.Usages)) {
+		return f.Usages[i]
 	}
 	return 0
 }
 
-func (h *hid) event(f *hidField, u uint32, v, old int32) {
+func (h *hidDev) event(f *hid.Field, u uint32, v, old int32) {
 	typ, code, ok := evCode(f, u)
 	if !ok || typ == evLed {
 		return
@@ -302,30 +283,30 @@ func (h *hid) event(f *hidField, u uint32, v, old int32) {
 }
 
 // light switches one of the keyboard's lights.
-func (h *hid) light(typ, code uint16, value int32) error {
+func (h *hidDev) light(typ, code uint16, value int32) error {
 	if typ != evLed {
 		return nil
 	}
 	for i := range h.fields {
 		f := &h.fields[i]
-		if !f.output || !f.variable || f.size != 1 {
+		if !f.Output || !f.Variable || f.Size != 1 {
 			continue
 		}
-		for j := 0; j < f.count && j < len(f.usages); j++ {
-			if t, c, ok := evCode(f, f.usages[j]); !ok || t != evLed || c != code {
+		for j := 0; j < f.Count && j < len(f.Usages); j++ {
+			if t, c, ok := evCode(f, f.Usages[j]); !ok || t != evLed || c != code {
 				continue
 			}
 			n := 0
 			for _, g := range h.fields {
-				if g.output && g.report == f.report {
-					n = max(n, (g.bit+g.size*g.count+7)/8)
+				if g.Output && g.Report == f.Report {
+					n = max(n, (g.Bit+g.Size*g.Count+7)/8)
 				}
 			}
-			if h.out[f.report] == nil {
-				h.out[f.report] = make([]byte, n+1)
-				h.out[f.report][0] = f.report
+			if h.out[f.Report] == nil {
+				h.out[f.Report] = make([]byte, n+1)
+				h.out[f.Report][0] = f.Report
 			}
-			o, at := h.out[f.report], f.bit+j
+			o, at := h.out[f.Report], f.Bit+j
 			o[1+at/8] &^= 1 << (at % 8)
 			if value != 0 {
 				o[1+at/8] |= 1 << (at % 8)
@@ -333,7 +314,7 @@ func (h *hid) light(typ, code uint16, value int32) error {
 			if !h.numbered {
 				o = o[1:]
 			}
-			_, err := h.d.Control(0x21, 9, 2<<8|uint16(f.report), uint16(h.f.Number), o)
+			_, err := h.d.Control(0x21, 9, 2<<8|uint16(f.Report), uint16(h.f.Number), o)
 			return err
 		}
 	}

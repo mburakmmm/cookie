@@ -43,6 +43,9 @@ const (
 	synDropped     = 3
 	inputEventSize = 24
 	evdevQueue     = 1024 // events waiting for one client
+
+	absMTSlot, absMTFirst, absMTLast = 0x2f, 0x30, 0x3d
+	absMTTracking                    = 0x39
 )
 
 // inputMax: the highest code of each event type.
@@ -55,6 +58,9 @@ type inputDev struct {
 	bits    map[int][]byte
 	state   map[int][]byte // EV_KEY, EV_SW, EV_LED, EV_SND
 	abs     [0x40]int32
+	slots   [][absMTLast - absMTFirst + 1]int32 // what each finger's axes are
+	slot    int                                 // the one that is spoken of; abs has the one the clients know of
+	limit   int                                 // events of a packet
 	clients map[*evdevFile]bool
 	grab    *evdevFile
 	packet  []inputEvent // since the last SYN_REPORT
@@ -113,6 +119,20 @@ func (k *Kernel) AddInputDevice(d InputDevice) (emit func(typ, code uint16, valu
 			setBit(types, t, true)
 		}
 	}
+	mt := 0
+	for a := range d.Abs {
+		if a >= absMTFirst && a <= absMTLast {
+			mt++
+		}
+	}
+	if m, ok := d.Abs[absMTSlot]; ok && m[1] >= 0 && m[1] < 256 {
+		d.Abs[absMTTracking] = [5]int32{1: 0xffff} // (whatever the device says)
+		i.slots = make([][absMTLast - absMTFirst + 1]int32, m[1]+1)
+		for n := range i.slots {
+			i.slots[n][absMTTracking-absMTFirst] = -1
+		}
+	}
+	i.limit = 8 + len(d.Abs) - mt + mt*max(len(i.slots), 1) + ones(i.bits[evRel])
 	if i.bits[evRep] != nil {
 		i.rep = [2]uint32{250, 33}
 	}
@@ -215,6 +235,27 @@ func (i *inputDev) eventLocked(typ, code uint16, value int32) {
 			return
 		}
 	case evAbs:
+		if c == absMTSlot && i.slots != nil { // told only with something about the finger
+			if value >= 0 && int(value) < len(i.slots) {
+				i.slot = int(value)
+			}
+			return
+		}
+		if c >= absMTFirst && c <= absMTLast {
+			if i.slots == nil {
+				break // each packet tells all fingers
+			}
+			at := &i.slots[i.slot][c-absMTFirst]
+			if *at == value {
+				return
+			}
+			*at = value
+			if i.abs[absMTSlot] != int32(i.slot) {
+				i.abs[absMTSlot] = int32(i.slot)
+				i.add(evAbs, absMTSlot, int32(i.slot))
+			}
+			break
+		}
 		if i.abs[c] == value {
 			return
 		}
@@ -231,7 +272,7 @@ func (i *inputDev) eventLocked(typ, code uint16, value int32) {
 
 func (i *inputDev) add(typ, code uint16, value int32) {
 	i.packet = append(i.packet, inputEvent{typ: typ, code: code, value: value})
-	if len(i.packet) >= 8+len(i.d.Abs)+ones(i.bits[evRel]) && typ != evSyn { // no report in sight: Linux's limit
+	if len(i.packet) >= i.limit && typ != evSyn { // no report in sight: Linux's limit
 		i.packet = append(i.packet, inputEvent{value: 1})
 		i.flush()
 	}
@@ -511,6 +552,23 @@ func (c *evdevFile) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uin
 		b := make([]byte, 8)
 		copy(b, d.d.Props)
 		return out(b)
+	case nr == 0x0a: // EVIOCGMTSLOTS: an axis, of every finger
+		var b [4]byte
+		if k.copyInLocked(t.p, arg, b[:]) != nil {
+			return -EFAULT
+		}
+		c := le32(b[:])
+		if d.slots == nil || c < absMTFirst || c > absMTLast {
+			return -EINVAL
+		}
+		v := make([]byte, 4*max(min(len(d.slots), size/4-1), 0))
+		for n := 0; n < len(v)/4; n++ {
+			put32(v[4*n:], uint32(d.slots[n][c-absMTFirst]))
+		}
+		if k.copyOutLocked(t.p, arg+4, v) != nil {
+			return -EFAULT
+		}
+		return 0
 	case nr >= 0x18 && nr <= 0x1b: // EVIOCGKEY, GLED, GSND, GSW
 		typ := []int{evKey, evLed, evSnd, evSw}[nr-0x18]
 		if r := out(d.state[typ]); r < 0 {

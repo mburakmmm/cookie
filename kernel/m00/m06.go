@@ -17,6 +17,7 @@ import (
 	knet "cookie/kernel/net"
 	"cookie/kernel/ps2"
 	"cookie/kernel/screen"
+	"cookie/kernel/touchpad"
 	"cookie/kernel/usb"
 	"cookie/kernel/virtio"
 	"cookie/platform/i6300esb"
@@ -203,6 +204,11 @@ func attachDesktop(k *linux.Kernel) {
 		fmt.Fprintf(log, "[ps2] %v\n", err)
 	} else if ok {
 		k.UseDriver("ps2", ps2.Version)
+	}
+	if ok, err := touchpad.Start(k, log); ok && err != nil {
+		fmt.Fprintf(log, "[touchpad] %v\n", err)
+	} else if ok {
+		k.UseDriver("touchpad", touchpad.Version)
 	}
 	for n, d := range shim.Devices() {
 		if d.ID != virtio.DeviceInput {

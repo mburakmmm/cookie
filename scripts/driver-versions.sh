@@ -25,8 +25,9 @@ while read -r name dirs; do
 done <<'L'
 ahci kernel/ahci
 nvme kernel/nvme
-usb kernel/usb
+usb kernel/usb kernel/hid
 ps2 kernel/ps2
+touchpad kernel/touchpad kernel/hid
 screen kernel/screen
 intelnet kernel/intelnet
 iwx kernel/iwx kernel/wlan

@@ -20,7 +20,7 @@ MODS = ["virtio/virtio_mmio", "virtio/virtio_dma_buf", "gpu/drm/drm", "gpu/drm/d
         "gpu/drm/virtio/virtio-gpu", "virtio/virtio_input", "input/evdev", "block/virtio_blk"]
 if AMD64:  # no virtio-mmio there
     MODS.remove("virtio/virtio_mmio")
-DEVICES = ["-device", "virtio-rng-device", "-device", "virtio-gpu-device,xres=1280,yres=800", "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device", "-device", "virtio-tablet-device"]
+DEVICES = ["-device", "virtio-rng-device", "-device", "virtio-gpu-device,xres=1280,yres=800", "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device", "-device", "virtio-tablet-device", "-device", "virtio-multitouch-device"]
 
 
 def reference():
@@ -41,6 +41,18 @@ def reference():
                 subprocess.run(["xz", "-dc", os.path.join(ref, p)], stdout=f, check=True)
         os.unlink(ref + "/data.tar.xz")
     return ref
+
+
+def touch(q):
+    """Two fingers: down one after the other, one moves, both leave."""
+    ev = lambda kind, slot, **v: {"type": "mtt", "data": dict({"type": kind, "slot": slot, "tracking-id": 40 + slot, "axis": "x", "value": 0}, **v)}
+    at = lambda slot, x, y: [ev("data", slot, axis="x", value=x), ev("data", slot, axis="y", value=y)]
+    q.events(ev("begin", 0), *at(0, 1000, 2000))
+    q.events(ev("begin", 1), *at(1, 1000, 2000))
+    q.events(ev("update", 0), *at(0, 1000, 2000), ev("update", 1), *at(1, 1500, 2000))
+    q.events(ev("update", 1), *at(1, 1500, 2000))  # nothing new
+    q.events(ev("end", 0))
+    q.events(ev("begin", 3), *at(3, 9, 9))
 
 
 def boot(kind, out, prog):
@@ -94,7 +106,7 @@ def boot(kind, out, prog):
             if m := re.match(r"SCREEN (\w+)", line):
                 time.sleep(0.3)
                 q.shot("%s/%s-%s.png" % (out, kind, m[1]))
-            elif m := re.match(r"(INPUT|GRABBED) .*(Keyboard|Mouse|Tablet)", line):
+            elif m := re.match(r"(INPUT|GRABBED) .*(Keyboard|Mouse|Tablet|MultiTouch|Multitouch)", line):
                 time.sleep(0.2)
                 if m[2] == "Keyboard":
                     q.key("a")
@@ -103,6 +115,8 @@ def boot(kind, out, prog):
                         q.key("ret")
                 elif m[2] == "Mouse":
                     q.events({"type": "rel", "data": {"axis": "x", "value": 5}}, {"type": "rel", "data": {"axis": "y", "value": -7}})
+                elif m[2] != "Tablet":
+                    touch(q)
                 else:
                     q.move(400, 300, 1280, 800)
                     q.move(640, 300, 1280, 800)
