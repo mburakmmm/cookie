@@ -26,7 +26,7 @@ func (f *openFile) readyLocked() uint32 {
 		return r
 	case fileEpoll:
 		for _, it := range f.ep.items {
-			if it.f.refs > 0 && !it.off && it.f.readyLocked()&(it.events|epollErr|epollHup) != 0 {
+			if it.f.refs > 0 && !it.off && it.ready() != 0 {
 				return epollIn
 			}
 		}
@@ -48,7 +48,7 @@ func (f *openFile) readyLocked() uint32 {
 		return 0
 	case fileInotify:
 		return f.in.ready()
-	case fileLandlock:
+	case fileLandlock, fileFSContext:
 		return epollIn | epollOut | epollRdnorm | epollWrnorm
 	case fileNotify:
 		return f.notif.ready(f.k)
@@ -65,6 +65,9 @@ func (f *openFile) readyLocked() uint32 {
 		}
 		return f.pipe.ready(false) | f.pipe.ready(true)
 	case fileInode:
+		if f.ino.mq != nil {
+			return f.ino.mq.ready()
+		}
 		if i := f.ino; i.ver != nil && *i.ver != i.seen {
 			return epollIn | epollOut | epollErr | epollPri // (kernfs_generic_poll)
 		}
@@ -169,6 +172,9 @@ func (k *Kernel) poll(t *Thread, fds, nfds uint64, d time.Duration, left func(ti
 					rev = pollNval
 				} else {
 					rev = pollBits(e.f.readyLocked(), events)
+					if rev != 0 {
+						e.f.reported()
+					}
 				}
 			}
 			r[6], r[7] = byte(rev), byte(rev>>8)

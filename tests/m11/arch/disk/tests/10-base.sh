@@ -13,7 +13,7 @@ awk 'BEGIN { for (i = 0; i < 100000; i++) s += i * i; print s; printf "%.10f\n",
 echo 'int main' | grep -c main; printf 'b\na\nc\n' | sort | paste -sd, ; date -u -d @86400 +%F
 (ulimit -n 50; ulimit -n); id; whoami; getent passwd alpm | cut -d: -f1; getent group wheel | cut -d: -f1
 timeout 0.2 sleep 5; echo "timeout $?"; nice -n 5 nice; stdbuf -oL echo line; env -i A=1 env
-ps -o pid=,comm= -p 1; ps ax | wc -l | awk '{ print ($1 > 3) }'; pgrep -c bash | awk '{ print ($1 > 0) }'; free | awk 'NR == 2 { print ($2 > 0) }'
+ps -o pid=,comm= -p 1 | tr -s ' '; ps ax | wc -l | awk '{ print ($1 > 3) }'; pgrep -c bash | awk '{ print ($1 > 0) }'; free | awk 'NR == 2 { print ($2 > 0) }'
 lsblk -no NAME,TYPE | head -2; findmnt -no FSTYPE / /proc /sys/fs/cgroup; df --output=fstype / | tail -1
 echo "1/3" | python -c 'import sys, fractions, decimal; print(fractions.Fraction(sys.stdin.read().strip()) + 1)'
 openssl version | cut -d' ' -f1; echo abc | openssl dgst -sha3-256; openssl speed -seconds 1 sha256 2>/dev/null | wc -l

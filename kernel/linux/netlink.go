@@ -3,6 +3,7 @@ package linux
 import (
 	"encoding/binary"
 	"math/bits"
+	"slices"
 
 	knet "cookie/kernel/net"
 )
@@ -61,10 +62,30 @@ type netlinkSock struct {
 	proto  int
 	portID uint32
 	groups uint32
-	q      [][]byte // queued datagrams (one per reply or notification)
-	held   int      // bytes in q
-	lost   bool     // more than fits: the next recv says ENOBUFS
+	q      []nlDgram // queued datagrams (one per reply or notification)
+	held   int       // bytes in q
+	opts   uint32    // bit: the option of this number is on
+	filter []bpfInsn
+	lost   bool // more than fits: the next recv says ENOBUFS
 }
+
+// nlDgram is one datagram and who sent it: the kernel (port 0, nobody) or,
+// on the uevent sockets, a program.
+type nlDgram struct {
+	b     []byte
+	port  uint32
+	group uint32
+	cred  ucred
+}
+
+// Options of a netlink socket (SOL_NETLINK).
+const (
+	nlOptPktinfo, nlOptBroadcastError, nlOptNoEnobufs = 3, 4, 5
+	nlOptMemberships                                  = 9
+	nlOptCapAck, nlOptExtAck, nlOptStrict             = 10, 11, 12
+
+	nlmFCapped = 0x100
+)
 
 // nlNet is the kernel-side netlink state the stack does not keep.
 type nlNet struct {
@@ -149,7 +170,7 @@ func (n *netlinkSock) known() uint32 {
 		return genlGroups
 	}
 	if n.proto == netlinkUevent {
-		return 1
+		return ^uint32(0) // 1 is the kernel's; what the others carry is up to root's programs (udev)
 	}
 	return rtmgrpLink | rtmgrpIPv4Ifaddr | rtmgrpIPv4Route
 }
@@ -166,14 +187,34 @@ func (n *netlinkSock) member(group uint32, in bool) int64 {
 }
 
 // put queues a datagram; one that is not read must not take all memory.
-func (n *netlinkSock) put(d []byte) {
+func (n *netlinkSock) put(d []byte) { n.accept(nlDgram{b: d, cred: ucred{set: true}}) }
+
+func (n *netlinkSock) accept(d nlDgram) {
+	if n.filter != nil {
+		r := bpfRunOn(n.filter, nil, d.b)
+		if r == 0 {
+			return
+		}
+		d.b = d.b[:min(len(d.b), int(r))]
+	}
 	const most = 4 << 20
-	if n.held+len(d) > most {
-		n.lost = true
+	if n.held+len(d.b) > most {
+		n.lost = n.opts>>nlOptNoEnobufs&1 == 0
 		return
 	}
-	n.held += len(d)
+	n.held += len(d.b)
 	n.q = append(n.q, d)
+}
+
+func (n *netlinkSock) setopt(name, v int) int64 {
+	switch name {
+	case nlOptPktinfo, nlOptBroadcastError, nlOptNoEnobufs, nlOptCapAck, nlOptExtAck, nlOptStrict:
+		if n.opts &^= 1 << name; v != 0 {
+			n.opts |= 1 << name
+		}
+		return 0
+	}
+	return -ENOPROTOOPT
 }
 
 func (n *netlinkSock) ready() uint32 {
@@ -207,23 +248,28 @@ func (n *netlinkSock) recv(k *Kernel, t *Thread, f *openFile, s *socket, size, f
 	d := n.q[0]
 	if flags&msgPeek == 0 {
 		n.q = n.q[1:]
-		n.held -= len(d)
+		n.held -= len(d.b)
 	}
-	from := make([]byte, 12) // the kernel: port 0, no groups
+	from := make([]byte, 12) // the kernel: port 0
 	binary.LittleEndian.PutUint16(from, afNetlink)
-	if n.proto == netlinkUevent {
-		from[8] = 1
-	}
-	return d[:min(size, len(d))], from, len(d), 0
+	put32(from[4:], d.port)
+	put32(from[8:], d.group)
+	t.scmFrom = scm{cred: d.cred}
+	return d.b[:min(size, len(d.b))], from, len(d.b), 0
 }
 
 // send handles every request in b and queues the replies.
 func (n *netlinkSock) send(t *Thread, b []byte, to []byte) int64 {
-	if len(to) >= 12 && le32(to[4:]) != 0 {
-		return -EOPNOTSUPP // only the kernel (port 0) is reachable here
+	var port, groups uint32
+	if len(to) >= 12 {
+		port, groups = le32(to[4:]), le32(to[8:])
+	}
+	if port != 0 || groups != 0 {
+		return n.tell(t, b, port, groups)
 	}
 	if n.proto == netlinkUevent {
-		return -EOPNOTSUPP // (the kernel only tells; Linux lets root make messages up)
+		n.autobind(t.p.pid)
+		return int64(len(b)) // the kernel does not listen
 	}
 	n.autobind(t.p.pid)
 	for off := 0; off+16 <= len(b); {
@@ -237,6 +283,38 @@ func (n *netlinkSock) send(t *Thread, b []byte, to []byte) int64 {
 			n.k.nlRequest(t, n, b[off:off+l])
 		}
 		off += (l + 3) &^ 3
+	}
+	n.k.anyChangedLocked()
+	return int64(len(b))
+}
+
+// tell sends to other programs: to one by its port, to all in a group (as
+// udev does with what it knows about a device).
+func (n *netlinkSock) tell(t *Thread, b []byte, port, groups uint32) int64 {
+	if !t.cred.capIn(n.net.owner, capNetAdmin) {
+		return -EPERM
+	}
+	n.autobind(t.p.pid)
+	d := nlDgram{b: slices.Clone(b), port: n.portID, cred: ucred{t.p.pid, t.cred.UID, t.cred.GID, true}}
+	found := port == 0
+	if groups != 0 {
+		groups &= -groups // one group a message
+	}
+	for _, o := range n.k.nl.socks {
+		if o == n || o.proto != n.proto || o.net != n.net {
+			continue
+		}
+		if port != 0 && o.portID == port {
+			o.accept(d)
+			found = true
+		} else if o.groups&groups != 0 {
+			g := d
+			g.group = groups
+			o.accept(g)
+		}
+	}
+	if !found {
+		return -ECONNREFUSED
 	}
 	n.k.anyChangedLocked()
 	return int64(len(b))
@@ -298,8 +376,16 @@ func parseAttrs(b []byte) map[uint16][]byte {
 func (k *Kernel) nlErr(n *netlinkSock, req []byte, errno int64) {
 	body := make([]byte, 4, 20)
 	put32(body, uint32(int32(errno)))
-	body = append(body, req[:16]...)
-	n.put(newNlMsg(nlmsgError, 0, le32(req[8:]), n.portID, body).bytes())
+	flags := uint16(0)
+	if errno != 0 && n.opts>>nlOptCapAck&1 == 0 {
+		body = append(body, req...) // all of what was wrong
+	} else {
+		body = append(body, req[:16]...)
+		if n.opts>>nlOptCapAck&1 != 0 || errno == 0 && len(req) == 16 {
+			flags = nlmFCapped
+		}
+	}
+	n.put(newNlMsg(nlmsgError, flags, le32(req[8:]), n.portID, body).bytes())
 }
 
 // --- the model ---

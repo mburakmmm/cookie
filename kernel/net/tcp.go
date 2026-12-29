@@ -1160,6 +1160,14 @@ func (c *TCPConn) Queued() int {
 	return c.rbuf.len()
 }
 
+// Unacked is the number of bytes sent, or to be sent, that the other side has
+// not acknowledged (SIOCOUTQ).
+func (c *TCPConn) Unacked() int {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return c.sbuf.len()
+}
+
 // SetV6Only sets IPV6_V6ONLY; EINVAL once the socket is bound (Linux).
 func (c *TCPConn) SetV6Only(on bool) error {
 	c.s.mu.Lock()

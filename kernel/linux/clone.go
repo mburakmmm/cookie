@@ -87,7 +87,7 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 	c.fs, c.ns = t.fs, t.ns
 	c.mask = t.mask
 	c.alt = altStack{flags: ssDisable}
-	c.nice, c.affinity = t.nice, t.affinity
+	c.nice, c.ioprio, c.affinity = t.nice, t.ioprio, t.affinity
 	copy(c.name[:15], t.comm())
 	k.schedChanged(c)
 	if flags&cloneChildCleartid != 0 {
@@ -242,7 +242,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 	if flags&cloneChildCleartid != 0 {
 		ct.clearTID = ctid
 	}
-	ct.nice, ct.affinity = t.nice, t.affinity
+	ct.nice, ct.ioprio, ct.affinity = t.nice, t.ioprio, t.affinity
 	k.schedChanged(ct)
 	if flags&clonePidfd != 0 { // (there was room above)
 		put32(b[:], uint32(k.installPidfd(t, c, 0)))

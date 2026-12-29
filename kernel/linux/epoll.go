@@ -122,6 +122,10 @@ func (k *Kernel) sysEpollCreate1(t *Thread, flags int) int64 {
 		return -EINVAL
 	}
 	f := &openFile{k: k, kind: fileEpoll, flags: oRDWR, ep: &epollSet{items: map[epKey]*epItem{}}}
+	if k.epolls == nil {
+		k.epolls = map[*openFile]bool{}
+	}
+	k.epolls[f] = true
 	return t.p.fds.install(f, flags&oCloexec != 0)
 }
 
@@ -134,8 +138,10 @@ func (k *Kernel) sysEpollCtl(t *Thread, epfd, op, fd int, evp uint64) int64 {
 	if e.f.kind != fileEpoll || epfd == fd {
 		return -EINVAL
 	}
-	if o.f.kind == fileEpoll {
-		return -EINVAL // nested epoll is not provided in M03
+	if o.f.kind == fileEpoll && op == epollCtlAdd {
+		if o.f.reaches(e.f) || o.f.epDepth()+k.epAbove(e.f, 0) > 4 { // EP_MAX_NESTS
+			return -ELOOP
+		}
 	}
 	set := e.f.ep
 	var events uint32
@@ -152,6 +158,84 @@ func (k *Kernel) sysEpollCtl(t *Thread, epfd, op, fd int, evp uint64) int64 {
 	}
 	k.fileChangedLocked(e.f) // a waiter must re-evaluate the set
 	return 0
+}
+
+// reaches: is g in the set f, or in one of those in it?
+func (f *openFile) reaches(g *openFile) bool {
+	for _, it := range f.ep.items {
+		if it.f == g || it.f.kind == fileEpoll && it.f.refs > 0 && it.f.reaches(g) {
+			return true
+		}
+	}
+	return false
+}
+
+// epDepth: how many sets are nested in f, itself included.
+func (f *openFile) epDepth() int {
+	n := 0
+	for _, it := range f.ep.items {
+		if it.f.kind == fileEpoll && it.f.refs > 0 {
+			n = max(n, it.f.epDepth())
+		}
+	}
+	return n + 1
+}
+
+// epAbove: in how many sets, one in the other, f is.
+func (k *Kernel) epAbove(f *openFile, depth int) int {
+	most := 0
+	if depth > 5 {
+		return 0
+	}
+	for o := range k.epolls {
+		for _, it := range o.ep.items {
+			if it.f == f {
+				most = max(most, 1+k.epAbove(o, depth+1))
+			}
+		}
+	}
+	return most
+}
+
+// ready is what epoll_wait would report about it now.
+func (it *epItem) ready() uint32 {
+	r := it.f.readyLocked()
+	if r&epollIn != 0 {
+		r |= epollRdnorm
+	}
+	if r&epollOut != 0 {
+		r |= epollWrnorm
+	}
+	r &= it.events | epollErr | epollHup
+	if it.events&epollET != 0 && it.lastGen == it.f.edges() && r&^it.seen == 0 {
+		return 0 // no new edge since the last report
+	}
+	return r
+}
+
+// edges moves with every activity on f.
+func (f *openFile) edges() uint64 {
+	if f.kind == fileInode && f.ino.ver != nil {
+		return f.gen + *f.ino.ver
+	}
+	if f.kind == fileEpoll {
+		n := f.gen
+		for _, it := range f.ep.items {
+			if it.ready() != 0 {
+				n += it.f.edges() + 1
+			}
+		}
+		return n
+	}
+	return f.gen
+}
+
+// reported: somebody was told about f. That a table of mounts changed is
+// said once (mounts_poll).
+func (f *openFile) reported() {
+	if f.kind == fileInode && f.ino.verOnce {
+		f.ino.seen = *f.ino.ver
+	}
 }
 
 // ctl applies one EPOLL_CTL_* operation for (fd, f).
@@ -196,15 +280,15 @@ func (set *epollSet) collect(max int) (out [][2]uint64) {
 		if it.off {
 			continue
 		}
-		r := it.f.readyLocked()
-		if r&epollIn != 0 {
-			r |= epollRdnorm
-		}
-		if r&epollOut != 0 {
-			r |= epollWrnorm
-		}
-		r &= it.events | epollErr | epollHup
 		if it.events&epollET != 0 {
+			r := it.f.readyLocked()
+			if r&epollIn != 0 {
+				r |= epollRdnorm
+			}
+			if r&epollOut != 0 {
+				r |= epollWrnorm
+			}
+			r &= it.events | epollErr | epollHup
 			// An edge is new activity on the file (its generation moved: an
 			// I/O call, an eventfd write) or a readiness bit that was not
 			// there before (a FIN, data or send space arriving from the
@@ -212,13 +296,23 @@ func (set *epollSet) collect(max int) (out [][2]uint64) {
 			// later rise is an edge again.
 			rising := r &^ it.seen
 			it.seen &= r
-			if r == 0 || it.lastGen == it.f.gen && rising == 0 {
+			gen := it.f.edges()
+			if r == 0 || it.lastGen == gen && rising == 0 {
 				continue // no new edge since the last report
 			}
-			it.lastGen, it.seen = it.f.gen, r
-		} else if r == 0 {
+			it.lastGen, it.seen = gen, r
+		}
+		r := it.f.readyLocked()
+		if r&epollIn != 0 {
+			r |= epollRdnorm
+		}
+		if r&epollOut != 0 {
+			r |= epollWrnorm
+		}
+		if r &= it.events | epollErr | epollHup; r == 0 {
 			continue
 		}
+		it.f.reported()
 		if it.events&epollOneshot != 0 {
 			it.off = true
 		}
@@ -228,6 +322,22 @@ func (set *epollSet) collect(max int) (out [][2]uint64) {
 }
 
 func (k *Kernel) sysEpollPwait(t *Thread, epfd int, evs uint64, max, timeout int, sigmask, sigsize uint64) int64 {
+	d := time.Duration(-1)
+	if timeout >= 0 {
+		d = time.Duration(timeout) * time.Millisecond
+	}
+	return k.epollWait(t, epfd, evs, max, d, sigmask, sigsize)
+}
+
+func (k *Kernel) sysEpollPwait2(t *Thread, epfd int, evs uint64, max int, tsp, sigmask, sigsize uint64) int64 {
+	d, e := k.timeoutArg(t, tsp)
+	if e != 0 {
+		return e
+	}
+	return k.epollWait(t, epfd, evs, max, d, sigmask, sigsize)
+}
+
+func (k *Kernel) epollWait(t *Thread, epfd int, evs uint64, max int, timeout time.Duration, sigmask, sigsize uint64) int64 {
 	e := t.p.fds.fd[epfd]
 	if e == nil {
 		return -EBADF
@@ -249,7 +359,7 @@ func (k *Kernel) sysEpollPwait(t *Thread, epfd int, evs uint64, max, timeout int
 	}
 	var deadline time.Time
 	if timeout > 0 {
-		deadline = time.Now().Add(time.Duration(timeout) * time.Millisecond)
+		deadline = time.Now().Add(timeout)
 	}
 	for {
 		if got := e.f.ep.collect(max); len(got) > 0 {

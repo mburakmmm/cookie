@@ -12,6 +12,7 @@
 . "$(dirname "$0")/common.sh"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$LOGS/ext4crash-$stamp"; mkdir -p "$out"
+trap swept EXIT
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 after="${CRASH_AFTER:-20}"
 summary="$out/summary.txt"; : > "$summary"

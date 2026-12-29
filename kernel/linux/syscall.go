@@ -3,6 +3,7 @@ package linux
 import (
 	"crypto/rand"
 	"fmt"
+	"strings"
 	"time"
 
 	"cookie/shim"
@@ -13,6 +14,7 @@ const (
 	EPERM, ENOENT, ESRCH, EINTR, EIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN   = 1, 2, 3, 4, 5, 7, 8, 9, 10, 11
 	ENOMEM, EACCES, EFAULT, EEXIST, ENOTDIR, EINVAL, EMFILE, ENOTTY           = 12, 13, 14, 17, 20, 22, 24, 25
 	ERANGE, ENOSYS, ENAMETOOLONG, EOPNOTSUPP, ENODEV, ETIMEDOUT               = 34, 38, 36, 95, 19, 110
+	ESTALE                                                                    = 116
 	EBADFD, ENODATA, ENOMSG                                                   = 77, 61, 42
 	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY      = 6, 16, 18, 21, 27, 28, 29, 32, 39
 	ELOOP                                                                     = 40
@@ -44,6 +46,9 @@ func (k *Kernel) syscall(t *Thread) {
 			return
 		}
 		t.regs.SetResult(uint64(v))
+		if k.Trace != "" && (k.Trace == "*" || strings.Contains(t.p.name, k.Trace)) {
+			k.traceCall(t, nr, a, v)
+		}
 		if v < 0 && v >= -4095 {
 			k.abiGap(t, nr, int(-v), a)
 		}
@@ -338,6 +343,10 @@ func (k *Kernel) syscall(t *Thread) {
 		if v, replaced := k.sysExecve(t, a[0], a[1], a[2]); !replaced {
 			set(v)
 		}
+	case nrExecveat:
+		if v, replaced := k.sysExecveat(t, int(int32(a[0])), a[1], a[2], a[3], int(int32(a[4]))); !replaced {
+			set(v)
+		}
 	case nrWait4:
 		set(k.sysWait4(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3]))
 	case nrEventfd2:
@@ -346,6 +355,8 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysEpollCreate1(t, int(int32(a[0]))))
 	case nrEpollCtl:
 		set(k.sysEpollCtl(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3]))
+	case nrEpollPwait2:
+		set(k.sysEpollPwait2(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3], a[4], a[5]))
 	case nrEpollPwait:
 		set(k.sysEpollPwait(t, int(int32(a[0])), a[1], int(int32(a[2])), int(int32(a[3])), a[4], a[5]))
 	case nrSocket:
@@ -429,6 +440,18 @@ func (k *Kernel) syscall(t *Thread) {
 		}
 	case nrGetRobustList:
 		set(k.sysGetRobustList(t, int(int32(a[0])), a[1], a[2]))
+	case nrMqOpen:
+		set(k.sysMqOpen(t, a[0], int(int32(a[1])), uint32(a[2]), a[3]))
+	case nrMqUnlink:
+		set(k.sysMqUnlink(t, a[0]))
+	case nrMqSend:
+		set(k.sysMqSend(t, int(int32(a[0])), a[1], a[2], uint32(a[3]), a[4]))
+	case nrMqReceive:
+		set(k.sysMqReceive(t, int(int32(a[0])), a[1], a[2], a[3], a[4]))
+	case nrMqNotify:
+		set(k.sysMqNotify(t, int(int32(a[0])), a[1]))
+	case nrMqGetsetattr:
+		set(k.sysMqGetsetattr(t, int(int32(a[0])), a[1], a[2]))
 	case nrInotifyInit1:
 		set(k.sysInotifyInit(t, int(int32(a[0]))))
 	case nrInotifyAddWatch:
@@ -461,6 +484,26 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysSigqueue(t, tgidArg(t, int(int32(a[0]))), tgidArg(t, int(int32(a[1]))), int(int32(a[2])), a[3], true))
 	case nrSeccomp:
 		set(k.sysSeccomp(t, uint32(a[0]), uint32(a[1]), a[2]))
+	case nrOpenat2:
+		set(k.sysOpenat2(t, int(int32(a[0])), a[1], a[2], a[3]))
+	case nrOpenTree:
+		set(k.sysOpenTree(t, int(int32(a[0])), a[1], uint32(a[2])))
+	case nrMoveMount:
+		set(k.sysMoveMount(t, int(int32(a[0])), a[1], int(int32(a[2])), a[3], uint32(a[4])))
+	case nrFsopen:
+		set(k.sysFsopen(t, a[0], uint32(a[1])))
+	case nrFsconfig:
+		set(k.sysFsconfig(t, int(int32(a[0])), uint32(a[1]), a[2], a[3], int(int32(a[4]))))
+	case nrFsmount:
+		set(k.sysFsmount(t, int(int32(a[0])), uint32(a[1]), uint32(a[2])))
+	case nrFspick:
+		set(k.sysFspick(t, int(int32(a[0])), a[1], uint32(a[2])))
+	case nrMountSetattr:
+		set(k.sysMountSetattr(t, int(int32(a[0])), a[1], uint32(a[2]), a[3], a[4]))
+	case nrNameToHandleAt:
+		set(k.sysNameToHandleAt(t, int(int32(a[0])), a[1], a[2], a[3], uint32(a[4])))
+	case nrOpenByHandleAt:
+		set(k.sysOpenByHandleAt(t, int(int32(a[0])), a[1], int(a[2])))
 	case nrLandlockCreateRuleset:
 		set(k.sysLandlockCreateRuleset(t, a[0], a[1], uint32(a[2])))
 	case nrLandlockAddRule:
@@ -481,6 +524,12 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysSchedPolicy(t, nr, int(int32(a[0])), int(int32(a[1])), a[2]))
 	case nrSchedPrioMax, nrSchedPrioMin:
 		set(schedPrioLimit(int(int32(a[0])), nr == nrSchedPrioMax))
+	case nrKcmp:
+		set(k.sysKcmp(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3], a[4]))
+	case nrIoprioSet:
+		set(k.sysIoprio(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), true))
+	case nrIoprioGet:
+		set(k.sysIoprio(t, int(int32(a[0])), int(int32(a[1])), 0, false))
 	case nrGetpriority, nrSetpriority:
 		set(k.sysPriority(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), nr == nrSetpriority))
 	case nrGetcpu:

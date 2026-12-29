@@ -808,9 +808,7 @@ func (k *Kernel) cgRmdir(dir *inode) int64 {
 	return 0
 }
 
-// cgMount gives the root for a new mount of cgroup2, and takes its options.
-func (k *Kernel) cgMount(t *Thread, opts string) (*inode, int64) {
-	top := k.cgNSRoot(t.nss())
+func cgOptions(opts string) (map[string]bool, bool) {
 	set := map[string]bool{}
 	for _, o := range strings.Split(opts, ",") {
 		switch o {
@@ -818,10 +816,20 @@ func (k *Kernel) cgMount(t *Thread, opts string) (*inode, int64) {
 		case "nsdelegate", "favordynmods", "memory_localevents", "memory_recursiveprot", "memory_hugetlb_accounting", "pids_localevents":
 			set[o] = true
 		default:
-			return nil, -EINVAL
+			return nil, false
 		}
 	}
+	return set, true
+}
+
+// cgMount gives the root for a new mount of cgroup2, and takes its options.
+func (k *Kernel) cgMount(t *Thread, opts string) (*inode, int64) {
+	set, ok := cgOptions(opts)
+	if !ok {
+		return nil, -EINVAL
+	}
 	k.cgRoot()
+	top := k.cgNSRoot(t.nss())
 	if t.nss().cgroup == nil { // (others get what there is)
 		k.cgDelegate, k.cgOpts = set["nsdelegate"], ""
 		for _, o := range []string{"nsdelegate", "favordynmods", "memory_localevents", "memory_recursiveprot", "memory_hugetlb_accounting", "pids_localevents"} {
@@ -1092,12 +1100,15 @@ func (k *Kernel) cgDied(p *Process) {
 // the topmost group that says so). False: there was none left to kill.
 func (k *Kernel) cgKill(c *cgroup) bool {
 	var worst *Process
-	size := uint64(0)
+	size, total := int64(0), int64(ramPages())
+	if m := c.max / pageSize; m > 0 && m < uint64(total) {
+		total = int64(m)
+	}
 	for _, p := range c.members(true) {
 		if p.exiting || p.pending&bit(sigKILL) != 0 {
 			return true // one is on its way out already
 		}
-		if n := p.mm.pagesMapped.Load(); worst == nil || n > size {
+		if n, ok := p.badness(total); ok && (worst == nil || n > size) {
 			worst, size = p, n
 		}
 	}

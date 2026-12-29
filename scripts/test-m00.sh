@@ -6,6 +6,7 @@
 boots="${BOOTS:-10}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$LOGS/m00-$stamp"
+trap swept EXIT
 mkdir -p "$out"
 img="$BUILD/cookie-m00.img"
 [ -f "$img" ] || { echo "no image; run scripts/build.sh" >&2; exit 1; }

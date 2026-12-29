@@ -40,6 +40,11 @@ func runRootfs(tag string, cpio []byte, initPath string) { runRootfsWith(tag, cp
 func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.Kernel)) {
 	k := linux.New(os.Stdout, os.Stdout)
 	k.Cmdline = shim.Bootargs()
+	for _, w := range strings.Fields(k.Cmdline) {
+		if v, ok := strings.CutPrefix(w, "linux.trace="); ok {
+			k.Trace = v
+		}
+	}
 	if shim.EFIBooted() {
 		var v linux.EFIVars // nil interface: no runtime services
 		if shim.EFIAvailable() {

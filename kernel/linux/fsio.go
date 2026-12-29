@@ -19,6 +19,9 @@ func inodeSize(i *inode) int64 {
 	if i.x != nil {
 		return i.x.size
 	}
+	if i.mq != nil {
+		return mqFileSize
+	}
 	if i.mem != nil {
 		return int64(i.mem.size)
 	}
@@ -81,6 +84,9 @@ func (k *Kernel) writeAt(i *inode, off int64, b []byte) int64 {
 
 // setSize truncates or extends (with zeros) a regular file.
 func (k *Kernel) setSize(i *inode, size int64) int64 {
+	if i.mq != nil {
+		return 0
+	}
 	if i.x != nil {
 		if size > i.x.size { // extension: a hole, read as zeros
 			if i.x.fs.readOnly {
@@ -118,7 +124,7 @@ func maxFileSize(i *inode) int64 {
 // read-only mount (MS_RDONLY on that mount, as a read-only bind) or a
 // read-only file system.
 func roAt(m *mount, i *inode) bool {
-	return m != nil && m.flags&msRdonly != 0 || i.x != nil && i.x.fs.readOnly
+	return m != nil && (m.flags&msRdonly != 0 || m.superRO()) || i.x != nil && i.x.fs.readOnly
 }
 
 // fsKey identifies the file system of i (EXDEV checks, st_dev).

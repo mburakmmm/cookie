@@ -3,6 +3,12 @@ package linux
 // Linux/x86-64 syscall numbers (arch/x86/entry/syscalls/syscall_64.tbl).
 // Those asm-generic has no counterpart for are in compat_amd64.go.
 const (
+	nrExecveat, nrNameToHandleAt, nrOpenByHandleAt                                                                                                   = 322, 303, 304
+	nrIoprioSet, nrIoprioGet                                                                                                                         = 251, 252
+	nrKcmp                                                                                                                                           = 312
+	nrMqOpen, nrMqUnlink, nrMqSend, nrMqReceive, nrMqNotify, nrMqGetsetattr                                                                          = 240, 241, 242, 243, 244, 245
+	nrEpollPwait2                                                                                                                                    = 441
+	nrOpenTree, nrMoveMount, nrFsopen, nrFsconfig, nrFsmount, nrFspick, nrOpenat2, nrMountSetattr                                                    = 428, 429, 430, 431, 432, 433, 437, 442
 	nrLandlockCreateRuleset, nrLandlockAddRule, nrLandlockRestrictSelf                                                                               = 444, 445, 446
 	nrSeccomp                                                                                                                                        = 317
 	nrInotifyInit1, nrInotifyAddWatch, nrInotifyRmWatch                                                                                              = 294, 254, 255

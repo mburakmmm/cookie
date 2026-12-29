@@ -536,7 +536,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 			if r != 0 {
 				return r
 			}
-		} else if e.f.kind != fileInode || !e.f.ino.isReg() {
+		} else if e.f.kind != fileInode || !e.f.ino.isReg() || e.f.ino.mq != nil {
 			return -ENODEV // pipes, devices, directories: no mmap
 		}
 		if !e.f.readable() {
@@ -638,10 +638,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 		file.x.wshared = true // (after insert: settleShared looks for the mapping)
 	}
 	if m.lockFuture && prot != 0 {
-		if e := k.populate(m, at, at+n); e != 0 {
-			m.carve(at, at+n)
-			return -EAGAIN
-		}
+		k.populate(m, at, at+n) // (what is behind the end of the file cannot be, and is no error)
 	}
 	if flags&mapPopulate != 0 && prot != 0 {
 		for p := at; p < at+n; p += pageSize {

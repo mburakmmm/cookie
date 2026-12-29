@@ -62,6 +62,10 @@ type inode struct {
 	seq       map[string]int                             // stable getdents position of each entry
 	nextSeq   int
 	fdRef     *openFile      // /proc/<pid>/fd/N: a magic link to this open file (M07)
+	proc      *procOpts      // the root of a proc: how it was mounted
+	verOnce   bool           // that it changed is said once, not until it is read
+	named     string         // of a generated directory, which its parent does not list
+	barred    bool           // proc/PID: hidepid keeps the reader out
 	setOnce   bool           // written in one go, at offset 0 (uid_map)
 	nsKind    int            // the file of a namespace of this kind (ns.go)
 	nsObj     any            // and the namespace (nil inside: the first)
@@ -79,6 +83,7 @@ type inode struct {
 	released  bool           // tmpfs: no longer charged
 	watches   []*inWatch     // inotify.go
 	dents     []*dent        // the names it is open under
+	mq        *msgQueue      // of the mqueue file system
 	sealable  bool           // memfd (fileops.go)
 	seals     uint32
 }
@@ -108,6 +113,9 @@ func (k *Kernel) cross(m *mount, i *inode) (*mount, *inode, bool) {
 	covered := false
 	for i != nil {
 		top := k.mountAt[mkey{m, i}]
+		if top == nil && m != nil {
+			top = m.kids[i]
+		}
 		if top == nil {
 			break
 		}
@@ -156,8 +164,8 @@ func (v *vfs) link(dir *inode, name string, child *inode) {
 		dir.x.fs.fat.unreserve(dir, name) // linked: the entry itself keeps the slot
 	}
 	dirAppend(dir, name)
+	child.parent = dir
 	if child.isDir() {
-		child.parent = dir
 		dir.nlink++
 	}
 	dir.mtime, dir.ctime = wallNow(), wallNow()
@@ -242,7 +250,9 @@ type lookupReq struct {
 	path       string
 	follow     bool
 	wantParent bool
-	emptyOK    bool // AT_EMPTY_PATH
+	emptyOK    bool     // AT_EMPTY_PATH
+	resolve    int      // openat2's
+	from       *fsState // where "/" is, and with resolveBeneath the start
 }
 
 type lookupRes struct {
@@ -266,7 +276,11 @@ func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
 	}
 	var base *inode
 	var bm *mount
-	if strings.HasPrefix(rq.path, "/") {
+	rq.from = t.fsys()
+	if strings.HasPrefix(rq.path, "/") && rq.resolve&resolveInRoot == 0 {
+		if rq.resolve&resolveBeneath != 0 {
+			return lookupRes{}, -EXDEV
+		}
 		bm, base = t.fsys().rootM, t.fsys().root
 	} else if rq.dirfd == atFDCWD {
 		bm, base = t.fsys().cwdM, t.fsys().cwd
@@ -282,12 +296,21 @@ func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
 	}
 	if rq.path == "" {
 		if rq.emptyOK {
-			return lookupRes{ino: base, mnt: bm}, 0
+			r := lookupRes{ino: base, mnt: bm}
+			if e := p.fds.fd[rq.dirfd]; e != nil && e.f.dent != nil {
+				if r.was = e.f.dent.dir; !e.f.dent.gone {
+					r.at, r.name = e.f.dent.dir, e.f.dent.name
+				}
+			}
+			return r, 0
 		}
 		return lookupRes{}, -ENOENT
 	}
-	if !strings.HasPrefix(rq.path, "/") && !base.isDir() {
+	if (!strings.HasPrefix(rq.path, "/") || rq.resolve&resolveInRoot != 0) && !base.isDir() {
 		return lookupRes{}, -ENOTDIR
+	}
+	if rq.resolve&(resolveBeneath|resolveInRoot) != 0 {
+		rq.from = &fsState{root: base, rootM: bm}
 	}
 	return k.walkLocked(t, bm, base, rq.path, rq, 0)
 }
@@ -295,7 +318,10 @@ func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
 func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lookupReq, depth int) (lookupRes, int64) {
 	p := t.p
 	if strings.HasPrefix(path, "/") {
-		cm, cur = t.fsys().rootM, t.fsys().root
+		if rq.resolve&resolveBeneath != 0 || depth > 0 && rq.resolve&resolveNoXdev != 0 && cm != rq.from.rootM {
+			return lookupRes{}, -EXDEV
+		}
+		cm, cur = rq.from.rootM, rq.from.root
 	}
 	slashed := strings.HasSuffix(path, "/")
 	comps := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
@@ -318,16 +344,25 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 		if !permitted(t.cred, cur, mayExec, false) {
 			return lookupRes{}, -EACCES
 		}
+		if cur.barred {
+			return lookupRes{}, -EPERM
+		}
+		if c == ".." && rq.resolve&resolveBeneath != 0 && cur == rq.from.root && cm == rq.from.rootM {
+			return lookupRes{}, -EXDEV
+		}
 		if last && rq.wantParent {
 			res := lookupRes{parent: cur, pmnt: cm, mnt: cm, last: c, slashed: slashed}
 			switch c {
 			case ".":
 				res.ino = cur
 			case "..":
-				res.mnt, res.ino = k.dotdot(t.fsys(), cm, cur)
+				res.mnt, res.ino = k.dotdot(rq.from, cm, cur)
 			default:
 				if ch := k.child(p, cur, c); ch != nil {
 					res.mnt, res.ino, res.covered = k.cross(cm, ch)
+				}
+				if rq.resolve&resolveNoXdev != 0 && res.ino != nil && res.mnt != cm {
+					return lookupRes{}, -EXDEV
 				}
 				if cur.x != nil && cur.x.fs.fat != nil {
 					res.last = cur.x.fs.fat.entryName(cur, c) // the name as stored
@@ -354,7 +389,7 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 		case ".":
 			next = cur
 		case "..":
-			nm, next = k.dotdot(t.fsys(), cm, cur)
+			nm, next = k.dotdot(rq.from, cm, cur)
 		default:
 			if ch := k.child(p, cur, c); ch != nil {
 				nm, next, _ = k.cross(cm, ch)
@@ -362,6 +397,9 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 		}
 		if next == nil {
 			return lookupRes{}, -ENOENT
+		}
+		if nm != cm && rq.resolve&resolveNoXdev != 0 {
+			return lookupRes{}, -EXDEV
 		}
 		if next.isLink() && (!last || rq.follow || slashed) {
 			rest := strings.Join(comps[i+1:], "/")
@@ -382,7 +420,7 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 // followLocked continues the walk through symlink l found in dir (reached
 // through mount dm).
 func (k *Kernel) followLocked(t *Thread, dm *mount, dir, l *inode, rest string, rq lookupReq, depth int) (lookupRes, int64) {
-	if depth+1 > symlinkMax {
+	if depth+1 > symlinkMax || rq.resolve&resolveNoSymlinks != 0 || dm != nil && dm.flags&msNosymfollow != 0 {
 		return lookupRes{}, -ELOOP
 	}
 	l.atime = wallNow()
@@ -392,6 +430,9 @@ func (k *Kernel) followLocked(t *Thread, dm *mount, dir, l *inode, rest string, 
 		}
 	}
 	if l.fdRef != nil { // magic link: the open file itself, not its name
+		if e := rq.jump(dm, l.fdRef.mnt); e != 0 {
+			return lookupRes{}, e
+		}
 		if tg := k.magicTarget(l.fdRef); tg != nil {
 			if rest == "" {
 				res := lookupRes{ino: tg, mnt: l.fdRef.mnt}
@@ -418,6 +459,17 @@ func (k *Kernel) followLocked(t *Thread, dm *mount, dir, l *inode, rest string, 
 	return k.walkLocked(t, dm, dir, np, rq, depth+1)
 }
 
+// jump: a link of /proc/PID that is none in the tree (nd_jump_link).
+func (rq *lookupReq) jump(from, to *mount) int64 {
+	switch {
+	case rq.resolve&resolveNoMagiclinks != 0:
+		return -ELOOP
+	case rq.resolve&resolveNoXdev != 0 && from != to, rq.resolve&(resolveBeneath|resolveInRoot) != 0:
+		return -EXDEV
+	}
+	return 0
+}
+
 // dotdot is ".." of (m, cur): the (ch)root is its own parent; the root of
 // a mount leaves it for its mount point first.
 func (k *Kernel) dotdot(p *fsState, m *mount, cur *inode) (*mount, *inode) {
@@ -428,6 +480,9 @@ func (k *Kernel) dotdot(p *fsState, m *mount, cur *inode) (*mount, *inode) {
 		if m != nil && cur == m.root && m.parent != nil {
 			m, cur = m.parent, m.point
 			continue
+		}
+		if m != nil && cur == m.root {
+			return m, cur // of a tree that is attached nowhere
 		}
 		if cur.parent == nil || cur.parent == cur {
 			return m, cur // the top of the name space (outside a chroot)
@@ -470,6 +525,9 @@ func (k *Kernel) pathOf(p *fsState, m *mount, d *inode) (string, bool) {
 				break
 			}
 		}
+		if name == "" && par.dyn != nil {
+			name = d.named
+		}
 		if name == "" {
 			return "", false
 		}
@@ -493,6 +551,9 @@ func (k *Kernel) newChildLocked(t *Thread, dm *mount, dir *inode, name string, m
 	c := &t.cred
 	if roAt(dm, dir) {
 		return nil, -EROFS
+	}
+	if dm != nil && dm.by != nil && !(dm.by.knows(c.FSUID, false) && dm.by.knows(c.FSGID, true)) {
+		return nil, -EOVERFLOW // the file system could not say whose it is
 	}
 	if e := k.dirLoad(dir); e != 0 {
 		return nil, e

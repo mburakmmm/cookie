@@ -39,6 +39,7 @@ func defaultRlimits() rlimits {
 	}
 	r[rlimSTACK] = rlimit{stackSize, stackSize}
 	r[rlimNOFILE] = rlimit{maxFDs, maxFDs}
+	r[rlimMSGQUEUE] = rlimit{819200, 819200}
 	return r
 }
 

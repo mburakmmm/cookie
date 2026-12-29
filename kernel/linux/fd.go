@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"cookie/shim"
 	"crypto/rand"
 )
 
@@ -51,7 +52,9 @@ type openFile struct {
 	sfd        *signalfd // sigfd.go
 	notif      *scNotif  // seccomp's listener
 	rules      *llRules  // landlock.go
-	denied     uint32    // and what the domain it was opened in does not let it do
+	loose      *mntNS    // open_tree, fsmount: goes with the file unless it was attached
+	fsc        *fsContext
+	denied     uint32 // and what the domain it was opened in does not let it do
 	pidfd      *Process
 	in         *inotify
 	dent       *dent // where it was opened
@@ -124,6 +127,9 @@ func (t *fdTable) close(fd int) int64 {
 	if e.f.ino != nil && e.f.k != nil && e.f.k.locks != nil {
 		e.f.k.posixRelease(t, e.f.ino) // POSIX: any close drops the owner's locks
 	}
+	if e.f.ino != nil && e.f.ino.mq != nil {
+		e.f.ino.mq.forget(t)
+	}
 	e.f.release()
 	return 0
 }
@@ -158,6 +164,12 @@ func (f *openFile) release() {
 		f.k.ofdRelease(f) // flock and OFD locks belong to the description
 	}
 	f.closeInode()
+	if f.loose != nil {
+		f.k.dropLoose(f.loose)
+	}
+	if f.fsc != nil && f.fsc.made != nil {
+		f.k.dropLoose(f.fsc.made.ns)
+	}
 	if f.blk != nil {
 		f.blk.closed(f.flags&oAccmode != oRDONLY, f.blkExcl)
 	}
@@ -192,7 +204,9 @@ func (f *openFile) release() {
 			f.pipe.writers--
 		}
 		f.k.anyChangedLocked()
-	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify, fileLandlock:
+	case fileEpoll:
+		delete(f.k.epolls, f)
+	case fileEventfd, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify, fileLandlock, fileFSContext:
 		if f.in != nil {
 			f.in.closed(f.k)
 		}
@@ -371,6 +385,8 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 		return k.inotifyRead(t, f, buf, n)
 	case fileEpoll:
 		return -EINVAL
+	case fileFSContext:
+		return f.fsc.read(k, t, buf, n)
 	case fileSocket:
 		data, _, _, e := k.sockRecv(t, f, f.sock, int(min(n, 1<<20)), 0)
 		releaseFiles(t.scmIn) // read(2) drops passed descriptions
@@ -402,7 +418,9 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 			r = k.blkReadLocked(t, f.blk, f.off, buf, n)
 		} else {
 			k.prefetchLocked(f.ino, f.off, int64(n)) // the disk read without k.mu (pageio.go)
-			r = k.readInodeLocked(t, f.ino, f.off, buf, n)
+			if r = k.readInodeLocked(t, f.ino, f.off, buf, n); r > 0 {
+				accessed(f, f.ino)
+			}
 		}
 		if r > 0 {
 			k.fileEvent(f, inAccess)
@@ -477,6 +495,9 @@ func (k *Kernel) readInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64
 	if !ino.isReg() {
 		return -EINVAL
 	}
+	if ino.mq != nil {
+		ino.data = []byte(ino.mq.text(t))
+	}
 	b, e := k.readAt(ino, off, int64(n))
 	if e != 0 {
 		return e
@@ -487,7 +508,6 @@ func (k *Kernel) readInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64
 	if k.copyOutLocked(t.p, buf, b) != nil {
 		return -EFAULT
 	}
-	ino.atime = wallNow()
 	return int64(len(b))
 }
 
@@ -518,7 +538,7 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 // read-only volume, RLIMIT_FSIZE, the largest file of the file system).
 // fill supplies the bytes; it may be asked for fewer than n.
 func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fill func(b []byte) bool) int64 {
-	if off < 0 || n > ioMax || off+int64(n) < off {
+	if off < 0 || n > ioMax || off+int64(n) < off || ino.mq != nil {
 		return -EINVAL
 	}
 	if n == 0 {
@@ -683,7 +703,11 @@ func (k *Kernel) prw(t *Thread, e *fdEntry, buf, n uint64, off int64, write bool
 		return k.blkReadLocked(t, f.blk, off, buf, n)
 	}
 	k.prefetchLocked(f.ino, off, int64(n)) // the disk read without k.mu (pageio.go)
-	return k.readInodeLocked(t, f.ino, off, buf, n)
+	r := k.readInodeLocked(t, f.ino, off, buf, n)
+	if r > 0 {
+		accessed(f, f.ino)
+	}
+	return r
 }
 
 func (k *Kernel) sysLseek(t *Thread, fd int, off int64, whence int) int64 {
@@ -783,7 +807,7 @@ func (k *Kernel) openDevice(t *Thread, f *openFile, ino *inode) (chardev, int64)
 	switch {
 	case major == 1 && (minor == 3 || minor == 5 || minor == 7 || minor == 8 || minor == 9):
 		return memDev{int(minor)}, 0
-	case major == 5 && minor == 1: // /dev/console
+	case major == 5 && minor == 1, ino.rdev == serialRdev && shim.SerialPort(): // /dev/console, and the line behind it
 		return k.console, 0
 	case major == 5 && minor == 2:
 		return k.openPtmx(t)

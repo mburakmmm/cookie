@@ -57,7 +57,7 @@ func (n *netlinkSock) take() []byte {
 	}
 	d := n.q[0]
 	n.q = n.q[1:]
-	return d
+	return d.b
 }
 
 // rtnetlink as ip(8) and udhcpc's script use it: link dump, link up,

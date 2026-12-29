@@ -16,6 +16,8 @@ PAR="${PAR:-1}"
 _jobs=()
 _later=()
 
+trap swept EXIT # (common.sh)
+
 # spawn CMD...: run CMD, in the background when PAR > 1 (at most PAR at once).
 spawn() {
   if [ "$PAR" -le 1 ]; then "$@"; return; fi

@@ -23,6 +23,8 @@ def disk(path, only):
     if SYSTEMD:
         for f in sorted(os.listdir(top + "/units")):
             put.append((f"{top}/units/{f}", "/etc/systemd/system/" + f, 0o644))
+        put.append((top + "/systemd.sh", "/cookie/systemd.sh", 0o644))
+        l += ["mkdir /etc/systemd/system/default.target.wants", "symlink /etc/systemd/system/default.target.wants/cookie.service /etc/systemd/system/cookie.service"]
     with tempfile.TemporaryDirectory() as t:
         if only:
             open(t + "/only", "w").write(" ".join(only))
@@ -53,7 +55,7 @@ def boot(kind, out, only):
         S = subprocess.run(["bash", R + "/scripts/userland.sh"], check=True, capture_output=True, text=True, env=dict(os.environ, BUILD=B)).stdout.split()[-1]
         subprocess.run([sys.executable, "-I", R + "/scripts/mkcpio.py", cpio, "/init=" + R + "/tests/m11/arch/initramfs", "/bin/busybox=" + S + "/bin/busybox.static"]
                        + [f"/mods/{m}={ref}/mods/{m}" for m in os.listdir(ref + "/mods")], check=True)
-        args += ["-kernel", ref + "/Image", "-initrd", cpio, "-append", f"console={CON} rdinit=/init quiet go={init} "]
+        args += ["-kernel", ref + "/Image", "-initrd", cpio, "-append", f"console={CON} rdinit=/init quiet go={init} " + os.environ.get("KARGS", "")]
     else:
         args += ["-kernel", B + "/cookie-m00.img", "-append", f"boot root=/dev/vda rootfstype=ext4 rw init={init} " + os.environ.get("KARGS", "")]
         if AMD64:
@@ -86,6 +88,15 @@ def main():
     logs = {k: [l for l in v if not l.startswith("[time]")] for k, v in logs.items()}
     diff = [l for l in difflib.unified_diff(logs["linux"], logs["cookie"], "linux", "cookie", lineterm="", n=0) if not l.startswith(("---", "+++"))]
     print("\n".join(diff))
+    # What ran and did not work is no agreement.
+    bad = [f"{k}: {l}" for k, v in logs.items() for l in v if re.search(r"== STATUS .* status=(?!0$)", l)]
+    if not SYSTEMD:
+        ran = [l.split("== STATUS ")[1].split()[0] for l in logs["linux"] if "== STATUS " in l]
+        want = sorted(f for f in os.listdir(R + "/tests/m11/arch/disk/tests") if not only or f.split("-")[0] in only)
+        if ran != want:
+            bad.append(f"ran {ran}, not {want}")
+    if bad:
+        sys.exit("M11 arch BROKEN: " + "; ".join(bad))
     print(f"M11 {m10abi.ARCH} arch lines={len(logs['linux'])} differences={len(diff)}")
     sys.exit(bool(diff) or len(logs["linux"]) < 20)
 

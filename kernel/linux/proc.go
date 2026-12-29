@@ -26,29 +26,30 @@ type Process struct {
 	children        map[int]*Process
 
 	*fsState
-	ns         *nsSet
-	pidNS      *pidNS
-	cg         *cgroup // nil: the root
-	sid        int
-	ctty       *tty
-	rlim       rlimits
-	secure     bool // AT_SECURE: started through a set-user/group-ID image
-	execed     bool // has called execve (setpgid by the parent: EACCES)
-	execTime   time.Time
-	startTime  time.Time
-	reader     *Thread // the thread looking a path up last (/proc/thread-self)
-	deathSig   int     // PR_SET_PDEATHSIG
-	subreaper  bool    // PR_SET_CHILD_SUBREAPER
-	undumpable bool    // credentials changed (or set-id exec): /proc entries owned by root
-	persona    uint32  // personality(2) (aslr.go)
-	argv       []string
-	auxv       []byte // as it lies on the first stack
-	envp       []string
-	exePath    string
-	exeMnt     *mount        // that exe was found through
-	exeDent    *dent         // and as what
-	deadCPU    time.Duration // CPU time of exited threads
-	childCPU   time.Duration // of reaped children
+	ns                *nsSet
+	pidNS             *pidNS
+	cg                *cgroup // nil: the root
+	sid               int
+	ctty              *tty
+	rlim              rlimits
+	secure            bool // AT_SECURE: started through a set-user/group-ID image
+	execed            bool // has called execve (setpgid by the parent: EACCES)
+	execTime          time.Time
+	startTime         time.Time
+	reader            *Thread // the thread looking a path up last (/proc/thread-self)
+	deathSig          int     // PR_SET_PDEATHSIG
+	subreaper         bool    // PR_SET_CHILD_SUBREAPER
+	oomAdj, oomAdjMin int     // oom_score_adj, and the least that is had without a privilege
+	undumpable        bool    // credentials changed (or set-id exec): /proc entries owned by root
+	persona           uint32  // personality(2) (aslr.go)
+	argv              []string
+	auxv              []byte // as it lies on the first stack
+	envp              []string
+	exePath           string
+	exeMnt            *mount        // that exe was found through
+	exeDent           *dent         // and as what
+	deadCPU           time.Duration // CPU time of exited threads
+	childCPU          time.Duration // of reaped children
 
 	exiting  bool
 	zombie   bool
@@ -63,6 +64,7 @@ type Process struct {
 	itReal   itimer          // setitimer(ITIMER_REAL), itimer.go
 	ptimers  map[int]*ptimer // timer_create, ktimer.go
 	exe      *inode          // the program file (execve): not writable meanwhile
+	uniq     uint64          // the inode of its pidfds
 	exitSig  int             // sent to the parent at exit (clone; 0: none)
 }
 
@@ -73,6 +75,7 @@ type Thread struct {
 	scmCred    ucred       // SCM_CREDENTIALS being sent
 	scmFrom    scm         // what else came with what was received
 	execName   string      // execve: base name of the file asked for (the new comm)
+	execFD     bool        // it was asked for by descriptor alone
 	lockWait   any         // F_SETLKW: the lock owner this thread waits for (deadlock detection)
 	tid        int
 	task       int
@@ -90,6 +93,7 @@ type Thread struct {
 	clearTID   uint64
 	robust     uint64 // set_robust_list head
 	nice       int
+	ioprio     int      // ioprio_set: class<<13 | level
 	affinity   uint64   // CPUs allowed (0: all), sched.go
 	fs         *fsState // its own (unshare), else the process's
 	ns         *nsSet
@@ -169,6 +173,7 @@ func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Proc
 	if parent != nil {
 		p.sid, p.ctty = parent.sid, parent.ctty
 		p.rlim = parent.rlim
+		p.oomAdj, p.oomAdjMin = parent.oomAdj, parent.oomAdjMin
 		p.undumpable = parent.undumpable // mm flags are inherited by fork
 		p.persona = parent.persona
 	}

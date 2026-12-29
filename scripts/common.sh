@@ -63,3 +63,14 @@ clone() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
 
 # fatck IMAGE: check a FAT volume without changing it (macOS or dosfstools).
 fatck() { if [ -x /sbin/fsck_msdos ]; then /sbin/fsck_msdos -n "$1"; else /usr/sbin/fsck.vfat -n "$1"; fi; }
+
+# For the EXIT trap of a test suite with its run in $out: what a run that passed leaves behind goes, and what older
+# runs of the same suite kept because they failed (scripts/sweep.sh).
+swept() {
+  local rc=$? d old=()
+  [ -n "${out:-}" ] && [ -d "$out" ] || return $rc
+  for d in "${out%-*}"-2*; do [ "$d" = "$out" ] || [ ! -d "$d" ] || old+=("$d"); done
+  MIN=120 "$ROOT/scripts/sweep.sh" ${old[@]+"${old[@]}"} >&2 || true
+  [ $rc != 0 ] || "$ROOT/scripts/sweep.sh" "$out" >&2 || true
+  return $rc
+}

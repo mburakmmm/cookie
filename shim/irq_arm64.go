@@ -194,3 +194,6 @@ func ackIRQs() {
 //
 //go:nosplit
 func ackEarly() {}
+
+// SerialPort: is there a serial line for the console?
+func SerialPort() bool { return true }

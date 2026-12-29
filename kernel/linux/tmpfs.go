@@ -21,6 +21,7 @@ type tmpfs struct {
 	mode, uid, gid      uint32
 	inode32             bool
 	root                *inode
+	mq                  *mqFS // of message queues
 }
 
 const tmpfsInodes = 1 << 20 // default nr_inodes
@@ -247,7 +248,9 @@ func (k *Kernel) tmpfsFree(i *inode) {
 		return
 	}
 	i.released = true
-	if i.isReg() && !i.synth {
+	if i.mq != nil {
+		k.queueGone(i.mq)
+	} else if i.isReg() && !i.synth {
 		n := k.isize(i)
 		k.fs.used -= n
 		k.chargePages(i.grp, -pagesOf(n))

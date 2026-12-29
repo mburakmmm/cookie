@@ -6,7 +6,7 @@ python - <<'P'
 import json
 c = json.load(open("config.json"))
 c["process"]["terminal"] = False
-c["process"]["args"] = ["bash", "-c", "id; hostname; echo pid $$; ls /; grep 'Cap[EPB]\\|NoNew\\|^Seccomp' /proc/self/status; cat /proc/self/cgroup; touch /x; cat /sys/fs/cgroup/pids.max /sys/fs/cgroup/memory.max; mkdir /tmp/d; echo $?; chmod 700 /tmp/d; echo $?; ip -o link | cut -d: -f2; for i in 1 2 3 4 5 6 7 8 9; do sleep 1 & done; wait"]
+c["process"]["args"] = ["bash", "-c", "id; uname -n; echo pid $$; ls /; grep 'Cap[EPB]\\|NoNew\\|^Seccomp' /proc/self/status; cat /proc/self/cgroup; touch /x; cat /sys/fs/cgroup/pids.max /sys/fs/cgroup/memory.max; printf '%s' 'import os, time\\nn = 0\\ntry:\\n while True:\\n  if os.fork() == 0: time.sleep(9); os._exit(0)\\n  n += 1\\nexcept OSError as e: print(n, e.errno)\\n' | sed 's/\\\\n/\\n/g' > /tmp/f; mkdir /tmp/d; echo $?; chmod 700 /tmp/d; echo $?; ip -o link | cut -d: -f2; exec python /tmp/f"]
 c["mounts"].append({"destination": "/usr", "type": "bind", "source": "/usr", "options": ["bind", "ro"]})
 c["mounts"].append({"destination": "/tmp", "type": "tmpfs", "source": "tmpfs", "options": ["nosuid", "size=1m"]})
 c["linux"]["resources"] = {"memory": {"limit": 64 << 20}, "pids": {"limit": 6}, "cpu": {"quota": 50000, "period": 100000}}

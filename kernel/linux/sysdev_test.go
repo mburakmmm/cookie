@@ -18,7 +18,7 @@ func TestDevices(t *testing.T) {
 	}
 	told := func() (l []string) {
 		for _, d := range n.q {
-			l = append(l, strings.Split(string(d), "\x00")[0])
+			l = append(l, strings.Split(string(d.b), "\x00")[0])
 		}
 		n.q, n.held = nil, 0
 		return
@@ -70,8 +70,8 @@ func TestDevices(t *testing.T) {
 	if at(root, "bus/usb/devices") == nil || len(k.sysDevs) != 0 {
 		t.Error("too much or too little is gone", len(k.sysDevs))
 	}
-	if n.send(th, []byte("x"), nil) != -EOPNOTSUPP {
-		t.Error("a program may send")
+	if n.send(th, []byte("x"), nil) != 1 {
+		t.Error("the kernel is not to mind")
 	}
 	// A disk alone goes with what was made for it.
 	k.AddNVMeDisk(d, 0, 1, DiskInfo{Path: []string{"pci0000:00", "0000:01:00.0"}, Model: "N"})

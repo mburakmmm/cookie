@@ -99,7 +99,7 @@ rm -f "$out/disk.img"
 # testing/stable hardware-key path is covered by TestHardwareSignature and
 # needs the owner's FIDO2 key), outside the repository, deleted after.
 key=$(mktemp -d "${TMPDIR:-/tmp}/cookie-m08key.XXXXXX")
-trap 'rm -rf "$key"' EXIT
+trap 'swept; rm -rf "${key:?}"' EXIT
 ( cd "$ROOT" && GOOS= GOARCH= CGO_ENABLED=0 go build -o "$BUILD/cookie-release" ./cmd/cookie-release )
 ssh-keygen -q -t ed25519 -N "" -C cookie-m08-test -f "$key/id"
 rel="$key/rel"

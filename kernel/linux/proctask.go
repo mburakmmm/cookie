@@ -167,12 +167,12 @@ func (k *Kernel) mountInfoText(p *Process, t *Thread) string {
 		dev := fsKey(m.root)
 		opts := mountOpts(m)
 		super := "rw"
-		if strings.HasPrefix(opts, "ro") {
+		if m.superRO() {
 			super = "ro"
 		}
-		if i := strings.Index(opts, ",relatime"); i >= 0 {
-			super += opts[i+len(",relatime"):]
-			opts = opts[:i+len(",relatime")]
+		if s := superOpts(m); s != "" {
+			super += s
+			opts = strings.TrimSuffix(opts, s)
 		}
 		fmt.Fprintf(&b, "%d %d %d:%d %s %s %s%s - %s %s %s\n", k.mountID(m), parent, dev>>8&0xfff, dev&0xff|dev>>12&0xfff00,
 			mountPath.Replace(root), mountPath.Replace(path), opts, propagationText(k, m, fs), m.fstype, mountSource.Replace(src), super)

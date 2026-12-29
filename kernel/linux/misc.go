@@ -146,6 +146,28 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 		}
 		return 0
 	case fileSocket:
+		if s := e.f.sock; cmd == tiocoutq && (s.ux != nil || s.tcp != nil) {
+			n := 0 // what was sent and is not read yet
+			switch {
+			case s.tcp != nil:
+				if s.tcp.Listening() {
+					return -EINVAL
+				}
+				n = s.tcp.Unacked()
+			case s.ux.listening:
+				return -EINVAL
+			case s.ux.packets():
+				n = s.ux.held
+			case s.ux.peer != nil && len(s.ux.peer.rx) > 0:
+				n = skbSize(len(s.ux.peer.rx))
+			}
+			var b [4]byte
+			put32(b[:], uint32(n))
+			if k.copyOutLocked(t.p, arg, b[:]) != nil {
+				return -EFAULT
+			}
+			return 0
+		}
 		if cmd == fionread {
 			var b [4]byte
 			n := 0

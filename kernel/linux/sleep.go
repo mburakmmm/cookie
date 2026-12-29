@@ -117,6 +117,7 @@ func wakes(typ, code uint16, value int32) bool {
 
 // AddClock makes the clock that runs while the machine is off known.
 func (k *Kernel) AddClock() {
+	k.ttyDevices()
 	if _, ok := shim.RTCRead(); !ok {
 		return
 	}

@@ -41,6 +41,8 @@ type Kernel struct {
 	devTm       *tmpfs                // the devtmpfs
 	wbEvery     int                   // dirty_writeback_centisecs
 	wbSet       chan int              // tells writeback of a new one
+	firstIPC    ipcNS                 // the message queues of the first IPC namespace
+	mqBytes     map[uint32]int64      // what the queues of each user count for (RLIMIT_MSGQUEUE)
 	lastTmpfs   uint32                // device numbers of tmpfs instances
 	pi          map[futexKey]*piState // robust.go
 	rtTimers    map[*ktimer]bool      // armed on CLOCK_REALTIME (ktimer.go)
@@ -82,6 +84,11 @@ type Kernel struct {
 	listeners   int                     // of seccomp notifications
 	inotifies   []*inotify
 	watching    int // inotify watches
+	firstVer    uint64
+	epolls      map[*openFile]bool // that are open
+	lastUniq    uint64
+	Trace       string // programs whose system calls are written down
+	lastMount   uint64
 	inCookie    uint32
 	scLogged    int
 	reader      *nsSet          // the namespaces of who opened the file that is generated now

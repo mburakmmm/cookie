@@ -147,34 +147,9 @@ func schedPrioLimit(pol int, hi bool) int64 {
 // sysPriority: getpriority and setpriority for a thread, a process group
 // or a user.
 func (k *Kernel) sysPriority(t *Thread, which, who int, nice int, set bool) int64 {
-	var ts []*Thread
-	all := func(match func(p *Process) bool) {
-		for _, p := range k.procs {
-			if !p.zombie && match(p) {
-				for _, o := range p.threads {
-					ts = append(ts, o)
-				}
-			}
-		}
-	}
-	switch which {
-	case 0:
-		if o, e := k.schedTarget(t, who); e == 0 {
-			ts = append(ts, o)
-		}
-	case 1:
-		if who = t.pidArg(who); who == 0 {
-			who = t.p.pgid
-		}
-		all(func(p *Process) bool { return p.pgid == who })
-	case 2:
-		uid := t.cred.ns.out(uint32(who), false)
-		if who == 0 {
-			uid = t.cred.UID
-		}
-		all(func(p *Process) bool { return p.cred.UID == uid })
-	default:
-		return -EINVAL
+	ts, e := k.priorityOf(t, which, who)
+	if e != 0 {
+		return e
 	}
 	if len(ts) == 0 {
 		return -ESRCH
@@ -187,7 +162,6 @@ func (k *Kernel) sysPriority(t *Thread, which, who int, nice int, set bool) int6
 		return best
 	}
 	nice = min(max(nice, -20), 19)
-	var e int64
 	for _, o := range ts {
 		switch c := t.cred; {
 		case !maySched(c, o.cred):
@@ -258,9 +232,7 @@ func (k *Kernel) sysMlockall(t *Thread, flags int) int64 {
 	}
 	if flags&1 != 0 && flags&4 == 0 {
 		for _, v := range append([]vma(nil), m.vmas...) {
-			if e := k.populate(m, v.start, v.end); v.kind != vmaStack && e != 0 {
-				return e
-			}
+			k.populate(m, v.start, v.end) // as far as it goes (mlockall does not tell)
 		}
 	}
 	return 0
@@ -285,4 +257,95 @@ func (k *Kernel) sysFadvise(t *Thread, fd int, off, n int64, advice int, ahead b
 		f.release()
 	}
 	return 0
+}
+
+// priorityOf are the threads that setpriority and ioprio_set mean: one, a
+// process group (1) or everything of a user (2).
+func (k *Kernel) priorityOf(t *Thread, which, who int) ([]*Thread, int64) {
+	var ts []*Thread
+	all := func(match func(p *Process) bool) {
+		for _, p := range k.procs {
+			if !p.zombie && match(p) {
+				for _, o := range p.threads {
+					ts = append(ts, o)
+				}
+			}
+		}
+	}
+	switch which {
+	case 0:
+		if o, e := k.schedTarget(t, who); e == 0 {
+			ts = append(ts, o)
+		}
+	case 1:
+		if who = t.pidArg(who); who == 0 {
+			who = t.p.pgid
+		}
+		all(func(p *Process) bool { return p.pgid == who })
+	case 2:
+		uid := t.cred.ns.out(uint32(who), false)
+		if who == 0 {
+			uid = t.cred.UID
+		}
+		all(func(p *Process) bool { return p.cred.UID == uid })
+	default:
+		return nil, -EINVAL
+	}
+	return ts, 0
+}
+
+// sysIoprio: how urgent the disk requests of a thread are. It is kept and
+// told; the requests themselves are not sorted (as on Linux without an I/O
+// scheduler).
+func (k *Kernel) sysIoprio(t *Thread, which, who, prio int, set bool) int64 {
+	const none, realtime, bestEffort, idle = 0, 1, 2, 3
+	if set {
+		switch class, data := prio>>13&7, prio&0x1fff; class {
+		case realtime:
+			if !t.cred.can(capSysAdmin) && !t.cred.can(capSysNice) {
+				return -EPERM
+			}
+			fallthrough
+		case bestEffort:
+			// (every level is one: what is above the eighth is a hint)
+		case idle:
+		case none:
+			if data != 0 {
+				return -EINVAL
+			}
+		default:
+			return -EINVAL
+		}
+	}
+	if which < 1 || which > 3 {
+		return -EINVAL
+	}
+	ts, e := k.priorityOf(t, which-1, who)
+	if e != 0 {
+		return e
+	}
+	if len(ts) == 0 {
+		return -ESRCH
+	}
+	if set {
+		for _, o := range ts {
+			if o.cred.UID != t.cred.EUID && o.cred.UID != t.cred.UID && !t.cred.capIn(o.cred.ns, capSysNice) {
+				return -EPERM
+			}
+			o.ioprio = prio
+		}
+		return 0
+	}
+	if which == 1 {
+		return int64(ts[0].ioprio) // as it was set
+	}
+	best := int64(idle<<13 | 7)
+	for _, o := range ts {
+		p := int64(o.ioprio)
+		if p>>13 == none {
+			p = bestEffort<<13 | int64(o.nice+20)/5
+		}
+		best = min(best, p)
+	}
+	return best
 }

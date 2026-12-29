@@ -180,6 +180,8 @@ func (d *SysDevice) places() [][2]string {
 			l = append(l, [2]string{"block", d.name()})
 		}
 		l = append(l, [2]string{"dev/block", d.Attrs["dev"]})
+	} else if d.Attrs["dev"] != "" {
+		l = append(l, [2]string{"dev/char", d.Attrs["dev"]})
 	}
 	return l
 }
@@ -214,13 +216,13 @@ func (k *Kernel) sysShow(root *inode, d *SysDevice) {
 			k.sysPut(dir, n, k.dynFile(gen, 0444))
 		}
 	}
-	k.sysPut(dir, "uevent", k.dynFile(func(*Kernel, *Process) string {
+	k.sysPut(dir, "uevent", k.writable(func(*Kernel, *Process) string {
 		s := ""
 		for _, e := range d.env() {
 			s += e + "\n"
 		}
 		return s
-	}, 0444))
+	}, func(k *Kernel, t *Thread, b []byte) int64 { return k.synthUevent(d, b) }))
 	link(dir, d.devpath(), "subsystem", d.subsystem())
 	if d.Driver != "" {
 		link(dir, d.devpath(), "driver", d.subsystem()+"/drivers/"+d.Driver)
@@ -274,15 +276,46 @@ func (k *Kernel) sysPrune(root *inode, p string) {
 func (k *Kernel) uevent(action string, d *SysDevice, more ...string) {
 	k.ueventSeq++
 	s := action + "@/" + d.devpath() + "\x00ACTION=" + action + "\x00DEVPATH=/" + d.devpath() + "\x00SUBSYSTEM=" + path.Base(d.subsystem()) + "\x00"
-	for _, e := range append(d.env(), more...) {
+	for _, e := range append(more, d.env()...) {
 		s += e + "\x00"
 	}
 	s += fmt.Sprintf("SEQNUM=%d\x00", k.ueventSeq)
 	for _, n := range k.nl.socks {
 		if n.proto == netlinkUevent && n.groups&1 != 0 {
-			n.put([]byte(s))
+			n.accept(nlDgram{b: []byte(s), group: 1, cred: ucred{set: true}})
 		}
 	}
+}
+
+// synthUevent: a program (udevadm trigger) wants an event as if something
+// had happened: an action, then a UUID and variables of its own.
+func (k *Kernel) synthUevent(d *SysDevice, b []byte) int64 {
+	f := strings.Split(strings.TrimSuffix(string(b), "\n"), " ")
+	if !slices.Contains([]string{"add", "remove", "change", "move", "online", "offline", "bind", "unbind"}, f[0]) {
+		return -EINVAL
+	}
+	more := []string{"SYNTH_UUID=0"}
+	if len(f) > 1 {
+		if len(f[1]) != 36 {
+			return -EINVAL
+		}
+		for i, c := range f[1] {
+			if dash := i == 8 || i == 13 || i == 18 || i == 23; dash != (c == '-') || !dash && !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+				return -EINVAL
+			}
+		}
+		more[0] = "SYNTH_UUID=" + f[1]
+		for _, v := range f[2:] {
+			key, _, ok := strings.Cut(v, "=")
+			if !ok || key == "" {
+				return -EINVAL
+			}
+			more = append(more, "SYNTH_ARG_"+v)
+		}
+	}
+	k.uevent(f[0], d, more...)
+	k.anyChangedLocked()
+	return int64(len(b))
 }
 
 // DiskInfo is what a driver knows about a disk: where it is plugged in, and

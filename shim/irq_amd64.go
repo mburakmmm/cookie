@@ -306,3 +306,6 @@ func ackEarly() {
 		lapic.EOI()
 	}
 }
+
+// SerialPort: is there a serial line for the console?
+func SerialPort() bool { return uartPresent() }

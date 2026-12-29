@@ -11,3 +11,4 @@ chmod 755 /root /root/w; sed -e '/^\[/,$d' /etc/pacman.conf > conf; printf '[opt
 pacman --config conf -Sy 2>&1 | grep -v '\[?25' | sed 's/[0-9.]* [KMG]*iB.*//'; pacman --config conf -Ss jq | sed 's/ [0-9].*//'
 pacman --config conf --noconfirm --noprogressbar -S jq 2>&1 | grep -v '\[?25\|ize' ; echo '{"a":[1,2,{"b":null}]}' | jq -c '.a[2]'
 pacman --config conf --noconfirm -Rs jq > /dev/null; pacman -Q jq oniguruma
+pacman -Qk 2>/dev/null | grep -v " 0 missing" | wc -l

@@ -62,42 +62,47 @@ type devpts struct {
 	ptmxInode *inode
 }
 
-func (k *Kernel) mountDevpts(t *Thread, data uint64) (*inode, int64) {
+func parseDevptsOptions(s string) (*devpts, int64) {
 	d := &devpts{mode: 0600, ptmxMode: 0}
-	if data != 0 {
-		s, e := k.pathArg(t, data)
-		if e != 0 {
-			return nil, e
-		}
-		for _, o := range strings.Split(s, ",") {
-			key, val, _ := strings.Cut(o, "=")
-			n, err := strconv.ParseUint(val, 0, 32)
-			switch key {
-			case "":
-			case "gid":
-				if err != nil {
-					return nil, -EINVAL
-				}
-				d.gid, d.setGID = uint32(n), true
-			case "mode", "ptmxmode":
-				if n, err = strconv.ParseUint(val, 8, 32); err != nil || n > 0777 {
-					return nil, -EINVAL
-				}
-				if key == "mode" {
-					d.mode = uint32(n)
-				} else {
-					d.ptmxMode = uint32(n)
-				}
-			case "newinstance", "max":
-				return nil, -EINVAL // one shared instance, fixed maximum
-			case "uid":
-				if err != nil {
-					return nil, -EINVAL
-				}
-			default:
+	for _, o := range strings.Split(s, ",") {
+		key, val, _ := strings.Cut(o, "=")
+		n, err := strconv.ParseUint(val, 0, 32)
+		switch key {
+		case "":
+		case "gid":
+			if err != nil {
 				return nil, -EINVAL
 			}
+			d.gid, d.setGID = uint32(n), true
+		case "mode", "ptmxmode":
+			if n, err = strconv.ParseUint(val, 8, 32); err != nil || n > 0777 {
+				return nil, -EINVAL
+			}
+			if key == "mode" {
+				d.mode = uint32(n)
+			} else {
+				d.ptmxMode = uint32(n)
+			}
+		case "newinstance": // each is
+		case "max":
+			if err != nil {
+				return nil, -EINVAL
+			}
+		case "uid":
+			if err != nil {
+				return nil, -EINVAL
+			}
+		default:
+			return nil, -EINVAL
 		}
+	}
+	return d, 0
+}
+
+func (k *Kernel) mountDevpts(s string) (*inode, int64) {
+	d, e := parseDevptsOptions(s)
+	if e != 0 {
+		return nil, e
 	}
 	d.root = k.fs.newInode(sIFDIR|0755, 0, 0)
 	d.ptmxInode = k.fs.newInode(sIFCHR|d.ptmxMode, 0, 0)

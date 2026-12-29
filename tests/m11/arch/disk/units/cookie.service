@@ -1,0 +1,11 @@
+[Unit]
+Description=Cookie's scenarios for a running systemd
+After=multi-user.target systemd-logind.service systemd-udev-settle.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /cookie/systemd.sh
+StandardOutput=file:/dev/console
+StandardError=inherit
+TimeoutStartSec=240
+[Install]
+WantedBy=default.target

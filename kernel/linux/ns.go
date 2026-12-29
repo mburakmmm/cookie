@@ -28,9 +28,12 @@ type utsNS struct {
 	host, domain string
 }
 
-// ipcNS: there are no System V objects or message queues here, so it tells
-// apart nothing but itself.
-type ipcNS struct{ nsBase }
+// ipcNS has message queues of its own (mqueue.go); there are no System V
+// objects here.
+type ipcNS struct {
+	nsBase
+	mq *mqFS // once somebody asked
+}
 
 // nsSet is what a thread is in; a set does not change once made.
 type nsSet struct {
@@ -136,7 +139,8 @@ func (k *Kernel) newNamespaces(t *Thread, flags uint64, c *Cred, fs *fsState) (*
 		n.uts = &utsNS{base(), o.host, o.domain}
 	}
 	if flags&cloneNewIPC != 0 {
-		n.ipc = &ipcNS{base()}
+		n.ipc = &ipcNS{nsBase: base()}
+		k.liveNS = append(k.liveNS, n.ipc)
 	}
 	if flags&cloneNewPID != 0 {
 		n.children = k.newPidNS(old.children, base())
@@ -517,7 +521,7 @@ func (k *Kernel) nsGC() {
 		used := map[any]bool{}
 		add := func(n *nsSet) {
 			if n != nil {
-				used[n.mnt], used[n.net] = true, true
+				used[n.mnt], used[n.net], used[n.ipc] = true, true, true
 			}
 		}
 		for _, p := range k.procs {
@@ -532,6 +536,9 @@ func (k *Kernel) nsGC() {
 			if m.root.nsObj != nil {
 				used[m.root.nsObj] = true
 			}
+			if f := m.root.mqOf(); f != nil {
+				used[f.of] = true
+			}
 		}
 		for i := len(k.liveNS) - 1; i >= 0; i-- {
 			o := k.liveNS[i]
@@ -541,6 +548,11 @@ func (k *Kernel) nsGC() {
 				b = &n.nsBase
 			case *netNS:
 				b = &n.nsBase
+			case *ipcNS:
+				b = &n.nsBase
+				if n.mq != nil && n.mq.busy() {
+					continue
+				}
 			}
 			if n, ok := o.(*netNS); ok && n.socks > 0 {
 				continue
@@ -553,6 +565,12 @@ func (k *Kernel) nsGC() {
 			case *mntNS:
 				k.dropMntNS(n)
 				again = true
+			case *ipcNS:
+				if n.mq != nil {
+					for len(n.mq.queues) > 0 {
+						k.queueGone(n.mq.queues[0])
+					}
+				}
 			case *netNS:
 				n.Close()
 			}

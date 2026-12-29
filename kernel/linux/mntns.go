@@ -17,12 +17,14 @@ const (
 	msSilent                                   = 1 << 15
 	msPropagation                              = msUnbindable | msPrivate | msSlave | msShared
 	// what a less privileged namespace may not take off (MNT_LOCK_*)
-	msLockable = msRdonly | msNosuid | msNodev | msNoexec
+	msLockable = msRdonly | msNosuid | msNodev | msNoexec // (not nosymfollow)
 )
 
 type mntNS struct {
 	nsBase
+	anon bool // of a tree that is attached nowhere
 	root *mount
+	ver  uint64 // moves with every change (poll on mountinfo)
 }
 
 type peerGroup struct{ id int }
@@ -127,7 +129,7 @@ const (
 )
 
 func (k *Kernel) cloneMount(m *mount, root *inode, how cloneHow) *mount {
-	c := &mount{fstype: m.fstype, source: m.source, flags: m.flags, lock: m.lock, root: root, ext: m.ext, tm: m.tm, by: m.by}
+	c := &mount{fstype: m.fstype, source: m.source, flags: m.flags, lock: m.lock, lockAtime: m.lockAtime, root: root, ext: m.ext, tm: m.tm, by: m.by, sb: m.sb}
 	switch {
 	case how == cloneSlave || how == cloneToSlave && m.peer != nil:
 		c.master = m.peer
@@ -260,7 +262,7 @@ func (k *Kernel) graft(t *tree, pm *mount, point *inode) {
 	visit(pm.peer, t)
 	for _, p := range puts {
 		if p.at.ns.ownerNS() != pm.ns.ownerNS() { // (into less privileged hands)
-			p.t.each(func(m *mount) { m.locked, m.lock = true, m.flags&msLockable })
+			p.t.each((*mount).lockFlags)
 			p.t.m.locked = false
 		}
 		k.attachTree(p.t, p.at, point)
@@ -287,27 +289,36 @@ func (k *Kernel) nsRoot(n *mntNS) *mount {
 // keeps the source mount's flags (util-linux applies "bind,ro" with a second
 // remount).
 func (k *Kernel) bindLocked(res lookupRes, tm *mount, target *inode, rec bool) int64 {
+	c, e := k.copyFrom(res, tm.ns, rec)
+	if e != 0 {
+		return e
+	}
+	if res.ino.isDir() != target.isDir() {
+		return -ENOTDIR
+	}
+	k.graft(c, tm, target)
+	return 0
+}
+
+// copyFrom copies the mount at res, with what is on it or without, for ns.
+func (k *Kernel) copyFrom(res lookupRes, ns *mntNS, rec bool) (*tree, int64) {
 	sm := res.mnt
-	if sm.unbindable {
-		return -EINVAL
+	if sm == nil || sm.unbindable {
+		return nil, -EINVAL
 	}
 	src := k.treeOf(sm)
 	if !rec {
 		for _, b := range src.below {
 			if b.m.locked && within(b.point, res.ino) {
-				return -EINVAL // it would show what they hide
+				return nil, -EINVAL // it would show what they hide
 			}
 		}
 		src.below = nil
 	}
-	if sm.ns != tm.ns && res.ino.nsKind == 0 {
-		return -EINVAL
+	if !sm.in(ns) && res.ino.nsKind == 0 {
+		return nil, -EINVAL
 	}
-	if res.ino.isDir() != target.isDir() {
-		return -ENOTDIR
-	}
-	k.graft(k.copyTree(src, res.ino, cloneSame, false, nil), tm, target)
-	return 0
+	return k.copyTree(src, res.ino, cloneSame, false, nil), 0
 }
 
 func (k *Kernel) moveMount(t *Thread, srcVA uint64, tm *mount, target *inode) int64 {
@@ -319,15 +330,38 @@ func (k *Kernel) moveMount(t *Thread, srcVA uint64, tm *mount, target *inode) in
 	if e != 0 {
 		return e
 	}
-	m := res.mnt
-	if m == nil || res.ino != m.root || m.parent == nil || m.ns != t.nss().mnt || m.locked {
+	return k.moveTo(t, res.mnt, res.ino, tm, target, false)
+}
+
+// moveTo puts the tree of mount m, which i has to be the root of, at (tm,
+// target), or under what is there. It comes from the same namespace or, whole,
+// from none (open_tree, fsmount).
+func (k *Kernel) moveTo(t *Thread, m *mount, i *inode, tm *mount, target *inode, beneath bool) int64 {
+	if m == nil || i != m.root || m.locked || tm.ns != t.nss().mnt || m.detached {
 		return -EINVAL // the source must be a mount point
+	}
+	if loose := m.parent == nil && m.ns != nil && m.ns.anon; !loose && (m.parent == nil || m.ns != tm.ns || m.parent.peer != nil) {
+		return -EINVAL
 	}
 	if m.root.isDir() != target.isDir() {
 		return -EINVAL
 	}
-	if m.parent.peer != nil {
-		return -EINVAL
+	if beneath {
+		top := tm
+		if target != top.root || top.parent == nil || top.locked || top == t.fsys().rootM || top.parent == k.nsRoot(tm.ns) || top.parent.peer != nil {
+			return -EINVAL
+		}
+		for x := m; x != nil; x = x.parent {
+			if x == top {
+				return -EINVAL
+			}
+		}
+		tr := k.treeOf(m)
+		k.lift(tr)
+		k.attachTree(tr, top.parent, top.point) // on top, and then what was there on it
+		m.under, top.under = top.under, m
+		k.mountAt[mkey{top.parent, top.point}] = top
+		return 0
 	}
 	tr := k.treeOf(m)
 	if tm.peer != nil {
@@ -380,7 +414,7 @@ func (k *Kernel) sysPivotRoot(t *Thread, newVA, oldVA uint64) int64 {
 	rm, ns := fs.rootM, t.nss().mnt
 	switch {
 	case old.mnt.peer != nil, nw.mnt.parent != nil && nw.mnt.parent.peer != nil, rm.parent != nil && rm.parent.peer != nil,
-		rm.ns != ns, nw.mnt.ns != ns, nw.mnt.locked:
+		!rm.in(ns), !nw.mnt.in(ns), nw.mnt.locked:
 		return -EINVAL
 	case nw.ino.unlinked:
 		return -ENOENT
@@ -443,6 +477,9 @@ func (k *Kernel) eachFS(f func(*fsState)) {
 
 // umountLocked takes the mount at res away, and its copies where it was
 // propagated to.
+// in: is m mounted in ns, and not taken off since (check_mnt)?
+func (m *mount) in(ns *mntNS) bool { return m.ns == ns && !m.detached }
+
 func (k *Kernel) umountLocked(res lookupRes, flags int) int64 {
 	m := res.mnt
 	if m == nil || res.ino != m.root || m.parent == nil || m.locked {
@@ -547,7 +584,7 @@ func (k *Kernel) copyMntNS(old *mntNS, owner *userNS, fs *fsState) *mntNS {
 	top := k.nsRoot(old)
 	c := k.copyTree(k.treeOf(top), top.root, how, true, seen)
 	if how == cloneToSlave {
-		c.each(func(m *mount) { m.locked, m.lock = true, m.flags&msLockable })
+		c.each((*mount).lockFlags)
 		c.m.locked = false
 	}
 	k.liveNS = append(k.liveNS, n)
@@ -568,8 +605,34 @@ func (k *Kernel) copyMntNS(old *mntNS, owner *userNS, fs *fsState) *mntNS {
 }
 
 // dropMntNS: nobody is in it any more.
+// touch: the table of mounts is another one now (poll on mountinfo).
+func (k *Kernel) touch(n *mntNS) { *k.mountsVer(n) = *k.mountsVer(n) + 1 }
+
+func (k *Kernel) mountsVer(n *mntNS) *uint64 {
+	if n == nil {
+		return &k.firstVer // of the first namespace
+	}
+	return &n.ver
+}
+
 func (k *Kernel) dropMntNS(n *mntNS) {
-	if e := k.takeOff(k.subtree(n.root), true); e != 0 {
+	all := k.subtree(n.root)
+	on := map[*mount]*mount{}
+	for _, m := range all {
+		on[m] = m.parent
+	}
+	e := k.takeOff(all, true)
+	if n.anon { // whoever is inside goes on seeing the whole tree
+		for _, m := range all {
+			if p := on[m]; p != nil && m.ext == nil {
+				if p.kids == nil {
+					p.kids = map[*inode]*mount{}
+				}
+				p.kids[m.point] = m
+			}
+		}
+	}
+	if e != 0 {
 		fmt.Fprintf(k.log, "[linux] a mount namespace could not be taken down: %d\n", e)
 	}
 	k.mounts = slices.DeleteFunc(k.mounts, func(m *mount) bool { return m == n.root })

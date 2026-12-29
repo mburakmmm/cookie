@@ -28,6 +28,19 @@ func (k *Kernel) sysOpenat(t *Thread, dirfd int, pathVA uint64, flags int, mode 
 }
 
 func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode uint32) int64 {
+	return k.openFound(t, dirfd, path, flags, mode, 0, nil)
+}
+
+func (k *Kernel) openWith(t *Thread, dirfd int, path string, flags int, mode uint32, resolve int) int64 {
+	return k.openFound(t, dirfd, path, flags, mode, resolve, nil)
+}
+
+// openInode opens what is known already (open_by_handle_at).
+func (k *Kernel) openInode(t *Thread, m *mount, i *inode, flags int) int64 {
+	return k.openFound(t, atFDCWD, "", flags, 0, 0, &lookupRes{mnt: m, ino: i})
+}
+
+func (k *Kernel) openFound(t *Thread, dirfd int, path string, flags int, mode uint32, resolve int, found *lookupRes) int64 {
 	p := t.p
 	if flags&oTmpfile == oTmpfile {
 		return -EOPNOTSUPP // O_TMPFILE is not provided in M04
@@ -46,11 +59,12 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		return -EMFILE
 	}
 	created := false
+	var e int64
 	var ino, from *inode // (from: the directory where it is)
 	var im *mount
 	var dn *dent
 	if flags&oCreat != 0 && flags&oPath == 0 {
-		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, wantParent: true, follow: flags&(oExcl|oNofollow) == 0})
+		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, wantParent: true, follow: flags&(oExcl|oNofollow) == 0, resolve: resolve})
 		if e != 0 {
 			return e
 		}
@@ -72,6 +86,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			if res.parent.synth {
 				return -ENOENT // procfs/sysfs have no create operation (Linux: ENOENT)
 			}
+			if roAt(res.pmnt, res.parent) {
+				return -EROFS // before the permissions, as everywhere here
+			}
 			if !permitted(t.cred, res.parent, mayWrite|mayExec, false) || t.llCheck(res.pmnt, nil, res.parent, llMakeReg) != 0 {
 				return -EACCES
 			}
@@ -82,11 +99,20 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 					return e
 				}
 			}
+			var q *msgQueue
+			if m := res.parent.mqOf(); m != nil {
+				if q, e = k.newQueue(t, m, nil); e != 0 {
+					return e
+				}
+			}
 			var e int64
 			if ino, e = k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFREG|(mode&07777&^uint32(t.fsys().umask))); e != 0 {
+				if q != nil {
+					k.queueGone(q)
+				}
 				return e
 			}
-			created = true
+			created, ino.mq = true, q
 			if res.parent.efv != nil {
 				k.efiAttach(ino, vname, vguid, efiRemovable(vname, &vguid))
 			}
@@ -98,15 +124,17 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		}
 		dn, from = dentOf(ino, at, name), at
 	} else {
-		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&oNofollow == 0})
-		if e != 0 {
+		var res lookupRes
+		if found != nil {
+			res = *found
+		} else if res, e = k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&oNofollow == 0, resolve: resolve}); e != 0 {
 			return e
 		}
 		ino, im = res.ino, res.mnt
 		if ino.isLink() && flags&oPath == 0 {
 			return -ELOOP
 		}
-		if flags&oPath == 0 {
+		if flags&oPath == 0 || res.at != nil {
 			dn = dentOf(ino, res.at, res.name)
 		}
 		if from = res.at; from == nil {
@@ -169,6 +197,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	}
 	if acc != oRDONLY || flags&oTrunc != 0 {
 		mask |= mayWrite
+	}
+	if ino.barred {
+		return -EPERM
 	}
 	if !permitted(t.cred, ino, mask, false) {
 		return -EACCES
@@ -246,25 +277,34 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 // ---------------------------------------------------------------------------
 
 func (k *Kernel) statTarget(t *Thread, dirfd int, pathVA uint64, flags int) (*inode, int64) {
+	_, i, e := k.statPlace(t, dirfd, pathVA, flags)
+	return i, e
+}
+
+func (k *Kernel) statPlace(t *Thread, dirfd int, pathVA uint64, flags int) (*mount, *inode, int64) {
 	if flags&^(atSymlinkNofollow|atEmptyPath|atNoAutomount) != 0 {
-		return nil, -EINVAL
+		return nil, nil, -EINVAL
 	}
-	path, e := k.pathArg(t, pathVA)
+	var path string
+	var e int64
+	if pathVA != 0 || flags&atEmptyPath == 0 { // (no name at all is an empty one)
+		path, e = k.pathArg(t, pathVA)
+	}
 	if e != 0 {
-		return nil, e
+		return nil, nil, e
 	}
 	if path == "" && flags&atEmptyPath != 0 && dirfd != atFDCWD {
 		f := t.p.fds.fd[dirfd]
 		if f == nil {
-			return nil, -EBADF
+			return nil, nil, -EBADF
 		}
-		return k.fileInode(f.f), 0
+		return f.f.mnt, k.fileInode(f.f), 0
 	}
 	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
 	if e != 0 {
-		return nil, e
+		return nil, nil, e
 	}
-	return res.ino, 0
+	return res.mnt, res.ino, 0
 }
 
 // fileInode returns the inode behind an open file, synthesising one for
@@ -275,7 +315,7 @@ func (k *Kernel) fileInode(f *openFile) *inode {
 	}
 	mode := uint32(sIFIFO | 0600)
 	switch f.kind {
-	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify, fileLandlock:
+	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify, fileLandlock, fileFSContext:
 		mode = 0600 // anon_inode: no file type bits
 	}
 	if f.kind == fileSocket {
@@ -290,6 +330,8 @@ func (k *Kernel) fileInode(f *openFile) *inode {
 		ino = f.sock.id
 	case f.kind == filePipe && f.pipe != nil:
 		ino = f.pipe.id
+	case f.kind == filePidfd:
+		ino = f.pidfd.uniq
 	}
 	return &inode{ino: ino, mode: mode, nlink: 1, atime: bootTime, mtime: bootTime, ctime: bootTime}
 }
@@ -361,7 +403,7 @@ func (k *Kernel) sysStatx(t *Thread, dirfd int, pathVA uint64, flags int, mask u
 	if mask&0x80000000 != 0 { // STATX__RESERVED
 		return -EINVAL
 	}
-	ino, e := k.statTarget(t, dirfd, pathVA, flags&^0x6000) // AT_STATX_SYNC_* are hints
+	m, ino, e := k.statPlace(t, dirfd, pathVA, flags&^0x6000) // AT_STATX_SYNC_* are hints
 	if e != 0 {
 		return e
 	}
@@ -386,6 +428,19 @@ func (k *Kernel) sysStatx(t *Thread, dirfd int, pathVA uint64, flags int, mask u
 	dev := le64(st[0:]) // new_encode_dev, as in struct stat
 	put32(b[136:], uint32(dev>>8)&0xfff)
 	put32(b[140:], uint32(dev&0xff|dev>>12&0xfff00))
+	put64(b[56:], 0x2000) // stx_attributes_mask: STATX_ATTR_MOUNT_ROOT
+	if m != nil {
+		if ino == m.root {
+			put64(b[8:], 0x2000)
+		}
+		if mask&0x4000 != 0 { // STATX_MNT_ID_UNIQUE
+			put32(b[0:], 0x7ff|0x4000)
+			put64(b[144:], k.mountUniq(m))
+		} else {
+			put32(b[0:], 0x7ff|0x1000)
+			put64(b[144:], uint64(k.mountID(m)))
+		}
+	}
 	if k.copyOutLocked(t.p, buf, b) != nil {
 		return -EFAULT
 	}
@@ -403,6 +458,9 @@ func (k *Kernel) sysFaccessat(t *Thread, dirfd int, pathVA uint64, mode, flags i
 	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
 	if e != 0 {
 		return e
+	}
+	if mode != 0 && res.ino.barred {
+		return -EPERM
 	}
 	if mode != 0 && !permitted(t.cred, res.ino, mode, flags&atEaccess == 0) {
 		return -EACCES
@@ -487,7 +545,7 @@ func (k *Kernel) getdents(t *Thread, fd int, buf, n uint64, old bool) int64 {
 	if len(out) > 0 && k.copyOutLocked(t.p, buf, out) != nil {
 		return -EFAULT
 	}
-	d.atime = wallNow()
+	accessed(f, d)
 	k.fileEvent(f, inAccess)
 	return int64(len(out))
 }
@@ -515,8 +573,25 @@ func (k *Kernel) parentPath(t *Thread, dirfd int, path string) (lookupRes, int64
 	return res, 0
 }
 
+// newPlace is where mknod, mkdir and symlink make something: what is there
+// already comes before every other reason not to.
+func (k *Kernel) newPlace(t *Thread, dirfd int, pathVA uint64) (lookupRes, int64) {
+	path, e := k.pathArg(t, pathVA)
+	if e != 0 {
+		return lookupRes{}, e
+	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, wantParent: true})
+	if e != 0 {
+		return lookupRes{}, e
+	}
+	if res.ino != nil || res.last == "." || res.last == ".." {
+		return lookupRes{}, -EEXIST
+	}
+	return k.parentPathNew(t, dirfd, path)
+}
+
 // parentForNew is parentFor for mknod, mkdir, symlink, link and rename:
-// efivarfs has none of them (Linux: EPERM, the operation is missing).
+// efivarfs and mqueue have none of them (Linux: EPERM, the operation is missing).
 func (k *Kernel) parentForNew(t *Thread, dirfd int, pathVA uint64) (lookupRes, int64) {
 	path, e := k.pathArg(t, pathVA)
 	if e != 0 {
@@ -527,22 +602,22 @@ func (k *Kernel) parentForNew(t *Thread, dirfd int, pathVA uint64) (lookupRes, i
 
 func (k *Kernel) parentPathNew(t *Thread, dirfd int, path string) (lookupRes, int64) {
 	res, e := k.parentPath(t, dirfd, path)
-	if e == 0 && res.parent.efv != nil {
+	if e == 0 && (res.parent.efv != nil || res.parent.mqOf() != nil) {
 		return lookupRes{}, -EPERM
 	}
 	return res, e
 }
 
 func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, dev uint64, dir bool) int64 {
-	res, e := k.parentForNew(t, dirfd, pathVA)
+	res, e := k.newPlace(t, dirfd, pathVA)
 	if e != 0 {
 		return e
 	}
-	if res.ino != nil {
-		return -EEXIST
-	}
 	if res.slashed && !dir {
 		return -ENOENT
+	}
+	if roAt(res.pmnt, res.parent) {
+		return -EROFS
 	}
 	typ := mode & sIFMT
 	if dir {
@@ -682,13 +757,18 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 			return e
 		}
 	}
-	k.fs.unlink(res.parent, res.last)
-	dentsMoved(v, res.parent, res.last, nil, "")
-	if !rmdir {
+	return k.nameGone(res.parent, res.last, v)
+}
+
+// nameGone takes the name of v, which may go, out of dir.
+func (k *Kernel) nameGone(dir *inode, name string, v *inode) int64 {
+	k.fs.unlink(dir, name)
+	dentsMoved(v, dir, name, nil, "")
+	if !v.isDir() {
 		k.tell(v, inAttrib, "", 0, false)
 	}
 	k.entryGone(v)
-	k.dirEvent(res.parent, v, res.last, inDelete)
+	k.dirEvent(dir, v, name, inDelete)
 	return 0
 }
 
@@ -700,12 +780,12 @@ func (k *Kernel) sysSymlinkat(t *Thread, targetVA uint64, dirfd int, pathVA uint
 	if target == "" {
 		return -ENOENT
 	}
-	res, e := k.parentForNew(t, dirfd, pathVA)
+	res, e := k.newPlace(t, dirfd, pathVA)
 	if e != 0 {
 		return e
 	}
-	if res.ino != nil || res.last == "." || res.last == ".." {
-		return -EEXIST
+	if roAt(res.pmnt, res.parent) {
+		return -EROFS
 	}
 	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) || t.llCheck(res.pmnt, nil, res.parent, llMakeSym) != 0 {
 		return -EACCES
@@ -1387,12 +1467,33 @@ func (k *Kernel) sysFstatfs(t *Thread, fd int, buf uint64) int64 {
 		return -EBADF
 	}
 	if e.f.ino == nil { // pipes, sockets, anonymous files: their pseudo file systems
-		if k.copyOutLocked(t.p, buf, k.statfsBytes()) != nil {
+		magic := uint64(0x09041934) // anon_inodefs
+		switch e.f.kind {
+		case filePipe:
+			magic = 0x50495045
+		case fileSocket:
+			magic = 0x534f434b
+		case filePidfd:
+			magic = 0x50494446
+		}
+		b := simpleStatfs(magic)
+		put64(b[80:], 0x20) // ST_VALID
+		if k.copyOutLocked(t.p, buf, b) != nil {
 			return -EFAULT
 		}
 		return 0
 	}
 	return k.statfsOut(t, e.f.mnt, e.f.ino, buf)
+}
+
+// simpleStatfs: one without blocks (simple_statfs).
+func simpleStatfs(magic uint64) []byte {
+	b := make([]byte, 120)
+	put64(b[0:], magic)
+	put64(b[8:], pageSize)
+	put64(b[64:], nameMax)
+	put64(b[72:], pageSize)
+	return b
 }
 
 // statfsOut: the file system of i, with f_flags from the mount it is
@@ -1405,12 +1506,22 @@ func (k *Kernel) statfsOut(t *Thread, m *mount, i *inode, buf uint64) int64 {
 	} else if i.tm != nil {
 		i.tm.statfs(b)
 	}
+	if i.mqOf() != nil {
+		b = simpleStatfs(mqMagic)
+	}
 	if i.cg != nil {
-		b = make([]byte, 120)
-		put64(b[0:], cgroupMagic)
-		put64(b[8:], pageSize)
-		put64(b[64:], nameMax)
-		put64(b[72:], pageSize)
+		b = simpleStatfs(cgroupMagic)
+	} else if i.nsKind != 0 {
+		b = simpleStatfs(0x6e736673)
+	} else if m != nil {
+		switch m.fstype {
+		case "proc":
+			b = simpleStatfs(0x9fa0)
+		case "sysfs":
+			b = simpleStatfs(0x62656572)
+		case "devpts":
+			b = simpleStatfs(0x1cd1)
+		}
 	}
 	if m != nil && m.fstype == "efivarfs" {
 		b = make([]byte, 120)
@@ -1496,7 +1607,7 @@ func (k *Kernel) sysSendfile(t *Thread, outfd, infd int, offp, count uint64) int
 func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
 	switch f.kind {
 	case fileInode:
-		if !f.ino.isReg() {
+		if !f.ino.isReg() || f.ino.mq != nil {
 			return -EINVAL
 		}
 		if f.ino.efv != nil {

@@ -163,7 +163,7 @@ func (k *Kernel) sysCopyFileRange(t *Thread, infd int, inOff uint64, outfd int, 
 			return -EFAULT
 		}
 	}
-	a.ino.atime = wallNow()
+	accessed(a, a.ino)
 	k.fileEvent(a, inAccess)
 	k.fileEvent(b, inModify)
 	return done

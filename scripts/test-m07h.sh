@@ -12,6 +12,7 @@
 . "$(dirname "$0")/common.sh"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$LOGS/m07h-$stamp"; mkdir -p "$out"
+trap swept EXIT
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 [ -f "$BUILD/m07h/owners.debugfs" ] || { echo "no M07H root; run scripts/build.sh" >&2; exit 1; }
 "$ROOT/scripts/env-record.sh" "$out/env.txt" >/dev/null

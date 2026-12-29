@@ -48,6 +48,7 @@ type socket struct {
 	shutRD, shutWR      bool
 	passcred, passpidfd bool
 	stamp               int    // SO_TIMESTAMP or SO_TIMESTAMPNS
+	node                *inode // what locks on it are on
 	id                  uint64 // inode number (fstat, /proc/<pid>/fd "socket:[id]")
 }
 
@@ -769,7 +770,7 @@ func (k *Kernel) sysRecvmsg(t *Thread, fd int, msg uint64, flags int) int64 {
 	if le64(m[32:]) == 0 {
 		room = 0
 	}
-	if s.ux == nil && s.passcred { // (what the kernel says itself comes from nobody: pid 0, uid 0)
+	if _, nl := s.ops.(*netlinkSock); s.ux == nil && s.passcred && !nl { // (what the kernel says itself comes from nobody: pid 0, uid 0)
 		t.scmFrom = scm{cred: ucred{set: true}}
 	}
 	ctl, ctrunc := k.deliverScm(t, s, t.scmFrom, files, room, flags&msgCmsgCloexec != 0)
@@ -940,6 +941,25 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 			return e
 		}
 		return nl.member(uint32(v), name == netlinkAddMembership)
+	} else if ok && level == solNetlink {
+		v, e := ival()
+		if e != 0 {
+			return e
+		}
+		return nl.setopt(name, v)
+	} else if ok && level == solSocket && (name == soAttachFilter || name == soDetachFilter) {
+		if name == soDetachFilter {
+			if nl.filter == nil {
+				return -ENOENT
+			}
+			nl.filter = nil
+			return 0
+		}
+		p, e := k.readFilter(t, b)
+		if e == 0 {
+			nl.filter = p
+		}
+		return e
 	}
 	switch {
 	case level == solSocket && name == soBindtodevice && (s.family == afInet || s.family == afInet6):
@@ -1029,6 +1049,45 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 	return 0
 }
 
+const soAttachFilter, soDetachFilter, soCookie = 26, 27, 57
+
+// room is the length at va, of a buffer for a result.
+func (k *Kernel) room(t *Thread, va uint64) uint32 {
+	var b [4]byte
+	if k.copyInLocked(t.p, va, b[:]) != nil {
+		return 0
+	}
+	return le32(b[:])
+}
+
+// readFilter takes a struct sock_fprog.
+func (k *Kernel) readFilter(t *Thread, b []byte) ([]bpfInsn, int64) {
+	if len(b) < 16 {
+		return nil, -EINVAL
+	}
+	n := int(le16(b))
+	if n == 0 || n > bpfMaxInsns {
+		return nil, -EINVAL
+	}
+	c := make([]byte, 8*n)
+	if k.copyInLocked(t.p, le64(b[8:]), c) != nil {
+		return nil, -EFAULT
+	}
+	p := make([]bpfInsn, n)
+	for i := range p {
+		p[i] = bpfInsn{le16(c[8*i:]), c[8*i+2], c[8*i+3], le32(c[8*i+4:])}
+	}
+	if !bpfCheck(p) {
+		return nil, -EINVAL
+	}
+	for _, in := range p { // (what Linux tells about a packet by loads from "before" it is not provided)
+		if c := in.code & 0xe7; (c == bpfLD|bpfABS || c == bpfLD|bpfIND) && in.k >= 0xffe00000 {
+			return nil, -EINVAL
+		}
+	}
+	return p, 0
+}
+
 func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64) int64 {
 	_, s, e := k.sockOf(t, fd)
 	if e != 0 {
@@ -1047,6 +1106,15 @@ func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64)
 			return e
 		}
 		return k.writeAddr(t, va, lenVA, out)
+	}
+	if nl, ok := s.ops.(*netlinkSock); ok && level == solNetlink {
+		switch name {
+		case nlOptPktinfo, nlOptBroadcastError, nlOptNoEnobufs, nlOptCapAck, nlOptExtAck, nlOptStrict:
+			return k.writeAddr(t, va, lenVA, i32(int(nl.opts>>name&1)))
+		case nlOptMemberships:
+			return k.writeAddr(t, va, lenVA, i32(int(nl.groups)))
+		}
+		return -ENOPROTOOPT
 	}
 	switch {
 	case level == solSocket && name == soType:
@@ -1079,6 +1147,12 @@ func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64)
 			return fd
 		}
 		out = i32(int(fd))
+	case level == solSocket && name == soCookie:
+		if le := k.room(t, lenVA); le < 8 {
+			return -EINVAL
+		}
+		out = make([]byte, 8)
+		put64(out, s.id)
 	case level == solSocket && name == soDomain:
 		out = i32(s.family)
 	case level == solSocket && name == soProtocol:

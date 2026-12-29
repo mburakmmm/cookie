@@ -55,6 +55,17 @@ func (k *Kernel) locksOf(i *inode) *fileLocks {
 	return l
 }
 
+// lockNode is what locks on f are locks on: its inode; a socket gets one.
+func (f *openFile) lockNode() *inode {
+	if f.ino == nil && f.kind == fileSocket {
+		if f.sock.node == nil {
+			f.sock.node = &inode{mode: sIFSOCK | 0777}
+		}
+		return f.sock.node
+	}
+	return f.ino
+}
+
 func (k *Kernel) dropLocksIfEmpty(i *inode) {
 	if l := k.locks[i]; l != nil && len(l.flocks) == 0 && len(l.ranges) == 0 {
 		delete(k.locks, i)
@@ -71,7 +82,7 @@ func (k *Kernel) sysFlock(t *Thread, fd int, op int) int64 {
 		return -EBADF
 	}
 	f := e.f
-	if f.ino == nil || f.kind != fileInode && f.kind != fileDevice && f.kind != filePipe {
+	if f.lockNode() == nil || f.kind != fileInode && f.kind != fileDevice && f.kind != filePipe && f.kind != fileSocket {
 		return -EINVAL
 	}
 	nb := op&lockNB != 0
@@ -84,7 +95,7 @@ func (k *Kernel) sysFlock(t *Thread, fd int, op int) int64 {
 		return -EINVAL
 	}
 	ex := op&^lockNB == lockEX
-	l := k.locksOf(f.ino)
+	l := k.locksOf(f.lockNode())
 	if cur, ok := l.flocks[f]; ok {
 		if cur == ex {
 			return 0
@@ -105,23 +116,23 @@ func (k *Kernel) sysFlock(t *Thread, fd int, op int) int64 {
 			return 0
 		}
 		if nb {
-			k.dropLocksIfEmpty(f.ino)
+			k.dropLocksIfEmpty(f.lockNode())
 			return -EAGAIN
 		}
 		if woken, _ := k.blockLocked(t, k.fdChange, -1); !woken {
-			k.dropLocksIfEmpty(f.ino)
+			k.dropLocksIfEmpty(f.lockNode())
 			return k.restartOrEINTR(t, true)
 		}
-		l = k.locksOf(f.ino)
+		l = k.locksOf(f.lockNode())
 	}
 }
 
 // flockRelease drops f's flock (LOCK_UN, or the description's last close).
 func (k *Kernel) flockRelease(f *openFile) {
-	if f.ino == nil {
+	if f.lockNode() == nil {
 		return
 	}
-	l := k.locks[f.ino]
+	l := k.locks[f.lockNode()]
 	if l == nil {
 		return
 	}
@@ -129,7 +140,7 @@ func (k *Kernel) flockRelease(f *openFile) {
 		delete(l.flocks, f)
 		k.anyChangedLocked()
 	}
-	k.dropLocksIfEmpty(f.ino)
+	k.dropLocksIfEmpty(f.lockNode())
 }
 
 // ---------------------------------------------------------------------------
@@ -164,7 +175,7 @@ func (k *Kernel) sysFcntlLock(t *Thread, fd, cmd int, arg uint64) int64 {
 	if ofd && pid != 0 {
 		return -EINVAL
 	}
-	if f.ino == nil {
+	if f.lockNode() == nil {
 		return -EINVAL
 	}
 	var base int64
@@ -173,7 +184,7 @@ func (k *Kernel) sysFcntlLock(t *Thread, fd, cmd int, arg uint64) int64 {
 	case 1:
 		base = f.off
 	case 2:
-		base = k.isize(f.ino)
+		base = k.isize(f.lockNode())
 	default:
 		return -EINVAL
 	}
@@ -211,7 +222,7 @@ func (k *Kernel) sysFcntlLock(t *Thread, fd, cmd int, arg uint64) int64 {
 			return -EINVAL
 		}
 		var c *rangeLock
-		if l := k.locks[f.ino]; l != nil {
+		if l := k.locks[f.lockNode()]; l != nil {
 			c = l.conflict(want)
 		}
 		if c == nil {
@@ -245,17 +256,17 @@ func (k *Kernel) sysFcntlLock(t *Thread, fd, cmd int, arg uint64) int64 {
 			return -EBADF
 		}
 	case fUnlck:
-		if l := k.locks[f.ino]; l != nil {
+		if l := k.locks[f.lockNode()]; l != nil {
 			l.set(owner, rangeLock{owner: owner, start: start, end: end}, true)
 			k.anyChangedLocked()
-			k.dropLocksIfEmpty(f.ino)
+			k.dropLocksIfEmpty(f.lockNode())
 		}
 		return 0
 	default:
 		return -EINVAL
 	}
 	for {
-		l := k.locksOf(f.ino)
+		l := k.locksOf(f.lockNode())
 		c := l.conflict(want)
 		if c == nil {
 			l.set(owner, want, false)
@@ -266,18 +277,18 @@ func (k *Kernel) sysFcntlLock(t *Thread, fd, cmd int, arg uint64) int64 {
 			return 0
 		}
 		if cmd == fSetlk || cmd == fOFDSetlk {
-			k.dropLocksIfEmpty(f.ino)
+			k.dropLocksIfEmpty(f.lockNode())
 			return -EAGAIN
 		}
 		if !ofd && k.lockCycle(owner, c.owner) {
-			k.dropLocksIfEmpty(f.ino)
+			k.dropLocksIfEmpty(f.lockNode())
 			return -EDEADLK
 		}
 		t.lockWait = c.owner
 		woken, _ := k.blockLocked(t, k.fdChange, -1)
 		t.lockWait = nil
 		if !woken {
-			k.dropLocksIfEmpty(f.ino)
+			k.dropLocksIfEmpty(f.lockNode())
 			return k.restartOrEINTR(t, true)
 		}
 	}
@@ -377,8 +388,8 @@ func (k *Kernel) posixRelease(owner any, i *inode) {
 
 // ofdRelease drops the locks owned by the open file description f.
 func (k *Kernel) ofdRelease(f *openFile) {
-	if f.ino != nil {
-		k.posixRelease(f, f.ino)
+	if f.lockNode() != nil {
+		k.posixRelease(f, f.lockNode())
 		k.flockRelease(f)
 	}
 }

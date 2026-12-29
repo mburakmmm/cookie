@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -64,19 +65,44 @@ func (k *Kernel) sysExecve(t *Thread, pathVA, argvVA, envpVA uint64) (int64, boo
 	if e != 0 {
 		return e, false
 	}
-	return k.execLocked(t, path, argv, envp, 0)
+	return k.execAt(t, lookupReq{dirfd: atFDCWD, path: path, follow: true}, argv, envp, 0)
 }
 
 func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth int) (int64, bool) {
+	return k.execAt(t, lookupReq{dirfd: atFDCWD, path: path, follow: true}, argv, envp, depth)
+}
+
+func (k *Kernel) execAt(t *Thread, rq lookupReq, argv, envp []string, depth int) (int64, bool) {
+	path := rq.path
+	byFD := rq.dirfd != atFDCWD && !strings.HasPrefix(path, "/")
+	if byFD { // the name it has for itself and for a script's interpreter
+		path = strings.TrimSuffix(fmt.Sprintf("/dev/fd/%d/%s", rq.dirfd, path), "/")
+	}
 	if depth == 0 {
 		t.execName = baseName(path)
 	}
 	p := t.p
-	res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: path, follow: true})
+	res, e := k.lookupLocked(t, rq)
 	if e != 0 {
 		return e, false
 	}
 	ino := res.ino
+	if depth == 0 {
+		t.execFD = byFD && rq.path == ""
+	}
+	if t.execFD {
+		if res.name == "" && ino.parent != nil { // (mounted by itself)
+			for n, x := range ino.parent.ents {
+				if x == ino {
+					res.name = n
+				}
+			}
+		}
+		t.execName = cmp.Or(res.name, t.execName) // not a number; of a script, its interpreter's (Linux: comm_from_dentry)
+	}
+	if ino.isLink() {
+		return -ELOOP, false
+	}
 	if ino.isDir() || !ino.isReg() || res.mnt != nil && res.mnt.flags&msNoexec != 0 {
 		return -EACCES, false // also on a noexec mount (path_noexec)
 	}
@@ -84,7 +110,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	if t.noNewPrivs || !t.cred.ns.knows(ino.uid, false) || !t.cred.ns.knows(ino.gid, true) {
 		setid = 0
 	}
-	if res.mnt != nil && (res.mnt.flags&msNosuid != 0 || res.mnt.ns != t.nss().mnt) {
+	if res.mnt != nil && (res.mnt.flags&msNosuid != 0 || !res.mnt.in(t.nss().mnt)) {
 		setid = 0 // nosuid: the set-id bits are ignored (and so is AT_SECURE)
 	}
 	if !permitted(t.cred, ino, mayExec, false) || t.llOpen(nil, res.mnt, ino, res.at, oRDONLY, true) != 0 {
@@ -118,6 +144,9 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		nargv := []string{interp}
 		if arg != "" {
 			nargv = append(nargv, arg)
+		}
+		if e := t.p.fds.fd[rq.dirfd]; byFD && e != nil && e.cloexec {
+			return -ENOENT, false // it would be closed when the interpreter looks
 		}
 		nargv = append(nargv, path)
 		if len(argv) > 1 {
@@ -179,7 +208,13 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	}
 	p.undumpable = prev.UID != prev.EUID || prev.GID != prev.EGID || !permitted(prev, ino, mayRead, false)
 	t.setCred(cred)
-	if l, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: path}); e == 0 && l.ino != nil && l.ino.guard != nil {
+	if byFD && res.at != nil {
+		if dir, ok := k.pathOf(t.fsys(), res.mnt, res.at); ok {
+			p.exePath = strings.TrimSuffix(dir, "/") + "/" + res.name
+		} else {
+			p.exePath = path
+		}
+	} else if l, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: path}); e == 0 && l.ino != nil && l.ino.guard != nil {
 		p.exePath = l.ino.guard.exePath // through /proc/<pid>/exe: the same file, which may have no name now
 	} else if abs, ok := k.realpathLocked(t, path); ok {
 		p.exePath = abs

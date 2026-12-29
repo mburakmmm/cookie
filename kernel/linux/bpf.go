@@ -121,7 +121,11 @@ func bpfCheck(p []bpfInsn) bool {
 
 // bpfRun runs a checked program whose loads are words at multiples of four
 // within d (seccompCheck).
-func bpfRun(p []bpfInsn, d *[seccompDataSize / 4]uint32) uint32 {
+func bpfRun(p []bpfInsn, d *[seccompDataSize / 4]uint32) uint32 { return bpfRunOn(p, d, nil) }
+
+// bpfRunOn runs p on a packet when there is one (SO_ATTACH_FILTER): a load
+// from behind its end refuses it.
+func bpfRunOn(p []bpfInsn, d *[seccompDataSize / 4]uint32, pkt []byte) uint32 {
 	var a, x uint32
 	var m [bpfScratch]uint32
 	for pc := 0; pc < len(p); pc++ {
@@ -130,12 +134,33 @@ func bpfRun(p []bpfInsn, d *[seccompDataSize / 4]uint32) uint32 {
 		case bpfLD, bpfLDX:
 			v := in.k
 			switch in.code & 0xe0 {
-			case bpfABS:
-				v = d[in.k/4]
+			case bpfABS, bpfIND:
+				if d != nil {
+					v = d[in.k/4]
+					break
+				}
+				at := uint64(in.k)
+				if in.code&0xe0 == bpfIND {
+					at = uint64(in.k + x)
+				}
+				n := uint64(4) >> (in.code >> 3 & 3)
+				if at+n > uint64(len(pkt)) {
+					return 0
+				}
+				for v = 0; n > 0; at, n = at+1, n-1 {
+					v = v<<8 | uint32(pkt[at])
+				}
+			case bpfMSH:
+				if uint64(in.k) >= uint64(len(pkt)) {
+					return 0
+				}
+				v = uint32(pkt[in.k]&15) * 4
 			case bpfMEM:
 				v = m[in.k&(bpfScratch-1)]
 			case bpfLEN:
-				v = seccompDataSize
+				if v = seccompDataSize; d == nil {
+					v = uint32(len(pkt))
+				}
 			}
 			if in.code&7 == bpfLD {
 				a = v
@@ -163,6 +188,11 @@ func bpfRun(p []bpfInsn, d *[seccompDataSize / 4]uint32) uint32 {
 					return 0
 				}
 				a /= v
+			case bpfMOD:
+				if v == 0 {
+					return 0
+				}
+				a %= v
 			case bpfOR:
 				a |= v
 			case bpfAND:

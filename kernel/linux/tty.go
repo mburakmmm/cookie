@@ -31,6 +31,7 @@ const (
 	tiocsctty, tiocgpgrp, tiocspgrp      = 0x540e, 0x540f, 0x5410
 	tiocgwinsz, tiocswinsz               = 0x5413, 0x5414
 	fionread, tiocnotty, tiocgsid        = 0x541b, 0x5422, 0x5429
+	tiocoutq                             = 0x5411 // (SIOCOUTQ)
 )
 
 type termios struct {

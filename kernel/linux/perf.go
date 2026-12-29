@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -64,6 +66,25 @@ func (k *Kernel) abiGap(t *Thread, nr uint64, errno int, a [6]uint64) {
 		k.perf.abi[key] = s
 	}
 	s.n++
+}
+
+// traceCall writes down a system call of the programs that the boot argument
+// linux.trace= names, with the names among its arguments.
+func (k *Kernel) traceCall(t *Thread, nr uint64, a [6]uint64, v int64) {
+	s := fmt.Sprintf("[trace %7.3f] %d %s: %d(", time.Since(bootTime).Seconds(), t.tid, t.comm(), nr)
+	for i, x := range a {
+		if i > 0 {
+			s += ", "
+		}
+		if x > 0xffff {
+			if n, err := k.readString(t.p, x, 120); err == nil && len(n) > 1 && !strings.ContainsFunc(n, func(r rune) bool { return r < 32 || r > 126 }) {
+				s += strconv.Quote(n)
+				continue
+			}
+		}
+		s += fmt.Sprintf("%#x", x)
+	}
+	fmt.Fprintf(k.log, "%s) = %d\n", s, v)
 }
 
 // ABIReport prints the inventory of possibly-unimplemented results.

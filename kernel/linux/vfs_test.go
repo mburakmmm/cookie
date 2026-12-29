@@ -189,7 +189,7 @@ func TestPtyPair(t *testing.T) {
 	k := &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{}), mountAt: map[mkey]*mount{}}
 	k.rootMnt = &mount{fstype: "rootfs", root: k.fs.root}
 	th := &Thread{p: &Process{pid: 5, fsState: &fsState{}}, cred: Cred{EUID: 1000}}
-	if _, e := k.mountDevpts(th, 0); e != 0 {
+	if _, e := k.mountDevpts(""); e != 0 {
 		t.Fatal(e)
 	}
 	d, e := k.openPtmx(th)

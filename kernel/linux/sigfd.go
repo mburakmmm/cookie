@@ -193,6 +193,10 @@ func (k *Kernel) queueSignal(t *Thread, tgid, tid, sig int, info sigInfo, thread
 // --- pidfd -----------------------------------------------------------------
 
 func (k *Kernel) installPidfd(t *Thread, p *Process, nonblock int) int64 {
+	if p.uniq == 0 {
+		k.lastUniq++
+		p.uniq = k.lastUniq
+	}
 	f := &openFile{k: k, kind: filePidfd, flags: oRDWR | nonblock, pidfd: p}
 	return t.p.fds.install(f, true)
 }
