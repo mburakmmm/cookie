@@ -27,6 +27,16 @@ func inodeSize(i *inode) int64 {
 
 // readAt returns up to n bytes of i at off (nil at EOF).
 func (k *Kernel) readAt(i *inode, off, n int64) ([]byte, int64) {
+	if i.again != nil && off == 0 { // from the start once more: what there is now
+		if i.served {
+			s := i.again()
+			if i.readErr = genErr(s); i.readErr != 0 {
+				s = ""
+			}
+			i.data = []byte(s)
+		}
+		i.served = true
+	}
 	if i.readErr != 0 {
 		return nil, -i.readErr
 	}

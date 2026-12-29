@@ -46,6 +46,7 @@ type mmState struct {
 	root  uintptr
 	used  bool
 	pages uint64
+	grp   int // its frames are charged to (group.go)
 }
 
 var (
@@ -212,7 +213,7 @@ func NewMM() int {
 			}
 			arch.PTEStoreBarrier()
 			m := mmAt(id)
-			m.root, m.used, m.pages = root, true, 0
+			m.root, m.used, m.pages, m.grp = root, true, 0, 0
 			flushMM(id) // stale entries of a previous user of this ASID
 			flushDone()
 		}
@@ -362,6 +363,9 @@ func mapUserPage(id int, va uintptr, prot int, src unsafe.Pointer, n uintptr) in
 		userOOM++
 		return 3 // the kernel's reserve: a process cannot starve the runtime domain
 	}
+	if groupFull(m.grp) {
+		return 3
+	}
 	slot, ok, _ := walk(m.root, va, true)
 	if !ok {
 		return 3
@@ -380,6 +384,7 @@ func mapUserPage(id int, va uintptr, prot int, src unsafe.Pointer, n uintptr) in
 	if pa == 0 {
 		return 3
 	}
+	chargeFrame(pa, m.grp)
 	if prot&ProtExec != 0 {
 		arch.CleanCode(uint64(p2v(pa)), arch.PageSize)
 	}
@@ -532,7 +537,7 @@ func NewTask(id int, r *UserRegs) int {
 		slotTaken(slot)
 		t := th(slot)
 		*t = thread{}
-		t.user, t.mm = true, id
+		t.user, t.mm, t.grp = true, id, 0
 		setState(t, tsStopped)
 		putRegs(t, r)
 		userTasks++
@@ -674,6 +679,10 @@ func Kick(task int) {
 		if t.state == tsRunning && t.cpu != thisCPU {
 			wakeCPU(cpuAt(t.cpu))
 		}
+	} else if t := userTask(task, tsThrottled, tsThrottled); t != nil {
+		// It traps before it uses any more of its group's quota (runnableFrom).
+		t.kick, t.deadline = true, 0
+		setState(t, tsRunnable)
 	}
 	apiUnlock(d)
 }

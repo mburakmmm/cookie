@@ -16,6 +16,17 @@ import (
 // sysNoDev instead of a file's text: there is no value now.
 const sysNoDev = "\x00ENODEV"
 
+// genErr is what reading a generated file with this text fails with, 0: nothing.
+func genErr(s string) int64 {
+	switch s {
+	case netAttrErr:
+		return EINVAL
+	case sysNoDev:
+		return ENODEV
+	}
+	return 0
+}
+
 // sysEmpty from a Live: there is a file, with nothing in it.
 const sysEmpty = "\x00EMPTY"
 

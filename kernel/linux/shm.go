@@ -15,7 +15,8 @@ import (
 // dropped after its page tables no longer point at the frames.
 
 type shmObj struct {
-	size     uint64 // bytes; a fault on a page wholly past it is SIGBUS (as shmem)
+	k        *Kernel // set once a control group is charged for a page of it
+	size     uint64  // bytes; a fault on a page wholly past it is SIGBUS (as shmem)
 	pages    map[int64]uintptr
 	refs     int  // address spaces mapping it, plus one for a tmpfs inode that holds it
 	inodeRef bool // a tmpfs inode's reference is still held
@@ -42,6 +43,9 @@ func (o *shmObj) release() {
 		return
 	}
 	for pg, pa := range o.pages {
+		if o.k != nil {
+			o.k.cgShared(pa, -1)
+		}
 		shim.UserFrameFree(pa)
 		delete(o.pages, pg)
 	}

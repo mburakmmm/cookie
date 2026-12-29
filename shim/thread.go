@@ -24,7 +24,7 @@ const (
 	tsFutex    = 3
 	tsSleep    = 4
 	tsRead     = 5
-	// 6-7: fd.go, 8-9: user.go
+	// 6-7: fd.go, 8-9: user.go, 10: group.go
 	tsStates = 16 // power of two
 
 	runtimePID = 1
@@ -60,6 +60,7 @@ type thread struct {
 	upGot  bool
 	kick   bool // trap to the kernel before running EL0 code again
 
+	grp     int    // its group (group.go)
 	allowed uint64 // CPUs it may run on (0: all), SetTaskSched
 	slice   uint64 // its time slice in ticks (0: sliceTicks)
 
@@ -157,7 +158,16 @@ func nextIn(st uint32, from int) int {
 //go:nosplit
 func runnableFrom(from int) int {
 	i := nextIn(tsRunnable, from)
-	for i >= 0 && !mayRunOn(th(i), thisCPU) {
+	for i >= 0 {
+		t := th(i)
+		if mayRunOn(t, thisCPU) {
+			until := throttled(t.grp)
+			if until == 0 || t.kick {
+				break
+			}
+			t.deadline = until
+			setState(t, tsThrottled)
+		}
 		i = nextIn(tsRunnable, i+1)
 	}
 	return i
@@ -190,6 +200,9 @@ func switchTo(i int) {
 	sliceEnd = runStart + sliceTicks
 	if s := th(i).slice; s != 0 {
 		sliceEnd = runStart + s
+	}
+	if nQuotas != 0 && th(i).user {
+		sliceEnd = min(sliceEnd, runStart+min(quotaLeft(th(i).grp), sliceTicks))
 	}
 	arch.SetThread(uint64(uintptr(unsafe.Pointer(th(i)))))
 	arch.SetRoot(threadRoot(th(i))) // process address space or the runtime root
@@ -257,8 +270,10 @@ func block(st uint32) {
 //go:nosplit
 func schedule() {
 	for {
-		i := runnableFrom(cur + 1)
-		if i < 0 {
+		var i int
+		if nGroups != 0 {
+			i = pickGrouped()
+		} else if i = runnableFrom(cur + 1); i < 0 {
 			i = runnableFrom(0) // up to cur
 		}
 		if t := th(cur); (i < 0 || i == cur) && t.state == tsRunning && t.cpu == thisCPU && mayRunOn(t, thisCPU) {
@@ -288,7 +303,7 @@ func earliestDeadline() uint64 {
 }
 
 // timedStates are the states a deadline ends.
-var timedStates = [...]uint32{tsFutex, tsSleep, tsEpollWait}
+var timedStates = [...]uint32{tsFutex, tsSleep, tsEpollWait, tsThrottled}
 
 // expireDeadlines makes every timed waiter whose deadline has passed runnable.
 //
@@ -341,6 +356,9 @@ func accountCur(now uint64) {
 		cpuBusy[thisCPU&(maxCPUs-1)] += now - runStart
 		if th(cur).user {
 			cpuUser[thisCPU&(maxCPUs-1)] += now - runStart
+		}
+		if nGroups != 0 {
+			chargeCPU(th(cur), now-runStart)
 		}
 	}
 	runStart = now

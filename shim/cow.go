@@ -124,10 +124,14 @@ func breakCOW(id int, va uintptr) int {
 	if framesTotal-framesUsed < userReserveFrames {
 		return cowOOM
 	}
+	if groupFull(mmAt(id).grp) {
+		return cowOOM
+	}
 	npa := allocFrameRaw()
 	if npa == 0 {
 		return cowOOM
 	}
+	chargeFrame(npa, mmAt(id).grp)
 	arch.CopyPage(p2v(npa), p2v(pa)) // nobody can write to pa
 	replacePTE(slot, id, va)
 	*slot = userPTE(npa, ProtRead|ProtWrite)

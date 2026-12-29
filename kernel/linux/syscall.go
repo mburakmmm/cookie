@@ -536,6 +536,15 @@ func (k *Kernel) sysGetpgid(t *Thread, pid int) int64 {
 	return int64(p.pgid)
 }
 
+// awake: t has k.mu again after a wait; if its group is frozen by now, it
+// goes on only when that ends, before it takes what it waited for.
+func (k *Kernel) awake(t *Thread) {
+	if t.p.cg != nil {
+		k.iceLocked(t)
+	}
+	k.charge = t.p.cgID()
+}
+
 // blockLocked releases k.mu until wake fires, the timeout passes or a
 // deliverable signal arrives for t. It returns false when interrupted.
 func (k *Kernel) blockLocked(t *Thread, wake <-chan struct{}, timeout time.Duration) (woken, timedOut bool) {
@@ -555,12 +564,15 @@ func (k *Kernel) blockLocked(t *Thread, wake <-chan struct{}, timeout time.Durat
 		select {
 		case <-wake:
 			k.mu.Lock()
+			k.awake(t)
 			return true, false
 		case <-tc:
 			k.mu.Lock()
+			k.awake(t)
 			return false, true
 		case <-t.intr:
 			k.mu.Lock()
+			k.awake(t)
 			if k.signalPendingLocked(t) || t.p.exiting || t.exit {
 				return false, false
 			}

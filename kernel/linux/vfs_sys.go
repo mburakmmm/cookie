@@ -64,6 +64,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			if res.parent.unlinked {
 				return -ENOENT
 			}
+			if res.parent.cg != nil {
+				return -EACCES // (there is no operation for it)
+			}
 			if res.parent.synth {
 				return -ENOENT // procfs/sysfs have no create operation (Linux: ENOENT)
 			}
@@ -113,12 +116,28 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		if acc != oRDONLY && ino.efv != nil && ino.efv.immutable && !created {
 			return -EPERM // FS_IMMUTABLE_FL (efivarfs)
 		}
+		k.reader = t.nss()
 		snap := *ino
 		snap.data, snap.gen = []byte(ino.gen(k, p)), nil
-		if string(snap.data) == netAttrErr {
-			snap.data, snap.readErr = nil, EINVAL
-		} else if string(snap.data) == sysNoDev {
-			snap.data, snap.readErr = nil, ENODEV
+		if e := genErr(string(snap.data)); e != 0 {
+			snap.data, snap.readErr = nil, e
+		}
+		if ino.efv == nil {
+			from := ino
+			snap.again = func() string {
+				if from.ver != nil {
+					snap.seen = *from.ver
+				}
+				k.reader = t.nss()
+				return from.gen(k, p)
+			}
+			snap.served = ino.cg != nil // (what a group's file says is made when it is read)
+			if ino.open != nil {
+				ino.open(&snap)
+			}
+			if ino.ver != nil {
+				snap.seen = *ino.ver
+			}
 		}
 		ino = &snap
 	}
@@ -468,7 +487,7 @@ func (k *Kernel) parentPath(t *Thread, dirfd int, path string) (lookupRes, int64
 	if res.parent.unlinked {
 		return lookupRes{}, -ENOENT
 	}
-	if res.parent.synth {
+	if res.parent.synth && res.parent.cg == nil {
 		return lookupRes{}, -EACCES // procfs/sysfs: nothing is created or removed here
 	}
 	return res, 0
@@ -526,6 +545,15 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 	perm := mode & 07777
 	if dir {
 		perm = mode & 01777
+	}
+	if res.parent.cg != nil {
+		if typ == sIFREG {
+			return -EACCES
+		}
+		if !dir {
+			return -EPERM
+		}
+		return k.cgMkdir(t, res.parent, res.last, perm&^uint32(t.fsys().umask))
 	}
 	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, typ|(perm&^uint32(t.fsys().umask)))
 	if e != 0 {
@@ -586,9 +614,15 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 	if res.covered {
 		return -EBUSY // a mount point (here, through this mount)
 	}
+	if v.cg != nil && !rmdir && !v.isDir() {
+		return -EPERM
+	}
 	if rmdir {
 		if !v.isDir() {
 			return -ENOTDIR
+		}
+		if v.cg != nil {
+			return k.cgRmdir(v)
 		}
 		if e := k.dirLoad(v); e != 0 {
 			return e
@@ -629,6 +663,9 @@ func (k *Kernel) sysSymlinkat(t *Thread, targetVA uint64, dirfd int, pathVA uint
 	}
 	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
 		return -EACCES
+	}
+	if res.parent.cg != nil {
+		return -EPERM
 	}
 	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFLNK|0777)
 	if e != 0 {
@@ -732,6 +769,9 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 	src := o.parent.ents[o.last]
 	if src == nil {
 		return -ENOENT
+	}
+	if o.parent.cg != nil {
+		return -EPERM
 	}
 	if o.covered || n.covered {
 		return -EBUSY // renaming a mount point, or over one
@@ -1236,6 +1276,13 @@ func (k *Kernel) statfsOut(t *Thread, m *mount, i *inode, buf uint64) int64 {
 		b = i.x.fs.statfs()
 	} else if i.tm != nil {
 		i.tm.statfs(b)
+	}
+	if i.cg != nil {
+		b = make([]byte, 120)
+		put64(b[0:], cgroupMagic)
+		put64(b[8:], pageSize)
+		put64(b[64:], nameMax)
+		put64(b[72:], pageSize)
 	}
 	if m != nil && m.fstype == "efivarfs" {
 		b = make([]byte, 120)

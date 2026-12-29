@@ -223,6 +223,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		return -ENODEV
 	}
 	if fstype == "proc" && (!t.cred.capIn(k.nsBaseOf(kindPID, t.p.pidNS).owner, capSysAdmin) || k.tooRevealing(t.nss().mnt, fstype, flags)) ||
+		fstype == "cgroup2" && !t.cred.capIn(k.nsBaseOf(kindCgroup, t.nss().cgroup).owner, capSysAdmin) ||
 		fstype == "sysfs" && (!t.cred.capIn(k.nsBaseOf(kindNet, t.nss().net).owner, capSysAdmin) || k.tooRevealing(t.nss().mnt, fstype, flags)) {
 		return -EPERM
 	}
@@ -234,6 +235,16 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		root = k.procRoot(t.p.pidNS)
 	case "sysfs":
 		root = k.sysRoot(t.netw(k))
+	case "cgroup2":
+		opts := ""
+		if data != 0 {
+			if opts, e = k.pathArg(t, data); e != 0 {
+				return e
+			}
+		}
+		if root, e = k.cgMount(t, opts); e != 0 {
+			return e
+		}
 	case "efivarfs":
 		if root, e = k.mountEfivarfs(); e != 0 {
 			return e
@@ -314,7 +325,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 	default:
 		return -ENODEV
 	}
-	if root.synth && root.dev == 0 {
+	if root.synth && root.dev == 0 && root.cg == nil {
 		k.lastTmpfs++
 		root.dev = anonDev(k.lastTmpfs)
 	}
@@ -546,6 +557,9 @@ func mountOpts(m *mount) string {
 	if m.ext != nil && m.ext.fat != nil {
 		o += m.ext.fat.opts.text()
 	}
+	if m.root.cg != nil {
+		o += m.root.cg.k.cgOpts
+	}
 	return o
 }
 
@@ -692,8 +706,15 @@ func (k *Kernel) procRoot(ns *pidNS) *inode {
 		"stat":       k.dynFile(procStat, 0444),
 		"mounts":     k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
 		"partitions": k.dynFile(procPartitions, 0444),
+		"cgroups": k.dynFile(func(k *Kernel, _ *Process) string {
+			s := "#subsys_name\thierarchy\tnum_cgroups\tenabled\n"
+			for _, c := range cgNames {
+				s += fmt.Sprintf("%s\t0\t%d\t1\n", c.name, k.cgRoot().descendants()+1)
+			}
+			return s
+		}, 0444),
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
-			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n\texfat\n"
+			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n\texfat\n"
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444),
@@ -787,8 +808,9 @@ func (k *Kernel) pidFiles(ns *pidNS, o *Process, t *Thread) map[string]*inode {
 		"environ":   k.dynFile(priv(func(k *Kernel, o *Process) string { return nulJoin(o.envp) }), 0400),
 		"maps":      k.dynFile(priv(procMaps), 0444),
 		"mounts":    k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(o) }, 0444),
-		"mountinfo": k.dynFile(func(k *Kernel, p *Process) string { return k.mountInfoText(o) }, 0444),
+		"mountinfo": k.dynFile(func(k *Kernel, p *Process) string { return k.mountInfoText(o, t) }, 0444),
 		"limits":    k.dynFile(priv(procLimits), 0444),
+		"cgroup":    k.dynFile(func(k *Kernel, p *Process) string { return procCgroup(k, o) }, 0444),
 		"statm":     k.dynFile(priv(procStatm), 0444),
 		"exe":       k.exeLink(o),
 		"cwd":       k.placeLink(o, func(f *fsState) (*mount, *inode) { return f.cwdM, f.cwd }),
@@ -1202,6 +1224,7 @@ func (k *Kernel) sysRoot(w *netNS) *inode {
 		"firmware": k.sysFirmware(),
 		"module":   k.sysModules(),
 		"power":    k.sysPower(),
+		"fs":       k.staticDir(map[string]*inode{"cgroup": k.staticDir(nil)}),
 	})
 	root.nsObj = w
 	root.parent = root

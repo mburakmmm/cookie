@@ -220,6 +220,10 @@ func (k *Kernel) tmpfsCharge(i *inode, size int64) int64 {
 	if i.tm != nil {
 		i.tm.pages += pages
 	}
+	if i.grp == 0 {
+		i.grp = k.charge
+	}
+	k.chargePages(i.grp, pages)
 	return 0
 }
 
@@ -246,6 +250,7 @@ func (k *Kernel) tmpfsFree(i *inode) {
 	if i.isReg() && !i.synth {
 		n := k.isize(i)
 		k.fs.used -= n
+		k.chargePages(i.grp, -pagesOf(n))
 		if i.tm != nil {
 			i.tm.pages -= pagesOf(n)
 		}

@@ -29,6 +29,7 @@ type pageRef struct {
 type pageCache struct {
 	ring    []pageRef
 	hand    int
+	only    *cgroup                 // reclaim: what this one is charged for
 	pages   int                     // frames held by the cache
 	evicted uint64                  // pages reclaimed ([res] report)
 	freeFn  func(pa uintptr)        // shim.DMAFree; host tests replace it
@@ -54,9 +55,14 @@ func (k *Kernel) cacheAlloc() (pa, va uintptr) {
 			return 0, 0
 		}
 	}
+	if c := k.cgByID[shim.GroupFull(k.charge)]; c != nil && c.parent != nil {
+		c.memEvent(func(e *cgMemEvents) { e.max++ })
+		k.reclaimGroup(c, 32) // (if there was nothing: the next page of the process itself is refused)
+	}
 	pa, va = shim.DMAAlloc()
 	if pa != 0 {
 		k.pc.pages++
+		k.cgCached(pa, 1)
 	}
 	return pa, va
 }
@@ -79,6 +85,7 @@ func (k *Kernel) cacheAdd(x *extInode, pg int64, c *cpage) {
 
 // cacheFree returns the frame of a page leaving the cache.
 func (k *Kernel) cacheFree(c *cpage) {
+	k.cgCached(c.pa, -1)
 	if k.pc.freeFn != nil {
 		k.pc.freeFn(c.pa)
 	} else {
@@ -122,6 +129,7 @@ func (k *Kernel) sweepLocked(n int) int {
 			pc.drop()
 			continue
 		case r.x.shared || r.c.dirty || pc.mapped(r.c):
+		case pc.only != nil && !k.cgByID[shim.FrameGroup(r.c.pa)].under(pc.only):
 		case r.c.ref:
 			r.c.ref = false
 		default:
@@ -160,6 +168,9 @@ func (pc *pageCache) reclaimable() int {
 // (SIGKILL: out of memory) is retried once after evicting cache pages.
 func (k *Kernel) faultInLocked(m *addrSpace, va uintptr, write, exec bool) (int, int) {
 	sig, code := m.faultIn(va, write, exec)
+	for n := 0; sig == sigKILL && m.grp != 0 && n < 8 && k.cgRoom(m); n++ {
+		sig, code = m.faultIn(va, write, exec)
+	}
 	if sig == sigKILL && k.reclaimLocked(cacheHighSlack) > 0 {
 		sig, code = m.faultIn(va, write, exec)
 	}
@@ -171,6 +182,9 @@ func (k *Kernel) faultInLocked(m *addrSpace, va uintptr, write, exec bool) (int,
 // or a page the process may not write to.
 func (k *Kernel) writeFaultLocked(m *addrSpace, va uintptr) (sig, code int) {
 	ok, oom := shim.BreakCOW(m.id, va)
+	for n := 0; oom && m.grp != 0 && n < 8 && k.cgRoom(m); n++ {
+		ok, oom = shim.BreakCOW(m.id, va)
+	}
 	if oom && k.reclaimLocked(cacheHighSlack) > 0 {
 		ok, oom = shim.BreakCOW(m.id, va)
 	}

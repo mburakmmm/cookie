@@ -90,7 +90,7 @@ func bootInit(info uintptr) uintptr {
 	if rc := bootInitPlatform(); rc != 0 {
 		fatalMsg("shim boot initialisation failed, code", uint64(rc))
 	}
-	if !cowInit() {
+	if !cowInit() || !groupInit() {
 		fatalMsg("no memory for the frame counters", 0)
 	}
 	// Secondary CPUs need the identity map for their MMU-on transition.

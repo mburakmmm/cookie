@@ -98,6 +98,9 @@ func (k *Kernel) sendProcessSignalLocked(p *Process, sig int, info sigInfo) int6
 	if sig == sigCONT || sig == sigKILL {
 		k.continueLocked(p)
 	}
+	if sig == sigKILL && p.cg != nil {
+		defer k.changedLocked() // (it ends being frozen: iceLocked)
+	}
 	if sigStop(sig) || sig == sigCONT {
 		p.pending &^= bit(sigSTOP) | bit(sigTSTP) | bit(sigTTIN) | bit(sigTTOU) | bit(sigCONT)
 		for _, t := range p.threads {
@@ -154,6 +157,9 @@ func (k *Kernel) sendThreadSignalLocked(t *Thread, sig int, info sigInfo) int64 
 	above := info.forTarget(p)
 	if sig == sigCONT || sig == sigKILL {
 		k.continueLocked(p)
+	}
+	if sig == sigKILL && p.cg != nil {
+		defer k.changedLocked() // (it ends being frozen: iceLocked)
 	}
 	if p.ignoredLocked(sig, t.mask, above) {
 		return 0
@@ -569,7 +575,7 @@ func (k *Kernel) sysTgkill(t *Thread, tgid, tid, sig int) int64 {
 	if o == nil || tgid != -1 && o.p.pid != tgid {
 		return -ESRCH
 	}
-	if !mayKill(t.cred, o.cred) {
+	if o.p != t.p && !mayKill(t.cred, o.cred) {
 		return -EPERM
 	}
 	if sig != 0 {

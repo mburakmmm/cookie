@@ -28,6 +28,7 @@ type Process struct {
 	*fsState
 	ns         *nsSet
 	pidNS      *pidNS
+	cg         *cgroup // nil: the root
 	sid        int
 	ctty       *tty
 	rlim       rlimits
@@ -94,6 +95,8 @@ type Thread struct {
 	name       [16]byte
 	sigWaiters []chan struct{} // rt_sigtimedwait sleepers (woken on any new signal)
 	asleep     bool            // it waits in a system call
+	iced       bool            // its control group is frozen, and it with it
+	into       *cgroup         // clone3: CLONE_INTO_CGROUP
 	inSys      int64           // syscall being served (-1: none), for DumpProcs
 	exited     bool
 	savedMask  *uint64 // mask to restore after a temporary one (none in M03 syscalls)
@@ -193,6 +196,10 @@ func (k *Kernel) newThreadLocked(p *Process, r *shim.UserRegs) (*Thread, error) 
 	}
 	p.threads[t.tid] = t
 	k.byTask[task&(shim.MaxTasks-1)].Store(t)
+	if p.cg != nil {
+		shim.SetTaskGroup(task, p.cg.id)
+		p.cg.sawTasks()
+	}
 	return t, nil
 }
 
@@ -251,6 +258,7 @@ func (k *Kernel) serve(t *Thread) {
 // serviceLocked services the upcall in t.regs and resumes the task. It is
 // called with k.mu held and releases it. False: the thread has ended.
 func (k *Kernel) serviceLocked(t *Thread, t1 time.Time) bool {
+	k.charge = t.p.cgID()
 	switch t.regs.Kind {
 	case shim.UpSyscall:
 		k.syscalls.Add(1)
@@ -277,6 +285,10 @@ func (k *Kernel) serviceLocked(t *Thread, t1 time.Time) bool {
 	// Return to EL0: exit, stop, then signal delivery.
 	for !t.exit && !t.p.exiting && (t.p.stopped || k.held(t)) {
 		k.waitq.Wait()
+	}
+	if t.p.cg != nil && !t.exit && !t.p.exiting {
+		k.highWait(t)
+		k.iceLocked(t)
 	}
 	if !t.exit && !t.p.exiting {
 		k.deliverSignalsLocked(t)
@@ -339,6 +351,9 @@ func (k *Kernel) serveNow(t *Thread) bool {
 // device I/O or a signal to deliver.
 func (k *Kernel) promptLocked(t *Thread, nr uint64, a [6]uint64) bool {
 	p := t.p
+	if p.cg != nil && p.cg.isFrozen() {
+		return false
+	}
 	if t.exit || p.exiting || p.stopped || len(t.intr) > 0 || t.savedMask != nil || (t.pending|p.pending)&^t.mask != 0 {
 		return false
 	}
@@ -483,6 +498,7 @@ func (k *Kernel) processDeadLocked(p *Process) {
 	k.stopPtimersLocked(p)
 	p.zombie = true
 	k.nsGC()
+	k.cgDied(p)
 	k.anyChangedLocked() // pidfds become readable
 	close(p.done)
 	if p.parent != nil {

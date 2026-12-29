@@ -1,6 +1,10 @@
 package linux
 
-import "cookie/shim"
+import (
+	"cmp"
+
+	"cookie/shim"
+)
 
 // ---------------------------------------------------------------------------
 // clone: threads (CLONE_VM|CLONE_THREAD|CLONE_SIGHAND...) and processes
@@ -71,6 +75,9 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 	if k.nprocOver(t) {
 		return -EAGAIN // RLIMIT_NPROC
 	}
+	if !k.cgMayFork(p.cg) {
+		return -EAGAIN
+	}
 	c, err := k.newThreadLocked(p, &r)
 	if err != nil {
 		return -EAGAIN
@@ -102,6 +109,9 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 	p := t.p
 	if k.nprocOver(t) {
 		return -EAGAIN // RLIMIT_NPROC
+	}
+	if !k.cgMayFork(cmp.Or(t.into, p.cg)) {
+		return -EAGAIN
 	}
 	if flags&clonePidfd != 0 && p.fds.full() {
 		return -EMFILE
@@ -158,6 +168,10 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		mm.lay, mm.none = p.mm.lay, p.mm.none
 		mm.membarrier = p.mm.membarrier // registrations survive fork (not exec), as Linux
 	}
+	in := p.cg
+	if t.into != nil {
+		in = t.into
+	}
 	parent := p
 	if flags&cloneParent != 0 {
 		parent, exitSig = p.parent, p.exitSig
@@ -178,6 +192,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 	if born != nil && !born.begun {
 		born.init, born.begun = c, true
 	}
+	c.cg = in
 	c.setMM(mm)
 	if c.fds = p.fds; flags&cloneFiles != 0 {
 		p.fds.others++
@@ -237,6 +252,9 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		c.vforkers = append(c.vforkers, vf)
 	}
 	k.startThreadLocked(ct)
+	if t.into != nil {
+		k.cgSettle()
+	}
 	if vf != nil {
 		// The parent sleeps until the child exits (it cannot exec in M03).
 		for {

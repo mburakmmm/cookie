@@ -70,6 +70,8 @@ type addrSpace struct {
 	vmas             []vma // sorted, non-overlapping
 	brkStart, brkCur uintptr
 	freed            bool
+	k                *Kernel          // (set with grp)
+	grp              int              // the control group that pages are charged to
 	users            int              // processes sharing it (vfork: parent and child)
 	pagesMapped      atomic.Uint64    // resident pages (the fast fault path adds without k.mu)
 	maxPages         uint64           // resident page quota (0: none)
@@ -215,7 +217,15 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 		if o >= (v.shm.size+pageSize-1)&^(pageSize-1) {
 			return sigBUS, busAdrerr // the whole page lies past the end
 		}
-		pa, _ := v.shm.frame(int64(o / pageSize)) // the object's, not counted as the process's own
+		if v.shm.pages[int64(o/pageSize)] == 0 && !v.shm.inodeRef && shim.GroupFull(m.grp) != 0 {
+			return sigKILL, 0
+		}
+		pa, fresh := v.shm.frame(int64(o / pageSize)) // the object's, not counted as the process's own
+		if fresh && !v.shm.inodeRef && m.grp != 0 {   // (a file of tmpfs is charged by its size)
+			shim.ChargeFrame(pa, m.grp)
+			v.shm.k = m.k
+			m.k.cgShared(pa, 1)
+		}
 		if pa == 0 {
 			return sigKILL, 0 // no frame left outside the kernel's reserve: OOM
 		}

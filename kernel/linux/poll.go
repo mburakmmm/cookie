@@ -59,6 +59,9 @@ func (f *openFile) readyLocked() uint32 {
 		}
 		return f.pipe.ready(false) | f.pipe.ready(true)
 	case fileInode:
+		if i := f.ino; i.ver != nil && *i.ver != i.seen {
+			return epollIn | epollOut | epollErr | epollPri // (kernfs_generic_poll)
+		}
 		return epollIn | epollOut
 	}
 	return 0
@@ -73,6 +76,9 @@ func pollBits(ready uint32, events uint16) uint16 {
 	}
 	if ready&epollOut != 0 {
 		r |= pollOut | pollWrnorm
+	}
+	if ready&epollPri != 0 {
+		r |= pollPri
 	}
 	r &= events | pollRdnorm | pollWrnorm
 	r &= events

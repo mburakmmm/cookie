@@ -61,16 +61,23 @@ type inode struct {
 	openCount int                                        // open file descriptions referring to it
 	seq       map[string]int                             // stable getdents position of each entry
 	nextSeq   int
-	fdRef     *openFile // /proc/<pid>/fd/N: a magic link to this open file (M07)
-	setOnce   bool      // written in one go, at offset 0 (uid_map)
-	nsKind    int       // the file of a namespace of this kind (ns.go)
-	nsObj     any       // and the namespace (nil inside: the first)
-	guard     *Process  // who follows it needs the rights over this process (/proc/<pid>/exe)
-	efv       *efiVar   // efivarfs file or root (efivarfs.go, M08)
-	tm        *tmpfs    // the tmpfs instance it belongs to (tmpfs.go)
-	dev       uint32    // st_dev, on the root of a generated file system
-	released  bool      // tmpfs: no longer charged
-	sealable  bool      // memfd (fileops.go)
+	fdRef     *openFile      // /proc/<pid>/fd/N: a magic link to this open file (M07)
+	setOnce   bool           // written in one go, at offset 0 (uid_map)
+	nsKind    int            // the file of a namespace of this kind (ns.go)
+	nsObj     any            // and the namespace (nil inside: the first)
+	guard     *Process       // who follows it needs the rights over this process (/proc/<pid>/exe)
+	efv       *efiVar        // efivarfs file or root (efivarfs.go, M08)
+	tm        *tmpfs         // the tmpfs instance it belongs to (tmpfs.go)
+	dev       uint32         // st_dev, on the root of a generated file system
+	cg        *cgroup        // a directory or file of cgroup2
+	ver       *uint64        // poll: moves when the content is another
+	seen      uint64         // what it was when this was read
+	again     func() string  // of an open generated file: its content now
+	open      func(i *inode) // what else to do with the inode of an open generated file
+	served    bool           // read from the start before
+	grp       int            // tmpfs: the control group its pages are charged to
+	released  bool           // tmpfs: no longer charged
+	sealable  bool           // memfd (fileops.go)
 	seals     uint32
 }
 

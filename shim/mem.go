@@ -72,6 +72,7 @@ func freeFrame(pa uintptr) {
 			return
 		}
 	}
+	unchargeFrame(pa)
 	*(*uintptr)(unsafe.Pointer(p2v(pa))) = freeHead
 	freeHead = pa
 	freeCount++

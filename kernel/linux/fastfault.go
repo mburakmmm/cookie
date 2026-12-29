@@ -34,6 +34,9 @@ import (
 var fastFaults, fastFaultNs atomic.Uint64 // [perf]
 
 func (p *Process) setMM(m *addrSpace) {
+	if p.cg != nil && m != nil {
+		m.setGroup(p.cg)
+	}
 	p.mm = m
 	p.mmFast.Store(m)
 }

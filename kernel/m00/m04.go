@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +24,15 @@ import (
 func runM04() { runRootfs("M04", initramfs, "/init") }
 
 func runM05() { runRootfs("M05", initramfsM05, "/sbin/init") }
+
+// initArgs are the words after "--" on the kernel's command line: init's.
+func initArgs(cmdline string) []string {
+	w := strings.Fields(cmdline)
+	if i := slices.Index(w, "--"); i >= 0 {
+		return w[i+1:]
+	}
+	return nil
+}
 
 // runRootfs unpacks an initramfs, starts init and waits for its poweroff.
 func runRootfs(tag string, cpio []byte, initPath string) { runRootfsWith(tag, cpio, initPath, nil) }
@@ -82,7 +93,7 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 		log, _ := k.Log()
 		go iwx.Attach(k, log) // (its firmware is a file of the system)
 	}
-	p, err := k.SpawnInit(initPath, []string{initPath}, []string{"HOME=/", "TERM=linux"})
+	p, err := k.SpawnInit(initPath, append([]string{initPath}, initArgs(k.Cmdline)...), []string{"HOME=/", "TERM=linux"})
 	if err != nil {
 		check("init-spawn", false, err.Error())
 		kernelPanic("No working init found. Try passing init= option to kernel.")

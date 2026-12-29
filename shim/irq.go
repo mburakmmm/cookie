@@ -57,7 +57,7 @@ func handleIRQ() {
 	}
 	now := monoTicks()
 	expireDeadlines(now)
-	if now >= sliceEnd && otherRunnable() {
+	if now >= sliceEnd && (otherRunnable() || capped()) {
 		setState(th(cur), tsRunnable)
 		preemptions++
 	}
@@ -85,7 +85,7 @@ func nextEvent() uint64 {
 	if next != 0 {
 		next += nsToTicks(timerSlackNs)
 	}
-	if otherRunnable() && (next == 0 || sliceEnd < next) {
+	if (next == 0 || sliceEnd < next) && (otherRunnable() || capped()) {
 		next = sliceEnd
 	}
 	consoleIRQ(anyConsoleWaiter())

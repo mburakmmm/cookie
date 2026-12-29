@@ -72,14 +72,20 @@ type Kernel struct {
 
 	nrCount     map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
 	mounts      []*mount
-	rootMnt     *mount          // the initial tmpfs root ("rootfs")
-	goneTmpfs   []*tmpfs        // unmounted, perhaps still in use (tmpfs.go)
-	initRoot    *mount          // root= mounted by the kernel (boot.go): init's root and cwd
-	pc          pageCache       // ext2 page-cache reclaim (pagecache.go)
-	mountAt     map[mkey]*mount // top mount attached at (parent mount, point)
-	blocks      []*blockDev     // disks and their partitions, by registration (gpt.go)
-	diskSeq     uint64          // how many disks there ever were
-	efiBoot     bool            // started by UEFI firmware (/sys/firmware/efi)
+	rootMnt     *mount                  // the initial tmpfs root ("rootfs")
+	goneTmpfs   []*tmpfs                // unmounted, perhaps still in use (tmpfs.go)
+	initRoot    *mount                  // root= mounted by the kernel (boot.go): init's root and cwd
+	cgroups     *cgroup                 // the root control group; nil: nobody has looked yet (cgroup.go)
+	cgByID      [shim.MaxGroups]*cgroup // by the shim's number
+	cgOpts      string                  // of the cgroup2 mount
+	cgDelegate  bool                    // nsdelegate: a cgroup namespace is a border
+	reader      *nsSet                  // the namespaces of who opened the file that is generated now
+	charge      int                     // the group that files read now are charged to
+	pc          pageCache               // ext2 page-cache reclaim (pagecache.go)
+	mountAt     map[mkey]*mount         // top mount attached at (parent mount, point)
+	blocks      []*blockDev             // disks and their partitions, by registration (gpt.go)
+	diskSeq     uint64                  // how many disks there ever were
+	efiBoot     bool                    // started by UEFI firmware (/sys/firmware/efi)
 	lights      []*backlight
 	hcis        []*hciDev
 	sleep       sleep

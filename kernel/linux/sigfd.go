@@ -1,6 +1,10 @@
 package linux
 
-import "time"
+import (
+	"math"
+
+	"time"
+)
 
 // signalfd (fs/signalfd.c), pidfd (kernel/pid.c, signal.c), waitid and the
 // sending of queued signals.
@@ -434,6 +438,8 @@ func (k *Kernel) sysWaitid(t *Thread, which, id int, infoVA uint64, options int,
 
 // clone3: clone with its arguments in a struct (and no flag bits shared
 // with the exit signal).
+const cloneIntoCgroup = 1 << 33
+
 func (k *Kernel) sysClone3(t *Thread, va, size uint64) int64 {
 	if size < 64 {
 		return -EINVAL
@@ -453,7 +459,7 @@ func (k *Kernel) sysClone3(t *Thread, va, size uint64) int64 {
 	f := func(i int) uint64 { return le64(b[i*8:]) }
 	flags, pidfd, ctid, ptid, exitSig, stack, stackSize, tls := f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7)
 	if flags&(0xff|cloneDetached) != 0 || exitSig > nsig || flags&cloneThread != 0 && exitSig != 0 ||
-		f(8) != 0 || f(9) != 0 || flags>>33 != 0 { // set_tid, CLONE_INTO_CGROUP: not provided
+		f(8) != 0 || f(9) != 0 || flags>>34 != 0 { // set_tid: not provided
 		return -EINVAL
 	}
 	if (stack == 0) != (stackSize == 0) {
@@ -462,5 +468,23 @@ func (k *Kernel) sysClone3(t *Thread, va, size uint64) int64 {
 	if stack != 0 {
 		stack += stackSize
 	}
-	return k.clone(t, flags, int(exitSig), stack, ptid, tls, ctid, pidfd)
+	if flags&cloneIntoCgroup != 0 {
+		if size < 88 || flags&cloneThread != 0 || f(10) > math.MaxInt32 {
+			return -EINVAL
+		}
+		e := t.p.fds.fd[int(f(10))]
+		if e == nil || e.f.ino == nil || e.f.ino.cg == nil || !e.f.ino.isDir() {
+			return -EBADF
+		}
+		c := e.f.ino.cg
+		if c.dead {
+			return -ENODEV
+		}
+		if e := c.mayAttach(t, k.cgOf(t.p), false); e != 0 {
+			return e
+		}
+		t.into = c
+		defer func() { t.into = nil }()
+	}
+	return k.clone(t, flags&^cloneIntoCgroup, int(exitSig), stack, ptid, tls, ctid, pidfd)
 }

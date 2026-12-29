@@ -149,7 +149,11 @@ func (k *Kernel) mountID(m *mount) int {
 }
 
 // mountinfo (proc_pid_mountinfo(5)).
-func (k *Kernel) mountInfoText(p *Process) string {
+func (k *Kernel) mountInfoText(p *Process, t *Thread) string {
+	fs, set := p.fsState, p.nss()
+	if t != nil { // of one thread: task/N, thread-self
+		fs, set = t.fsys(), t.nss()
+	}
 	var b strings.Builder
 	line := func(m *mount, root, path string) {
 		parent := k.mountID(m)
@@ -171,21 +175,23 @@ func (k *Kernel) mountInfoText(p *Process) string {
 			opts = opts[:i+len(",relatime")]
 		}
 		fmt.Fprintf(&b, "%d %d %d:%d %s %s %s%s - %s %s %s\n", k.mountID(m), parent, dev>>8&0xfff, dev&0xff|dev>>12&0xfff00,
-			mountPath.Replace(root), mountPath.Replace(path), opts, propagationText(k, m, p.fsState), m.fstype, mountSource.Replace(src), super)
+			mountPath.Replace(root), mountPath.Replace(path), opts, propagationText(k, m, fs), m.fstype, mountSource.Replace(src), super)
 	}
-	ns := p.nss().mnt
+	ns := set.mnt
 	top := k.nsRoot(ns)
-	if _, ok := k.pathOf(p.fsState, top, top.root); ok {
+	if _, ok := k.pathOf(fs, top, top.root); ok {
 		line(top, "/", "/")
 	}
 	for _, m := range k.byAge() {
 		if m.ns != ns || m == top {
 			continue
 		}
-		if path, ok := k.pathOf(p.fsState, m, m.root); ok {
+		if path, ok := k.pathOf(fs, m, m.root); ok {
 			root := inFS(m.root)
 			if m.root.nsKind != 0 {
 				root = nsText(m.root)
+			} else if m.root.cg != nil {
+				root = m.root.cg.path(k.cgNSRoot(k.reader))
 			}
 			line(m, root, path)
 		}

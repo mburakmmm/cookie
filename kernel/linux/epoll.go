@@ -16,11 +16,11 @@ const (
 
 	efdSemaphore = 1
 
-	epollIn, epollOut, epollErr, epollHup = 0x1, 0x4, 0x8, 0x10
-	epollRdhup                            = 0x2000
-	epollET, epollOneshot                 = 1 << 31, 1 << 30
-	epollExclusive, epollWakeup           = 1 << 28, 1 << 29
-	epollCtlAdd, epollCtlDel, epollCtlMod = 1, 2, 3
+	epollIn, epollPri, epollOut, epollErr, epollHup = 0x1, 0x2, 0x4, 0x8, 0x10
+	epollRdhup                                      = 0x2000
+	epollET, epollOneshot                           = 1 << 31, 1 << 30
+	epollExclusive, epollWakeup                     = 1 << 28, 1 << 29
+	epollCtlAdd, epollCtlDel, epollCtlMod           = 1, 2, 3
 )
 
 type eventfd struct {
