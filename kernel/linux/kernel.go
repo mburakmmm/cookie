@@ -32,6 +32,7 @@ type Kernel struct {
 	procs       map[int]*Process
 	byTask      [shim.MaxTasks]atomic.Pointer[Thread] // written with mu held; the dispatcher reads it without mu
 	nextPID     int
+	load        [3]float64 // averages of what runs (countLoad)
 	waitq       *sync.Cond // process state changes (exit, stop, continue)
 	gen         uint64     // bumped with every waitq broadcast
 	futex       map[futexKey][]*futexWaiter
@@ -63,6 +64,7 @@ type Kernel struct {
 	devpts      []*devpts    // mounted devpts instances
 	watchdog    *watchdogDev // /dev/watchdog; nil until it is first opened
 	drm         *drmDev      // /dev/dri/card0 (drm.go)
+	sound       *soundCard   // /dev/snd (sound.go)
 	inputs      []*inputDev  // /dev/input/eventN (evdev.go)
 	enosys      map[uint64]bool
 
@@ -76,8 +78,13 @@ type Kernel struct {
 	pc          pageCache       // ext2 page-cache reclaim (pagecache.go)
 	mountAt     map[mkey]*mount // top mount attached at (parent mount, point)
 	blocks      []*blockDev     // disks and their partitions, by registration (gpt.go)
+	diskSeq     uint64          // how many disks there ever were
 	efiBoot     bool            // started by UEFI firmware (/sys/firmware/efi)
-	efi         EFIVars         // its variable store (nil: no runtime services; efivarfs.go)
+	lights      []*backlight
+	hcis        []*hciDev
+	sleep       sleep
+	asleep      atomic.Bool
+	efi         EFIVars // its variable store (nil: no runtime services; efivarfs.go)
 	net         *knet.Stack
 	netNIC      bool
 	nics        []*NIC            // the first is eth0
@@ -131,6 +138,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 	go k.readInput(k.stdin)
 	k.wbEvery, k.wbSet = defaultWriteback, make(chan int, 1)
 	go k.writeback()
+	go k.countLoad()
 	k.klog = k.log.(*klog)
 	return k
 }

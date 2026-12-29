@@ -19,11 +19,13 @@ type fakeCard struct {
 	left   chan bool
 	up     bool
 	login  wlan.Login
+	info   wlan.Info
 }
 
-func (c *fakeCard) Channels() []int { return []int{1, 6, 14, 36} }
-func (c *fakeCard) Up() bool        { return c.up }
-func (c *fakeCard) Leave()          { c.up = false; c.left <- true }
+func (c *fakeCard) Channels() []int         { return []int{1, 6, 14, 36} }
+func (c *fakeCard) Up() bool                { return c.up }
+func (c *fakeCard) Info() (wlan.Info, bool) { return c.info, c.up }
+func (c *fakeCard) Leave()                  { c.up = false; c.left <- true }
 func (c *fakeCard) Scan() ([]wlan.Network, error) {
 	e := func(ssid string) []byte { return append([]byte{0, byte(len(ssid))}, ssid...) }
 	return []wlan.Network{
@@ -193,10 +195,36 @@ func TestWiFi(t *testing.T) {
 		t.Fatalf("%+v", i)
 	}
 
+	// How it goes with it, as Linux's iw asks.
+	c.info = wlan.Info{BSSID: [6]byte{5: 2}, Since: time.Now().Add(-90 * time.Second), Heard: time.Now(), Signal: -51, Classes: true, Width: 80, Centre: 42,
+		Sent: wlan.Traffic{Messages: 3, Bytes: 5 << 32}, Got: wlan.Traffic{Messages: 4, Bytes: 100}, Failed: 2,
+		Out: wlan.Rate{Speed: 12009, Kind: wlan.RateHE, Coding: 11, Streams: 2, Width: 80, Pause: 8}, In: wlan.Rate{Speed: 1444, Kind: wlan.RateHT, Coding: 7, Streams: 2, Width: 20, Pause: 4}}
+	expect(-EINVAL, ask(genl80211, cmdGetStation, 0, eth))
+	expect(-ENOENT, ask(genl80211, cmdGetStation, 0, eth, at(nlaMAC, []byte{0, 0, 0, 0, 0, 1})))
+	for i, l := range [][]genlMsg{ask(genl80211, cmdGetStation, 0, eth, at(nlaMAC, []byte{0, 0, 0, 0, 0, 2})), ask(genl80211, cmdGetStation, nlmFDump, eth)} {
+		x := parseAttrs(l[0].a[nlaStation])
+		out, in := parseAttrs(x[staTxRate]), parseAttrs(x[staRxRate])
+		if len(l) != 1+i || l[0].cmd != cmdNewStation || l[0].a[nlaMAC][5] != 2 || int8(x[staSignal][0]) != -51 || le32(x[staConnected]) != 90 || le32(x[staTx32]) != 0 ||
+			binary.LittleEndian.Uint64(x[staTx]) != 5<<32 || le32(x[staRxCount]) != 4 || le32(x[staFailed]) != 2 || le32(x[staFlags][4:]) != flagIn|flagClasses {
+			t.Fatalf("%+v %v", l, x)
+		}
+		if le32(out[rate32]) != 12009 || out[rateHE][0] != 11 || out[rateHEStreams][0] != 2 || out[8] == nil || out[rateHEPause][0] != 0 || out[rateShort] != nil ||
+			in[rateMCS][0] != 15 || in[rateShort] == nil || in[rateHE] != nil || in[3] != nil {
+			t.Fatalf("%v %v", out, in)
+		}
+	}
+	if i := ask(genl80211, cmdGetInterface, 0, eth); le32(i[0].a[nlaWidth]) != 3 || le32(i[0].a[nlaCentre]) != 5210 {
+		t.Fatalf("%+v", i)
+	}
+
 	// WPA3: the password itself, and only a network that has this way in.
 	expect(0, ask(genl80211, cmdDisconnect, nlmFAck, eth))
 	event(cmdDisconnect)
 	<-c.left
+	if l := ask(genl80211, cmdGetStation, nlmFDump, eth); len(l) != 1 || l[0].typ != nlmsgDone {
+		t.Fatalf("%+v", l)
+	}
+	expect(-ENOENT, ask(genl80211, cmdGetStation, 0, eth, at(nlaMAC, make([]byte, 6))))
 	vault, word := at(nlaSSID, []byte("vault")), at(nlaPassword, []byte("pw"))
 	expect(-EINVAL, ask(genl80211, cmdConnect, 0, eth, vault, word, connect))
 	expect(-EINVAL, ask(genl80211, cmdConnect, 0, eth, vault, at(nlaPassword, nil)))

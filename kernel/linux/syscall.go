@@ -13,6 +13,7 @@ const (
 	EPERM, ENOENT, ESRCH, EINTR, EIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN   = 1, 2, 3, 4, 5, 7, 8, 9, 10, 11
 	ENOMEM, EACCES, EFAULT, EEXIST, ENOTDIR, EINVAL, EMFILE, ENOTTY           = 12, 13, 14, 17, 20, 22, 24, 25
 	ERANGE, ENOSYS, ENAMETOOLONG, EOPNOTSUPP, ENODEV, ETIMEDOUT               = 34, 38, 36, 95, 19, 110
+	EBADFD                                                                    = 77
 	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY      = 6, 16, 18, 21, 27, 28, 29, 32, 39
 	ELOOP                                                                     = 40
 	ELIBBAD                                                                   = 80
@@ -545,6 +546,8 @@ func (k *Kernel) blockLocked(t *Thread, wake <-chan struct{}, timeout time.Durat
 		defer tm.Stop()
 		tc = tm.C
 	}
+	t.asleep = true
+	defer func() { t.asleep = false }()
 	for {
 		k.mu.Unlock()
 		select {

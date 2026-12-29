@@ -15,3 +15,12 @@ free | head -1 | tr -s ' '
 ps -o user,comm | grep -v '\[' | grep -E 'init|ps' | sort
 uptime >/dev/null && echo "uptime-ok"
 echo x > /proc/nope 2>/dev/null; echo "create-in-proc=$?"
+# What runs is counted: for the machine and for the process.
+sh -c 'while :; do :; done' & p=$!
+cpu() { awk '/^cpu /{print $2}' /proc/stat; }; own() { awk '{print $14}' /proc/$p/stat; }
+a=$(cpu) b=$(own); sleep 2
+[ $(($(cpu) - a)) -ge 60 ] && echo "cpu-time-counted"; [ $(($(own) - b)) -ge 60 ] && echo "process-time-counted"
+[ "$(awk '/^procs_running/{print($2 >= 1)}' /proc/stat)" = 1 ] && echo "running-counted"
+kill $p; wait $p 2>/dev/null
+a=$(awk '/^cpu /{print $5}' /proc/stat); sleep 1; [ $(($(awk '/^cpu /{print $5}' /proc/stat) - a)) -ge 40 ] && echo "idle-counted"
+[ "$(grep -c '^cpu[0-9]' /proc/stat)" = "$(nproc)" ] && echo "each-cpu"

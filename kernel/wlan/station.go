@@ -14,6 +14,7 @@ import (
 type Radio interface {
 	MAC() [6]byte
 	Widest(channel int) int              // MHz that one may use there; 0: none
+	Newest() bool                        // it knows 802.11ax
 	Tune(n *Network) error               // go to its channel, to talk to it
 	Joined(n *Network, aid uint16) error // it has let us in
 	SetKey(k Key) error
@@ -34,6 +35,7 @@ type Heard struct {
 	Parts     bool   // it was one of several in one message
 	Bundled   bool   // it belongs to those that Order was called for
 	Next      uint16 // then: the first message that may still come
+	Signal    int    // dBm; 0: not known
 }
 
 // The kinds of management messages (the first byte).
@@ -78,6 +80,10 @@ type Station struct {
 	protect  bool    // management messages are protected
 	allKeys  [2]*Key // that prove those to all
 	heard    time.Time
+	since    time.Time // data may pass
+	signal   int       // dBm
+	sent     Traffic
+	got      Traffic
 	question [2]byte // of doubt; it and asked belong to the station's goroutine
 	asked    int     // so many times
 	moved    int     // so many beacons spoke of another channel
@@ -192,7 +198,7 @@ func (s *Station) Join(ctx context.Context, n Network, l Login) error {
 	if err := n.usable(l); err != nil {
 		return err
 	}
-	n.Link = n.link(s.radio.Widest)
+	n.Link = n.link(s.radio.Widest, s.radio.Newest())
 	keys := &supplicant{newer: l.Password != "", ap: n.BSSID, own: s.radio.MAC(), theirs: n.RSN, random: randomBytes}
 	ours := ourRSN
 	if l.PMK != nil {
@@ -217,7 +223,7 @@ func (s *Station) Join(ctx context.Context, n Network, l Login) error {
 	s.groupPN, s.groupHas = [4]uint64{}, [4]bool{}
 	s.protect, s.allKeys, s.asked = keys.newer, [2]*Key{}, 0
 	s.in, s.done, s.cancel, s.heard = make(chan message, 32), make(chan struct{}), cancel, time.Now()
-	s.moved = 0
+	s.moved, s.signal, s.sent, s.got = 0, 0, Traffic{}, Traffic{}
 	in, done := s.in, s.done
 	s.mu.Unlock()
 	err := s.enter(life, &n, in, keys, l.Password)
@@ -473,11 +479,16 @@ func (s *Station) enter(ctx context.Context, n *Network, in chan message, keys *
 			return ctx.Err()
 		}
 	}
-	fast := false
-	elements(d[6:], func(id byte, d []byte) { fast = fast || id == elementHTCaps })
-	if !fast {
+	fast, newest := false, false
+	elements(d[6:], func(id byte, d []byte) {
+		fast = fast || id == elementHTCaps
+		newest = newest || id == elementExtra && len(d) > 0 && d[0] == extraHE
+	})
+	if !fast || !newest {
 		s.mu.Lock()
-		n.Link = Link{} // it treats us as an old one
+		if n.Link.HE = nil; !fast {
+			n.Link = Link{} // it treats us as an old one
+		}
 		s.mu.Unlock()
 	}
 	if err := s.radio.Joined(n, le.Uint16(d[4:])&0x3fff); err != nil {
@@ -506,7 +517,7 @@ func (s *Station) enter(ctx context.Context, n *Network, in chan message, keys *
 		}
 	}
 	s.mu.Lock()
-	s.open = true
+	s.open, s.since = true, time.Now()
 	s.mu.Unlock()
 	return nil
 }
@@ -720,7 +731,13 @@ func (s *Station) Send(eth []byte) error {
 	if n == nil || !open {
 		return errors.New("not in a network")
 	}
-	return s.radio.Transmit(dataFrame(n, eth, fast), secure)
+	err := s.radio.Transmit(dataFrame(n, eth, fast), secure)
+	if err == nil {
+		s.mu.Lock()
+		s.sent.add(len(eth))
+		s.mu.Unlock()
+	}
+	return err
 }
 
 // Up says whether data may pass.
@@ -797,6 +814,9 @@ func (s *Station) pass(h Heard) {
 		return
 	}
 	s.heard = time.Now()
+	if h.Signal != 0 {
+		s.signal = h.Signal
+	}
 	own := s.radio.MAC()
 	mine, group := [6]byte(f[4:10]) == own, f[4]&1 != 0
 	switch f[0] & 0x0c {
@@ -834,6 +854,7 @@ func (s *Station) pass(h Heard) {
 			if eth, keys := s.data(h, group, own); keys {
 				s.queue(message{keys: true, sealed: f[1]&flagProtected != 0, data: eth[14:]})
 			} else if eth != nil && s.open {
+				s.got.add(len(eth))
 				s.mu.Unlock()
 				s.up(eth)
 				return
@@ -852,7 +873,7 @@ func (s *Station) moves(f []byte) bool {
 	}
 	soon := false
 	elements(w.Elements, func(id byte, _ []byte) { soon = soon || id == elementSwitch || id == elementSwitch2 })
-	if l := s.net.Link; soon || w.Channel != s.net.Channel || l.Width != 0 && w.link(s.radio.Widest).Width < l.Width {
+	if l := s.net.Link; soon || w.Channel != s.net.Channel || l.Width != 0 && w.link(s.radio.Widest, false).Width < l.Width {
 		s.moved++
 	} else {
 		s.moved = 0

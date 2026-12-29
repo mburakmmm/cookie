@@ -40,10 +40,10 @@ func (t *Thread) state() string {
 	switch {
 	case t.p.stopped:
 		return "T"
-	case t.inSys < 0 || t == t.p.reader:
-		return "R"
+	case t.asleep:
+		return "S"
 	}
-	return "S"
+	return "R"
 }
 
 func threadCPU(t *Thread) time.Duration {
@@ -138,9 +138,8 @@ func (k *Kernel) mountInfoText(p *Process) string {
 			super += opts[i+len(",relatime"):]
 			opts = opts[:i+len(",relatime")]
 		}
-		esc := strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`)
 		fmt.Fprintf(&b, "%d %d %d:%d %s %s %s - %s %s %s\n", k.mountID(m), parent, dev>>8&0xfff, dev&0xff|dev>>12&0xfff00,
-			root, esc.Replace(path), opts, m.fstype, esc.Replace(src), super)
+			mountPath.Replace(root), mountPath.Replace(path), opts, m.fstype, mountSource.Replace(src), super)
 	}
 	if _, ok := k.pathOf(p, k.rootMnt, k.fs.root); ok {
 		line(k.rootMnt, "/", "/")

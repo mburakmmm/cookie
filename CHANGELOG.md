@@ -7,6 +7,81 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
+- **New (`usb` 0.2.0):** Bluetooth controllers on USB, with the program that
+  Intel's want (`/lib/firmware/intel/ibt-*`). A program gets the whole
+  controller through Linux's HCI user channel (`AF_BLUETOOTH`); `/dev/uhid`
+  makes input devices out of reports, `/dev/vhci` plays a controller for tests.
+  All three compared with Linux 6.12 (`scripts/m14bluetooth.py`, 42 lines). The
+  driver for the controller itself is **written and tested on an imitated one
+  only, not yet on a real one**. Not there: the other sockets of the family
+  (L2CAP, RFCOMM, SCO), the management channel, voice.
+- **New:** a second recording device of the sound card has what the programs
+  play; while somebody listens there the card is silent. For headphones over
+  Bluetooth.
+- **New:** sleep. `mem` or `freeze` written to `/sys/power/state` writes back
+  the disks, stops every program, puts out the light and wakes by a key, the
+  power button, a lid that opens or the clock's alarm
+  (`/sys/class/rtc/rtc0/wakealarm`). It is Linux's "s2idle", on both
+  architectures. **Not yet tried on a real machine.** Not there: the
+  firmware's S3 and S4 (a graphics chip would have to be set up anew), and the
+  deepest rest states of the processor. CLOCK_MONOTONIC goes on during it,
+  where Linux's stands still.
+- **Fixed:** a running system stopped by itself 55 minutes after it was
+  started (also in 0.1.10).
+- **New (`acpi`, `backlight` 0.1.0):** the light of the screen, in
+  `/sys/class/backlight` as on Linux: through ACPI (`_BCL`, `_BCM`), compared
+  with Linux 6.12 (`scripts/m14backlight.py`, 151 lines), and at the chip itself
+  on AMD's Renoir, Lucienne, Cezanne and Barcelo, whose firmware leaves it to
+  the graphics driver. The latter is **written and tested on imitated registers
+  only, not yet on a real machine**. The keys for more and less light arrive as
+  key events. Not there: Intel's graphics where ACPI cannot set the light.
+- **New:** exFAT, reading and writing: what memory sticks and cards above
+  32 GB carry. It shares the vfat driver's order of writes, so that a stick
+  that is pulled out loses at most what was being written. The same
+  operations give what Linux 6.12 gives (`scripts/fsdiff.sh`, 460 lines), each
+  kernel reads what the other wrote, and macOS's `fsck_exfat` finds nothing
+  wrong. Not there: volumes of more than 2^32 sectors (2 TB) and TexFAT.
+- **Fixed:** `/proc/stat`, `/proc/loadavg` and `/proc/uptime` say what is true:
+  the time of each CPU in programs, in the kernel and idle, how many threads
+  run, and load averages (they were fixed numbers, or missing). A thread that
+  once looked up a path is no longer "running" in `/proc` for ever, and the time
+  of a thread that runs right now counts at once.
+- **New (`iwx` 0.2.0):** Wi-Fi 6 (802.11ax), if card, firmware and network
+  know it; small bundles go out as one message (A-MSDU) when much waits,
+  which is what Linux does and we did not; and a program can ask how it goes
+  with the network (nl80211's `GET_STATION`: signal, rates, counters, time).
+  **Written and tested on the host only, not yet on a real card.** Not there:
+  receiving several messages in one within a bundle, sleeping at agreed times
+  (TWT), 6 GHz.
+- **Fixed:** opening a disk with `O_EXCL` is now what it is on Linux: refused
+  (EBUSY) while the disk or a part of it is mounted or held by another, and
+  nobody can mount it meanwhile. Before, the flag had no effect. Disks have
+  their `diskseq`, in /sys and in the uevent.
+- **Fixed:** names with spaces, tabs, backslashes or `#` are written in
+  `/proc/mounts` and `mountinfo` as on Linux (`\040`); before, a stick called
+  "My files" broke the table for every program that reads it.
+- **New:** sound. A driver for HD Audio controllers (`hda`), the kind of
+  nearly every PC, and ALSA's interface: `/dev/snd/controlC0`, `pcmC0D0p`
+  and `pcmC0D0c`, `/proc/asound`. The kernel mixes what up to 16 programs
+  play, so no sound server is needed. Alpine's `aplay`, `arecord` and
+  `amixer` work unchanged, and what `/dev/snd` answers was compared with
+  Linux 6.12 (`scripts/m14sound.py`). One form only, two channels of 16 bits
+  at 48000 Hz (the C library converts others). **Tried on QEMU's cards only,
+  not on a real one.** Not there: HDMI and digital outputs, more than two
+  channels, microphones that hang on another chip than the codec, MIDI, the
+  sequencer and timers.
+- **New (x86-64):** battery, charger and lid of a laptop. Firmware describes
+  these only in bytecode, so the kernel now has an interpreter for it
+  (`kernel/aml`, written from the ACPI specification; 934 small programs, with
+  integers of 32 and of 64 bits, give what ACPICA's `acpiexec` gives) and a
+  driver on top (`acpi`: the embedded controller, `/sys/class/power_supply`,
+  the lid as an input device). Compared with Linux 6.12 on QEMU with a made-up
+  battery (`scripts/m14battery.py`); the tables of an Acer Swift 3 load and
+  run in a test on the host. **Not tried on a real machine.** Not there:
+  general purpose events (state is asked for every 5 s, the lid every second,
+  besides what the embedded controller reports by itself), setting a charge
+  limit or alarm. The boot argument `cookie.acpi=off` leaves all of it out.
+
 ## 0.1.10
 
 - **Fixed:** a running system stopped by itself 55 minutes after it was

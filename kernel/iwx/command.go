@@ -164,7 +164,7 @@ func (c *Card) identity() error {
 		return fmt.Errorf("the card describes itself in %d bytes", len(d))
 	}
 	sku := le.Uint32(d[8:])
-	c.has5GHz = sku>>1&1 != 0
+	c.has5GHz, c.hasAX = sku>>1&1 != 0, sku>>4&1 != 0
 	c.tx, c.rx = c.fw.phy>>16&0xf&le.Uint32(d[12:]), c.fw.phy>>20&0xf&le.Uint32(d[16:])
 	c.regulated = le.Uint32(d[20:]) != 0 && c.fw.hasCap(capCountry)
 	c.setChannels(d[28:])
@@ -347,7 +347,7 @@ func (c *Card) frame(d []byte, stripped bool) {
 			c.heard.Store(le.Uint32(d[28:]))
 		}
 		sorting := le.Uint32(d[16:]) // the first that may still come, this one, and whose bundles
-		c.station.Receive(wlan.Heard{Frame: f, Decrypted: status&(statusCipher|statusOpened) == statusCCMP|statusOpened, Stripped: stripped, Parts: d[3]&flagParts != 0,
+		c.station.Receive(wlan.Heard{Frame: f, Signal: signal, Decrypted: status&(statusCipher|statusOpened) == statusCCMP|statusOpened, Stripped: stripped, Parts: d[3]&flagParts != 0,
 			Bundled: sorting>>24&0x7f != 0x7f, Next: uint16(sorting & 0xfff)})
 	}
 	c.found.Lock()

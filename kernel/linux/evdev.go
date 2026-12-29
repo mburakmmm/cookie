@@ -199,6 +199,9 @@ func (i *inputDev) remove() {
 
 // eventLocked is input_handle_event.
 func (i *inputDev) eventLocked(typ, code uint16, value int32) {
+	if i.k.sleep.by != nil && wakes(typ, code, value) {
+		i.k.wakeLocked(i.d.Name)
+	}
 	t, c := int(typ), int(code)
 	if t == evSyn {
 		if c == 0 && len(i.packet) > 0 {

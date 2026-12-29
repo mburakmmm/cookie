@@ -90,7 +90,7 @@ func events(fd int) {
 		s := v[0] + " " + m["SUBSYSTEM"]
 		switch {
 		case m["SUBSYSTEM"] == "block":
-			s += " " + m["MAJOR"] + ":" + m["MINOR"] + " " + m["DEVNAME"] + " " + m["DEVTYPE"] + " " + m["PARTN"]
+			s += " " + m["MAJOR"] + ":" + m["MINOR"] + " " + m["DEVNAME"] + " " + m["DEVTYPE"] + " " + m["PARTN"] + fmt.Sprint(" ", m["DISKSEQ"] != "")
 		case m["SUBSYSTEM"] == "usb":
 			s += " " + m["DEVTYPE"] + " " + m["PRODUCT"] + " " + m["TYPE"] + " " + m["INTERFACE"] + " " + m["MODALIAS"] + " " + m["BUSNUM"] // (the numbers of the devices depend on who is first)
 		case m["SUBSYSTEM"] == "scsi" && m["DEVTYPE"] == "scsi_device":

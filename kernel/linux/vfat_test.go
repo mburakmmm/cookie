@@ -58,6 +58,11 @@ type fatHarness struct {
 
 func mountFatTest(t *testing.T, dev BlockDevice, opts string, log io.Writer) *fatHarness {
 	t.Helper()
+	return mountFatAs(t, "vfat", dev, opts, log)
+}
+
+func mountFatAs(t *testing.T, fstype string, dev BlockDevice, opts string, log io.Writer) *fatHarness {
+	t.Helper()
 	h := &fatHarness{ext4Harness: &ext4Harness{t: t}}
 	h.k = &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{}), mountAt: map[mkey]*mount{}, log: log}
 	h.k.pc.allocFn = func() (uintptr, uintptr) {
@@ -68,17 +73,21 @@ func mountFatTest(t *testing.T, dev BlockDevice, opts string, log io.Writer) *fa
 	}
 	h.k.pc.freeFn = func(uintptr) {}
 	h.p = &Process{fds: newFDTable(), umask: 022}
-	o, err := parseFatOptions(opts, h.p)
+	parse, mountIt := parseFatOptions, h.k.mountFat
+	if fstype == "exfat" {
+		parse, mountIt = parseExfatOptions, h.k.mountExfat
+	}
+	o, err := parse(opts, h.p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs, root, err := h.k.mountFat(dev, 1, false, o)
+	fs, root, err := mountIt(dev, 1, false, o)
 	if err != nil {
 		t.Fatalf("mount: %v", err)
 	}
 	root.parent = root
 	h.fat, h.root = fs, root
-	h.m = &mount{fstype: "vfat", root: root, ext: &fs.volume}
+	h.m = &mount{fstype: fstype, root: root, ext: &fs.volume}
 	h.k.mounts = []*mount{h.m}
 	h.th = h.thread()
 	h.k.dirLoad(root)
@@ -150,94 +159,101 @@ func TestVfatRoundTrip(t *testing.T) {
 	for _, c := range []struct{ bits, mb, spc int }{{12, 4, 4}, {16, 32, 4}, {32, 64, 1}, {32, 300, 8}} {
 		t.Run(fmt.Sprintf("fat%d-%dK", c.bits, c.spc/2), func(t *testing.T) {
 			img := mkfsFat(t, c.bits, c.mb, c.spc)
-			h := openFat(t, img)
-			if h.fat.bits != c.bits {
+			if h := openFat(t, img); h.fat.bits != c.bits {
 				t.Fatalf("FAT%d seen", h.fat.bits)
+			} else {
+				h.umount()
 			}
-			free := h.fat.free
-			want := map[string][]byte{}
-			h.must("/EFI/", nil)
-			h.must("/EFI/a long directory name/", nil)
-			for n := range 150 { // the directory grows by several clusters
-				p := fmt.Sprintf("/EFI/a long directory name/entry number %03d.data", n)
-				want[p] = pattern(n*61%7000, n)
-				h.must(p, want[p])
-			}
-			want["/EFI/UPPER.TXT"] = []byte("short name only")
-			want["/EFI/çok uzun bir ad 😀.txt"] = []byte("unicode")
-			want["/big"] = pattern(1500000, 3)
-			for _, p := range []string{"/EFI/UPPER.TXT", "/EFI/çok uzun bir ad 😀.txt", "/big"} {
-				h.must(p, want[p])
-			}
-			a, b := h.must("/frag-a", nil), h.must("/frag-b", nil)
-			var fa, fb []byte
-			for n := range 40 { // interleaved: fragmented chains
-				x := pattern(3000, n)
-				h.k.writeAt(a, int64(len(fa)), x)
-				h.k.writeAt(b, int64(len(fb)), x[:1500])
-				fa, fb = append(fa, x...), append(fb, x[:1500]...)
-			}
-			want["/frag-b"] = fb
-			h.k.setSize(a, 50001)
-			h.k.setSize(a, 90000) // shrink, then grow: zeros, not old bytes
-			want["/frag-a"] = append(append([]byte(nil), fa[:50001]...), make([]byte, 90000-50001)...)
-			sp := h.must("/sparse", nil)
-			h.k.writeAt(sp, 20000, []byte("end")) // a gap reads as zero
-			want["/sparse"] = append(make([]byte, 20000), "end"...)
-			for n := 0; n < 150; n += 3 {
-				p := fmt.Sprintf("/EFI/a long directory name/entry number %03d.data", n)
-				if e := h.rm(p, 0); e != 0 {
-					t.Fatalf("unlink: %d", e)
-				}
-				delete(want, p)
-			}
-			if e := h.mv("/big", "/EFI/moved big file"); e != 0 {
-				t.Fatalf("rename: %d", e)
-			}
-			want["/EFI/moved big file"] = want["/big"]
-			delete(want, "/big")
-			h.must("/other/", nil)
-			if e := h.mv("/EFI/a long directory name", "/other/dir"); e != 0 {
-				t.Fatalf("rename dir: %d", e)
-			}
-			for p, v := range want {
-				if q := strings.Replace(p, "/EFI/a long directory name", "/other/dir", 1); q != p {
-					delete(want, p)
-					want[q] = v
-				}
-			}
-			h.umount()
-			fsckFat(t, img)
-
-			h = openFat(t, img)
-			for p, v := range want {
-				i := h.at(p)
-				if i == nil {
-					t.Fatalf("%s: gone", p)
-				}
-				if got := h.read(i); !bytes.Equal(got, v) {
-					t.Fatalf("%s: %d bytes differ from the %d written", p, len(got), len(v))
-				}
-			}
-			if d := h.at("/other/dir"); len(d.ents) != 100 {
-				t.Fatalf("%d entries", len(d.ents))
-			}
-			for p := range want {
-				h.rm(p, 0)
-			}
-			for _, p := range []string{"/other/dir", "/other", "/EFI"} {
-				if e := h.rm(p, atRemovedir); e != 0 {
-					t.Fatalf("rmdir %s: %d", p, e)
-				}
-			}
-			h.fat.sync()
-			if h.fat.free != free {
-				t.Fatalf("free clusters %d, %d before", h.fat.free, free)
-			}
-			h.umount()
-			fsckFat(t, img)
+			fatRoundTrip(t, img, openFat, fsckFat)
 		})
 	}
+}
+
+func fatRoundTrip(t *testing.T, img string, open func(*testing.T, string) *fatHarness, fsck func(*testing.T, string)) {
+	h := open(t, img)
+	used := func() uint32 { return h.fat.free + uint32(len(h.root.x.fat.chain)) } // (the root keeps what it has grown by)
+	free := used()
+	want := map[string][]byte{}
+	h.must("/EFI/", nil)
+	h.must("/EFI/a long directory name/", nil)
+	for n := range 150 { // the directory grows by several clusters
+		p := fmt.Sprintf("/EFI/a long directory name/entry number %03d.data", n)
+		want[p] = pattern(n*61%7000, n)
+		h.must(p, want[p])
+	}
+	want["/EFI/UPPER.TXT"] = []byte("short name only")
+	want["/EFI/çok uzun bir ad 😀.txt"] = []byte("unicode")
+	want["/big"] = pattern(1500000, 3)
+	for _, p := range []string{"/EFI/UPPER.TXT", "/EFI/çok uzun bir ad 😀.txt", "/big"} {
+		h.must(p, want[p])
+	}
+	a, b := h.must("/frag-a", nil), h.must("/frag-b", nil)
+	var fa, fb []byte
+	for n := range 40 { // interleaved: fragmented chains
+		x := pattern(3000, n)
+		h.k.writeAt(a, int64(len(fa)), x)
+		h.k.writeAt(b, int64(len(fb)), x[:1500])
+		fa, fb = append(fa, x...), append(fb, x[:1500]...)
+	}
+	want["/frag-b"] = fb
+	h.k.setSize(a, 50001)
+	h.k.setSize(a, 90000) // shrink, then grow: zeros, not old bytes
+	want["/frag-a"] = append(append([]byte(nil), fa[:50001]...), make([]byte, 90000-50001)...)
+	sp := h.must("/sparse", nil)
+	h.k.writeAt(sp, 20000, []byte("end")) // a gap reads as zero
+	want["/sparse"] = append(make([]byte, 20000), "end"...)
+	for n := 0; n < 150; n += 3 {
+		p := fmt.Sprintf("/EFI/a long directory name/entry number %03d.data", n)
+		if e := h.rm(p, 0); e != 0 {
+			t.Fatalf("unlink: %d", e)
+		}
+		delete(want, p)
+	}
+	if e := h.mv("/big", "/EFI/moved big file"); e != 0 {
+		t.Fatalf("rename: %d", e)
+	}
+	want["/EFI/moved big file"] = want["/big"]
+	delete(want, "/big")
+	h.must("/other/", nil)
+	if e := h.mv("/EFI/a long directory name", "/other/dir"); e != 0 {
+		t.Fatalf("rename dir: %d", e)
+	}
+	for p, v := range want {
+		if q := strings.Replace(p, "/EFI/a long directory name", "/other/dir", 1); q != p {
+			delete(want, p)
+			want[q] = v
+		}
+	}
+	h.umount()
+	fsck(t, img)
+
+	h = open(t, img)
+	for p, v := range want {
+		i := h.at(p)
+		if i == nil {
+			t.Fatalf("%s: gone", p)
+		}
+		if got := h.read(i); !bytes.Equal(got, v) {
+			t.Fatalf("%s: %d bytes differ from the %d written", p, len(got), len(v))
+		}
+	}
+	if d := h.at("/other/dir"); len(d.ents) != 100 {
+		t.Fatalf("%d entries", len(d.ents))
+	}
+	for p := range want {
+		h.rm(p, 0)
+	}
+	for _, p := range []string{"/other/dir", "/other", "/EFI"} {
+		if e := h.rm(p, atRemovedir); e != 0 {
+			t.Fatalf("rmdir %s: %d", p, e)
+		}
+	}
+	h.fat.sync()
+	if used() != free {
+		t.Fatalf("free clusters %d, %d before", used(), free)
+	}
+	h.umount()
+	fsck(t, img)
 }
 
 func TestVfatNames(t *testing.T) {
@@ -362,8 +378,10 @@ func (d *crashDev) Flush() error {
 // or reordered, must leave files that were not being changed intact, and a
 // file replaced by rename (the way an update installs a kernel) whole: the
 // old or the new one.
-func TestVfatCrash(t *testing.T) {
-	img, err := os.ReadFile(mkfsFat(t, 16, 9, 1))
+func TestVfatCrash(t *testing.T) { fatCrash(t, mkfsFat(t, 16, 9, 1), mountFatTest) }
+
+func fatCrash(t *testing.T, name string, mountFatTest func(*testing.T, BlockDevice, string, io.Writer) *fatHarness) {
+	img, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}

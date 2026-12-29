@@ -212,7 +212,7 @@ func (fs *volume) readAhead(x *extInode, pg int64) *cpage {
 		c := &cpage{pa: pa, va: va}
 		dst := pageBytes(c)
 		copy(dst, buf[i*pageSize:(i+1)*pageSize])
-		if end := x.size - (pg+i)*pageSize; end < pageSize {
+		if end := x.filled() - (pg+i)*pageSize; end < pageSize {
 			clear(dst[end:]) // bytes past EOF read as zero
 		}
 		pages = append(pages, c)
@@ -258,7 +258,7 @@ func (fs *volume) page1(x *extInode, pg int64) (*cpage, error) {
 			return nil, err
 		}
 	}
-	if end := x.size - pg*pageSize; end > 0 && end < pageSize {
+	if end := x.filled() - pg*pageSize; end > 0 && end < pageSize {
 		clear(buf[end:]) // bytes past EOF read as zero, whatever the disk holds
 	}
 	x.pages[pg] = c
@@ -349,6 +349,9 @@ func (fs *volume) truncate(x *extInode, size int64) error {
 		}
 		keep := (size + fs.bs - 1) / fs.bs
 		fs.freeFrom(x, keep)
+		if x.fat != nil {
+			x.fat.valid = min(x.fat.valid, size)
+		}
 	}
 	x.size = size
 	return nil

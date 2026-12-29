@@ -7,6 +7,7 @@ import (
 	"math/bits"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	knet "cookie/kernel/net"
 	"cookie/kernel/wlan"
@@ -24,6 +25,7 @@ const (
 	msgProtect                   = 0x05 // of groupMAC
 	msgChains, msgRates          = 0x08, 0x0f
 	msgQueue, msgKey             = 0x17, 0x18
+	msgNewest                    = 0x07
 	msgBundles, msgRate          = 0x16, 0xf7
 	msgGaveUp, msgBundleSent     = 0xc2, 0xc5
 
@@ -32,7 +34,10 @@ const (
 
 	txLen, txRoom = 256, 240
 	txMany        = 192 // from here on TCP waits
-	txPayload     = 64  // where it begins in its page
+	txPayload     = 80  // where it begins in its page; before it there is room for a part's header
+	partHeader    = 14
+	txHold        = 32 // while so many wait, the next one waits for others to go in it
+	mostParts     = 8
 	txMaxPayload  = 2304
 	txTID         = 15 // that of messages without a class
 	txClass       = 0  // that of data, which goes in bundles
@@ -45,6 +50,9 @@ const (
 	statusAgain   = 1 << 22 // heard before
 	flagPad       = 0x20
 	padded        = 1 << 13
+	inParts       = 1 << 14
+	leastParts    = 2000 // (below this length it is not worth it)
+	apiNewest     = 52
 	capBundles    = 63
 	flagParts     = 0x40
 )
@@ -67,6 +75,11 @@ type txQueue struct {
 	rate         uint32 // for all but data
 	lost         uint64
 	full         bool // it has asked to wait
+
+	// The message at next, if it is there and waits for others.
+	parts, end int  // how many are in it, and where they end in its page
+	plain      bool // it is not encrypted
+	together   uint64
 }
 
 func (c *Card) queueMemory() bool {
@@ -203,6 +216,9 @@ func (c *Card) macContext(action uint32, n *wlan.Network, aid uint16, joined boo
 		a[4], a[5] = q.Slots, 1<<(i+1)
 		le.PutUint16(a[6:], uint16(min(int(q.Hold)*32, 0xffff)))
 	}
+	if l.HE != nil {
+		le.PutUint32(b[52:], 1<<2|1<<6|1<<14)
+	}
 	s := b[100:]
 	if joined {
 		s[0] = 1
@@ -224,7 +240,11 @@ func stationCommand(modify bool, bssid [6]byte, l wlan.Link) []byte {
 	}
 	how, about := uint32(0), uint32(3<<26|3<<28)
 	if l.Width != 0 {
-		how = steps(l.Width)<<26 | uint32(l.Length)<<19
+		size := uint32(l.Length)
+		if l.HE != nil { // (4 MiB is the firmware's most)
+			size = min(size+uint32(l.HE.MAC[3]>>3&3), 9)
+		}
+		how = steps(l.Width)<<26 | size<<19
 		if l.Spacing >= 4 {
 			how |= uint32(l.Spacing) << 23
 		}
@@ -238,11 +258,54 @@ func stationCommand(modify bool, bssid [6]byte, l wlan.Link) []byte {
 	return b
 }
 
+// Newest says whether the card, its firmware and its owner's rules know 802.11ax.
+func (c *Card) Newest() bool {
+	return c.hasAX && c.fw.hasAPI(apiNewest) && c.fw.commands[[2]uint8{groupData, msgNewest}] == 2 && c.fw.commands[[2]uint8{groupData, msgRates}] == 4
+}
+
+// newest is the command about how the access point does 802.11ax.
+func newest(h *wlan.HE) []byte {
+	le, b := binary.LittleEndian, make([]byte, 88)
+	b[1] = 8                      // (classes in one bundle)
+	flags := uint32(1<<13 | 1<<8) // we do not answer without being asked; the pauses are known
+	flags |= uint32(h.MAC[2]>>4&1)<<7 | uint32(h.MAC[2]>>6&1)<<11
+	// What it understands in the control field.
+	control := uint32(h.MAC[0] & 1)
+	if how := h.MAC[2]&1<<1 | h.MAC[1]>>7; how >= 2 {
+		control |= uint32(how) << 1
+	}
+	control |= uint32(h.MAC[2]>>3&1)<<4 | uint32(h.MAC[3]>>1&1)<<5 | uint32(h.MAC[4]>>2&1)<<6
+	le.PutUint32(b[16:], control)
+	for i := range 2 {
+		for j := range 4 {
+			copy(b[24+8*i+2*j:], []byte{7, 7})
+			if h.Padded {
+				copy(b[24+8*i+2*j:], h.Padding[i][j][:])
+			}
+		}
+	}
+	b[40], b[41] = h.Colour, h.Pause
+	le.PutUint16(b[42:], h.Guard)
+	if h.Together != nil {
+		flags |= 1 << 12
+		for i, q := range h.Together {
+			for j, v := range []uint8{q.Min, q.Max, q.Slots, q.Time} {
+				b[48+8*i+2*j] = v
+			}
+		}
+	}
+	le.PutUint32(b[4:], flags)
+	return b
+}
+
 // Tune goes to the network's channel and makes ready to talk to it.
 func (c *Card) Tune(n *wlan.Network) (err error) {
 	if n.Channel <= 0 || n.Channel > 255 || !slices.Contains(c.allowed, uint8(n.Channel)) {
 		return fmt.Errorf("channel %d may not be used here", n.Channel)
 	}
+	c.together.Store(0)
+	c.chosen.Store(noRate)
+	c.heard.Store(noRate)
 	c.scanning.Lock() // (no search while we get in)
 	defer c.scanning.Unlock()
 	if len(c.undo) != 0 {
@@ -294,13 +357,25 @@ func (c *Card) Tune(n *wlan.Network) (err error) {
 	return
 }
 
+// lost says how many messages did not reach the network.
+func (c *Card) lost() (n uint64) {
+	for _, q := range []*txQueue{&c.tx1, &c.tx2} {
+		q.mu.Lock()
+		n += q.lost
+		q.mu.Unlock()
+	}
+	return
+}
+
 // Untune leaves the channel.
 func (c *Card) Untune() {
 	c.scanning.Lock()
 	defer c.scanning.Unlock()
 	if len(c.undo) != 0 {
-		lost := func(q *txQueue) uint64 { q.mu.Lock(); defer q.mu.Unlock(); return q.lost }
-		c.logf("leaves the channel; at last it sent with %d Mbit/s and heard %d; %d messages were lost", speed(c.chosen.Load()), speed(c.heard.Load()), lost(&c.tx1)+lost(&c.tx2))
+		c.tx2.mu.Lock()
+		several := c.tx2.together
+		c.tx2.mu.Unlock()
+		c.logf("leaves the channel; at last it sent with %d Mbit/s and heard %d; %d messages were lost, %d were made of several", c.rateOf(&c.chosen).Speed/10, c.rateOf(&c.heard).Speed/10, c.lost(), several)
 	}
 	c.untune()
 }
@@ -330,7 +405,7 @@ func (c *Card) openQueue(q *txQueue, rate uint32) error {
 		return fmt.Errorf("the firmware refuses the queue (% x)", d)
 	}
 	q.mu.Lock()
-	q.lost, q.full = 0, false
+	q.lost, q.full, q.parts, q.together = 0, false, 0, 0
 	q.id, q.next, q.rate = uint32(le.Uint16(d)), uint32(le.Uint16(d[4:])), rate
 	q.done = q.next
 	q.mu.Unlock()
@@ -339,7 +414,7 @@ func (c *Card) openQueue(q *txQueue, rate uint32) error {
 
 func (c *Card) closeQueue(q *txQueue) error {
 	q.mu.Lock()
-	q.id = 0
+	q.id, q.parts = 0, 0
 	q.mu.Unlock()
 	if _, err := c.send(groupLong, msgFlush, words(0, 1<<q.tid)); err != nil {
 		return err
@@ -365,13 +440,19 @@ func (c *Card) Transmit(f []byte, encrypt bool) error {
 	if q.id == 0 {
 		return errors.New("the way out is closed")
 	}
+	if q.parts != 0 {
+		if q.plain != encrypt && q.add(f, header, int(c.together.Load())) {
+			return nil
+		}
+		c.ship(q)
+	}
 	at := q.next % txLen
 	if (q.next-q.done)%txLen >= txRoom {
 		q.lost++
 		return errors.New("too much waits to be sent")
 	}
-	le, p := binary.LittleEndian, q.buf[at]
-	b := bytesAt(p.va, shim.PageSize)
+	le := binary.LittleEndian
+	b := bytesAt(q.buf[at].va, shim.PageSize)
 	clear(b[:txPayload])
 	b[0], b[2], b[3] = msgTransmit, byte(at), byte(q.id)
 	flags, rate := uint32(0), uint32(0)
@@ -387,22 +468,70 @@ func (c *Card) Transmit(f []byte, encrypt bool) error {
 	le.PutUint32(b[20:], rate)
 	copy(b[24:], f[:header])
 	copy(b[txPayload:], f[header:])
-	d := bytesAt(q.ring+uintptr(at)*tfdSize, tfdSize)
-	clear(d)
-	le.PutUint16(d, 3)
-	for i, x := range [3][2]int{{0, firstPart}, {firstPart, 24 + (header+3)&^3 - firstPart}, {txPayload, len(f) - header}} {
-		le.PutUint16(d[2+10*i:], uint16(x[1]))
-		le.PutUint64(d[4+10*i:], uint64(p.pa)+uint64(x[0]))
+	q.parts, q.end, q.plain = 1, txPayload+len(f)-header, !encrypt
+	if most := int(c.together.Load()); q == &c.tx2 && most != 0 && len(f) <= most/2 && (q.next-q.done)%txLen >= txHold {
+		return nil // (freed sends it at the latest)
 	}
-	le.PutUint16(bytesAt(q.size, 2*txLen)[2*at:], uint16((len(f)+3)/4)) // (one piece of the descriptor is enough)
-	q.next = (q.next + 1) % txLen
-	shim.Barrier()
-	c.wr(regWrite, q.id<<16|q.next)
+	c.ship(q)
 	if q == &c.tx2 && (q.next-q.done)%txLen >= txMany {
 		q.full = true
 		return errBusy // (this one goes)
 	}
 	return nil
+}
+
+// add puts a message for the access point into the one that waits, most
+// bytes long at the most: an A-MSDU, whose parts each have a header of their
+// own. The card sends it as one, which is what it can do only so often in a
+// second. q.mu is held.
+func (q *txQueue) add(f []byte, header, most int) bool {
+	b := bytesAt(q.buf[q.next%txLen].va, shim.PageSize)
+	part := func(at, n int, from, to []byte) {
+		copy(b[at:], to)
+		copy(b[at+6:], from)
+		binary.BigEndian.PutUint16(b[at+12:], uint16(n))
+	}
+	at, n := q.end+-(q.end-txPayload+partHeader)&3, len(f)-header
+	if end := at + partHeader + n; q.parts == mostParts || end > len(b) || header+end-(txPayload-partHeader)+16 > most { // (16: for the cipher)
+		return false
+	}
+	clear(b[q.end:at])
+	if h := b[24:]; q.parts == 1 {
+		part(txPayload-partHeader, q.end-txPayload, h[10:16], h[16:22])
+		copy(h[16:22], h[4:10])
+		h[24] |= 1 << 7
+	}
+	part(at, n, f[10:16], f[16:22])
+	copy(b[at+partHeader:], f[header:])
+	q.parts, q.end = q.parts+1, at+partHeader+n
+	return true
+}
+
+// ship gives the card the message at q.next. q.mu is held.
+func (c *Card) ship(q *txQueue) {
+	le, at := binary.LittleEndian, q.next%txLen
+	p := q.buf[at]
+	b := bytesAt(p.va, shim.PageSize)
+	header := int(b[7]&0x1f) * 2 // (as Transmit wrote it)
+	start, pad := txPayload, (header+3)&^3
+	if q.parts > 1 { // (the parts' headers bring it to a multiple of four)
+		start, pad = txPayload-partHeader, header
+		le.PutUint16(b[6:], uint16(header/2)<<8|inParts)
+		q.together++
+	}
+	n := header + q.end - start
+	le.PutUint16(b[4:], uint16(n))
+	d := bytesAt(q.ring+uintptr(at)*tfdSize, tfdSize)
+	clear(d)
+	le.PutUint16(d, 3)
+	for i, x := range [3][2]int{{0, firstPart}, {firstPart, 24 + pad - firstPart}, {start, q.end - start}} {
+		le.PutUint16(d[2+10*i:], uint16(x[1]))
+		le.PutUint64(d[4+10*i:], uint64(p.pa)+uint64(x[0]))
+	}
+	le.PutUint16(bytesAt(q.size, 2*txLen)[2*at:], uint16((n+3)/4)) // (one piece of the descriptor is enough)
+	q.next, q.parts = (q.next+1)%txLen, 0
+	shim.Barrier()
+	c.wr(regWrite, q.id<<16|q.next)
 }
 
 // sent takes the card's word on what has gone out.
@@ -461,7 +590,13 @@ func (q *txQueue) advance(upTo uint32, lost bool) (room bool) {
 
 // freed is advance; and whoever waits for room hears of it.
 func (c *Card) freed(q *txQueue, upTo uint32, lost bool) {
-	if q.advance(upTo, lost) {
+	room := q.advance(upTo, lost)
+	q.mu.Lock()
+	if q.parts != 0 && (q.next-q.done)%txLen < txHold { // (nor is there much to wait for any more)
+		c.ship(q)
+	}
+	q.mu.Unlock()
+	if room {
 		if n := c.nic.Load(); n != nil {
 			n.Room()
 		}
@@ -512,8 +647,8 @@ func choose(n *wlan.Network) []byte {
 	b[6] = 1 // antenna A
 	if l.Width != 0 {
 		b[4], b[5], b[6], b[7] = byte(steps(l.Width)), 1, 3, l.Short&(2<<steps(l.Width)-1)
-		if most = 3839; l.VHT {
-			b[5], most = 2, 3895
+		if most = uint16(l.Longest); l.VHT {
+			b[5] = 2
 		}
 		if l.STBC {
 			b[8] |= 1 << 0
@@ -527,40 +662,70 @@ func choose(n *wlan.Network) []byte {
 				le.PutUint16(b[14+6*i:], m)
 			}
 		}
+		if h := l.HE; h != nil {
+			b[5], b[7], b[8] = 3, 0, b[8]&^1|h.PHY[2]>>3&1|h.PHY[1]>>5&1<<1
+			if h.PHY[3]>>3&3 != 0 { // one carrier repeats another
+				b[8] |= 1 << 3
+			}
+			for i, m := range h.Codings {
+				le.PutUint16(b[12+6*i:], m[0])
+				le.PutUint16(b[14+6*i:], m[1])
+			}
+		}
 	}
 	le.PutUint16(b[10:], known)
 	le.PutUint16(b[24:], most)
 	return b
 }
 
-// speed is what the firmware's word on a rate means, in Mbit/s.
-func speed(r uint32) int {
-	coding, streams, width := r&0xf, int(r>>4&1)+1, r>>11&7
-	switch r >> 8 & 7 {
+// readRate reads the firmware's way to write a rate; the zero Rate: it is
+// not one that there is.
+func readRate(r uint32) (x wlan.Rate) {
+	coding, streams, width := int(r&0xf), int(r>>4&1)+1, r>>11&7
+	kind := r >> 8 & 7
+	switch kind {
 	case 0:
-		return int(rates[min(coding, ratesCCK-1)]) / 2
+		return wlan.Rate{Speed: int(rates[min(coding, ratesCCK-1)]) * 5, Coding: coding, Streams: 1, Width: 20}
 	case 1:
-		return int(rates[ratesCCK+min(coding, 7)]) / 2
+		return wlan.Rate{Speed: int(rates[ratesCCK+min(coding, 7)]) * 5, Coding: coding, Streams: 1, Width: 20}
 	case 2:
 		coding &= 7
-	case 3:
-	default:
-		return 0
 	}
-	if width > 3 || coding > 9 {
-		return 0
+	if kind > 4 || width > 3 || coding > 11 || kind == 3 && coding > 9 {
+		return
 	}
-	perSymbol := [...]int{52, 108, 234, 468}[width] * streams * [...]int{6, 12, 18, 24, 36, 48, 54, 60, 72, 80}[coding] / 12
+	x = wlan.Rate{Kind: int(kind) - 1, Coding: coding, Streams: streams, Width: 20 << width, Pause: 8}
+	twelfths := streams * [...]int{6, 12, 18, 24, 36, 48, 54, 60, 72, 80, 90, 100}[coding]
+	if kind == 4 {
+		x.Pause = [...]int{8, 8, 16, 32, 8, 8, 8, 8}[r>>20&7]
+		x.Speed = [...]int{234, 468, 980, 1960}[width] * twelfths / 12 * 100 / (128 + x.Pause)
+		if x.Twice = r>>18&1 != 0; x.Twice {
+			x.Speed /= 2
+		}
+		return
+	}
 	if r>>20&1 != 0 {
-		return perSymbol * 10 / 36
+		x.Pause = 4
 	}
-	return perSymbol / 4
+	x.Speed = [...]int{52, 108, 234, 468}[width] * twelfths / 12 * 100 / (32 + x.Pause)
+	return
 }
+
+const noRate = ^uint32(0) // (of a kind that there is not)
+
+func (c *Card) rateOf(v *atomic.Uint32) wlan.Rate { return readRate(v.Load()) }
 
 // rate takes the firmware's choice.
 func (c *Card) rate(d []byte) {
 	if len(d) >= 12 && d[4]&1 != 0 {
 		c.chosen.Store(binary.LittleEndian.Uint32(d[8:]))
+	}
+	if len(d) >= 20 && d[4]&2 != 0 { // how long a message of several parts may be, and for which classes
+		n := binary.LittleEndian.Uint32(d[12:])
+		if n < leastParts || d[16]>>txClass&1 == 0 {
+			n = 0
+		}
+		c.together.Store(min(n, uint32(c.longest.Load())))
 	}
 }
 
@@ -579,6 +744,12 @@ func (c *Card) Joined(n *wlan.Network, aid uint16) error {
 	}
 	if err := c.want("access point", msgStation, stationCommand(true, n.BSSID, l), stationOK); err != nil {
 		return err
+	}
+	c.longest.Store(uint32(l.Longest))
+	if l.HE != nil {
+		if _, err := c.send(groupData, msgNewest, newest(l.HE)); err != nil {
+			return err
+		}
 	}
 	buffering := []uint32{1, 4096, 4096}
 	for range 10 {

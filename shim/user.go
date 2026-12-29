@@ -794,7 +794,13 @@ func TaskCPUNs(task int) uint64 {
 	d := apiLock()
 	var ns uint64
 	if task >= 0 && task < maxThreads && th(task).user {
-		ns = ticksToNs(th(task).cpuTicks)
+		n := th(task).cpuTicks
+		if th(task).state == tsRunning {
+			if t, more := running(int(th(task).cpu), monoTicks()); t == task {
+				n += more
+			}
+		}
+		ns = ticksToNs(n)
 	}
 	apiUnlock(d)
 	return ns

@@ -11,7 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cookie/kernel/acpi"
+	"cookie/kernel/backlight"
 	"cookie/kernel/disks"
+	"cookie/kernel/hda"
 	"cookie/kernel/intelnet"
 	"cookie/kernel/linux"
 	knet "cookie/kernel/net"
@@ -210,6 +213,11 @@ func attachDesktop(k *linux.Kernel) {
 	} else if ok {
 		k.UseDriver("touchpad", touchpad.Version)
 	}
+	if os.Getenv("cookie.acpi") != "off" {
+		lit := backlight.Attach(k, log)
+		acpi.Native = func() bool { return lit }
+		acpi.Start(k, log, func() { k.UseDriver("acpi", acpi.Version) })
+	}
 	for n, d := range shim.Devices() {
 		if d.ID != virtio.DeviceInput {
 			continue
@@ -282,6 +290,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		if len(hosts) > 0 {
 			k.UseDriver("usb", usb.Version)
 		}
+		hda.Attach(k, log)
 		usb.Settle(hosts, 5*time.Second)
 		for i, b := range blks {
 			k.AddDisk(b, linux.DiskInfo{Path: virtioPath(uint64(vds[i].PA))})
@@ -293,6 +302,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		}
 		listIdle(log)
 		tellPCI(k)
+		k.AddClock()
 		if after != nil {
 			after(k)
 		}

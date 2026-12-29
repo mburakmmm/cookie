@@ -54,6 +54,7 @@ var (
 	schedReady uint32          // set when thread 0 exists; secondaries wait for it
 	curAcct    bool
 	cpuBusy    [maxCPUs]uint64 // counter ticks each CPU spent running threads
+	cpuUser    [maxCPUs]uint64 // of these: programs
 
 	// bigLock contention (M02 measurement)
 	lockAcquires, lockContended, lockSpins, lockWaitTicks uint64

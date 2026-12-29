@@ -90,6 +90,7 @@ type access struct {
 	still  int // so often it said that we are in it
 	quiet  bool
 	begun  int
+	ax     bool
 }
 
 var (
@@ -101,6 +102,7 @@ func (a *access) MAC() [6]byte          { return us }
 func (a *access) Tune(n *Network) error { a.tuned = true; return nil }
 func (a *access) Untune()               { a.tuned = false }
 func (a *access) Widest(int) int        { return 80 }
+func (a *access) Newest() bool          { return a.ax }
 func (a *access) Order(class uint8, start, size uint16) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -197,7 +199,7 @@ func (a *access) Transmit(f []byte, encrypt bool) error {
 		}
 		go a.st.Receive(Heard{Frame: a.air(mgmtAuth, 0, us, []byte{0, 0, 2, 0, 0, 0})})
 	case mgmtJoin:
-		if a.net.Security != Open && !bytes.HasSuffix(f, append(a.wants(), a.net.link(a.Widest).abilities()...)) {
+		if a.net.Security != Open && !bytes.HasSuffix(f, append(a.wants(), a.net.link(a.Widest, a.ax).abilities()...)) {
 			a.t.Errorf("request % x", f)
 		}
 		if a.later {

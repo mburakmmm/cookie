@@ -3,6 +3,7 @@ package linux
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -91,20 +92,33 @@ func (k *Kernel) blkReadLocked(t *Thread, b *blockDev, off int64, buf, n uint64)
 	return done
 }
 
-// blkOpenLocked counts the open files of a device; blkClosed is its end.
-func (k *Kernel) blkOpenLocked(b *blockDev, write bool) int64 {
+// blkOpenLocked counts the open files of a device; closed is its end. With
+// O_EXCL the device is the opener's alone: not mounted, not opened so by
+// anybody else, nor another part of the same bytes; and it cannot be mounted.
+func (k *Kernel) blkOpenLocked(b *blockDev, write, excl bool) int64 {
+	if excl && (k.blockMounted(b.dev) || k.blockClaimed(b)) {
+		return -EBUSY
+	}
 	if write && k.blockMounted(b.dev) {
 		return -EPERM
 	}
 	b.opens++
+	b.claimed = b.claimed || excl
 	if write {
 		b.writers++
 	}
 	return 0
 }
 
-func (b *blockDev) closed(write bool) {
+func (k *Kernel) blockClaimed(b *blockDev) bool {
+	return slices.ContainsFunc(k.blocks, func(x *blockDev) bool { return x.claimed && x.overlaps(b) })
+}
+
+func (b *blockDev) closed(write, excl bool) {
 	b.opens--
+	if excl {
+		b.claimed = false
+	}
 	if write {
 		b.writers--
 	}

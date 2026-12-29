@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	knet "cookie/kernel/net"
+	"math"
 	"runtime"
 	"slices"
 	"sort"
@@ -213,7 +214,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 		root = r
 		root.parent = root
 		mExt = &fs.volume
-	case "vfat":
+	case "vfat", "exfat":
 		dev, e := k.blockSource(t, src)
 		if e != 0 {
 			return e
@@ -231,9 +232,14 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 			}
 		}
 		o, err := parseFatOptions(opts, t.p)
+		mountFat := k.mountFat
+		if fstype == "exfat" {
+			o, err = parseExfatOptions(opts, t.p)
+			mountFat = k.mountExfat
+		}
 		var fs *fatFS
 		if err == nil {
-			fs, root, err = k.mountFat(dev, k.diskID(dev), flags&msRdonly != 0, o)
+			fs, root, err = mountFat(dev, k.diskID(dev), flags&msRdonly != 0, o)
 		}
 		if err != nil {
 			fmt.Fprintf(k.log, "[linux] mount %s %s: %v\n", fstype, src, err)
@@ -558,6 +564,13 @@ func mountOpts(m *mount) string {
 	return o
 }
 
+// The tables of mounts are split at spaces: names in them are written so
+// that they have none. A program must also not take a device for a comment.
+var (
+	mountPath   = strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`)
+	mountSource = strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`, "#", `\043`)
+)
+
 func (k *Kernel) mountsText(p *Process) string {
 	var b strings.Builder
 	if _, ok := k.pathOf(p, k.rootMnt, k.fs.root); ok { // hidden after switch_root/chroot, as on Linux
@@ -572,7 +585,7 @@ func (k *Kernel) mountsText(p *Process) string {
 		if src == "" {
 			src = "none"
 		}
-		fmt.Fprintf(&b, "%s %s %s %s 0 0\n", src, path, m.fstype, mountOpts(m))
+		fmt.Fprintf(&b, "%s %s %s %s 0 0\n", mountSource.Replace(src), mountPath.Replace(path), m.fstype, mountOpts(m))
 	}
 	return b.String()
 }
@@ -605,7 +618,7 @@ func (k *Kernel) populateDev(d *inode) {
 		major, minor uint32
 		mode         uint32
 	}{{"console", 5, 1, 0600}, {"tty", 5, 0, 0666}, {"ptmx", 5, 2, 0666}, {"null", 1, 3, 0666}, {"zero", 1, 5, 0666},
-		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}, {"rtc0", rtcMajor, 0, 0600}} {
+		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}, {"rtc0", rtcMajor, 0, 0600}, {"vhci", miscMajor, vhciMinor, 0600}, {"uhid", miscMajor, uhidMinor, 0600}} {
 		i := k.fs.newInode(sIFCHR|n.mode, 0, 0)
 		i.rdev = n.major<<8 | n.minor
 		k.fs.link(d, n.name, i)
@@ -621,6 +634,9 @@ func (k *Kernel) populateDev(d *inode) {
 		i := k.fs.newInode(sIFCHR|0600, 0, 0)
 		i.rdev = drmMajor << 8
 		k.fs.link(k.devDir(d, "dri"), "card0", i)
+	}
+	if k.sound != nil {
+		k.soundNodes(d)
 	}
 	for _, in := range k.inputs {
 		if in != nil {
@@ -675,12 +691,13 @@ func (k *Kernel) procRoot() *inode {
 		"uptime":     k.dynFile(procUptime, 0444),
 		"cmdline":    k.dynFile(func(k *Kernel, _ *Process) string { return k.Cmdline + "\n" }, 0444),
 		"loadavg":    k.dynFile(procLoadavg, 0444),
+		"asound":     k.procSound(),
 		"version":    k.dynFile(func(*Kernel, *Process) string { return procVersion() }, 0444),
 		"stat":       k.dynFile(procStat, 0444),
 		"mounts":     k.dynFile(func(k *Kernel, p *Process) string { return k.mountsText(p) }, 0444),
 		"partitions": k.dynFile(procPartitions, 0444),
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
-			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n"
+			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n\texfat\n"
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444),
@@ -1050,11 +1067,15 @@ func procMeminfo(k *Kernel, p *Process) string {
 
 func procUptime(k *Kernel, p *Process) string {
 	up := time.Since(bootTime).Seconds()
-	return fmt.Sprintf("%.2f %.2f\n", up, up*float64(runtime.NumCPU()))
+	idle := 0.0
+	for _, c := range cpuTimes() {
+		idle += c.idle.Seconds()
+	}
+	return fmt.Sprintf("%.2f %.2f\n", up, idle)
 }
 
 func procLoadavg(k *Kernel, p *Process) string {
-	running, total, last := 0, 0, 0
+	total, last := 0, 0
 	for pid, o := range k.procs {
 		if o.zombie {
 			continue
@@ -1062,18 +1083,72 @@ func procLoadavg(k *Kernel, p *Process) string {
 		total += len(o.threads)
 		last = max(last, pid)
 	}
-	running = 1
-	return fmt.Sprintf("0.00 0.00 0.00 %d/%d %d\n", running, total, last)
+	l := k.load
+	return fmt.Sprintf("%.2f %.2f %.2f %d/%d %d\n", l[0], l[1], l[2], max(1, k.runningThreads()), total, last)
+}
+
+// runningThreads counts those that run or could.
+func (k *Kernel) runningThreads() (n int) {
+	for _, o := range k.procs {
+		if o.zombie || o.stopped {
+			continue
+		}
+		for _, t := range o.threads {
+			if t.state() == "R" {
+				n++
+			}
+		}
+	}
+	return
+}
+
+const loadEvery = 5 * time.Second
+
+// countLoad keeps the load averages: over 1, 5 and 15 minutes.
+func (k *Kernel) countLoad() {
+	for range time.Tick(loadEvery) {
+		k.mu.Lock()
+		k.addLoad(k.runningThreads())
+		k.mu.Unlock()
+	}
+}
+
+func (k *Kernel) addLoad(n int) {
+	for i, minutes := range []float64{1, 5, 15} {
+		keep := math.Exp(-loadEvery.Minutes() / minutes)
+		k.load[i] = k.load[i]*keep + float64(n)*(1-keep)
+	}
+}
+
+// cpuTime is what a CPU has done: programs, the kernel, nothing.
+type cpuTime struct{ user, system, idle time.Duration }
+
+func cpuTimes() []cpuTime {
+	s, up := shim.Snapshot(), time.Since(bootTime)
+	l := make([]cpuTime, min(runtime.NumCPU(), len(s.CPUBusyNs)))
+	for i := range l {
+		busy, user := time.Duration(s.CPUBusyNs[i]), time.Duration(s.CPUUserNs[i])
+		l[i] = cpuTime{user, busy - user, max(0, up-busy)}
+	}
+	return l
 }
 
 func procStat(k *Kernel, p *Process) string {
 	var b strings.Builder
-	up := ticks(time.Since(bootTime))
-	fmt.Fprintf(&b, "cpu  0 0 0 %d 0 0 0 0 0 0\n", up*uint64(runtime.NumCPU()))
-	for i := 0; i < runtime.NumCPU(); i++ {
-		fmt.Fprintf(&b, "cpu%d 0 0 0 %d 0 0 0 0 0 0\n", i, up)
+	var all cpuTime
+	l, s := cpuTimes(), shim.Snapshot()
+	for _, c := range l {
+		all = cpuTime{all.user + c.user, all.system + c.system, all.idle + c.idle}
 	}
-	fmt.Fprintf(&b, "intr 0\nctxt 0\nbtime %d\nprocesses %d\nprocs_running 1\nprocs_blocked 0\n", wallNow().Add(-time.Since(bootTime)).Unix(), k.nextPID-1)
+	line := func(name string, c cpuTime) {
+		fmt.Fprintf(&b, "%s %d 0 %d %d 0 0 0 0 0 0\n", name, ticks(c.user), ticks(c.system), ticks(c.idle))
+	}
+	line("cpu ", all)
+	for i, c := range l {
+		line("cpu"+strconv.Itoa(i), c)
+	}
+	fmt.Fprintf(&b, "intr %d\nctxt %d\nbtime %d\nprocesses %d\nprocs_running %d\nprocs_blocked 0\n",
+		s.IRQs, s.ContextSwitches, wallNow().Add(-time.Since(bootTime)).Unix(), k.nextPID-1, max(1, k.runningThreads()))
 	return b.String()
 }
 
@@ -1111,6 +1186,7 @@ func (k *Kernel) sysRoot() *inode {
 		"kernel":   k.staticDir(map[string]*inode{"mm": k.staticDir(map[string]*inode{"transparent_hugepage": thp})}),
 		"firmware": k.sysFirmware(),
 		"module":   k.sysModules(),
+		"power":    k.sysPower(),
 	})
 	root.parent = root
 	k.sysDevices(root)
@@ -1176,7 +1252,8 @@ func (k *Kernel) addDisk(d BlockDevice, major uint32, name func(int) string, inf
 		}
 	}
 	w := newDisk(major<<8|uint32(idx*16), name(idx), d)
-	w.info = info
+	k.diskSeq++
+	w.info, w.seq = info, k.diskSeq
 	k.blocks = append(k.blocks, w)
 	k.addPartitions(w, parts)
 	k.diskNodes(d, nil)
@@ -1279,7 +1356,7 @@ func (k *Kernel) moveMount(t *Thread, srcVA uint64, tm *mount, target *inode) in
 func (k *Kernel) blockBusy(dev BlockDevice) bool {
 	if b := k.blockByDev(dev); b != nil {
 		for _, x := range k.blocks {
-			if x.writers > 0 && x.overlaps(b) {
+			if (x.writers > 0 || x.claimed) && x.overlaps(b) {
 				return true
 			}
 		}

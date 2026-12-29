@@ -42,6 +42,7 @@ type openFile struct {
 	asyncOwner *asyncState // F_SETOWN / O_ASYNC (async.go)
 	pipe       *pipe
 	blk        *blockDev // a block device (kind fileInode, blkfile.go)
+	blkExcl    bool      // opened with O_EXCL
 	pathOnly   bool
 	counted    bool   // counted in ino.openCount (open): uncounted at the last close
 	path       string // resolved name at open (for /proc/<pid>/fd)
@@ -142,7 +143,7 @@ func (f *openFile) release() {
 	}
 	f.closeInode()
 	if f.blk != nil {
-		f.blk.closed(f.flags&oAccmode != oRDONLY)
+		f.blk.closed(f.flags&oAccmode != oRDONLY, f.blkExcl)
 	}
 	if f.k != nil && f.flags&oAsync != 0 {
 		delete(f.k.async, f)
@@ -716,10 +717,16 @@ func (k *Kernel) openDevice(t *Thread, f *openFile, ino *inode) (chardev, int64)
 		return k.openPtySlave(int(minor))
 	case major == rtcMajor && minor == 0:
 		return openRTC()
+	case major == miscMajor && minor == vhciMinor:
+		return &vhci{k: k, f: f}, 0
+	case major == miscMajor && minor == uhidMinor:
+		return &uhid{k: k, f: f}, 0
 	case major == 10 && minor == 130, major == watchdogMajor && minor == 0:
 		return k.openWatchdog()
 	case major == drmMajor && minor == 0 && k.drm != nil:
 		return k.drm.open(f)
+	case major == soundMajor && k.sound != nil:
+		return k.sound.open(f, uint32(minor))
 	case major == inputMajor && minor >= 64 && int(minor-64) < len(k.inputs) && k.inputs[minor-64] != nil:
 		return k.inputs[minor-64].open(f)
 	case major == 5 && minor == 0: // /dev/tty: the controlling terminal

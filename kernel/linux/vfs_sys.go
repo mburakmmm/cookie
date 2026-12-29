@@ -114,6 +114,8 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		snap.data, snap.gen = []byte(ino.gen(k, p)), nil
 		if string(snap.data) == netAttrErr {
 			snap.data, snap.readErr = nil, EINVAL
+		} else if string(snap.data) == sysNoDev {
+			snap.data, snap.readErr = nil, ENODEV
 		}
 		ino = &snap
 	}
@@ -173,10 +175,10 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		if b == nil {
 			return -ENXIO
 		}
-		if e := k.blkOpenLocked(b, acc != oRDONLY); e != 0 {
+		if e := k.blkOpenLocked(b, acc != oRDONLY, flags&oExcl != 0); e != 0 {
 			return e
 		}
-		f.blk = b
+		f.blk, f.blkExcl = b, flags&oExcl != 0
 	case sIFSOCK:
 		return -ENXIO // a bound AF_UNIX name cannot be open()ed
 	}
@@ -191,7 +193,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		ino.openCount++
 		f.counted = true
 	} else if f.blk != nil {
-		f.blk.closed(acc != oRDONLY)
+		f.blk.closed(acc != oRDONLY, f.blkExcl)
 	}
 	return fd
 }
@@ -273,8 +275,10 @@ func statBytes(i *inode) []byte {
 	at, mt, ct := i.atime, i.mtime, i.ctime
 	if i.x != nil && i.x.fs.fat != nil {
 		put32(b[56:], uint32(i.x.fs.fat.clusterSize()))
-		at, mt = fatAtime(at), fatMtime(mt)
-		ct = mt // one on-disk field
+		at, mt = i.x.fs.fat.times(at, mt)
+		if ct = mt; i.x.fs.fat.ex != nil { // one on-disk field, but only read there the next time
+			_, ct = i.x.fs.fat.times(at, i.ctime)
+		}
 	}
 	ts(b[72:], at)
 	ts(b[88:], mt)

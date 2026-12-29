@@ -48,6 +48,7 @@ var pciDrivers = []struct {
 }{
 	{0, 0, 0x1af4, "virtio-pci"}, {0x010601, 0xffffff, 0, "ahci"}, {0x010802, 0xffffff, 0, "nvme"}, {0x0c0330, 0xffffff, 0, "xhci_hcd"},
 	{0x020000, 0xffff00, 0x8086, "intelnet"}, {0x028000, 0xffff00, 0x8086, "iwx"}, {0x088000, 0xffff00, 0x8086, "i6300esb"},
+	{0x040300, 0xffff00, 0, "hda"},
 }
 
 // tellPCI shows the machine's functions in /sys/bus/pci/devices. The names of

@@ -1,6 +1,9 @@
 package wlan
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"math/bits"
+)
 
 // Link is the way in which we talk with a network: what both sides can.
 type Link struct {
@@ -15,7 +18,26 @@ type Link struct {
 	STBC    bool      // it hears one stream that comes from two antennas
 	Guard   bool      // others near it do not understand us: warn them
 	Queues  [4]Queue  // background, usual, video, voice
+	Longest int       // message that it takes, header and all, if it is made of several
+	HE      *HE       // 802.11ax; nil: the network or the card does not know it
 }
+
+// HE is what 802.11ax (Wi-Fi 6) adds.
+type HE struct {
+	Codings  [2][2]uint16   // with one and with two streams: up to 80 MHz, and at 160
+	MAC      [6]byte        // what the network can, as in its element
+	PHY      [11]byte       // likewise
+	Padded   bool           // Padding says how long a pause it needs after a message
+	Padding  [2][5][2]uint8 // for each number of streams and width: from which coding on 8 us, 16 us; 7: never
+	Colour   uint8          // tells its messages from those of other networks
+	Pause    uint8          // after messages that it asked for
+	Guard    uint16         // from this length on they are announced, in units of 32 us
+	Together *[4]Together   // background, usual, video, voice; nil: it did not say
+}
+
+// Together says how one waits for the air after the network has asked
+// several to send at once.
+type Together struct{ Min, Max, Slots, Time uint8 }
 
 // Queue says how long one kind of data waits for the air.
 type Queue struct {
@@ -37,6 +59,11 @@ const (
 	categoryBundles                = 3
 	bundleAsk, bundleSay, bundleNo = 0, 1, 2
 	statusDeclined                 = 37
+
+	extraHE, extraHEOp, extraTogether = 35, 36, 38 // elements of the kind elementExtra
+	heFixed                           = 6 + 11     // bytes before the codings
+	hePHY160                          = 1 << 3     // of the first byte
+	hePHYPadding                      = 1 << 7     // of the seventh
 )
 
 // centre is the middle of the channel of the width in which channel lies:
@@ -49,10 +76,91 @@ func centre(channel, width int) int {
 	return first + (channel-first)/size*size + size/2 - 2
 }
 
+// readHE takes the elements of 802.11ax apart; nil if there is nothing that
+// we could use.
+func readHE(caps, op, together []byte) *HE {
+	le := binary.LittleEndian
+	if len(caps) < heFixed+4 || len(op) < 6 {
+		return nil
+	}
+	h := &HE{MAC: [6]byte(caps), PHY: [11]byte(caps[6:]), Colour: op[3] & 0x3f, Pause: op[0] & 7, Guard: uint16(le.Uint32(op) >> 4 & 0x3ff)}
+	rest := caps[heFixed:]
+	codings := func(m uint16) (l [2]uint16) {
+		for i := range l {
+			l[i] = [4]uint16{0xff, 0x3ff, 0xfff, 0}[m>>(2*i)&3]
+		}
+		return
+	}
+	narrow, wide := codings(le.Uint16(rest)), [2]uint16{}
+	rest = rest[4:]
+	if h.PHY[0]&hePHY160 != 0 {
+		if len(rest) < 4 {
+			return nil
+		}
+		wide = codings(le.Uint16(rest))
+		rest = rest[4:]
+	}
+	if h.PHY[0]>>4&1 != 0 { // (two pieces of 80 MHz apart: we do not do that)
+		rest = rest[min(4, len(rest)):]
+	}
+	if narrow[0] == 0 {
+		return nil
+	}
+	for i := range h.Codings {
+		h.Codings[i] = [2]uint16{narrow[i], wide[i]}
+	}
+	fill := func(low, high uint8) {
+		h.Padded = true
+		for i := range h.Padding {
+			for j := range h.Padding[i] {
+				h.Padding[i][j] = [2]uint8{low, high}
+			}
+		}
+	}
+	if h.PHY[6]&hePHYPadding != 0 {
+		if len(rest) == 0 {
+			return nil
+		}
+		fill(7, 7)
+		at := 7
+		next := func() (v uint8) {
+			for i := range 3 {
+				if at/8 < len(rest) {
+					v |= rest[at/8] >> (at % 8) & 1 << i
+				}
+				at++
+			}
+			return
+		}
+		if streams := int(rest[0]&7) + 1; len(rest)*8 < 7+streams*bits.OnesCount8(rest[0]>>3&15)*6 {
+			return nil
+		}
+		for i := range h.Padding {
+			for j := range 4 {
+				if i <= int(rest[0]&7) && rest[0]>>(3+j)&1 != 0 {
+					h.Padding[i][j][1] = next()
+					h.Padding[i][j][0] = next()
+				}
+			}
+		}
+	} else if p := h.PHY[9] >> 6; p < 3 {
+		fill([3]uint8{7, 0, 7}[p], [3]uint8{7, 7, 0}[p])
+	}
+	if len(together) >= 13 {
+		h.Together = new([4]Together)
+		for i, to := range []int{1, 0, 2, 3} {
+			q := together[1+3*i:]
+			h.Together[to] = Together{q[1] & 15, q[1] >> 4, q[0] & 15, q[2]}
+		}
+	}
+	return h
+}
+
 // link finds the best way to talk with n. widest gives the width that a
-// channel may have here, 0 if it may not be used.
-func (n *Network) link(widest func(channel int) int) (l Link) {
-	var ht, htOp, vht, vhtOp, qos []byte
+// channel may have here, 0 if it may not be used; ax says that our side
+// knows 802.11ax.
+func (n *Network) link(widest func(channel int) int, ax bool) (l Link) {
+	var ht, htOp, vht, vhtOp, qos, he, heOp, together []byte
 	elements(n.Elements, func(id byte, d []byte) {
 		switch {
 		case id == elementHTCaps && len(d) >= 26:
@@ -65,6 +173,15 @@ func (n *Network) link(widest func(channel int) int) (l Link) {
 			vhtOp = d
 		case id == elementVendor && len(d) >= 24 && string(d[:6]) == wmm+"\x01\x01":
 			qos = d[8:24]
+		case id == elementExtra && len(d) > 1 && ax:
+			switch d[0] {
+			case extraHE:
+				he = d[1:]
+			case extraHEOp:
+				heOp = d[1:]
+			case extraTogether:
+				together = d[1:]
+			}
 		}
 	})
 	if ht == nil || htOp == nil || qos == nil || ht[3] == 0 {
@@ -81,6 +198,10 @@ func (n *Network) link(widest func(channel int) int) (l Link) {
 	l.Short = uint8(caps >> 5 & 3)
 	l.Length, l.Spacing = ht[2]&3, ht[2]>>2&7
 	l.LDPC, l.STBC = caps&1 != 0, caps>>8&3 != 0
+	l.Longest = 3839
+	if caps>>11&1 != 0 {
+		l.Longest = 4095 // (7935, but not in bundles)
+	}
 	if n.Channel > channels2GHz { // (below, there is no room for wide ones)
 		offered := 20
 		if c := centre(n.Channel, 40); caps&mhz40 != 0 && htOp[1]&4 != 0 && (htOp[1]&3 == above && c > n.Channel || htOp[1]&3 == below && c < n.Channel) {
@@ -91,6 +212,7 @@ func (n *Network) link(widest func(channel int) int) (l Link) {
 			c := le.Uint32(vht)
 			l.Short |= uint8(c >> 5 & 3 << 2)
 			l.Length = uint8(c >> 23 & 7)
+			l.Longest = [4]int{3895, 7991, 11454, 3895}[c&3]
 			l.LDPC, l.STBC = c>>4&1 != 0, c>>8&7 != 0
 			for i := range l.Codings {
 				l.Codings[i] = [4]uint16{0xff, 0x1ff, 0x3ff, 0}[vht[4]>>(2*i)&3]
@@ -126,6 +248,7 @@ func (n *Network) link(widest func(channel int) int) (l Link) {
 	}
 	p := htOp[2] & 3
 	l.Guard = p&1 != 0 || p == 2 && l.Width > 20
+	l.HE = readHE(he, heOp, together)
 	return
 }
 
@@ -149,6 +272,23 @@ func (l Link) abilities() (b []byte) {
 		b = binary.LittleEndian.AppendUint32(b, caps)
 		b = append(b, 0xfa, 0xff, 0, 0, 0xfa, 0xff, 0, 0) // two streams, all codings
 	}
+	if l.HE != nil {
+		// What the firmware does by itself, less what we do not want: several
+		// messages in one, those to other networks, set times of sleep.
+		mac := [6]byte{1 << 0, 1 << 3, 1 << 4, 1<<1 | 3<<3} // control field, 16 us to answer, short answers; working mode, long bundles
+		phy := [11]byte{1: 0x3f, 2: 1<<1 | 1<<2 | 1<<3, 3: 1<<0 | 1<<3, 4: 0xfd, 5: 1<<0 | 1<<3, 6: 1<<2 | 1<<3 | hePHYPadding, 7: 1<<1 | 1<<2 | 1<<3, 8: 0x0f, 9: 0xf0, 10: 1}
+		codings := "\xfa\xff\xfa\xff"
+		if l.Centre > channels2GHz {
+			mac[3] = 1<<1 | 1<<3
+			if phy[0] = 1 << 2; l.Width == 160 {
+				phy[0] |= hePHY160
+				codings += codings
+			}
+		}
+		b = append(b, elementExtra, byte(1+heFixed+len(codings)+4), extraHE)
+		b = append(append(append(b, mac[:]...), phy[:]...), codings...)
+		b = append(b, 0x61, 0x1c, 0xc7, 0x71) // 16 us after everything, at 80 and 160 MHz
+	}
 	return append(b, elementVendor, 7, 0, 0x50, 0xf2, 2, 0, 1, 0)
 }
 
@@ -156,7 +296,7 @@ func (l Link) abilities() (b []byte) {
 // does not count, a wide channel does.
 func (n *Network) Worth() int {
 	w := min(n.Signal, -50)
-	switch l := n.link(func(int) int { return 160 }); {
+	switch l := n.link(func(int) int { return 160 }, false); {
 	case l.Width >= 80:
 		w += 12
 	case l.Width == 40:

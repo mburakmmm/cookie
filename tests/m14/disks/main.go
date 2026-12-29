@@ -184,6 +184,41 @@ func mounted(p string) {
 	fmt.Printf("mounted %s %v %v %q %v, umount %v\n", name(p), err, err2, old, err3, syscall.Unmount("/mnt", 0))
 }
 
+// claims opens a disk, its first part and the second one (which has a file
+// system) with O_EXCL, in turns. (Writing to what is mounted is left out:
+// that Linux lets one do it is an option of its build.)
+func claims(disk string, part func(i int) string) {
+	const rw, excl = syscall.O_RDWR, syscall.O_EXCL
+	open := func(p string, flags int) (int, error) { return syscall.Open(p, flags, 0) }
+	try := func(what string) {
+		var l []any
+		for _, p := range []string{disk, part(1), part(2)} {
+			for _, f := range []int{0, rw, excl, rw | excl} {
+				if f == rw && what == "mounted" {
+					continue
+				}
+				fd, err := open(p, f)
+				l = append(l, err)
+				syscall.Close(fd)
+			}
+		}
+		err := syscall.Mount(part(2), "/mnt", "ext4", syscall.MS_RDONLY, "")
+		fmt.Println("claims", name(disk), what, l, "mount", err, syscall.Unmount("/mnt", 0))
+	}
+	try("nothing")
+	for i, p := range []string{disk, part(1), part(2)} {
+		for _, f := range []int{excl, rw | excl} {
+			fd, err := open(p, f)
+			try(fmt.Sprintf("%d flags %#x %v", i, f, err))
+			syscall.Close(fd)
+		}
+	}
+	fmt.Println(syscall.Mount(part(2), "/mnt", "ext4", syscall.MS_RDONLY, ""))
+	try("mounted")
+	syscall.Unmount("/mnt", 0)
+	try("nothing again")
+}
+
 func rwset(p string, ro uint32) error {
 	fd, err := syscall.Open(p, syscall.O_RDONLY, 0)
 	if err != nil {
@@ -344,6 +379,8 @@ func main() {
 		for _, p := range []string{dev("An1p2"), "/dev/sda2"} {
 			mounted(p)
 		}
+		claims(dev("An1"), func(i int) string { return dev(fmt.Sprintf("An1p%d", i)) })
+		claims("/dev/sda", func(i int) string { return fmt.Sprintf("/dev/sda%d", i) })
 		locked(dev("An1"), dev("An1p1"))
 		locked("/dev/sda", "/dev/sda1")
 		bad(dev("An2"))

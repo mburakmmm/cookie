@@ -178,6 +178,9 @@ func (f Fn) NextCap(off uintptr) uintptr {
 func (f Fn) Read8(off uintptr) uint8 { return arch.MMIORead8(f.Cfg + off&0xfff) }
 
 //go:nosplit
+func (f Fn) Write8(off uintptr, v uint8) { arch.MMIOWrite8(f.Cfg+off&0xfff, v) }
+
+//go:nosplit
 func (f Fn) Read32(off uintptr) uint32 { return arch.MMIORead32(f.Cfg + off&0xffc) }
 
 // BAR returns the CPU address and size of the function's memory BAR i.

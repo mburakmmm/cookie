@@ -26,6 +26,17 @@ func (c *Card) Join(ctx context.Context, n wlan.Network, l wlan.Login) error {
 func (c *Card) Leave()   { c.station.Leave() }
 func (c *Card) Up() bool { return !c.dead.Load() && c.station.Up() }
 
+// Info says how it goes with the network that the card is in.
+func (c *Card) Info() (i wlan.Info, ok bool) {
+	if c.dead.Load() {
+		return
+	}
+	if i, ok = c.station.Info(); ok {
+		i.Out, i.In, i.Failed = c.rateOf(&c.chosen), c.rateOf(&c.heard), c.lost()
+	}
+	return
+}
+
 // attach prepares the way between the card and the kernel.
 func (c *Card) attach() {
 	c.station = wlan.NewStation(c, func(f []byte) {

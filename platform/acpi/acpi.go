@@ -108,6 +108,7 @@ func MCFG(t uintptr) (base, size uint64, ok bool) {
 // FADT fields. I/O ports are 0 when absent.
 type FADT struct {
 	DSDT          uint64
+	FACS          uint64 // memory that is shared with the firmware
 	SMICmd        uint16
 	Enable        uint8 // written to SMICmd to turn ACPI mode on
 	PM1aEvt       uint16
@@ -132,6 +133,10 @@ func ReadFADT(t uintptr, f *FADT) {
 		if x := R64(t + 140); x != 0 {
 			f.DSDT = x
 		}
+	}
+	f.FACS = uint64(R32(t + 36))
+	if n >= 140 && f.FACS == 0 {
+		f.FACS = R64(t + 132)
 	}
 	f.SMICmd = uint16(R32(t + 48))
 	f.Enable = R8(t + 52)

@@ -19,9 +19,14 @@
 #   - network cards (e1000e, igb, a USB adapter): scripts/m14net.py, against
 #     Linux; cables and cards that come and go
 #   - the power button, power-off and reset: scripts/m14power.py
+#   - battery, charger, lid: scripts/m14battery.py; the light of the screen:
+#     scripts/m14backlight.py; sleep: scripts/m14sleep.py; a Bluetooth controller
+#     and an input device that programs play: scripts/m14bluetooth.py
 #   - full tier: installation from a USB stick on NVMe and SATA disks, network,
 #     kernel update and rollback, power button (cookie-os tests/kernel/pc.sh)
 #   - the PC's own keyboard (PS/2) against Linux: scripts/m14kbd.py
+#   - sound (HD Audio) with Alpine's ALSA tools, on both architectures:
+#     scripts/m14sound.py; what a program meets as on Linux (tests/m14/sound)
 # The screen is x86-64 only: arm64 machines have a serial port and virtio-gpu.
 # Raw logs and pictures: artifacts/logs/m14-<stamp>/.
 . "$(dirname "$0")/common.sh"
@@ -82,9 +87,11 @@ check_bridges() {
       "BRIDGES address 52:54:00:12:34:56" "BRIDGES subsystem ../../../../../../../class/net <nil> <nil>" "BRIDGES device <nil>" "BRIDGES disk <nil> true <nil>" "BRIDGES network 6 <nil>"
   done
 }
+sound() { for c in $CPU_PROFILES; do EDK2_CODE="$fw" SMP=$c TIMEOUT=300 spawn other sound-$c python3 "$ROOT/scripts/m14sound.py" "$out/sound-$c" cookie; done; }
+check_sound() { for c in $CPU_PROFILES; do expect sound-$c "sound: Alpine's ALSA tools, two programs at once, recording, /dev/snd as on Linux 6.12, $c vCPUs" "cookie: 121 results, heard [((440,), "; done; }
 total() { echo "TOTAL pass=$pass fail=$fail skip=$skip logs=$out" | tee -a "$summary"; [ "$fail" = 0 ]; }
 if [ $ARCH != amd64 ]; then
-  settle; check_bridges; skip=1; record "SKIP the screen, MSI: x86-64 only"; total; exit
+  sound; settle; check_bridges; check_sound; skip=1; record "SKIP the screen, MSI: x86-64 only"; total; exit
 fi
 for c in $CPU_PROFILES; do spawn edu $c; done
 for c in $CPU_PROFILES; do SMP=$c spawn screen "smoke-$c" VGA smoke; done
@@ -104,7 +111,8 @@ if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
   for c in $CPU_PROFILES; do SMP=$c spawn other keyboard-$c python3 "$ROOT/scripts/m14kbd.py" "$out/keyboard-$c"; SMP=$c spawn other usb-$c python3 "$ROOT/scripts/m14usb.py" "$out/usb-$c"
     SMP=$c spawn other devices-$c python3 "$ROOT/scripts/m14dev.py" "$out/devices-$c"
     SMP=$c spawn other disks-$c python3 "$ROOT/scripts/m14disks.py" "$out/disks-$c"
-    SMP=$c spawn other net-$c python3 "$ROOT/scripts/m14net.py" "$out/net-$c"; SMP=$c spawn other power-$c python3 "$ROOT/scripts/m14power.py" "$out/power-$c"; done
+    SMP=$c spawn other net-$c python3 "$ROOT/scripts/m14net.py" "$out/net-$c"; SMP=$c spawn other power-$c python3 "$ROOT/scripts/m14power.py" "$out/power-$c"; SMP=$c spawn other battery-$c python3 "$ROOT/scripts/m14battery.py" "$out/battery-$c"
+    for n in backlight bluetooth sleep; do SMP=$c spawn other $n-$c python3 "$ROOT/scripts/m14$n.py" "$out/$n-$c"; done; done
 fi
 OS=${COOKIE_OS:-$ROOT/../cookie-os}
 if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/amd64/packages" ]; then
@@ -112,8 +120,9 @@ if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ 
   for c in "nvme e1000e" "sata usb-net" "nvme igb"; do KERNEL="$BUILD/cookie-m00.img" COOKIE="$ROOT" spawn other "pc-${c/ /-}" "$OS/tests/kernel/pc.sh" "$out/pc-${c/ /-}" ${c% *} ${c#* }; done
 fi
 for c in $CPU_PROFILES; do EDK2_CODE="$fw" SMP=$c spawn other usbroot-$c python3 "$ROOT/scripts/m14usbroot.py" "$out/usbroot-$c"; done
+sound
 settle
-check_bridges
+check_bridges; check_sound
 for c in $CPU_PROFILES; do
   expect usbroot-$c "root on a memory stick; another one pulled out while written to and put back, $c vCPUs" "USBROOT write <nil> read the device <nil>" "USBROOT pulled true" "USBROOT node gone true" \
     "USBROOT mount again <nil>" "USBROOT still there <nil> true write <nil> umount <nil>" "USBROOT END" "FSCK fs clean" "FSCK second clean"
@@ -135,9 +144,13 @@ if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6
     expect disks-$c "NVMe and SATA disks that stop answering are reset and lose nothing, $c vCPUs" "stalled /dev/nvme0n1p1 65536 <nil> <nil> 65536 <nil> true waited true" "stalled /dev/sda1 65536 <nil> <nil> 65536 <nil> true waited true"
     expect disks-$c "the PC's own disks are read-only without cookie.disks=rw, $c vCPUs" "read-only /dev/nvme0n1 <nil> <nil> operation not permitted" "read-only /dev/sda <nil> <nil> operation not permitted" "READONLY unchanged True" "allowed /dev/sda <nil> operation not permitted <nil> 512 <nil> <nil>" "allowed /dev/nvme0n1 <nil> operation not permitted <nil> 512 <nil> <nil>"
     for n in e1000e igb usb; do expect net-$c "network card $n against Linux 6.12: state, TCP, cable or adapter out and in, $c vCPUs" "NET $n lines=" "NET $n lines=2" "!NET $n: "; done
+    expect battery-$c "battery, charger and lid from ACPI bytecode against Linux 6.12, $c vCPUs" "BATTERY lines=192 differences=0" "OWN BAT1 is away: true"
+    expect backlight-$c "the light of the screen and its keys against Linux 6.12, $c vCPUs" "BACKLIGHT lines=151 differences=0"
+    expect bluetooth-$c "/dev/vhci, the HCI user channel and /dev/uhid against Linux 6.12, $c vCPUs" "BLUETOOTH lines=42 differences=0"
+    expect sleep-$c "sleep; awake by the alarm, a key and the power button, $c vCPUs" "== END PASS"
     expect power-$c "the power button, power-off and reset against Linux 6.12, $c vCPUs" "POWER poweroff lines=21 differences=0" "POWER reboot lines=21 differences=0" "{'guest': True, 'reason': 'guest-shutdown'}" "{'guest': True, 'reason': 'guest-reset'}"
   done
-else skip=$((skip+1)); record "SKIP ABI, keyboard, USB, disks, network cards, power button: no reference kernel; scripts/m10abi.py fetches it"; fi
+else skip=$((skip+1)); record "SKIP ABI, keyboard, USB, disks, network cards, power button, battery: no reference kernel; scripts/m10abi.py fetches it"; fi
 if [ $desktop = 1 ]; then expect desktop "the desktop on the firmware's screen, with the PC's own keyboard and a USB pointer" " failed=0 "
   for c in nvme-e1000e sata-usb-net nvme-igb; do expect pc-$c "from a USB stick to a disk of the PC, network, kernel update and rollback, power button: $c" " failed=0 " "PASS the new file system is clean" "PASS the EFI system partition is clean"; done
 else skip=$((skip+1)); record "SKIP desktop on the firmware's screen: full tier, with cookie-os beside this repository"; fi

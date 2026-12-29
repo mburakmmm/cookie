@@ -5,6 +5,7 @@
 # (scripts/fsdiff.sh). vda is a FAT volume.
 #   phase=write  operations on a fresh volume, then on efivarfs
 #   phase=read   the volume the other kernel wrote is read back
+#   phase=exwrite, exread   the same with an exFAT volume
 #   phase=futex  futexprobe: futex, tmpfs mount options, fchmodat2; reads
 #                of the block device
 #   phase=net    netprobe: raw sockets and /sys/class/net; ping
@@ -32,11 +33,12 @@ H=/cookie/hardprobe; [ -x $H ] || H=/hardprobe
 hp() { echo "-- hardprobe $*"; $H "$@" 2>&1; echo "rc=$?"; }
 cd /
 echo; echo "== BEGIN $phase"
+FS=vfat; case $phase in ex*) FS=exfat ;; esac
 case $phase in
-write)
-	grep vfat /proc/filesystems
-	t mount -t vfat -o nosuch=1 $D $M | sed "s#$D#DEV#"
-	mount -t vfat $D $M || echo "MOUNT FAILED"
+write|exwrite)
+	grep $FS /proc/filesystems
+	t mount -t $FS -o nosuch=1 $D $M | sed "s#$D#DEV#"
+	mount -t $FS $D $M || echo "MOUNT FAILED"
 	mnt; stat -f -c 'type=%t namelen=%l bsize=%s blocks=%b' $M
 	cd $M
 	st .
@@ -61,19 +63,20 @@ write)
 	t chmod 555 EFI; t chmod 700 EFI; st EFI
 	t chmod a-w EFI/SHORT.TXT; s 'echo more >> EFI/SHORT.TXT'; st EFI/SHORT.TXT; t unlink EFI/SHORT.TXT
 	# times: 2 s, a day for access
-	: > times; touch -d '2024-05-06 07:08:09' times; stat -c '%X %Y %Z' times
-	touch -d '1970-01-02 00:00:00' times; stat -c '%X %Y %Z' times; touch -d '2024-05-06 07:08:09' times
+	: > times; touch -d '2024-05-06 07:08:09' times; [ $FS = exfat ] || stat -c '%Z' times; stat -c '%X %Y' times
+	touch -d '1970-01-02 00:00:00' times; stat -c '%X %Y' times; [ $FS = exfat ] || stat -c '%Z' times; s '[ $(($(date +%s) - $(stat -c %Z times))) -lt 5 ]'; touch -d '2024-05-06 07:08:09' times
 	# data
 	seq 1 200000 > big; st big; sha256sum big; cp big EFI/copy; cmp big EFI/copy && echo same
 	t truncate -s 700001 big; st big; sha256sum big
 	t truncate -s 900000 big; st big; sha256sum big
 	s 'printf tail | dd of=big bs=1 seek=950000 conv=notrunc 2>/dev/null'; st big; sha256sum big
 	s 'echo appended >> big'; st big; sha256sum big
-	: > empty; st empty; t truncate -s 5000000000 empty; st empty
+	: > empty; st empty; t truncate -s 5000000000 empty; st empty; t truncate -s 268000000 empty; st empty
 	# rename and removal
 	echo one > r1; echo two > r2; t mv r1 r2; cat r2; t mv r2 R3; ls r* R*
 	mkdir d1 d1/sub d2; echo in > d1/f; t mv d1 d2/moved; st d2 d2/moved; t cat d2/moved/f
 	t rmdir d2; t rmdir d2/moved/sub; st d2/moved; t mv d2 d2/moved/x
+	echo c > case; t mv case CASE; ls | grep -i case; t mv CASE c2; t mv c2 Case; t unlink case
 	mkdir e1 full; echo f > full/f; t mv e1 full
 	s 'exec 3< full/f; unlink full/f; cat <&3; ls full'
 	i=0; while [ $i -lt 120 ]; do echo $i > "full/entry number $i.dat"; i=$((i + 1)); done; st full; ls full | wc -l
@@ -81,11 +84,12 @@ write)
 	sync; stat -f -c 'free=%f avail=%a' .
 	tree
 	cd /; t umount $M
-	t mount -t vfat -o ro,uid=7,gid=8,umask=077,errors=continue $D $M; mnt; st $M $M/big
+	t mount -t $FS -o ro,uid=7,gid=8,umask=077,errors=continue $D $M; mnt; st $M $M/big
 	s "echo x > $M/new"; t unlink $M/big; t umount $M
-	t mount -t vfat $D $M; hp $M vfat; t umount $M
-	t mount -t vfat -o fmask=133,dmask=022 $D $M; mnt; st $M $M/big; t umount $M
+	[ $FS = exfat ] || { t mount -t $FS $D $M; hp $M vfat; t umount $M; }
+	t mount -t $FS -o fmask=133,dmask=022 $D $M; mnt; st $M $M/big; t umount $M
 
+	if [ $phase = write ]; then
 	V=/sys/firmware/efi/efivars G=6b6f6f63-6965-4d30-3800-0000000000ef E=8be4df61-93ca-11d2-aa0d-00e098032b8c
 	cat /sys/firmware/efi/fw_platform_size
 	t mount -t efivarfs efivarfs $V
@@ -116,6 +120,7 @@ write)
 	s "printf '\\007\\000\\000\\000\\001' > BootNext-$E"; s "printf '\\007\\000\\000\\000\\001\\000' > BootNext-$E"; x BootNext-$E; t unlink BootNext-$E
 	s "printf '\\007\\000\\000\\000\\001' > BootOrder-$E"; s "printf '\\007\\000\\000\\000junk' > Boot0F0F-$E"
 	cd /; t umount $V
+	fi
 	;;
 ext)
 	t mount -t ext4 $D $M; hp $M ext4; t umount $M
@@ -156,8 +161,8 @@ net)
 	echo "-- up"; $F sys
 	ifconfig eth0 | grep -c 'RX packets:[1-9]'
 	;;
-read)
-	t mount -t vfat $D $M
+read|exread)
+	t mount -t $FS $D $M
 	cd $M; stat -f -c 'blocks=%b free=%f avail=%a' .
 	tree
 	find . | sort | while read -r f; do st "$f"; done

@@ -119,7 +119,7 @@ func (k *Kernel) prefetchLocked(ino *inode, off, n int64) {
 			prefetchDropped.Add(1)
 			continue
 		}
-		if end := x.size - w.pg*pageSize; end < pageSize {
+		if end := x.filled() - w.pg*pageSize; end < pageSize {
 			clear(pageBytes(w.c)[end:]) // bytes past EOF read as zero
 		}
 		x.pages[w.pg] = w.c
