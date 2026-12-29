@@ -1186,6 +1186,7 @@ func (k *Kernel) sysRoot() *inode {
 		"kernel":   k.staticDir(map[string]*inode{"mm": k.staticDir(map[string]*inode{"transparent_hugepage": thp})}),
 		"firmware": k.sysFirmware(),
 		"module":   k.sysModules(),
+		"power":    k.sysPower(),
 	})
 	root.parent = root
 	k.sysDevices(root)

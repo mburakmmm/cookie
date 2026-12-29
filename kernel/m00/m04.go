@@ -90,6 +90,12 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 	}
 	done := make(chan linux.Status, 1)
 	go func() { done <- k.Wait(p) }()
+	// A test ends some time, even if it hangs (the outer QEMU timeout normally
+	// comes first). A system runs until it is switched off.
+	var limit <-chan time.Time
+	if tag != "BOOT" {
+		limit = time.After(55 * time.Minute)
+	}
 	select {
 	case cmd := <-reboot:
 		if cmd == 0x01234567 { // LINUX_REBOOT_CMD_RESTART: a system reset after the shutdown
@@ -101,7 +107,7 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 	case st := <-done:
 		check("init-poweroff", false, fmt.Sprintf("init exited without poweroff: %v", st))
 		kernelPanic(fmt.Sprintf("Attempted to kill init! %v", st))
-	case <-time.After(55 * time.Minute): // the outer QEMU timeout normally ends a hang first
+	case <-limit:
 		check("init-poweroff", false, "timeout")
 	}
 	cnt := k.SyscallCounts()

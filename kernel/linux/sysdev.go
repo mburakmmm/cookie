@@ -16,6 +16,9 @@ import (
 // sysNoDev instead of a file's text: there is no value now.
 const sysNoDev = "\x00ENODEV"
 
+// sysEmpty from a Live: there is a file, with nothing in it.
+const sysEmpty = "\x00EMPTY"
+
 // SysDevice is one that a driver tells of.
 type SysDevice struct {
 	Path   []string          // below /sys/devices
@@ -185,10 +188,14 @@ func (k *Kernel) sysShow(root *inode, d *SysDevice) {
 	}
 	for n, f := range d.Live {
 		gen := func(*Kernel, *Process) string {
-			if s := f(); s != "" {
+			switch s := f(); s {
+			case "":
+				return sysNoDev
+			case sysEmpty:
+				return ""
+			default:
 				return s + "\n"
 			}
-			return sysNoDev
 		}
 		if d.Store[n] != nil {
 			k.sysPut(dir, n, k.storeFile(d, n, gen))

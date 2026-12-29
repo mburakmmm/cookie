@@ -221,7 +221,7 @@ func (k *Kernel) serve(t *Thread) {
 			fmt.Fprintf(k.log, "[linux] tid %d: task %d not waiting\n", t.tid, t.task)
 			continue
 		}
-		if t.regs.Kind == shim.UpFault && k.fastFault(t) {
+		if t.regs.Kind == shim.UpFault && !k.asleep.Load() && k.fastFault(t) {
 			k.fastResume(t)
 			continue
 		}
@@ -265,7 +265,7 @@ func (k *Kernel) serviceLocked(t *Thread, t1 time.Time) bool {
 	case shim.UpInterrupt:
 	}
 	// Return to EL0: exit, stop, then signal delivery.
-	for !t.exit && !t.p.exiting && t.p.stopped {
+	for !t.exit && !t.p.exiting && (t.p.stopped || k.held(t)) {
 		k.waitq.Wait()
 	}
 	if !t.exit && !t.p.exiting {
@@ -299,7 +299,7 @@ func (k *Kernel) fastResume(t *Thread) {
 // such a call does (M13). False: nothing has changed, the goroutine is to
 // do it. The goroutine meanwhile waits for t.ev, so t.regs has one user.
 func (k *Kernel) serveNow(t *Thread) bool {
-	if len(t.ev) > 0 || !shim.GetRegs(t.task, &t.regs) {
+	if len(t.ev) > 0 || k.asleep.Load() || !shim.GetRegs(t.task, &t.regs) {
 		return false
 	}
 	switch t.regs.Kind {

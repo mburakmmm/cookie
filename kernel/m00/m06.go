@@ -302,6 +302,7 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		}
 		listIdle(log)
 		tellPCI(k)
+		k.AddClock()
 		if after != nil {
 			after(k)
 		}
