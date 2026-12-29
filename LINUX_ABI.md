@@ -44,7 +44,24 @@ Unsupported syscall → `-ENOSYS` (raw ABI). Unsupported flags/features için re
 
 **Durum (2026-12-26):** L4 satırındaki adlandırılmış uygulamalar, yerel Go araç zinciri ve cgo dahil, Debian 13 paketleriyle `verified`; `rseq` yok (ENOSYS, glibc onsuz çalışır). Kanıt ve sınırlar: [docs/m09/REPORT.md](docs/m09/REPORT.md).
 
+**Durum (2026-12-29):** L5 satırı ölçülen kapsamda (`pacman`, systemd PID 1) ve L6 satırından `bubblewrap` ile `crun`, Arch Linux'un değiştirilmemiş paketleriyle iki mimaride çalışır.
+
 **Bilinen sapma (uyku, 2026-12-29):** `CLOCK_MONOTONIC` uykuda ilerler; Linux'ta durur, uykuyu yalnız `CLOCK_BOOTTIME` sayar. Uykudan uzun süreli zamanlayıcılar bu yüzden uyanınca hemen dolar. `AF_BLUETOOTH` ailesinde yalnız `BTPROTO_HCI` kullanıcı kanalı vardır; öbür protokoller `EPROTONOSUPPORT`, öbür kanallar hata döndürür.
+
+**Yalıtım (M11, 2026-12-29).** Ad alanları, cgroup v2, seccomp, Landlock, bağlama arayüzü ve `mqueue` 6.12 ile satır satır karşılaştırılır ([docs/m11/REPORT.md](docs/m11/REPORT.md)). Olmayanlar ve sapmalar:
+
+- **Çağrılar (`ENOSYS`):** `ptrace`, `bpf`, `io_uring`, `keyctl`, `rseq`, `statmount`, `listmount`, System V IPC, `fanotify`.
+- **cgroup v2:** yalnız `cpu`, `memory`, `pids`. `io`, `cpuset`, takas, PSI yoktur; iş parçacığı düzeyinde gruplar `EOPNOTSUPP`. `memory.stat` yalnız anon, file, shmem sayar.
+- **Ad alanları:** zaman ad alanı yoktur. `veth`, köprü ve ağ kartını başka ad alanına taşıma yoktur. Çok iş parçacıklı süreçte `unshare(CLONE_FILES)` `EINVAL`. Sınırlar kullanıcı ad alanı başına değildir. İlk sürecin grup ve oturum numarası 1'dir (Linux'ta 0).
+- **Yetkiler:** dosya yetkileri yoktur (xattr yok).
+- **seccomp:** strict kip x86'da TSC'yi kapatmaz.
+- **Bağlama:** `RESOLVE_CACHED` hep `EAGAIN`; kimlik eşlemeli bağlama `EINVAL`; dosya tanıtıcıları yalnız cgroup2 için; paylaşılan üst bağlamanın altına bağlama yoktur; `O_TMPFILE` ve soket `mknod` `EOPNOTSUPP`.
+- **inotify:** `execve` ile ya da eşlenmiş dosyadan okuma bildirilmez.
+- **unix soketleri:** `MSG_OOB` ve `SO_PEEK_OFF` yoktur; yalnız birbirine gönderilmiş soketler toplanmaz.
+- **`mqueue`:** iletiler cgroup'un belleğine sayılmaz (kullanıcının `RLIMIT_MSGQUEUE` sınırına sayılır).
+- **`ioprio_set`:** saklanır ve söylenir; disk istekleri buna göre sıralanmaz.
+- **Terminaller:** sanal konsol (`/dev/tty1`…) yoktur; `/sys/class/tty` yalnız konsolu, `tty`, `ptmx` ve seri hattı gösterir.
+- **CPU topolojisi:** her CPU, tek paketin ayrı bir çekirdeği olarak bildirilir.
 
 **Bilinen sapma (vfat, 2026-12-29):** vfat'ta dosyayı büyüten bir `truncate` yer bitince başarısız olursa Cookie o çağrının aldığı kümeleri geri verir ve dosya eski boyunda kalır; Linux 6.12 dosyayı yarım büyümüş bırakır. İkisi de `ENOSPC` döner. Karşılaştırma testi (`tests/m08/fsdiff`) bu adımı bu yüzden yalnız exFAT'ta koşar.
 

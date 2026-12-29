@@ -7,6 +7,21 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
+- **New:** isolation as on Linux 6.12: capabilities, namespaces (mount, uts,
+  ipc, user, pid, net, cgroup), control groups v2 (cpu, memory, pids), seccomp,
+  Landlock (ABI 6), the mount API (`openat2`, `fsopen`, `move_mount`...),
+  inotify, POSIX message queues, nested epoll, `kcmp`, `ioprio_set`. Compared
+  line by line on both architectures (`scripts/test-m11.sh`).
+- **New:** unmodified Arch Linux (x86-64 and Arch Linux ARM) with its own systemd
+  as PID 1; pacman, bubblewrap and crun work. What is not there: LINUX_ABI.md.
+- **New:** `linux.trace=NAME` writes down the system calls of the programs whose
+  name contains NAME.
+- **New:** the serial console is a device (`/dev/ttyAMA0`, `/dev/ttyS0`), and
+  `/sys` tells of terminals and of the processors' topology.
+- **Changed:** RLIMIT_MSGQUEUE is 819200 at the start, as on Linux.
+- **Tests:** a suite that passes removes the disk images, archives and programs it
+  made (`scripts/sweep.sh`); one that fails keeps them until it runs again. `KEEP=1` keeps all.
+
 - **Fixed:** a gap of a few ms in the sound when the mixer came less than 5 ms
   late: the card had fetched that part already. It counts as late now, and the
   mixer goes further ahead.

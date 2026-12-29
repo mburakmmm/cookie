@@ -179,6 +179,8 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 
 ## M11 — Arch Linux ve yalıtım
 
+**Durum (2026-12-29):** yazıldı ve iki mimaride Linux 6.12 ile karşılaştırıldı: yalıtım (dokuz bölüm), değiştirilmemiş Arch Linux paketleri, PID 1 olarak systemd. Kanıt, eksikler ve sapmalar: [docs/m11/REPORT.md](docs/m11/REPORT.md). Gerçek makinede denenmedi. M16'dan önce proje sahibinin plan eklemesi alınacak.
+
 **Kapsam kararı (2026-12-27, proje sahibi):** M14'ten sonra yapılır. systemd'nin istediği namespace, cgroup v2 ve seccomp burada gelir; M16'daki uygulama izinleri de bunlara dayanır.
 
 **Sıra kararı (2026-12-26, proje sahibi):** M12, M11'den önce yapılır. Kullanıcı arayüzü ve programlar Go ile yazıldığı için iki mimaride aynıdır; çekirdek iki mimaride tam çalışır hale gelmeden dağıtım kapsamı genişletilmez. Arch Linux'un iki mimarideki testi M11'de birlikte ele alınır.

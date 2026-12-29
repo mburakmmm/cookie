@@ -100,6 +100,8 @@ Bluetooth (`kernel/usb/bluetooth.go`, `kernel/linux/bluetooth.go`): çekirdek de
 
 Uyku (`kernel/linux/sleep.go`): Linux'un "s2idle" türü. Diskler yazılır, bütün programlar durdurulur, ışık söner; uyandıran olay gelene kadar işlemciler HLT/WFI ile bekler. Aygıtlar güçlerini korur; bu yüzden hiçbir sürücünün yeniden kurulması gerekmez. S3 ve S4 yoktur. `CLOCK_MONOTONIC` uykuda ilerler (Linux'ta durur).
 
+Yalıtım (`kernel/linux`: `ns.go`, `mntns.go`, `mountapi.go`, `cgroup.go`, `seccomp.go`, `landlock.go`, `mqueue.go`): bir iş parçacığının gördüğü dünya, değişmeyen bir ad alanı kümesidir; `unshare` ve `setns` yeni bir küme takar. Ad alanı kimin olduğunu bilir ve yetki hep o kullanıcı ad alanına göre sorulur. Nesne tutan ad alanları (mount, net, ipc) son kullananla birlikte bırakılır. seccomp filtreleri ve Landlock kuralları kullanıcı alanından gelir: yüklenirken denetlenir, sınırlı adımla yorumlanır ve yalnız daraltabilir. Uygulama izinleri (M16) yeni bir çağrı değil, bu standart parçalar üzerine kurulur.
+
 ## 8. Security ve hata modeli
 
 EL0→EL1: untrusted syscall arguments, arithmetic overflow, buffer ranges, user copy, pointer race, use-after-close, credentials, fd rights, signal authorization, resource limits. MMU ve supervisor permissions ile kernel/user izolasyonu; kernel code W^X, NX, guard pages, kontrollü riski olan unsafe/Assembly. Kernel crash bütün sistem hatası olabilir; modüler monolitik tasarım driver izolasyonunu mikroçekirdek gibi garanti etmez. Hard real-time/GC-free iddiası yok. User process hatası başka process/kernel'i çökertmemeli; fuzz/adversarial guest testleri zorunlu.

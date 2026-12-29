@@ -66,6 +66,8 @@ Three tiers (`scripts/tier.sh`); each builds first and runs the host tests.
 
 `ARCH=amd64 make quick` and `ARCH=amd64 make full` run the same suites on x86-64; `dev` is for arm64 only, since it needs the Mac's own CPU.
 
+Suites write to `artifacts/logs/`. When one passes, `scripts/sweep.sh` removes the disk images and programs it made and leaves the logs; a failed run is kept until the suite runs again (`KEEP=1` keeps everything).
+
 CI runs `quick` for both architectures on every push and `full` nightly, on `m*-pass` tags and on manual dispatch (`gh workflow run m00.yml -f tier=full`). A milestone is closed only on a green `full` run. Single gates stay available as `make test-m00` … `make test-m04`; their knobs are in `scripts/gatelib.sh`.
 
 ## Repository layout
