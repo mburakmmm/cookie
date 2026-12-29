@@ -26,8 +26,6 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   firmware's S3 and S4 (a graphics chip would have to be set up anew), and the
   deepest rest states of the processor. CLOCK_MONOTONIC goes on during it,
   where Linux's stands still.
-- **Fixed:** a running system stopped by itself 55 minutes after it was
-  started (also in 0.1.10).
 - **New (`acpi`, `backlight` 0.1.0):** the light of the screen, in
   `/sys/class/backlight` as on Linux: through ACPI (`_BCL`, `_BCM`), compared
   with Linux 6.12 (`scripts/m14backlight.py`, 151 lines), and at the chip itself
