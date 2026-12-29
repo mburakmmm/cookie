@@ -1,5 +1,4 @@
 # Alpine 3.21 x86_64 packages (scripts/alpine.py lock alsa-utils); minirootfs alpine-minirootfs-3.21.10-x86_64.tar.gz d225c786541b5ae5ba006ef541701d9ecc7e732bd16317c08adfb93212345efa
-main APKINDEX-main.tar.gz 4e2e98236b3b5891ec82519ca4f623a5e58152a6f8e56e7b06f05935afb91a3b
 main alsa-lib-1.2.12-r0.apk bd3734c650c256d678a56632fac2a4bacc855cedad48675bed49960234323f41
 main alsa-ucm-conf-1.2.12-r0.apk cc56cd6c1bde041eac88e5d67e603381bb48a398187ed5456d2433ee21e5488e
 main alsa-utils-1.2.12-r2.apk 5af108ca185a103868ab587165e9c74cbd22ea2ea6a50c9c33db299475a2a996

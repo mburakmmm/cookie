@@ -54,6 +54,7 @@ const (
 	soundTick    = 4 * time.Millisecond
 	soundAhead   = 20 * soundRate / 1000 // frames between the card and the mixer, at first
 	soundMost    = 5 * soundAhead        // when the mixer has come late: at most
+	soundFetch   = soundRate * 5 / 1000  // the card may have read this much beyond where it says it is
 	soundStuck   = 10 * time.Second      // a card that does not move
 	soundLinger  = 2 * time.Second       // the card goes on without a program
 	playSubs     = 16
@@ -254,12 +255,14 @@ func (d *soundDir) run() {
 			total += step
 			n := total - done
 			if d.stream == 0 {
-				if n > 0 { // the card is past what was mixed: go on before it, and further from now on
+				if late := n + soundFetch; late > 0 { // the card is past what was mixed, or has fetched it already: further ahead from now on
 					if ahead < soundMost {
 						ahead = min(ahead*3/2, soundMost)
-						fmt.Fprintf(d.c.k.log, "[linux] sound: %d ms late, now %d ms ahead\n", n*1000/soundRate, ahead*1000/soundRate)
+						fmt.Fprintf(d.c.k.log, "[linux] sound: %d ms late, now %d ms ahead\n", late*1000/soundRate, ahead*1000/soundRate)
 					}
-					done, n = total, 0
+					if n > 0 {
+						done, n = total, 0
+					}
 				}
 				n += ahead
 			}
