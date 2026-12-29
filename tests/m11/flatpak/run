@@ -6,6 +6,9 @@ mount -t proc p /proc; mount -t sysfs s /sys; mkdir -p /dev/pts /dev/shm; mount 
 mount -t cgroup2 c /sys/fs/cgroup; ip link set lo up
 ln -sf /proc/self/fd /dev/fd; [ -e /dev/stdin ] || ln -s /proc/self/fd/0 /dev/stdin; [ -e /dev/stdout ] || ln -s /proc/self/fd/1 /dev/stdout
 mkdir -p /run/user/1000; chown user /run/user/1000; chmod 700 /run/user/1000
+if [ -f /cookie/steps/60-install ]; then # (by its name only: it needs the internet)
+  ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0 2>/dev/null; ip route add default via 10.0.2.2 2>/dev/null; rm -f /etc/resolv.conf; echo nameserver 10.0.2.3 > /etc/resolv.conf
+fi
 echo "== START"
 for s in /cookie/steps/*; do
   echo "-- ${s##*/}"

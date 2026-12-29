@@ -50,7 +50,7 @@ def boot(kind, out, only, drop=os.unlink):
     args += ["-cpu", cpu, "-accel", accel, "-m", os.environ.get("MEM", "2G"), "-smp", os.environ.get("SMP", "4"),
              "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-nodefaults",
              "-drive", f"file={img},if=none,format=raw,id=d0,cache=writeback", "-device", f"virtio-blk-{bus},drive=d0", "-device", "virtio-rng-" + bus,
-             "-netdev", "user,id=n0,net=10.0.2.0/24,restrict=on", "-device", f"virtio-net-{bus},netdev=n0,mac=52:54:00:12:34:56"]
+             "-netdev", "user,id=n0,net=10.0.2.0/24,restrict=" + ("off" if os.environ.get("NET") else "on"), "-device", f"virtio-net-{bus},netdev=n0,mac=52:54:00:12:34:56"]
     if kind == "linux":
         ref, cpio = B + "/linux-ref", f"{out}/linux.cpio"
         S = subprocess.run(["bash", R + "/scripts/userland.sh"], check=True, capture_output=True, text=True, env=dict(os.environ, BUILD=B)).stdout.split()[-1]

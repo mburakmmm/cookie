@@ -1,0 +1,5 @@
+flatpak --user uninstall -y --noninteractive org.gnome.Calculator > /dev/null; echo "$?"
+time flatpak --user install -y --noninteractive flathub org.gnome.Calculator; echo "$?"
+flatpak --user list --app --columns=ref,active | cat
+flatpak run --user --command=sh org.gnome.Calculator -c 'ls -l /app/bin | wc -l'
+flatpak --user repair --dry-run | tail -3
