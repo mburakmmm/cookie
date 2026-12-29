@@ -228,7 +228,7 @@ func (k *Kernel) sysFcntlLock(t *Thread, fd, cmd int, arg uint64) int64 {
 				n = c.end - c.start + 1
 			}
 			put64(b[16:], uint64(n))
-			put32(b[24:], uint32(int32(c.pid)))
+			put32(b[24:], uint32(int32(lockPid(t, c.pid))))
 		}
 		if k.copyOutLocked(t.p, arg, b[:]) != nil {
 			return -EFAULT
@@ -384,3 +384,11 @@ func (k *Kernel) ofdRelease(f *openFile) {
 }
 
 func put16(b []byte, v uint16) { b[0], b[1] = byte(v), byte(v>>8) }
+
+// lockPid: -1 is an open file description's.
+func lockPid(t *Thread, pid int) int {
+	if pid < 0 {
+		return pid
+	}
+	return t.showPid(pid)
+}

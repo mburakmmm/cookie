@@ -50,12 +50,47 @@ func threadCPU(t *Thread) time.Duration {
 	return time.Duration(shim.TaskCPUNs(t.task))
 }
 
+// procOwner: the /proc entries of a non-dumpable task belong to root (that of
+// its user namespace, as far as there is one).
+func (o *Process) procOwner() (uid, gid uint32) {
+	if !o.undumpable {
+		return o.cred.EUID, o.cred.EGID
+	}
+	if uid, gid = o.cred.ns.root(false), o.cred.ns.root(true); uid == noID {
+		uid = 0
+	}
+	if gid == noID {
+		gid = 0
+	}
+	return
+}
+
+// placeLink is /proc/PID/cwd and root: a way to the place itself, whatever
+// its name is from here, if any.
+func (k *Kernel) placeLink(o *Process, at func(*fsState) (*mount, *inode)) *inode {
+	l := k.dynLink(func(k *Kernel, p *Process) string {
+		m, i := at(o.fsState)
+		if s, ok := k.pathOf(p.fsState, m, i); ok {
+			return s
+		}
+		for m != nil && m.parent != nil { // (from the top of its mounts)
+			m = m.parent
+		}
+		s := ""
+		if m != nil {
+			m2, i2 := at(o.fsState)
+			s, _ = k.pathOf(&fsState{root: m.root, rootM: m}, m2, i2)
+		}
+		return s
+	})
+	m, i := at(o.fsState)
+	l.fdRef, l.guard = &openFile{kind: fileInode, ino: i, mnt: m}, o
+	return l
+}
+
 // ownedDir makes a /proc directory whose entries belong to o's user.
 func (k *Kernel) ownedDir(o *Process, files map[string]*inode) *inode {
-	uid, gid := o.cred.EUID, o.cred.EGID
-	if o.undumpable { // Linux: a non-dumpable task's /proc entries belong to root
-		uid, gid = 0, 0
-	}
+	uid, gid := o.procOwner()
 	for _, f := range files {
 		f.uid, f.gid = uid, gid
 	}
@@ -76,14 +111,14 @@ func (k *Kernel) commFile(t *Thread) *inode {
 }
 
 // taskDir is /proc/<pid>/task.
-func (k *Kernel) taskDir(o *Process) *inode {
+func (k *Kernel) taskDir(ns *pidNS, o *Process) *inode {
 	d := k.fs.newInode(sIFDIR|0555, o.cred.EUID, o.cred.EGID)
 	d.synth = true
 	d.dyn = &dynDir{
 		list: func(k *Kernel, p *Process) []string {
 			tids := make([]int, 0, len(o.threads))
 			for tid := range o.threads {
-				tids = append(tids, tid)
+				tids = append(tids, ns.local(tid))
 			}
 			sort.Ints(tids)
 			out := make([]string, len(tids))
@@ -94,10 +129,10 @@ func (k *Kernel) taskDir(o *Process) *inode {
 		},
 		lookup: func(k *Kernel, p *Process, name string) *inode {
 			tid, err := strconv.Atoi(name)
-			if err != nil || strconv.Itoa(tid) != name || o.threads[tid] == nil {
+			if err != nil || strconv.Itoa(tid) != name || o.threads[ns.global(tid)] == nil {
 				return nil
 			}
-			files := k.pidFiles(o, o.threads[tid])
+			files := k.pidFiles(ns, o, o.threads[ns.global(tid)])
 			delete(files, "task")
 			return k.ownedDir(o, files)
 		},
@@ -113,16 +148,13 @@ func (k *Kernel) mountID(m *mount) int {
 	return m.id
 }
 
-// mountinfo (proc_pid_mountinfo(5)). Propagation is not provided: every
-// mount is private, so there are no optional fields.
+// mountinfo (proc_pid_mountinfo(5)).
 func (k *Kernel) mountInfoText(p *Process) string {
 	var b strings.Builder
 	line := func(m *mount, root, path string) {
 		parent := k.mountID(m)
 		if m.parent != nil {
 			parent = k.mountID(m.parent)
-		} else if m != k.rootMnt {
-			parent = k.mountID(k.rootMnt)
 		}
 		src := m.source
 		if src == "" {
@@ -138,15 +170,24 @@ func (k *Kernel) mountInfoText(p *Process) string {
 			super += opts[i+len(",relatime"):]
 			opts = opts[:i+len(",relatime")]
 		}
-		fmt.Fprintf(&b, "%d %d %d:%d %s %s %s - %s %s %s\n", k.mountID(m), parent, dev>>8&0xfff, dev&0xff|dev>>12&0xfff00,
-			mountPath.Replace(root), mountPath.Replace(path), opts, m.fstype, mountSource.Replace(src), super)
+		fmt.Fprintf(&b, "%d %d %d:%d %s %s %s%s - %s %s %s\n", k.mountID(m), parent, dev>>8&0xfff, dev&0xff|dev>>12&0xfff00,
+			mountPath.Replace(root), mountPath.Replace(path), opts, propagationText(k, m, p.fsState), m.fstype, mountSource.Replace(src), super)
 	}
-	if _, ok := k.pathOf(p, k.rootMnt, k.fs.root); ok {
-		line(k.rootMnt, "/", "/")
+	ns := p.nss().mnt
+	top := k.nsRoot(ns)
+	if _, ok := k.pathOf(p.fsState, top, top.root); ok {
+		line(top, "/", "/")
 	}
-	for _, m := range k.mounts {
-		if path, ok := k.pathOf(p, m, m.root); ok {
-			line(m, inFS(m.root), path)
+	for _, m := range k.byAge() {
+		if m.ns != ns || m == top {
+			continue
+		}
+		if path, ok := k.pathOf(p.fsState, m, m.root); ok {
+			root := inFS(m.root)
+			if m.root.nsKind != 0 {
+				root = nsText(m.root)
+			}
+			line(m, root, path)
 		}
 	}
 	return b.String()

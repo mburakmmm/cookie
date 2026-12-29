@@ -55,7 +55,7 @@ func testKernel(t *testing.T) (*Kernel, *Thread) {
 	if err := k.LoadInitramfs(a, false); err != nil {
 		t.Fatal(err)
 	}
-	p := &Process{cwd: k.fs.root, root: k.fs.root, cwdM: k.rootMnt, rootM: k.rootMnt, fds: newFDTable()}
+	p := &Process{fsState: &fsState{cwd: k.fs.root, root: k.fs.root, cwdM: k.rootMnt, rootM: k.rootMnt}, fds: newFDTable()}
 	return k, &Thread{p: p}
 }
 
@@ -102,7 +102,7 @@ func TestInitramfsAndLookup(t *testing.T) {
 
 func (k *Kernel) pathOfOK(th *Thread, p string) string {
 	r, _ := k.lookupLocked(th, lookupReq{dirfd: atFDCWD, path: p, follow: true})
-	s, _ := k.pathOf(th.p, r.mnt, r.ino)
+	s, _ := k.pathOf(th.fsys(), r.mnt, r.ino)
 	return s
 }
 
@@ -188,7 +188,7 @@ func TestTTYLineDiscipline(t *testing.T) {
 func TestPtyPair(t *testing.T) {
 	k := &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{}), mountAt: map[mkey]*mount{}}
 	k.rootMnt = &mount{fstype: "rootfs", root: k.fs.root}
-	th := &Thread{p: &Process{pid: 5}, cred: Cred{EUID: 1000}}
+	th := &Thread{p: &Process{pid: 5, fsState: &fsState{}}, cred: Cred{EUID: 1000}}
 	if _, e := k.mountDevpts(th, 0); e != 0 {
 		t.Fatal(e)
 	}

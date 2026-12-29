@@ -78,7 +78,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 				}
 			}
 			var e int64
-			if ino, e = k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFREG|(mode&07777&^uint32(p.umask))); e != 0 {
+			if ino, e = k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFREG|(mode&07777&^uint32(t.fsys().umask))); e != 0 {
 				return e
 			}
 			created = true
@@ -102,6 +102,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	}
 	if flags&oDirectory != 0 && !ino.isDir() {
 		return -ENOTDIR
+	}
+	if ino.nsKind != 0 && acc != oRDONLY {
+		return -EPERM
 	}
 	if ino.gen != nil { // procfs/sysfs file: contents generated now (seq_file style)
 		if acc != oRDONLY && ino.set == nil {
@@ -146,7 +149,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if mask&mayWrite != 0 && ino.isReg() && k.running(ino) {
 		return -ETXTBSY
 	}
-	if ft := ino.mode & sIFMT; (ft == sIFCHR || ft == sIFBLK) && im != nil && im.flags&msNodev != 0 {
+	if ft := ino.mode & sIFMT; (ft == sIFCHR || ft == sIFBLK) && im != nil && (im.flags&msNodev != 0 || im.by != nil) {
 		return -EACCES // may_open_dev
 	}
 	switch ino.mode & sIFMT {
@@ -256,9 +259,9 @@ func ts(b []byte, tm time.Time) {
 	put64(b[8:], uint64(tm.Nanosecond()))
 }
 
-func statBytes(i *inode) []byte {
+func statBytes(ns *userNS, i *inode) []byte {
 	b := make([]byte, statSize)
-	putStatHead(b, uint64(fsKey(i)), i.ino, uint64(newEncodeDev(i.rdev)), i.mode, i.nlink, i.uid, i.gid)
+	putStatHead(b, uint64(fsKey(i)), i.ino, uint64(newEncodeDev(i.rdev)), i.mode, i.nlink, ns.show(i.uid, false), ns.show(i.gid, true))
 	size := inodeSize(i)
 	if i.isLink() {
 		size = int64(len(i.target))
@@ -297,7 +300,7 @@ func (k *Kernel) sysNewfstatat(t *Thread, dirfd int, pathVA, buf uint64, flags i
 	if e != 0 {
 		return e
 	}
-	if k.copyOutLocked(t.p, buf, statBytes(ino)) != nil {
+	if k.copyOutLocked(t.p, buf, statBytes(t.cred.ns, ino)) != nil {
 		return -EFAULT
 	}
 	return 0
@@ -308,7 +311,7 @@ func (k *Kernel) sysFstat(t *Thread, fd int, buf uint64) int64 {
 	if e == nil {
 		return -EBADF
 	}
-	if k.copyOutLocked(t.p, buf, statBytes(k.fileInode(e.f))) != nil {
+	if k.copyOutLocked(t.p, buf, statBytes(t.cred.ns, k.fileInode(e.f))) != nil {
 		return -EFAULT
 	}
 	return 0
@@ -322,13 +325,13 @@ func (k *Kernel) sysStatx(t *Thread, dirfd int, pathVA uint64, flags int, mask u
 	if e != 0 {
 		return e
 	}
-	st := statBytes(ino)
+	st := statBytes(t.cred.ns, ino)
 	b := make([]byte, 256)
 	put32(b[0:], 0x7ff)         // STATX_BASIC_STATS (no btime)
 	put32(b[4:], le32(st[56:])) // blksize
 	put32(b[16:], ino.nlink)
-	put32(b[20:], ino.uid)
-	put32(b[24:], ino.gid)
+	put32(b[20:], t.cred.ns.show(ino.uid, false))
+	put32(b[24:], t.cred.ns.show(ino.gid, true))
 	b[28], b[29] = byte(ino.mode), byte(ino.mode>>8)
 	put64(b[32:], ino.ino)
 	put64(b[40:], le64(st[48:]))             // size
@@ -411,7 +414,7 @@ func (k *Kernel) getdents(t *Thread, fd int, buf, n uint64, old bool) int64 {
 		case ".":
 			child = d
 		case "..":
-			_, child = k.dotdot(t.p, f.mnt, d)
+			_, child = k.dotdot(t.fsys(), f.mnt, d)
 		default:
 			child = k.child(t.p, d, name) // the entry itself, not a mount on it (as Linux readdir)
 		}
@@ -500,7 +503,6 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 	if res.slashed && !dir {
 		return -ENOENT
 	}
-	p := t.p
 	typ := mode & sIFMT
 	if dir {
 		typ = sIFDIR
@@ -525,7 +527,7 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 	if dir {
 		perm = mode & 01777
 	}
-	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, typ|(perm&^uint32(p.umask)))
+	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, typ|(perm&^uint32(t.fsys().umask)))
 	if e != 0 {
 		return e
 	}
@@ -594,7 +596,7 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 		if len(v.ents) > 0 {
 			return -ENOTEMPTY
 		}
-		if v == t.p.root {
+		if v == t.fsys().root {
 			return -EBUSY
 		}
 	} else if v.isDir() {
@@ -916,6 +918,11 @@ func (k *Kernel) chownLocked(t *Thread, m *mount, i *inode, uid, gid uint32) int
 		return -EROFS
 	}
 	c := t.cred
+	u, g := c.ns.out(uid, false), c.ns.out(gid, true)
+	if u == noID && uid != noID || g == noID && gid != noID {
+		return -EINVAL // nobody here is called so
+	}
+	uid, gid = u, g
 	if !c.canOn(i, capChown) {
 		if uid != ^uint32(0) && (c.FSUID != i.uid || uid != i.uid) {
 			return -EPERM
@@ -1127,7 +1134,7 @@ func (k *Kernel) chdirTo(t *Thread, m *mount, i *inode) int64 {
 	if !permitted(t.cred, i, mayExec, false) {
 		return -EACCES
 	}
-	t.p.cwdM, t.p.cwd = m, i
+	t.fsys().cwdM, t.fsys().cwd = m, i
 	return 0
 }
 
@@ -1164,12 +1171,12 @@ func (k *Kernel) sysChroot(t *Thread, pathVA uint64) int64 {
 	if !t.cred.has(capSysChroot) {
 		return -EPERM
 	}
-	t.p.rootM, t.p.root = m, i
+	t.fsys().rootM, t.fsys().root = m, i
 	return 0
 }
 
 func (k *Kernel) sysGetcwd(t *Thread, buf, size uint64) int64 {
-	path, ok := k.pathOf(t.p, t.p.cwdM, t.p.cwd)
+	path, ok := k.pathOf(t.fsys(), t.fsys().cwdM, t.fsys().cwd)
 	if !ok {
 		return -ENOENT
 	}
@@ -1320,6 +1327,9 @@ func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
 		}
 		if f.ino.set != nil { // sysctl: the chunk is one write, parsed as a whole value
 			if len(b) > pageSize {
+				return -EINVAL
+			}
+			if f.ino.setOnce && f.off != 0 {
 				return -EINVAL
 			}
 			return f.ino.set(k, t, b)

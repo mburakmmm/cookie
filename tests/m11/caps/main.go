@@ -477,8 +477,9 @@ func initMain() {
 	syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF)
 }
 
+func init() { runtime.LockOSThread() }
+
 func main() {
-	runtime.LockOSThread()
 	if os.Getpid() == 1 {
 		initMain()
 	}

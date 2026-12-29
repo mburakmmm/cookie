@@ -72,7 +72,7 @@ func mountFatAs(t *testing.T, fstype string, dev BlockDevice, opts string, log i
 		return p, p
 	}
 	h.k.pc.freeFn = func(uintptr) {}
-	h.p = &Process{fds: newFDTable(), umask: 022}
+	h.p = &Process{fds: newFDTable(), fsState: &fsState{umask: 022}}
 	parse, mountIt := parseFatOptions, h.k.mountFat
 	if fstype == "exfat" {
 		parse, mountIt = parseExfatOptions, h.k.mountExfat

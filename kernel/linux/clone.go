@@ -38,17 +38,21 @@ func (k *Kernel) clone(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, c
 		if flags&^cloneThreadSet != 0 {
 			return -EINVAL
 		}
+		if t.nss().children != t.p.pidNS {
+			return -EINVAL // (no thread of a process in another PID namespace)
+		}
 		return k.cloneThread(t, flags, newsp, ptid, tls, ctid)
 	}
-	// fork: no sharing flags; vfork: CLONE_VM|CLONE_VFORK (shared address
-	// space, parent suspended). Namespaces, ptrace and partial sharing
-	// (CLONE_FILES alone...) are refused.
-	switch flags &^ (cloneParentSettid | cloneChildSettid | cloneChildCleartid | cloneSettls | clonePidfd | cloneClearSighand) {
-	case 0, cloneVM | cloneVfork, cloneVM:
-	default:
-		return -EINVAL
-	}
-	if exitSig > nsig {
+	// A process may share its memory (vfork), directories and descriptors with
+	// its maker; its signal handlers it may not (CLONE_SIGHAND alone).
+	switch {
+	case flags&^(cloneParentSettid|cloneChildSettid|cloneChildCleartid|cloneSettls|clonePidfd|cloneClearSighand|
+		cloneVM|cloneVfork|cloneFS|cloneFiles|cloneParent|cloneSysvsem|cloneUntraced|cloneDetached|cloneIO|cloneNewAll) != 0,
+		flags&(cloneNewNS|cloneFS) == cloneNewNS|cloneFS, flags&(cloneNewUser|cloneFS) == cloneNewUser|cloneFS,
+		flags&(cloneNewIPC|cloneSysvsem) == cloneNewIPC|cloneSysvsem,
+		flags&clonePidfd != 0 && flags&cloneDetached != 0,
+		flags&cloneParent != 0 && t.p.isInit(),
+		exitSig > nsig:
 		return -EINVAL
 	}
 	return k.fork(t, flags, exitSig, newsp, ptid, tls, ctid, pidfd)
@@ -72,6 +76,7 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 		return -EAGAIN
 	}
 	c.cred, c.noNewPrivs = t.cred, t.noNewPrivs
+	c.fs, c.ns = t.fs, t.ns
 	c.mask = t.mask
 	c.alt = altStack{flags: ssDisable}
 	c.nice, c.affinity = t.nice, t.affinity
@@ -81,7 +86,7 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 		c.clearTID = ctid
 	}
 	var b [4]byte
-	put32(b[:], uint32(c.tid))
+	put32(b[:], uint32(c.vtid()))
 	if flags&cloneParentSettid != 0 && k.copyOutLocked(p, ptid, b[:]) != nil ||
 		flags&cloneChildSettid != 0 && k.copyOutLocked(p, ctid, b[:]) != nil {
 		shim.FreeTask(c.task)
@@ -90,7 +95,7 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 		return -EFAULT
 	}
 	k.startThreadLocked(c)
-	return int64(c.tid)
+	return int64(c.vtid())
 }
 
 func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ctid, pidfd uint64) int64 {
@@ -101,6 +106,30 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 	if flags&clonePidfd != 0 && p.fds.full() {
 		return -EMFILE
 	}
+	cred, fs := t.cred, t.fsys()
+	if flags&cloneNewUser != 0 {
+		if e := k.createUserNS(&cred, k.chrooted(t)); e != 0 {
+			return e
+		}
+	}
+	if flags&cloneFS == 0 {
+		own := *fs
+		fs = &own
+	}
+	ns, e := k.newNamespaces(t, flags, &cred, fs)
+	if e != 0 {
+		return e
+	}
+	born := ns.children
+	if born != nil && (born.dead || born.begun && born.init == nil) {
+		return -ENOMEM
+	}
+	done := false
+	defer func() {
+		if !done && flags&cloneNewAdmin != 0 {
+			k.nsGC()
+		}
+	}()
 	var mm *addrSpace
 	if flags&cloneVM != 0 {
 		// vfork / CLONE_VM process: the child runs in the parent's address
@@ -129,9 +158,32 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		mm.lay, mm.none = p.mm.lay, p.mm.none
 		mm.membarrier = p.mm.membarrier // registrations survive fork (not exec), as Linux
 	}
-	c := k.newProcessLocked(t.comm(), t.cred, p)
+	parent := p
+	if flags&cloneParent != 0 {
+		parent, exitSig = p.parent, p.exitSig
+	}
+	c := k.newProcessLocked(t.comm(), cred, p)
+	if parent != p {
+		delete(p.children, c.pid)
+		if c.parent, c.ppid = parent, 1; parent != nil {
+			c.ppid = parent.pid
+			parent.children[c.pid] = c
+		}
+	}
+	c.fsState, c.pidNS = fs, born
+	if *ns != (nsSet{}) {
+		c.ns = ns
+	}
+	c.pidNS.enter(c.pid)
+	if born != nil && !born.begun {
+		born.init, born.begun = c, true
+	}
 	c.setMM(mm)
-	c.fds = p.fds.clone()
+	if c.fds = p.fds; flags&cloneFiles != 0 {
+		p.fds.others++
+	} else {
+		c.fds = p.fds.clone()
+	}
 	sh := *p.sig
 	if flags&cloneClearSighand != 0 { // handlers become SIG_DFL, SIG_IGN stays
 		for s := range sh.act {
@@ -158,14 +210,16 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		k.dropProcessLocked(c)
 		return -EAGAIN
 	}
+	done = true
 	ct.mask, ct.alt = t.mask, t.alt
 	ct.noNewPrivs = t.noNewPrivs
 	var b [4]byte
-	put32(b[:], uint32(c.pid))
+	put32(b[:], uint32(t.showPid(c.pid)))
 	if flags&cloneParentSettid != 0 {
 		k.copyOutLocked(p, ptid, b[:])
 	}
 	if flags&cloneChildSettid != 0 {
+		put32(b[:], uint32(c.pidNS.local(c.pid)))
 		k.copyOutLocked(c, ctid, b[:])
 	}
 	if flags&cloneChildCleartid != 0 {
@@ -192,7 +246,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 			break
 		}
 	}
-	return int64(c.pid)
+	return int64(t.showPid(c.pid))
 }
 
 // ---------------------------------------------------------------------------

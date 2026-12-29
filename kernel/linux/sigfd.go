@@ -153,6 +153,7 @@ func (k *Kernel) sysSigqueue(t *Thread, tgid, tid, sig int, va uint64, thread bo
 		return -EFAULT
 	}
 	info := sigInfo{code: int(int32(le32(b[8:]))), pid: int(int32(le32(b[16:]))), uid: le32(b[20:]), val: le64(b[24:])}
+	info.said = true
 	return k.queueSignal(t, tgid, tid, sig, info, thread)
 }
 
@@ -196,6 +197,7 @@ func (k *Kernel) sysPidfdOpen(t *Thread, pid int, flags int) int64 {
 	if flags&^oNonblock != 0 || pid <= 0 {
 		return -EINVAL
 	}
+	pid = t.pidArg(pid)
 	p := k.procs[pid]
 	if p == nil || p.reaped {
 		if k.threadByTID(pid) != nil {
@@ -269,7 +271,7 @@ func (k *Kernel) waitFor(t *Thread, match func(c *Process) bool, options int) (r
 				continue // a "clone child" (it does not signal SIGCHLD)
 			}
 			any = true
-			r = waitResult{pid: c.pid, uid: c.cred.UID}
+			r = waitResult{pid: t.showPid(c.pid), uid: c.cred.UID}
 			switch {
 			case c.zombie && options&wExited != 0:
 				r.ws, r.code, r.st = c.status.waitStatus(), cldExited, c.status.Code
@@ -283,6 +285,10 @@ func (k *Kernel) waitFor(t *Thread, match func(c *Process) bool, options int) (r
 					c.reaped = true
 					delete(p.children, c.pid)
 					delete(k.procs, c.pid)
+					k.forgetPid(c.pidNS, c.pid)
+					if c.pidNS != nil {
+						k.waitq.Broadcast() // its namespace's end may wait for this
+					}
 				}
 			case options&wStopped != 0 && c.stopped && c.stopSig != 0:
 				r.ws, r.code, r.st = 0x7f|int32(c.stopSig)<<8, cldStopped, c.stopSig
@@ -334,6 +340,9 @@ func (k *Kernel) sysWait4(t *Thread, pid int, status uint64, options int, rusage
 		return -EINVAL
 	}
 	p := t.p
+	if pid != -1 {
+		pid = t.pidArg(pid)
+	}
 	r, e := k.waitFor(t, func(c *Process) bool {
 		return !(pid > 0 && c.pid != pid || pid == 0 && c.pgid != p.pgid || pid < -1 && c.pgid != -pid)
 	}, options|wExited)
@@ -373,12 +382,13 @@ func (k *Kernel) sysWaitid(t *Thread, which, id int, infoVA uint64, options int,
 		if id <= 0 {
 			return -EINVAL
 		}
+		id = t.pidArg(id)
 		match = func(c *Process) bool { return c.pid == id }
 	case 2: // P_PGID
 		if id < 0 {
 			return -EINVAL
 		}
-		if id == 0 {
+		if id = t.pidArg(id); id == 0 {
 			id = p.pgid
 		}
 		match = func(c *Process) bool { return c.pgid == id }
@@ -413,7 +423,7 @@ func (k *Kernel) sysWaitid(t *Thread, which, id int, infoVA uint64, options int,
 	if infoVA != 0 {
 		b := make([]byte, 128)
 		if r.pid != 0 {
-			(&sigInfo{code: r.code, pid: r.pid, uid: r.uid, status: r.st}).encode(b, sigCHLD)
+			(&sigInfo{code: r.code, pid: r.pid, uid: t.cred.ns.show(r.uid, false), status: r.st}).encode(b, sigCHLD)
 		}
 		if k.copyOutLocked(p, infoVA, b[:28]) != nil { // the fields the kernel fills; the rest is the caller's
 			return -EFAULT

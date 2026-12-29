@@ -84,7 +84,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	if t.noNewPrivs || !t.cred.ns.knows(ino.uid, false) || !t.cred.ns.knows(ino.gid, true) {
 		setid = 0
 	}
-	if res.mnt != nil && res.mnt.flags&msNosuid != 0 {
+	if res.mnt != nil && (res.mnt.flags&msNosuid != 0 || res.mnt.ns != t.nss().mnt) {
 		setid = 0 // nosuid: the set-id bits are ignored (and so is AT_SECURE)
 	}
 	if !permitted(t.cred, ino, mayExec, false) {
@@ -158,6 +158,10 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		}
 		t.clearTID = 0
 	}
+	if p.fsState = t.fsys(); t.ns != nil {
+		p.ns = t.ns
+	}
+	t.fs, t.ns = nil, nil
 	old := p.mm
 	mm.maxPages = old.maxPages
 	p.setMM(mm)
@@ -201,6 +205,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	if old.freed { // a vfork parent still uses it: its waiters stay
 		k.futexDropMMLocked(old.id)
 	}
+	p.fds = p.fds.unshare()
 	p.fds.closeOnExec()
 	for s := 1; s <= nsig; s++ {
 		a := &p.sig.act[s]
@@ -240,6 +245,7 @@ func (k *Kernel) deThreadLocked(t *Thread) {
 	}
 	if t.tid != p.pid {
 		delete(p.threads, t.tid)
+		k.forgetPid(p.pidNS, t.tid)
 		t.tid = p.pid
 		p.threads[t.tid] = t
 	}

@@ -229,7 +229,7 @@ func (k *Kernel) sysCap(t *Thread, hdr, data uint64, set bool) int64 {
 		}
 		return 0
 	}
-	if pid != 0 && pid != t.tid {
+	if pid != 0 && pid != t.vtid() {
 		return -EPERM
 	}
 	if k.copyInLocked(t.p, data, b[:12*words]) != nil {
@@ -391,6 +391,7 @@ func (k *Kernel) credPrctl(t *Thread, op int, a2, a3, a4, a5 uint64) (int64, boo
 type idRange struct{ in, out, n uint32 } // out: as the first namespace has it
 
 type userNS struct {
+	nsBase
 	parent       *userNS
 	owner, group uint32 // of who made it
 	depth        int
@@ -398,7 +399,6 @@ type userNS struct {
 	below        [2][]idRange // the same as written: out is the parent's
 	noSetgroups  bool
 	ownerFcap    bool // whoever made it had CAP_SETFCAP
-	id           uint64
 }
 
 func (n *userNS) level() int {
@@ -471,7 +471,7 @@ func (k *Kernel) createUserNS(c *Cred, chrooted bool) int64 {
 		return -EPERM
 	}
 	*c = c.explicit()
-	n := &userNS{parent: c.ns, owner: c.EUID, group: c.EGID, depth: c.ns.level() + 1, ownerFcap: c.eff&(1<<capSetfcap) != 0, id: k.nsID()}
+	n := &userNS{parent: c.ns, owner: c.EUID, group: c.EGID, depth: c.ns.level() + 1, ownerFcap: c.eff&(1<<capSetfcap) != 0, nsBase: nsBase{id: k.nsID()}}
 	if c.ns != nil {
 		n.noSetgroups = c.ns.noSetgroups
 	}
@@ -799,4 +799,27 @@ func mayTrace(c Cred, o *Process, fs bool) bool {
 		return false
 	}
 	return tc.subset(c) || c.capIn(tc.ns, capSysPtrace)
+}
+
+// setSetgroups writes /proc/PID/setgroups: "deny" lets one who may not set
+// groups map its own group (user_namespaces(7)).
+func (n *userNS) setSetgroups(c Cred, b []byte) int64 {
+	if !c.capIn(n, capSysAdmin) {
+		return -EACCES
+	}
+	allow := false
+	switch strings.TrimRight(string(b), " \t\n") {
+	case "allow":
+		allow = true
+	case "deny":
+	default:
+		return -EINVAL
+	}
+	switch {
+	case allow && n != nil && n.noSetgroups, !allow && (n == nil || n.maps[1] != nil):
+		return -EPERM
+	case !allow:
+		n.noSetgroups = true
+	}
+	return 0
 }

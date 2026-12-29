@@ -93,7 +93,11 @@ type Kernel struct {
 	ueventSeq   uint64
 	abstract    map[string]*unixSock
 	unixBound   map[*inode]*unixSock
-	hostname    string
+	uts         utsNS
+	firstNS     [8]nsBase // those of the first namespaces, by kind (ns.go)
+	liveNS      []any     // those that hold something (*mntNS, *netNS)
+	nsfs        *mount
+	peerIDs     map[int]bool  // in use (mntns.go)
 	nsLast      uint64        // number of the namespace made last
 	randomizeVA int           // /proc/sys/kernel/randomize_va_space (aslr.go)
 	realtimeSet chan struct{} // closed and renewed when CLOCK_REALTIME is set (clock.go)
@@ -120,7 +124,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 		log:         newKlog(log),
 		enosys:      map[uint64]bool{},
 		nrCount:     map[uint64]uint64{},
-		hostname:    "(none)", // UTS_NODENAME, the Linux default until sethostname
+		uts:         utsNS{host: "(none)", domain: "(none)"}, // UTS_NODENAME, the Linux default until sethostname
 		randomizeVA: 2,
 		realtimeSet: make(chan struct{}),
 

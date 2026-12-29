@@ -26,7 +26,7 @@ type ucred struct {
 	set      bool
 }
 
-func credOf(p *Process) ucred { return ucred{p.pid, p.cred.EUID, p.cred.EGID, true} }
+func credOf(t *Thread) ucred { return ucred{t.p.pid, t.cred.EUID, t.cred.EGID, true} }
 
 // rightsMark: descriptions attached to stream bytes [at, end) (absolute
 // stream offsets of the receiving side).
@@ -125,11 +125,12 @@ func binaryAppend32(b []byte, v uint32) []byte {
 	return append(b, x[:]...)
 }
 
-func (k *Kernel) peerCredOpt(s *socket) []byte {
+func (k *Kernel) peerCredOpt(t *Thread, s *socket) []byte {
 	out := make([]byte, 12)
 	c := ucred{uid: ^uint32(0), gid: ^uint32(0)} // no peer: overflow ids, as Linux
 	if s.ux != nil && s.ux.peerCred.set {
 		c = s.ux.peerCred
+		c.pid, c.uid, c.gid = t.showPid(c.pid), t.cred.ns.show(c.uid, false), t.cred.ns.show(c.gid, true)
 	}
 	put32(out, uint32(c.pid))
 	put32(out[4:], c.uid)

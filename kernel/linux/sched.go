@@ -36,7 +36,7 @@ func (k *Kernel) schedTarget(t *Thread, pid int) (*Thread, int64) {
 	if pid == 0 {
 		return t, 0
 	}
-	if o := k.threadByTID(pid); o != nil {
+	if o := k.threadByTID(t.pidArg(pid)); o != nil {
 		return o, 0
 	}
 	return nil, -ESRCH
@@ -163,7 +163,7 @@ func (k *Kernel) sysPriority(t *Thread, which, who int, nice int, set bool) int6
 			ts = append(ts, o)
 		}
 	case 1:
-		if who == 0 {
+		if who = t.pidArg(who); who == 0 {
 			who = t.p.pgid
 		}
 		all(func(p *Process) bool { return p.pgid == who })

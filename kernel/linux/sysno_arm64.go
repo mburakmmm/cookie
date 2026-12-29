@@ -30,6 +30,7 @@ const (
 	nrMadvise, nrWait4, nrPrlimit64, nrGetrandom                                    = 233, 260, 261, 278
 	nrSetrlimit                                                                     = 164
 	nrGetpgid, nrSetpgid                                                            = 155, 154
+	nrUnshare, nrSetns, nrPivotRoot, nrSetdomainname                                = 97, 268, 41, 162
 	nrPrctl                                                                         = 167
 	nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait                            = 19, 20, 21, 22
 	nrPread64, nrPwrite64, nrLseek, nrGetdents64, nrNewfstatat, nrFstat             = 67, 68, 62, 61, 79, 80

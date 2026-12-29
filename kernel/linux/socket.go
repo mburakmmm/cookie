@@ -1013,7 +1013,7 @@ func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64)
 			out = append(out, 0)
 		}
 	case level == solSocket && name == soPeercred:
-		out = k.peerCredOpt(s)
+		out = k.peerCredOpt(t, s)
 	case level == solSocket && name == soDomain:
 		out = i32(s.family)
 	case level == solSocket && name == soProtocol:

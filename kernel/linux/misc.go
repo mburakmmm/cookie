@@ -88,6 +88,9 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 	if e == nil || e.f.pathOnly {
 		return -EBADF
 	}
+	if e.f.ino != nil && e.f.ino.nsKind != 0 && cmd>>8 == 0xb7 {
+		return k.nsIoctl(t, e.f.ino, cmd, arg)
+	}
 	switch cmd {
 	case fioclex:
 		e.cloexec = true
@@ -119,7 +122,7 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 		return k.setOwnerLocked(t, e.f, v)
 	case fiogetown, siocgpgrp:
 		var b [4]byte
-		put32(b[:], uint32(int32(ownerOf(e.f))))
+		put32(b[:], uint32(int32(ownerOf(t, e.f))))
 		if k.copyOutLocked(t.p, arg, b[:]) != nil {
 			return -EFAULT
 		}

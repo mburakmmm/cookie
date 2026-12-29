@@ -103,6 +103,18 @@ func procRandomizeVA(k *Kernel, p *Process) string { return fmt.Sprintf("%d\n", 
 
 // /proc/sys/kernel/hostname: as sethostname(2) (a trailing newline is
 // dropped, as proc_dostring does).
+func setDomainname(k *Kernel, t *Thread, b []byte) int64 {
+	if t.cred.EUID != 0 {
+		return -EPERM
+	}
+	s := strings.TrimSuffix(string(b), "\n")
+	if len(s) > 64 {
+		return -EINVAL
+	}
+	k.hostOf(t.nss().uts).domain = s
+	return int64(len(b))
+}
+
 func setHostname(k *Kernel, t *Thread, b []byte) int64 {
 	if t.cred.EUID != 0 {
 		return -EPERM
@@ -111,6 +123,6 @@ func setHostname(k *Kernel, t *Thread, b []byte) int64 {
 	if len(s) > 64 {
 		return -EINVAL
 	}
-	k.hostname = s
+	k.hostOf(t.nss().uts).host = s
 	return int64(len(b))
 }

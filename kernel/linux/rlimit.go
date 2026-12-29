@@ -58,7 +58,7 @@ func rlimitPeer(c, tc Cred) bool {
 
 func (k *Kernel) sysPrlimit(t *Thread, pid, res int, newl, oldl uint64) int64 {
 	p := t.p
-	if pid != 0 && pid != p.pid {
+	if pid = t.pidArg(pid); pid != 0 && pid != p.pid {
 		if p = k.procs[pid]; p == nil || p.zombie {
 			return -ESRCH
 		}

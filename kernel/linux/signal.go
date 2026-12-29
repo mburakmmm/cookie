@@ -41,6 +41,7 @@ type sigInfo struct {
 	status int
 	val    uint64  // si_value (sigqueue, timers)
 	tm     *ptimer // the timer it comes from
+	said   bool    // pid and uid are what the sender wrote
 }
 
 type sigaction struct {
@@ -75,12 +76,12 @@ func sigCore(sig int) bool {
 }
 
 // ignoredLocked: generation would be discarded (Linux sig_ignored).
-func (p *Process) ignoredLocked(sig int, mask uint64) bool {
+func (p *Process) ignoredLocked(sig int, mask uint64, above bool) bool {
 	h := p.sig.act[sig].handler
 	if mask&bit(sig) != 0 {
 		return false // blocked signals are never discarded (sigtimedwait may take them)
 	}
-	if p.pid == 1 && h == sigDFL {
+	if p.isInit() && h == sigDFL && !(above && (sig == sigKILL || sig == sigSTOP)) {
 		// init is SIGNAL_UNKILLABLE: signals it has no handler for are
 		// dropped, SIGKILL and SIGSTOP included (faults are forced).
 		return true
@@ -93,6 +94,7 @@ func (k *Kernel) sendProcessSignalLocked(p *Process, sig int, info sigInfo) int6
 	if p.exiting || p.zombie {
 		return 0
 	}
+	above := info.forTarget(p)
 	if sig == sigCONT || sig == sigKILL {
 		k.continueLocked(p)
 	}
@@ -108,7 +110,7 @@ func (k *Kernel) sendProcessSignalLocked(p *Process, sig int, info sigInfo) int6
 			leader = t
 		}
 	}
-	if leader == nil || p.ignoredLocked(sig, leader.mask) {
+	if leader == nil || p.ignoredLocked(sig, leader.mask, above) {
 		return 0
 	}
 	if sig >= sigRTMIN {
@@ -149,10 +151,11 @@ func (k *Kernel) sendThreadSignalLocked(t *Thread, sig int, info sigInfo) int64 
 	if p.exiting || p.zombie {
 		return 0
 	}
+	above := info.forTarget(p)
 	if sig == sigCONT || sig == sigKILL {
 		k.continueLocked(p)
 	}
-	if p.ignoredLocked(sig, t.mask) {
+	if p.ignoredLocked(sig, t.mask, above) {
 		return 0
 	}
 	if sig >= sigRTMIN {
@@ -512,7 +515,7 @@ func (k *Kernel) sysKill(t *Thread, pid int, sig int) int64 {
 		}
 	case pid == -1:
 		for _, p := range k.procs {
-			if p != t.p && !p.reaped {
+			if p != t.p && !p.reaped && t.showPid(p.pid) > 1 {
 				targets = append(targets, p)
 			}
 		}
@@ -604,4 +607,23 @@ func (k *Kernel) fault(t *Thread) {
 			k.forceSignalLocked(t, sig, code, addr, "invalid memory access")
 		}
 	}
+}
+
+// forTarget turns sender and child numbers into those p knows; it says
+// whether the signal comes from outside of p's PID namespace.
+func (i *sigInfo) forTarget(p *Process) (above bool) {
+	if p.pidNS == nil && p.cred.ns == nil {
+		return false
+	}
+	switch {
+	case i.code == siKernel:
+		return true
+	case i.code == siUser, i.code == siTkill, i.code > 0 && i.pid > 0 && !i.said:
+		from := p.pidNS.local(i.pid)
+		above = from == 0
+		if !i.said {
+			i.pid, i.uid = from, p.cred.ns.show(i.uid, false)
+		}
+	}
+	return above
 }

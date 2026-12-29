@@ -40,15 +40,9 @@ func (k *Kernel) MountRoot(src, fstype string, rw bool) error {
 	if !rw {
 		flags = msRdonly
 	}
-	// The mount point: /root in the initial rootfs, as Linux's.
-	point := k.fs.root.ents["root"]
-	if point == nil {
-		point = k.fs.newInode(sIFDIR|0700, 0, 0)
-		point.parent = k.fs.root
-		k.fs.link(k.fs.root, "root", point)
-	}
+	// It covers the rootfs's root, as Linux moves it there.
 	m := &mount{fstype: fstype, source: "/dev/" + name, flags: flags, root: root, ext: &fs.volume}
-	k.attach(m, k.rootMnt, point)
+	k.attach(m, k.rootMnt, k.fs.root)
 	k.initRoot = m
 	fmt.Fprintf(k.log, "[linux] VFS: mounted root (%s filesystem) %s on device %s\n", fstype, map[bool]string{true: "read-write", false: "readonly"}[rw], name)
 	if d := k.dirChild(root, "dev"); d != nil && d.isDir() {

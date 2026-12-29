@@ -332,12 +332,12 @@ func (m *ptyMaster) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uin
 	case fionread:
 		return put(uint32(len(p.out)))
 	case tiocgpgrp:
-		return put(uint32(p.slave.pgrp))
+		return put(uint32(t.showPid(p.slave.pgrp)))
 	case tiocgsid:
 		if p.slave.sid == 0 {
 			return -ENOTTY
 		}
-		return put(uint32(p.slave.sid))
+		return put(uint32(t.showPid(p.slave.sid)))
 	case tcgets, tcsets, tcsetsw, tcsetsf, tiocgwinsz, tiocswinsz, tcflsh, tcsbrk, tcxonc:
 		return p.slave.ioctl(k, t, f, cmd, arg)
 	}

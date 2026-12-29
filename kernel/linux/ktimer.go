@@ -263,7 +263,7 @@ func (k *Kernel) sysTimerCreate(t *Thread, clk int, evVA, idVA uint64) int64 {
 		tm.val, tm.sig, tm.notify = le64(b[:]), int(int32(le32(b[8:]))), int(int32(le32(b[12:])))
 		switch tm.notify {
 		case sigevThreadID:
-			tm.tid = int(int32(le32(b[16:])))
+			tm.tid = t.pidArg(int(int32(le32(b[16:]))))
 			if p.threads[tm.tid] == nil {
 				return -EINVAL
 			}

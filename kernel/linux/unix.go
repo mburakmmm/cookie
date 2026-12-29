@@ -136,7 +136,7 @@ func (k *Kernel) unixBind(t *Thread, u *unixSock, va, n uint64) int64 {
 	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
 		return -EACCES
 	}
-	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFSOCK|(0777&^uint32(t.p.umask)))
+	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFSOCK|(0777&^uint32(t.fsys().umask)))
 	if e != 0 {
 		return e
 	}
@@ -152,7 +152,7 @@ func (k *Kernel) unixListen(t *Thread, u *unixSock, backlog int) int64 {
 	if backlog <= 0 || backlog > 4096 {
 		backlog = 16
 	}
-	u.listening, u.backlog, u.ownCred = true, backlog, credOf(t.p)
+	u.listening, u.backlog, u.ownCred = true, backlog, credOf(t)
 	return 0
 }
 
@@ -183,7 +183,7 @@ func (k *Kernel) unixConnect(t *Thread, s *socket, va, n uint64) int64 {
 		return -EAGAIN // Linux: EAGAIN for a full AF_UNIX backlog
 	}
 	// The server side of the connection, waiting in the accept queue.
-	n2 := &unixSock{typ: sockStream, path: srv.path, peer: u, connected: true, peerCred: credOf(t.p)}
+	n2 := &unixSock{typ: sockStream, path: srv.path, peer: u, connected: true, peerCred: credOf(t)}
 	u.peer, u.connected, u.peerCred = n2, true, srv.ownCred
 	srv.accept = append(srv.accept, n2)
 	k.anyChangedLocked()
@@ -412,8 +412,8 @@ func (k *Kernel) sysSocketpair(t *Thread, family, typ, proto int, sv uint64) int
 	if proto != 0 {
 		return -EPROTONOSUPPORT
 	}
-	a := &unixSock{typ: typ, connected: true, peerCred: credOf(t.p)}
-	b := &unixSock{typ: typ, connected: true, peer: a, peerCred: credOf(t.p)}
+	a := &unixSock{typ: typ, connected: true, peerCred: credOf(t)}
+	b := &unixSock{typ: typ, connected: true, peer: a, peerCred: credOf(t)}
 	a.peer = b
 	fa := k.installSocket(t, &socket{family: afUnix, typ: typ, ux: a}, flags)
 	if fa < 0 {

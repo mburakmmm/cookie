@@ -36,7 +36,7 @@ func TestBindMount(t *testing.T) {
 	// "..", getcwd and /proc/mounts follow the path used, not the inode.
 	b := look(t, k, th, "/mnt/x/b")
 	th.p.cwdM, th.p.cwd = b.mnt, b.ino
-	if s, _ := k.pathOf(th.p, th.p.cwdM, th.p.cwd); s != "/mnt/x/b" {
+	if s, _ := k.pathOf(th.fsys(), th.p.cwdM, th.p.cwd); s != "/mnt/x/b" {
 		t.Fatalf("getcwd in the bind: %q", s)
 	}
 	if up := look(t, k, th, "../.."); up.ino != look(t, k, th, "/mnt").ino {

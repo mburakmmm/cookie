@@ -62,6 +62,9 @@ type inode struct {
 	seq       map[string]int                             // stable getdents position of each entry
 	nextSeq   int
 	fdRef     *openFile // /proc/<pid>/fd/N: a magic link to this open file (M07)
+	setOnce   bool      // written in one go, at offset 0 (uid_map)
+	nsKind    int       // the file of a namespace of this kind (ns.go)
+	nsObj     any       // and the namespace (nil inside: the first)
 	guard     *Process  // who follows it needs the rights over this process (/proc/<pid>/exe)
 	efv       *efiVar   // efivarfs file or root (efivarfs.go, M08)
 	tm        *tmpfs    // the tmpfs instance it belongs to (tmpfs.go)
@@ -252,9 +255,9 @@ func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
 	var base *inode
 	var bm *mount
 	if strings.HasPrefix(rq.path, "/") {
-		bm, base = p.rootM, p.root
+		bm, base = t.fsys().rootM, t.fsys().root
 	} else if rq.dirfd == atFDCWD {
-		bm, base = p.cwdM, p.cwd
+		bm, base = t.fsys().cwdM, t.fsys().cwd
 	} else {
 		e := p.fds.fd[rq.dirfd]
 		if e == nil {
@@ -280,7 +283,7 @@ func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
 func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lookupReq, depth int) (lookupRes, int64) {
 	p := t.p
 	if strings.HasPrefix(path, "/") {
-		cm, cur = p.rootM, p.root
+		cm, cur = t.fsys().rootM, t.fsys().root
 	}
 	slashed := strings.HasSuffix(path, "/")
 	comps := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
@@ -307,7 +310,7 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 			case ".":
 				res.ino = cur
 			case "..":
-				res.mnt, res.ino = k.dotdot(p, cm, cur)
+				res.mnt, res.ino = k.dotdot(t.fsys(), cm, cur)
 			default:
 				if ch := k.child(p, cur, c); ch != nil {
 					res.mnt, res.ino, res.covered = k.cross(cm, ch)
@@ -331,7 +334,7 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 		case ".":
 			next = cur
 		case "..":
-			nm, next = k.dotdot(p, cm, cur)
+			nm, next = k.dotdot(t.fsys(), cm, cur)
 		default:
 			if ch := k.child(p, cur, c); ch != nil {
 				nm, next, _ = k.cross(cm, ch)
@@ -390,7 +393,7 @@ func (k *Kernel) followLocked(t *Thread, dm *mount, dir, l *inode, rest string, 
 
 // dotdot is ".." of (m, cur): the (ch)root is its own parent; the root of
 // a mount leaves it for its mount point first.
-func (k *Kernel) dotdot(p *Process, m *mount, cur *inode) (*mount, *inode) {
+func (k *Kernel) dotdot(p *fsState, m *mount, cur *inode) (*mount, *inode) {
 	for {
 		if cur == p.root && m == p.rootM {
 			return m, cur
@@ -410,7 +413,7 @@ func (k *Kernel) dotdot(p *Process, m *mount, cur *inode) (*mount, *inode) {
 // pathOf rebuilds the absolute name of (m, d) as p sees it (getcwd,
 // /proc/<pid>/cwd, /proc/mounts): false when it lies outside p's root or
 // has been removed.
-func (k *Kernel) pathOf(p *Process, m *mount, d *inode) (string, bool) {
+func (k *Kernel) pathOf(p *fsState, m *mount, d *inode) (string, bool) {
 	if d.unlinked {
 		return "", false
 	}
@@ -509,7 +512,7 @@ func (k *Kernel) realpathLocked(t *Thread, path string) (string, bool) {
 		if res.ino.isLink() {
 			tg := k.linkTarget(t.p, res.ino)
 			if !strings.HasPrefix(tg, "/") {
-				dir, ok := k.pathOf(t.p, res.pmnt, res.parent)
+				dir, ok := k.pathOf(t.fsys(), res.pmnt, res.parent)
 				if !ok {
 					return "", false
 				}
@@ -519,9 +522,9 @@ func (k *Kernel) realpathLocked(t *Thread, path string) (string, bool) {
 			continue
 		}
 		if res.ino.isDir() {
-			return k.pathOf(t.p, res.mnt, res.ino)
+			return k.pathOf(t.fsys(), res.mnt, res.ino)
 		}
-		dir, ok := k.pathOf(t.p, res.pmnt, res.parent)
+		dir, ok := k.pathOf(t.fsys(), res.pmnt, res.parent)
 		if !ok {
 			return "", false
 		}

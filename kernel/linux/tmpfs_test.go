@@ -28,7 +28,7 @@ func TestTmpfsOptions(t *testing.T) {
 // open or has another link, given back once, and gone with the instance.
 func TestTmpfsAccounting(t *testing.T) {
 	k := &Kernel{fs: newVFS(), procs: map[int]*Process{}, mountAt: map[mkey]*mount{}}
-	p := &Process{}
+	p := &Process{fsState: &fsState{}}
 	o, _ := parseTmpfsOptions("size=16k,nr_inodes=4", 1000)
 	tm := k.mountTmpfs(o)
 	mk := func(n string) *inode {
@@ -89,7 +89,7 @@ func TestTmpfsAccounting(t *testing.T) {
 	want("one link of two", 8192, 2, 3)
 	m := &mount{fstype: "tmpfs", root: tm.root, tm: tm}
 	k.goneTmpfs = append(k.goneTmpfs, tm)
-	u := &Process{cwdM: m, fds: &fdTable{}}
+	u := &Process{fsState: &fsState{cwdM: m}, fds: &fdTable{}}
 	k.procs[1] = u
 	if k.reapTmpfs(); len(k.goneTmpfs) != 1 {
 		t.Fatal("reaped while it is a working directory")

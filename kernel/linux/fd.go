@@ -61,8 +61,9 @@ type fdEntry struct {
 }
 
 type fdTable struct {
-	fd    map[int]*fdEntry
-	limit int // RLIMIT_NOFILE soft limit (<= maxFDs)
+	fd     map[int]*fdEntry
+	others int // processes that share it (CLONE_FILES)
+	limit  int // RLIMIT_NOFILE soft limit (<= maxFDs)
 }
 
 func newFDTable() *fdTable { return &fdTable{fd: map[int]*fdEntry{}, limit: maxFDs} }
@@ -126,6 +127,9 @@ func (f *openFile) closeInode() {
 	if f.counted && f.ino.openCount > 0 { // any kind: device and FIFO nodes count too
 		f.counted = false
 		f.ino.openCount--
+		if f.ino.openCount == 0 && f.ino.nsKind != 0 {
+			f.k.nsGC()
+		}
 		if f.ino.openCount == 0 {
 			f.k.fileClosed(f.ino)
 		}
@@ -186,7 +190,20 @@ func (f *openFile) release() {
 	}
 }
 
+// unshare leaves a shared table for a copy of it.
+func (t *fdTable) unshare() *fdTable {
+	if t.others == 0 {
+		return t
+	}
+	t.others--
+	return t.clone()
+}
+
 func (t *fdTable) closeAll() {
+	if t.others > 0 {
+		t.others--
+		return
+	}
 	for fd := range t.fd {
 		t.close(fd)
 	}
@@ -301,8 +318,6 @@ func (t *fdTable) fcntl(fd, cmd int, arg uint64) int64 {
 			e.f.k.setAsyncLocked(e.f, int(arg)&oAsync != 0)
 		}
 		return 0
-	case fGetown:
-		return int64(ownerOf(e.f))
 	case fGetpipeSz:
 		if e.f.kind != filePipe {
 			return -EBADF
@@ -450,6 +465,9 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 		b := make([]byte, n)
 		if k.copyInLocked(t.p, buf, b) != nil {
 			return -EFAULT
+		}
+		if ino.setOnce && off != 0 {
+			return -EINVAL
 		}
 		return ino.set(k, t, b)
 	}

@@ -7,7 +7,7 @@ import "fmt"
 func (k *Kernel) ReadFirmware(name string, limit int64) ([]byte, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	p := &Process{cwd: k.fs.root, root: k.fs.root, cwdM: k.rootMnt, rootM: k.rootMnt} // (only to look for the file)
+	p := &Process{fsState: &fsState{k.fs.root, k.fs.root, k.rootMnt, k.rootMnt, 022}} // (only to look for the file)
 	if k.initRoot != nil {
 		p.cwd, p.root, p.cwdM, p.rootM = k.initRoot.root, k.initRoot.root, k.initRoot, k.initRoot
 	}

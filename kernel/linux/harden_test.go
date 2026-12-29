@@ -20,7 +20,7 @@ func TestEfivarfsReadOnlyUnlink(t *testing.T) {
 	k, m, root := efiTestKernel(t)
 	root.parent = root
 	mm := k.mounts[len(k.mounts)-1]
-	th := &Thread{p: &Process{fds: newFDTable(), root: root, cwd: root, rootM: mm, cwdM: mm}}
+	th := &Thread{p: &Process{fds: newFDTable(), fsState: &fsState{root, root, mm, mm, 0}}}
 	const f = "/Boot0000-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 	n := len(m.vars)
 	mm.flags |= msRdonly

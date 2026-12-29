@@ -64,7 +64,7 @@ func (k *Kernel) readU32(p *Process, va uint64) (uint32, int64) {
 func (k *Kernel) sysGetRobustList(t *Thread, pid int, headVA, lenVA uint64) int64 {
 	o := t
 	if pid != 0 {
-		if o = k.threadByTID(pid); o == nil {
+		if o = k.threadByTID(t.pidArg(pid)); o == nil {
 			return -ESRCH
 		}
 		if !rlimitPeer(t.cred, o.cred) {
@@ -138,7 +138,7 @@ func (k *Kernel) robustDead(t *Thread, uaddr uint64, pi, pending bool) bool {
 			k.futexWakeLocked(t.p, uaddr, 1)
 			return true
 		}
-		if v&futexTIDMask != uint32(t.tid) {
+		if v&futexTIDMask != uint32(t.vtid()) {
 			return true
 		}
 		var was uint32
@@ -159,7 +159,7 @@ func (k *Kernel) piHandOver(key futexKey, st *piState, flags uint32) int64 {
 	v, e := k.readU32(w.t.p, w.uaddr)
 	for e == 0 {
 		var was uint32
-		nv := futexWaiters | uint32(w.t.tid) | flags
+		nv := futexWaiters | uint32(w.t.vtid()) | flags
 		if flags != 0 {
 			nv |= v & futexOwnerDied
 		}
@@ -186,7 +186,7 @@ func (k *Kernel) futexLockPI(t *Thread, uaddr uint64, shared, try bool, deadline
 	if e != 0 {
 		return e
 	}
-	me := uint32(t.tid)
+	me := uint32(t.vtid())
 	v, e := k.readU32(t.p, uaddr)
 	if e != 0 {
 		return e
@@ -199,7 +199,7 @@ func (k *Kernel) futexLockPI(t *Thread, uaddr uint64, shared, try bool, deadline
 		}
 		st = k.pi[key]
 		if st != nil {
-			if uint32(st.owner.tid) != owner {
+			if uint32(t.showPid(st.owner.tid)) != owner {
 				return -EINVAL // user space changed the word behind the queue
 			}
 			if try {
@@ -279,7 +279,7 @@ func (k *Kernel) futexUnlockPI(t *Thread, uaddr uint64, shared bool) int64 {
 		if e != 0 {
 			return e
 		}
-		if v&futexTIDMask != uint32(t.tid) {
+		if v&futexTIDMask != uint32(t.vtid()) {
 			return -EPERM
 		}
 		if st := k.pi[key]; st != nil {

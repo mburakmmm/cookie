@@ -25,10 +25,9 @@ type Process struct {
 	parent          *Process            // nil: the kernel (init) is the parent
 	children        map[int]*Process
 
-	cwd, root  *inode
-	cwdM       *mount // the mounts cwd and root are reached through
-	rootM      *mount
-	umask      int
+	*fsState
+	ns         *nsSet
+	pidNS      *pidNS
 	sid        int
 	ctty       *tty
 	rlim       rlimits
@@ -87,9 +86,11 @@ type Thread struct {
 	clearTID   uint64
 	robust     uint64 // set_robust_list head
 	nice       int
-	affinity   uint64 // CPUs allowed (0: all), sched.go
-	noNewPrivs bool   // PR_SET_NO_NEW_PRIVS
-	exit       bool   // thread leaves after the current kernel entry
+	affinity   uint64   // CPUs allowed (0: all), sched.go
+	fs         *fsState // its own (unshare), else the process's
+	ns         *nsSet
+	noNewPrivs bool // PR_SET_NO_NEW_PRIVS
+	exit       bool // thread leaves after the current kernel entry
 	name       [16]byte
 	sigWaiters []chan struct{} // rt_sigtimedwait sleepers (woken on any new signal)
 	asleep     bool            // it waits in a system call
@@ -149,16 +150,15 @@ func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Proc
 	}
 	p.fds = newConsoleFDs(k)
 	p.sig = &sigHand{}
-	p.cwd, p.root, p.umask, p.sid = k.fs.root, k.fs.root, 022, p.pid
-	p.cwdM, p.rootM = k.rootMnt, k.rootMnt
+	p.sid = p.pid
+	p.fsState = &fsState{k.fs.root, k.fs.root, k.rootMnt, k.rootMnt, 022}
 	if k.initRoot != nil { // root=: init starts in the mounted root (boot.go)
 		p.cwd, p.root = k.initRoot.root, k.initRoot.root
 		p.cwdM, p.rootM = k.initRoot, k.initRoot
 	}
 	p.rlim = defaultRlimits()
 	if parent != nil {
-		p.cwd, p.root, p.umask, p.sid, p.ctty = parent.cwd, parent.root, parent.umask, parent.sid, parent.ctty
-		p.cwdM, p.rootM = parent.cwdM, parent.rootM
+		p.sid, p.ctty = parent.sid, parent.ctty
 		p.rlim = parent.rlim
 		p.undumpable = parent.undumpable // mm flags are inherited by fork
 		p.persona = parent.persona
@@ -169,6 +169,10 @@ func (k *Kernel) newProcessLocked(name string, cred Cred, parent *Process) *Proc
 
 func (k *Kernel) dropProcessLocked(p *Process) {
 	delete(k.procs, p.pid)
+	k.forgetPid(p.pidNS, p.pid)
+	if p.pidNS != nil && p.pidNS.init == p {
+		p.pidNS.dead = true
+	}
 	if p.parent != nil {
 		delete(p.parent.children, p.pid)
 	}
@@ -185,6 +189,7 @@ func (k *Kernel) newThreadLocked(p *Process, r *shim.UserRegs) (*Thread, error) 
 	} else {
 		t.tid = k.nextPID
 		k.nextPID++
+		p.pidNS.enter(t.tid)
 	}
 	p.threads[t.tid] = t
 	k.byTask[task&(shim.MaxTasks-1)].Store(t)
@@ -406,8 +411,15 @@ func (k *Kernel) threadExitLocked(t *Thread) {
 	k.byTask[t.task&(shim.MaxTasks-1)].Store(nil)
 	delete(p.threads, t.tid)
 	t.exited = true
+	if t.tid != p.pid {
+		k.forgetPid(p.pidNS, t.tid)
+	}
 	k.changedLocked() // execve's de_thread waits for this
 	if len(p.threads) == 0 {
+		if p.pidNS != nil && p.pidNS.init == p {
+			p.exiting = true
+			k.zapPidNS(p)
+		}
 		k.processDeadLocked(p)
 	}
 }
@@ -438,12 +450,15 @@ func (k *Kernel) processDeadLocked(p *Process) {
 		p.ctty.signalPgrp(sigCONT)
 		k.detachTTYLocked(p.ctty)
 	}
-	init := k.procs[1]
-	if init == p || init != nil && (init.zombie || init.exiting) {
-		init = nil
-	}
-	for _, c := range p.children { // reparent to init (the PID 1 process, else the kernel)
+	init := k.reaperOf(p)
+	for _, c := range p.children { // reparent to the reaper (init, else the kernel)
 		c.ppid, c.exitSig = 1, sigCHLD
+		if init != nil {
+			c.ppid = init.pid
+		}
+		if c.deathSig != 0 {
+			k.sendProcessSignalLocked(c, c.deathSig, sigInfo{code: siUser, pid: p.pid, uid: p.cred.UID})
+		}
 		if init != nil {
 			c.parent = init
 			init.children[c.pid] = c
@@ -456,6 +471,7 @@ func (k *Kernel) processDeadLocked(p *Process) {
 		if c.zombie {
 			c.reaped = true
 			delete(k.procs, c.pid)
+			k.forgetPid(c.pidNS, c.pid)
 		}
 	}
 	p.children = map[int]*Process{}
@@ -466,6 +482,7 @@ func (k *Kernel) processDeadLocked(p *Process) {
 	k.stopTimersLocked(p)
 	k.stopPtimersLocked(p)
 	p.zombie = true
+	k.nsGC()
 	k.anyChangedLocked() // pidfds become readable
 	close(p.done)
 	if p.parent != nil {

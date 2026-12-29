@@ -155,8 +155,8 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrChroot:
 		set(k.sysChroot(t, a[0]))
 	case nrUmask:
-		old := t.p.umask
-		t.p.umask = int(a[0] & 0777)
+		old := t.fsys().umask
+		t.fsys().umask = int(a[0] & 0777)
 		set(int64(old))
 	case nrStatfs:
 		set(k.sysStatfs(t, a[0], a[1]))
@@ -175,11 +175,11 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrPselect6:
 		set(k.sysPselect6(t, int(int32(a[0])), a[1], a[2], a[3], a[4], a[5]))
 	case nrSetsid:
-		set(k.sysSetsid(t))
+		set(t.pidResult(k.sysSetsid(t)))
 	case nrGetsid:
-		set(k.sysGetsid(t, int(int32(a[0]))))
+		set(t.pidResult(k.sysGetsid(t, t.pidArg(int(int32(a[0]))))))
 	case nrSetpgid:
-		set(k.sysSetpgid(t, int(int32(a[0])), int(int32(a[1]))))
+		set(k.sysSetpgid(t, t.pidArg(int(int32(a[0]))), t.pidArg(int(int32(a[1])))))
 	case nrSetresuid:
 		set(k.setres(t, uint32(a[0]), uint32(a[1]), uint32(a[2]), false))
 	case nrSetresgid:
@@ -232,6 +232,8 @@ func (k *Kernel) syscall(t *Thread) {
 			set(k.sysFcntlLock(t, int(int32(a[0])), int(a[1]), a[2]))
 		} else if e := t.p.fds.fd[int(int32(a[0]))]; int(a[1]) == fSetown && e != nil {
 			set(k.setOwnerLocked(t, e.f, int(int32(a[2]))))
+		} else if int(a[1]) == fGetown && e != nil {
+			set(int64(ownerOf(t, e.f)))
 		} else if (int(a[1]) == fAddSeals || int(a[1]) == fGetSeals) && e != nil {
 			set(k.sysSeals(t, e.f, int(a[1]), a[2]))
 		} else {
@@ -264,7 +266,7 @@ func (k *Kernel) syscall(t *Thread) {
 		k.exitGroupLocked(t.p, Status{Exited: true, Code: int(a[0] & 0xff)})
 	case nrSetTIDAddr:
 		t.clearTID = a[0]
-		set(int64(t.tid))
+		set(int64(t.vtid()))
 	case nrFutex:
 		set(k.sysFutex(t, a[0], int(a[1]), uint32(a[2]), a[3], a[4], uint32(a[5])))
 	case nrNanosleep:
@@ -278,11 +280,11 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrSchedGetaffinity:
 		set(k.sysSchedGetaffinity(t, int(int32(a[0])), a[1], a[2]))
 	case nrKill:
-		set(k.sysKill(t, int(int32(a[0])), int(int32(a[1]))))
+		set(k.sysKill(t, killArg(t, int(int32(a[0]))), int(int32(a[1]))))
 	case nrTgkill:
-		set(k.sysTgkill(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2]))))
+		set(k.sysTgkill(t, tgidArg(t, int(int32(a[0]))), t.pidArg(int(int32(a[1]))), int(int32(a[2]))))
 	case nrTkill:
-		set(k.sysTgkill(t, -1, int(int32(a[0])), int(int32(a[1]))))
+		set(k.sysTgkill(t, -1, t.pidArg(int(int32(a[0]))), int(int32(a[1]))))
 	case nrSigaltstack:
 		set(k.sysSigaltstack(t, a[0], a[1]))
 	case nrRtSigaction:
@@ -298,11 +300,11 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrUname:
 		set(k.sysUname(t, a[0]))
 	case nrGetpid:
-		set(int64(t.p.pid))
+		set(int64(t.showPid(t.p.pid)))
 	case nrGetppid:
-		set(int64(t.p.ppid))
+		set(int64(t.showPid(t.p.ppid)))
 	case nrGetpgid:
-		set(k.sysGetpgid(t, int(int32(a[0]))))
+		set(t.pidResult(k.sysGetpgid(t, t.pidArg(int(int32(a[0]))))))
 	case nrGetuid:
 		set(int64(t.cred.ns.show(t.cred.UID, false)))
 	case nrGeteuid:
@@ -312,7 +314,7 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrGetegid:
 		set(int64(t.cred.ns.show(t.cred.EGID, true)))
 	case nrGettid:
-		set(int64(t.tid))
+		set(int64(t.vtid()))
 	case nrBrk:
 		set(mmLocked(t, func() int64 { return k.sysBrk(t, a[0]) }))
 	case nrMmap:
@@ -382,7 +384,15 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrUmount2:
 		set(k.sysUmount2(t, a[0], int(int32(a[1]))))
 	case nrSethostname:
-		set(k.sysSethostname(t, a[0], int64(a[1])))
+		set(k.sysSethostname(t, a[0], int64(int32(a[1])), false))
+	case nrSetdomainname:
+		set(k.sysSethostname(t, a[0], int64(int32(a[1])), true))
+	case nrUnshare:
+		set(k.sysUnshare(t, a[0]))
+	case nrSetns:
+		set(k.sysSetns(t, int(int32(a[0])), a[1]))
+	case nrPivotRoot:
+		set(k.sysPivotRoot(t, a[0], a[1]))
 	case nrPrctl:
 		set(k.sysPrctl(t, int(int32(a[0])), a[1], a[2], a[3], a[4]))
 	case nrGettimeofday:
@@ -437,9 +447,9 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrWaitid:
 		set(k.sysWaitid(t, int(int32(a[0])), int(int32(a[1])), a[2], int(int32(a[3])), a[4]))
 	case nrRtSigqueueinfo:
-		set(k.sysSigqueue(t, int(int32(a[0])), 0, int(int32(a[1])), a[2], false))
+		set(k.sysSigqueue(t, tgidArg(t, int(int32(a[0]))), 0, int(int32(a[1])), a[2], false))
 	case nrRtTgsigqueueinfo:
-		set(k.sysSigqueue(t, int(int32(a[0])), int(int32(a[1])), int(int32(a[2])), a[3], true))
+		set(k.sysSigqueue(t, tgidArg(t, int(int32(a[0]))), tgidArg(t, int(int32(a[1]))), int(int32(a[2])), a[3], true))
 	case nrPidfdOpen:
 		set(k.sysPidfdOpen(t, int(int32(a[0])), int(int32(a[1]))))
 	case nrPidfdSendSignal:
@@ -506,7 +516,7 @@ func errno(err error) int64 {
 
 func (k *Kernel) sysUname(t *Thread, buf uint64) int64 {
 	var u [6 * 65]byte
-	for i, s := range []string{"Linux", k.hostname, unameRelease, "#1 SMP PREEMPT Cookie", machine, "(none)"} {
+	for i, s := range []string{"Linux", k.hostOf(t.nss().uts).host, unameRelease, "#1 SMP PREEMPT Cookie", machine, k.hostOf(t.nss().uts).domain} {
 		copy(u[i*65:], s)
 	}
 	if k.copyOutLocked(t.p, buf, u[:]) != nil {
@@ -751,8 +761,8 @@ func (k *Kernel) sysPrctl(t *Thread, op int, arg, a3, a4, a5 uint64) int64 {
 	return -EINVAL
 }
 
-func (k *Kernel) sysSethostname(t *Thread, name uint64, n int64) int64 {
-	if !t.cred.can(capSysAdmin) {
+func (k *Kernel) sysSethostname(t *Thread, name uint64, n int64, domain bool) int64 {
+	if !t.cred.capIn(k.nsBaseOf(kindUTS, t.nss().uts).owner, capSysAdmin) {
 		return -EPERM
 	}
 	if n < 0 || n > 64 {
@@ -762,6 +772,25 @@ func (k *Kernel) sysSethostname(t *Thread, name uint64, n int64) int64 {
 	if k.copyInLocked(t.p, name, b) != nil {
 		return -EFAULT
 	}
-	k.hostname = string(b)
+	if domain {
+		k.hostOf(t.nss().uts).domain = string(b)
+	} else {
+		k.hostOf(t.nss().uts).host = string(b)
+	}
 	return 0
+}
+
+// killArg: -1 is everybody, not a group.
+func killArg(t *Thread, pid int) int {
+	if pid == -1 {
+		return pid
+	}
+	return t.pidArg(pid)
+}
+
+func tgidArg(t *Thread, pid int) int {
+	if pid <= 0 {
+		return pid
+	}
+	return t.pidArg(pid)
 }

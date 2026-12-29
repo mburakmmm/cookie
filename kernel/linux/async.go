@@ -50,6 +50,7 @@ func (k *Kernel) setAsyncLocked(f *openFile, on bool) {
 }
 
 func (k *Kernel) setOwnerLocked(t *Thread, f *openFile, owner int) int64 {
+	owner = t.pidArg(owner)
 	if owner > 0 && k.procs[owner] == nil || owner < 0 && !k.pgrpExists(-owner) {
 		return -ESRCH
 	}
@@ -69,11 +70,14 @@ func (k *Kernel) pgrpExists(g int) bool {
 	return false
 }
 
-func ownerOf(f *openFile) int {
+func ownerOf(t *Thread, f *openFile) int {
 	if f.asyncOwner == nil {
 		return 0
 	}
-	return f.asyncOwner.owner
+	if o := f.asyncOwner.owner; o < 0 {
+		return -t.showPid(-o)
+	}
+	return t.showPid(f.asyncOwner.owner)
 }
 
 // asyncNotifyLocked sends SIGIO for async files whose readiness grew.

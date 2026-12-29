@@ -105,7 +105,7 @@ func mountDevLog(t *testing.T, dev BlockDevice, log io.Writer) *ext4Harness {
 	root.parent = root
 	h.fs, h.root = fs, root
 	h.m = &mount{fstype: "ext4", root: root, ext: &fs.volume}
-	h.p = &Process{fds: newFDTable()}
+	h.p = &Process{fds: newFDTable(), fsState: &fsState{}}
 	h.k.dirLoad(root) // as a lookup would, before the directory changes
 	return h
 }

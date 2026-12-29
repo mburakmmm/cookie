@@ -403,7 +403,7 @@ func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) 
 			return -ENOTTY
 		}
 		var b [4]byte
-		put32(b[:], uint32(t.pgrp))
+		put32(b[:], uint32(th.showPid(t.pgrp)))
 		if k.copyOutLocked(p, arg, b[:]) != nil {
 			return -EFAULT
 		}
@@ -423,6 +423,7 @@ func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) 
 		if g < 0 {
 			return -EINVAL
 		}
+		g = th.pidArg(g)
 		found := false
 		for _, o := range k.procs {
 			if o.pgid == g && o.sid == p.sid && !o.zombie {
@@ -439,7 +440,7 @@ func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) 
 			return -ENOTTY
 		}
 		var b [4]byte
-		put32(b[:], uint32(t.sid))
+		put32(b[:], uint32(th.showPid(t.sid)))
 		if k.copyOutLocked(p, arg, b[:]) != nil {
 			return -EFAULT
 		}

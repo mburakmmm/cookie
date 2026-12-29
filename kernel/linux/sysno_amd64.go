@@ -23,6 +23,7 @@ const (
 	nrGetgid, nrGetegid                                                                                                                              = 104, 108
 	nrGettid, nrBrk, nrMunmap, nrClone, nrExecve, nrMmap, nrMprotect, nrMadvise                                                                      = 186, 12, 11, 56, 59, 9, 10, 28
 	nrWait4, nrPrlimit64, nrGetrandom, nrSetrlimit                                                                                                   = 61, 302, 318, 160
+	nrUnshare, nrSetns, nrPivotRoot, nrSetdomainname                                                                                                 = 272, 308, 155, 171
 	nrGetpgid, nrSetpgid, nrPrctl, nrEventfd2, nrEpollCreate1, nrEpollCtl, nrEpollPwait, nrPread64                                                   = 121, 109, 157, 290, 291, 233, 281, 17
 	nrPwrite64, nrLseek, nrGetdents64, nrNewfstatat, nrFstat                                                                                         = 18, 8, 217, 262, 5
 	nrStatx, nrFaccessat, nrFaccessat2, nrMkdirat, nrMknodat, nrUnlinkat, nrSymlinkat, nrLinkat                                                      = 332, 269, 439, 258, 259, 263, 266, 265
