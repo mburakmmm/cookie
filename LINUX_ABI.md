@@ -44,6 +44,8 @@ Unsupported syscall → `-ENOSYS` (raw ABI). Unsupported flags/features için re
 
 **Durum (2026-12-26):** L4 satırındaki adlandırılmış uygulamalar, yerel Go araç zinciri ve cgo dahil, Debian 13 paketleriyle `verified`; `rseq` yok (ENOSYS, glibc onsuz çalışır). Kanıt ve sınırlar: [docs/m09/REPORT.md](docs/m09/REPORT.md).
 
+**Bilinen sapma (uyku, 2026-12-29):** `CLOCK_MONOTONIC` uykuda ilerler; Linux'ta durur, uykuyu yalnız `CLOCK_BOOTTIME` sayar. Uykudan uzun süreli zamanlayıcılar bu yüzden uyanınca hemen dolar. `AF_BLUETOOTH` ailesinde yalnız `BTPROTO_HCI` kullanıcı kanalı vardır; öbür protokoller `EPROTONOSUPPORT`, öbür kanallar hata döndürür.
+
 Tiers strict öncelik rehberidir; bir sonraki tier için gerekli syscall önceden eklenebilir ancak tier tamamlandı diye etiketlenmez. Linux 6.12 referansındaki her syscall uygulanana kadar 100% sayı kullanılmaz; tam uygulama davranışı bile Linux iç kernel modules ABI'si anlamına gelmez.
 
 ## 5. Syscall backlog (örnek aileler, tam liste değil)
