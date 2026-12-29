@@ -38,10 +38,10 @@ func (k *Kernel) newRaw(t *Thread, s *socket, proto int) (*rawSock, int64) {
 	if proto == 0 {
 		return nil, -EPROTONOSUPPORT
 	}
-	if !t.cred.can(capNetRaw) {
+	if !t.cred.capIn(s.net.owner, capNetRaw) {
 		return nil, -EPERM // CAP_NET_RAW
 	}
-	return &rawSock{k: k, sk: s, c: k.net.NewRaw(byte(proto), s.family == afInet6)}, 0
+	return &rawSock{k: k, sk: s, c: s.net.NewRaw(byte(proto), s.family == afInet6)}, 0
 }
 
 // addr reads a socket address; e is 1 for AF_UNSPEC.
@@ -111,7 +111,7 @@ func (r *rawSock) send(t *Thread, b []byte, to []byte) int64 {
 				to = &p
 			}
 		}
-		if to != nil && r.k.isBroadcast4(*to) {
+		if to != nil && r.sk.net.isBroadcast4(*to) {
 			return -EACCES // SO_BROADCAST is not set
 		}
 	}
@@ -121,8 +121,8 @@ func (r *rawSock) send(t *Thread, b []byte, to []byte) int64 {
 	return int64(len(b))
 }
 
-func (k *Kernel) isBroadcast4(a knet.IP) bool {
-	ip, mask, _, up, _ := k.net.Config()
+func (w *netNS) isBroadcast4(a knet.IP) bool {
+	ip, mask, _, up, _ := w.Config()
 	return a.U32() == 0xffffffff || up && !ip.IsZero() && mask.U32() != 0xffffffff && a.U32() == ip.U32()|^mask.U32()
 }
 

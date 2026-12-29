@@ -163,7 +163,7 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 			}
 			return 0
 		}
-		return k.ifIoctl(t, cmd, arg)
+		return k.ifIoctl(t, e.f.sock.net, cmd, arg)
 	case fileDevice:
 		return e.f.dev.ioctl(k, t, e.f, cmd, arg)
 	case filePipe:

@@ -37,18 +37,15 @@ type packetSock struct {
 	ifidx  int // bound interface (0: any; only eth0 exists at link level)
 }
 
-func (k *Kernel) newPacket(t *Thread, typ, proto int) (*packetSock, int64) {
-	if !t.cred.can(capNetRaw) {
+func (k *Kernel) newPacket(t *Thread, w *netNS, typ, proto int) (*packetSock, int64) {
+	if !t.cred.capIn(w.owner, capNetRaw) {
 		return nil, -EPERM // CAP_NET_RAW
 	}
 	if typ != sockRaw && typ != sockDgram {
 		return nil, -ESOCKTNOSUPPORT
 	}
-	if !k.netNIC || !k.net.HasLink() {
-		return nil, -ENETDOWN // no NIC to send frames on
-	}
 	p := swap16(proto)
-	return &packetSock{pc: k.net.NewPacket(p, typ == sockDgram), cooked: typ == sockDgram, proto: p}, 0
+	return &packetSock{pc: w.NewPacket(p, typ == sockDgram), cooked: typ == sockDgram, proto: p}, 0
 }
 
 // struct sockaddr_ll: family, protocol (be16), ifindex, hatype, pkttype,

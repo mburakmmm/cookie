@@ -147,14 +147,14 @@ func (k *Kernel) dropNIC(n *NIC) {
 	n.active.Store(false)
 	k.net.SetLink(nil, [6]byte{})
 	k.nlLinkChanged(rtmDellink)
-	k.netNIC = false
+	k.net.nic = false
 	k.sysNICs(n, nil)
 }
 
 func (k *Kernel) useNIC(n *NIC) {
 	k.net.SetLink(n.link, n.mac)
 	k.net.SetCarrier(n.on)
-	k.netNIC = true
+	k.net.nic = true
 	n.active.Store(true)
 	k.sysNICs(nil, n)
 	k.nlLinkChanged(rtmNewlink)
@@ -162,12 +162,15 @@ func (k *Kernel) useNIC(n *NIC) {
 }
 
 func (k *Kernel) nlLinkChanged(typ uint16) {
-	k.nlNotify(rtmgrpLink, func(s, p uint32) []byte { return k.nlLinkMsg(typ, 0, s, p, 2) })
+	k.net.nlNotify(rtmgrpLink, func(s, p uint32) []byte { return k.net.nlLinkMsg(typ, 0, s, p, 2) })
 }
 
 // sysNICs changes the mounted /sys: old goes, now comes.
 func (k *Kernel) sysNICs(old, now *NIC) {
 	k.eachSys(func(root *inode) {
+		if root.nsObj != k.net { // (the class of another network namespace)
+			return
+		}
 		if old != nil {
 			k.sysNoEth(root, old)
 		}
@@ -186,7 +189,7 @@ func (k *Kernel) sysEth(root *inode, n *NIC) {
 	}
 	link := func(to string) *inode { return k.dynLink(func(*Kernel, *Process) string { return to }) }
 	dir := k.sysDir(root, append([]string{"devices"}, p...)...)
-	k.sysPut(dir, "net", k.staticDir(map[string]*inode{"eth0": k.sysNetDev(2, map[string]*inode{
+	k.sysPut(dir, "net", k.staticDir(map[string]*inode{"eth0": k.sysNetDev(k.net, 2, map[string]*inode{
 		"subsystem": link(strings.Repeat("../", len(p)+3) + "class/net"), "device": link("../../../" + p[len(p)-1])})}))
 	for name, v := range n.info.Attrs {
 		k.sysPut(dir, name, k.dynFile(func(*Kernel, *Process) string { return v + "\n" }, 0444))

@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
@@ -339,6 +340,24 @@ func hello(w ...string) {
 			var u syscall.Utsname
 			syscall.Uname(&u)
 			say("uts", utsText(u.Nodename[:]), utsText(u.Domainname[:]), cat("/proc/sys/kernel/hostname"), cat("/proc/sys/kernel/domainname"))
+		case "net":
+			d := strings.Split(cat("/proc/net/dev"), "\n")
+			for _, l := range d[min(2, len(d)):] {
+				if n, _, _ := strings.Cut(strings.TrimSpace(l), ":"); n == "lo" || n == "eth0" { // (Linux may have more)
+					say("dev", n)
+				}
+			}
+			say("route", len(strings.Split(cat("/proc/net/route"), "\n")))
+			i, err := net.InterfaceByName("lo")
+			if err == nil {
+				a, _ := i.Addrs()
+				say("lo", i.Index, i.MTU, i.Flags, a)
+			}
+		case "class":
+			d, _ := os.ReadDir("/m/class/net")
+			for _, e := range d {
+				say("class", e.Name(), cat("/m/class/net/"+e.Name()+"/operstate"))
+			}
 		case "suid":
 			say("suid", os.Geteuid())
 		}
@@ -568,6 +587,7 @@ var steps = []step{
 		c.Process.Kill()
 		c.Wait()
 	}},
+	{"net", netStep},
 	{"seen from outside", func() {
 		c := exec.Command(self, "sleep")
 		c.SysProcAttr = &syscall.SysProcAttr{Cloneflags: newPID | newUser | newNS, Setsid: true, UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: 1000, Size: 5}}, GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: 1000, Size: 5}}, Credential: &syscall.Credential{Uid: 1, Gid: 1}}
@@ -710,4 +730,60 @@ func main() {
 		return
 	}
 	initMain()
+}
+
+// ---- network ----
+
+func sockaddr(ip [4]byte, port int) uintptr {
+	b := &[16]byte{2, 0, byte(port >> 8), byte(port), ip[0], ip[1], ip[2], ip[3]}
+	keep = append(keep, b)
+	return uintptr(unsafe.Pointer(b))
+}
+
+func unixaddr(name string) uintptr {
+	b := &[110]byte{1, 0}
+	copy(b[2:], name)
+	keep = append(keep, b)
+	return uintptr(unsafe.Pointer(b))
+}
+
+func ifreq(name string, flags byte) uintptr {
+	b := &[40]byte{}
+	copy(b[:], name)
+	b[16] = flags
+	keep = append(keep, b)
+	return uintptr(unsafe.Pointer(b))
+}
+
+func socket(name string, a ...any) op { return sys(name, syscall.SYS_SOCKET, a...) }
+func bindTo(name, fd string, a uintptr, n int) op {
+	return sys(name, syscall.SYS_BIND, fd, a, n)
+}
+func dial(name, fd string, a uintptr, n int) op {
+	return sys(name, syscall.SYS_CONNECT, fd, a, n)
+}
+func ioctl(name, fd string, cmd int, a uintptr) op {
+	return sys(name, syscall.SYS_IOCTL, fd, cmd, a)
+}
+
+func netStep() {
+	lo := [4]byte{127, 0, 0, 1}
+	up := func(name, fd string) op { return ioctl(name, fd, 0x8914, ifreq("lo", 1)) }
+	do("first up", socket(".s", 2, 2, 0), up("up", "$.s"))
+	do("new", unshare("u", newNet), socket(".s", 2, 2, 0), socket(".t", 2, 1, 0), dial("down", "$.t", sockaddr(lo, 9), 16), up("up", "$.s"),
+		bindTo("bind", "$.t", sockaddr(lo, 80), 16), sys("listen", syscall.SYS_LISTEN, "$.t", 1), socket(".c", 2, 1, 0), dial("connect", "$.c", sockaddr(lo, 80), 16),
+		ioctl("eth0", "$.s", 0x8913, ifreq("eth0", 0)), become("hello", "net"))
+	do("same port", socket(".a", 2, 1, 0), bindTo("a", "$.a", sockaddr(lo, 4000), 16), socket(".b", 2, 1, 0), bindTo("b", "$.b", sockaddr(lo, 4000), 16),
+		unshare("u", newNet), socket(".s", 2, 2, 0), up("up", "$.s"), socket(".c", 2, 1, 0), bindTo("c", "$.c", sockaddr(lo, 4000), 16), sys("listen a", syscall.SYS_LISTEN, "$.a", 1),
+		socket(".d", 2, 1, 0), dial("a from here", "$.d", sockaddr(lo, 4000), 16))
+	do("abstract", socket(".a", 1, 1, 0), bindTo("a", "$.a", unixaddr("\x00name"), 7), sys("", syscall.SYS_LISTEN, "$.a", 1), socket(".b", 1, 1, 0), bindTo("b", "$.b", unixaddr("\x00name"), 7),
+		unshare("u", newNet), socket(".c", 1, 1, 0), dial("other", "$.c", unixaddr("\x00name"), 7), bindTo("c", "$.c", unixaddr("\x00name"), 7), dial("its own", "$.b", unixaddr("\x00name"), 7),
+		sys("", syscall.SYS_CLOSE, "$.c"), socket(".d", 1, 1, 0), bindTo("again", "$.d", unixaddr("\x00name"), 7))
+	do("user", setgid(1000), setuid(1000), socket("raw", 2, 3, 1), socket("packet", 17, 3, 0x300), socket(".s", 2, 2, 0), up("up", "$.s"), unshare("u", newUser), socket("raw", 2, 3, 1), up("up", "$.s"),
+		unshare("n", newNet), socket("raw", 2, 3, 1), socket("packet", 17, 3, 0x300), up("old", "$.s"), socket(".t", 2, 2, 0), up("new", "$.t"),
+		socket(".u", 2, 1, 0), bindTo("80", "$.u", sockaddr(lo, 80), 16), mnt("sysfs", "s", "/m", "sysfs", 0, ""), unshare("m", newNS), mnt("sysfs", "s", "/m", "sysfs", 0, ""))
+	do("setns", open(".f", "/proc/self/ns/net", 0), unshare("u", newNet), socket(".s", 2, 2, 0), up("up", "$.s"), setns("back", "$.f", newNet), become("hello", "net"))
+	do("sysfs", unshare("u", newNet|newNS), mnt("sysfs", "s", "/m", "sysfs", 0, ""), sys("exec", syscall.SYS_EXECVE, self, words(self, "hello", "class"), words("GOGC=off")))
+	do("held by a socket", fork(".c", newNet|0x400, socket(".s", 2, 2, 0), up("up", "$.s"), socket(".t", 2, 1, 0), bindTo("bind", "$.t", sockaddr(lo, 80), 16), sys("listen", syscall.SYS_LISTEN, "$.t", 1)), wait("", "$.c"), nap(50),
+		dial("still", "$.s", sockaddr(lo, 80), 16), socket(".n", 2, 1, 0), dial("not here", "$.n", sockaddr(lo, 80), 16))
 }

@@ -71,6 +71,7 @@ type Stack struct {
 	udp     map[uint16][]*UDPConn
 	tcp     map[tcpKey]*TCPConn
 	listen  map[uint16][]*TCPConn
+	binds   map[uint16][]*TCPConn // what bind(2) gave away
 	nextEph uint16
 	loopq   [][]byte
 	busy    bool          // the link has just answered ErrBusy
@@ -81,6 +82,7 @@ type Stack struct {
 	packet  []*PacketConn // AF_PACKET sockets (packet.go)
 	raw     []*RawConn    // SOCK_RAW sockets (raw.go)
 	changed chan struct{}
+	done    chan struct{}
 	v6      v6state // IPv6 addresses, neighbors, router (ipv6.go)
 
 	// DropEvery drops every n-th outbound TCP segment (test hook for
@@ -108,8 +110,8 @@ type arpPending struct {
 // New creates a stack on link (nil: loopback only).
 func New(link Link, mac [6]byte) *Stack {
 	s := &Stack{link: link, MAC: mac, arp: map[IP][6]byte{}, arpWait: map[IP]*arpPending{},
-		udp: map[uint16][]*UDPConn{}, tcp: map[tcpKey]*TCPConn{}, listen: map[uint16][]*TCPConn{},
-		changed: make(chan struct{}, 1), nextEph: ephemeralLo}
+		udp: map[uint16][]*UDPConn{}, tcp: map[tcpKey]*TCPConn{}, listen: map[uint16][]*TCPConn{}, binds: map[uint16][]*TCPConn{},
+		changed: make(chan struct{}, 1), done: make(chan struct{}), nextEph: ephemeralLo}
 	s.v6.init()
 	go s.timers()
 	return s
@@ -117,6 +119,12 @@ func New(link Link, mac [6]byte) *Stack {
 
 // Changed delivers a value whenever socket readiness may have changed.
 func (s *Stack) Changed() <-chan struct{} { return s.changed }
+
+// Close ends a stack that nothing uses any more (once).
+func (s *Stack) Close() { close(s.done) }
+
+// Done is closed with it.
+func (s *Stack) Done() <-chan struct{} { return s.done }
 
 func (s *Stack) notify() {
 	select {
@@ -536,7 +544,11 @@ func (s *Stack) ephemeral(used func(uint16) bool) (uint16, error) {
 // timers drives ARP retries, TCP retransmission, persist and TIME_WAIT.
 func (s *Stack) timers() {
 	for {
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-s.done:
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
 		s.mu.Lock()
 		now := time.Now()
 		for ip, w := range s.arpWait {

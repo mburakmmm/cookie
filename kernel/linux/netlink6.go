@@ -20,17 +20,17 @@ const (
 	rtprotRA               = 9
 )
 
-func (k *Kernel) nlAddrs6() []knet.Addr6Info {
-	if !k.netNIC {
+func (w *netNS) nlAddrs6() []knet.Addr6Info {
+	if !w.nic {
 		var lo []knet.Addr6Info
-		for _, a := range k.net.Addrs6() {
+		for _, a := range w.Addrs6() {
 			if a.Ifindex == 1 {
 				lo = append(lo, a)
 			}
 		}
 		return lo
 	}
-	return k.net.Addrs6()
+	return w.Addrs6()
 }
 
 // hundredths is t as hundredths of a second since boot (ifa_cacheinfo).
@@ -57,10 +57,10 @@ func nlAddr6Msg(typ, flags uint16, seq, pid uint32, a knet.Addr6Info) []byte {
 	return m.bytes()
 }
 
-func (k *Kernel) nlRoutes6() []knet.Route6Info {
+func (w *netNS) nlRoutes6() []knet.Route6Info {
 	var out []knet.Route6Info
-	for _, r := range k.net.Routes6() {
-		if r.Ifindex == 1 || k.netNIC {
+	for _, r := range w.Routes6() {
+		if r.Ifindex == 1 || w.nic {
 			out = append(out, r)
 		}
 	}
@@ -91,7 +91,7 @@ func nlRoute6Msg(typ, flags uint16, seq, pid uint32, r knet.Route6Info) []byte {
 // scope (IPV6_ADDR_* bits), flags, device.
 func procIfInet6(k *Kernel, p *Process) string {
 	var lines []string
-	for _, a := range k.nlAddrs6() {
+	for _, a := range p.netw(k).nlAddrs6() {
 		scope := map[byte]int{254: 0x10, 253: 0x20, 200: 0x40}[a.Scope]
 		dev := "lo"
 		if a.Ifindex == 2 {

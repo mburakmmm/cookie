@@ -40,7 +40,8 @@ func msgs(d []byte) (out [][2]any) {
 
 func nlTestKernel(nic bool) (*Kernel, *Thread, *netlinkSock, *nopLink) {
 	link := &nopLink{}
-	k := &Kernel{fdChange: make(chan struct{}), net: knet.New(link, [6]byte{0x52, 0x54, 0, 0x12, 0x34, 0x56}), netNIC: nic}
+	k := &Kernel{fdChange: make(chan struct{}), net: &netNS{Stack: knet.New(link, [6]byte{0x52, 0x54, 0, 0x12, 0x34, 0x56}), nic: nic}}
+	k.net.k = k
 	t := &Thread{p: &Process{pid: 7}}
 	n, e := k.newNetlink(t, sockRaw, netlinkRoute)
 	if e != 0 {

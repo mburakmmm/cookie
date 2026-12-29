@@ -39,6 +39,7 @@ type socket struct {
 	tcp                *knet.TCPConn
 	udp                *knet.UDPConn
 	ux                 *unixSock
+	net                *netNS
 	ops                sockOps // netlink, AF_PACKET, raw (sockops.go)
 	bindDev            string  // SO_BINDTODEVICE
 	reuse, keepalive   bool
@@ -88,10 +89,15 @@ func sockErrno(err error) int64 {
 }
 
 // Net is the network stack.
-func (k *Kernel) Net() *knet.Stack { return k.net }
+func (k *Kernel) Net() *knet.Stack { return k.net.Stack }
 
 func (k *Kernel) netEvents(s *knet.Stack) {
-	for range s.Changed() {
+	for {
+		select {
+		case <-s.Done():
+			return
+		case <-s.Changed():
+		}
 		k.mu.Lock()
 		k.anyChangedLocked()
 		k.mu.Unlock()
@@ -112,6 +118,7 @@ func (k *Kernel) sockOf(t *Thread, fd int) (*openFile, *socket, int64) {
 func (k *Kernel) installSocket(t *Thread, s *socket, flags int) int64 {
 	pipeIDs++ // one inode number space with pipes (sockfs and pipefs are distinct on Linux; numbers stay unique)
 	s.id = pipeIDs
+	s.net.socks++
 	f := &openFile{k: k, kind: fileSocket, flags: oRDWR | flags&oNonblock, sock: s}
 	return t.p.fds.install(f, flags&sockCloexec != 0)
 }
@@ -119,20 +126,20 @@ func (k *Kernel) installSocket(t *Thread, s *socket, flags int) int64 {
 func (k *Kernel) sysSocket(t *Thread, family, typ, proto int) int64 {
 	flags := typ & (sockNonblock | sockCloexec)
 	typ &^= sockNonblock | sockCloexec
-	s := &socket{family: family, typ: typ, proto: proto}
+	s := &socket{family: family, typ: typ, proto: proto, net: t.netw(k)}
 	switch family {
 	case afInet, afInet6:
 		v6 := family == afInet6
 		switch {
 		case typ == sockStream && (proto == 0 || proto == ipprotoTCP):
 			s.proto = ipprotoTCP
-			if s.tcp = k.net.NewTCP(); v6 {
-				s.tcp = k.net.NewTCP6()
+			if s.tcp = s.net.NewTCP(); v6 {
+				s.tcp = s.net.NewTCP6()
 			}
 		case typ == sockDgram && (proto == 0 || proto == 17):
 			s.proto = 17
-			if s.udp = k.net.NewUDP(); v6 {
-				s.udp = k.net.NewUDP6()
+			if s.udp = s.net.NewUDP(); v6 {
+				s.udp = s.net.NewUDP6()
 			}
 		case typ == sockRaw:
 			r, e := k.newRaw(t, s, proto)
@@ -168,7 +175,7 @@ func (k *Kernel) sysSocket(t *Thread, family, typ, proto int) int64 {
 		}
 		s.ops = h
 	case afPacket:
-		p, e := k.newPacket(t, typ, proto)
+		p, e := k.newPacket(t, s.net, typ, proto)
 		if e != 0 {
 			return e
 		}
@@ -310,7 +317,7 @@ func (k *Kernel) sysBind(t *Thread, fd int, va, n uint64) int64 {
 		return e
 	}
 	if s.ux != nil {
-		return k.unixBind(t, s.ux, va, n)
+		return k.unixBind(t, s.net, s.ux, va, n)
 	}
 	if s.ops != nil {
 		a, e := k.sockAddrBytes(t, va, n)
@@ -326,7 +333,7 @@ func (k *Kernel) sysBind(t *Thread, fd int, va, n uint64) int64 {
 	if e == 1 {
 		return -EAFNOSUPPORT
 	}
-	if a.Port != 0 && a.Port < 1024 && !t.cred.can(capNetBindService) {
+	if a.Port != 0 && a.Port < 1024 && !t.cred.capIn(s.net.owner, capNetBindService) {
 		return -EACCES
 	}
 	if s.tcp != nil {
@@ -403,7 +410,7 @@ func (k *Kernel) sysAccept4(t *Thread, fd int, va, lenVA uint64, flags int) int6
 	if !ok {
 		return e
 	}
-	ns := &socket{family: s.family, typ: sockStream, proto: ipprotoTCP, tcp: c}
+	ns := &socket{net: s.net, family: s.family, typ: sockStream, proto: ipprotoTCP, tcp: c}
 	peer, _ := c.PeerAddr()
 	if e := k.writeAddr(t, va, lenVA, sockaddrFor(s, peer)); e != 0 {
 		c.Close()
@@ -920,11 +927,11 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 		// With one NIC and loopback, eth0 is where every non-loopback
 		// packet goes; the binding is recorded and reported, but traffic
 		// to 127.0.0.0/8 is not excluded from an eth0-bound socket (report).
-		if s.bindDev != "" && !t.cred.can(capNetRaw) {
+		if s.bindDev != "" && !t.cred.capIn(s.net.owner, capNetRaw) {
 			return -EPERM
 		}
 		name := string(trimNul(b))
-		if name != "" && name != "eth0" && name != "lo" || name == "eth0" && !k.netNIC {
+		if name != "" && name != "eth0" && name != "lo" || name == "eth0" && !s.net.nic {
 			return -ENODEV
 		}
 		s.bindDev = name
@@ -1088,6 +1095,14 @@ func (s *socket) ready() uint32 {
 }
 
 func (s *socket) close() {
+	if w := s.net; w != nil {
+		if s.ux != nil && w.abstract[s.ux.path] == s.ux {
+			delete(w.abstract, s.ux.path)
+		}
+		if w.socks--; w.socks == 0 {
+			defer w.k.nsGC()
+		}
+	}
 	switch {
 	case s.tcp != nil:
 		s.tcp.Close()
@@ -1119,12 +1134,12 @@ const (
 	arphrdEther, arphrdLoopback      = 1, 772
 )
 
-func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
+func (k *Kernel) ifIoctl(t *Thread, w *netNS, cmd uint32, arg uint64) int64 {
 	if cmd == siocAddrt || cmd == siocDelrt {
-		return k.routeIoctl(t, cmd, arg)
+		return k.routeIoctl(t, w, cmd, arg)
 	}
 	if cmd == siocGifconf {
-		return k.ifconf(t, arg)
+		return k.ifconf(t, w, arg)
 	}
 	if cmd < 0x8900 || cmd > 0x89ff {
 		return -ENOTTY // not a socket ioctl (TIOCGWINSZ on a socketpair: scp's ssh)
@@ -1134,14 +1149,14 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 		return -EFAULT
 	}
 	name := strings.TrimRight(string(r[:16]), "\x00")
-	ip, mask, gw, up, loUp := k.net.Config()
+	ip, mask, gw, up, loUp := w.Config()
 	_ = gw
 	var isLo bool
 	switch name {
 	case "lo":
 		isLo = true
 	case "eth0":
-		if !k.netNIC {
+		if !w.nic {
 			return -ENODEV
 		}
 	default:
@@ -1153,7 +1168,7 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 		copy(r[20:], a.Bytes())
 	}
 	priv := func() int64 {
-		if !t.cred.can(capNetAdmin) {
+		if !t.cred.capIn(w.owner, capNetAdmin) {
 			return -EPERM
 		}
 		return 0
@@ -1171,7 +1186,7 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 			f = iffBroadcast | iffMulticast
 			if up {
 				f |= iffUp
-				if k.net.Carrier() {
+				if w.Carrier() {
 					f |= iffRunning
 				}
 			}
@@ -1184,10 +1199,10 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 		}
 		on := binary.LittleEndian.Uint16(r[16:])&iffUp != 0
 		if isLo {
-			k.net.SetLoopback(on)
-			k.nl.loAddr = k.nl.loAddr || on // Linux gives lo 127.0.0.1 when it comes up
+			w.SetLoopback(on)
+			w.loAddr = w.loAddr || on // Linux gives lo 127.0.0.1 when it comes up
 		} else {
-			k.net.Configure(ip, mask, knet.Any4, on)
+			w.Configure(ip, mask, knet.Any4, on)
 		}
 		return 0
 	case siocGifaddr:
@@ -1206,7 +1221,7 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 		if isLo {
 			return 0
 		}
-		k.net.Configure(sinAddr(), mask, knet.Any4, up)
+		w.Configure(sinAddr(), mask, knet.Any4, up)
 		return 0
 	case siocGifnetmask:
 		if isLo {
@@ -1219,7 +1234,7 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 			return e
 		}
 		if !isLo {
-			k.net.Configure(ip, sinAddr(), knet.Any4, up)
+			w.Configure(ip, sinAddr(), knet.Any4, up)
 		}
 		return 0
 	case siocGifbrdaddr:
@@ -1248,7 +1263,7 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 			binary.LittleEndian.PutUint16(r[16:], arphrdLoopback)
 		} else {
 			binary.LittleEndian.PutUint16(r[16:], arphrdEther)
-			copy(r[18:], k.net.MAC[:])
+			copy(r[18:], w.MAC[:])
 		}
 	case siocGifindex:
 		clear(r[16:])
@@ -1267,18 +1282,18 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 }
 
 // struct ifconf { int len; char *buf; } listing lo and eth0 with addresses.
-func (k *Kernel) ifconf(t *Thread, arg uint64) int64 {
+func (k *Kernel) ifconf(t *Thread, w *netNS, arg uint64) int64 {
 	var c [16]byte
 	if k.copyInLocked(t.p, arg, c[:]) != nil {
 		return -EFAULT
 	}
-	ip, _, _, _, _ := k.net.Config()
+	ip, _, _, _, _ := w.Config()
 	type ent struct {
 		name string
 		ip   knet.IP
 	}
 	ents := []ent{{"lo", knet.V4(127, 0, 0, 1)}}
-	if k.netNIC && !ip.IsZero() {
+	if w.nic && !ip.IsZero() {
 		ents = append(ents, ent{"eth0", ip})
 	}
 	var out []byte
@@ -1305,8 +1320,8 @@ func (k *Kernel) ifconf(t *Thread, arg uint64) int64 {
 }
 
 // struct rtentry (64-bit): pad, dst@8, gateway@24, genmask@40, flags@56.
-func (k *Kernel) routeIoctl(t *Thread, cmd uint32, arg uint64) int64 {
-	if !t.cred.can(capNetAdmin) {
+func (k *Kernel) routeIoctl(t *Thread, w *netNS, cmd uint32, arg uint64) int64 {
+	if !t.cred.capIn(w.owner, capNetAdmin) {
 		return -EPERM
 	}
 	var r [120]byte
@@ -1319,12 +1334,12 @@ func (k *Kernel) routeIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 	if !dst.IsZero() || flags&rtfGateway == 0 {
 		return -EOPNOTSUPP // only the default route via a gateway is kept
 	}
-	ip, mask, _, up, _ := k.net.Config()
+	ip, mask, _, up, _ := w.Config()
 	if cmd == siocDelrt {
 		gw = knet.Any4
 	} else if ip.IsZero() || gw.IsZero() || !knet.SameNet4(gw, ip, mask) {
 		return -ENETUNREACH
 	}
-	k.net.Configure(ip, mask, gw, up)
+	w.Configure(ip, mask, gw, up)
 	return 0
 }

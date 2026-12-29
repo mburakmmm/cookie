@@ -15,20 +15,20 @@ import (
 // speed and duplex do with EINVAL while the interface is down.
 const netAttrErr = "\x00EINVAL"
 
-func (k *Kernel) sysNet(devices map[string]*inode) *inode {
+func (k *Kernel) sysNet(w *netNS, devices map[string]*inode) *inode {
 	class := map[string]*inode{}
 	link := func(to string) *inode { return k.dynLink(func(*Kernel, *Process) string { return to }) }
 	devices["virtual"] = k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{
-		"lo": k.sysNetDev(1, map[string]*inode{"subsystem": link("../../../../class/net")})})})
+		"lo": k.sysNetDev(w, 1, map[string]*inode{"subsystem": link("../../../../class/net")})})})
 	class["lo"] = link("../../devices/virtual/net/lo")
 	return k.staticDir(class)
 }
 
-func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
+func (k *Kernel) sysNetDev(w *netNS, idx int, ents map[string]*inode) *inode {
 	lo := idx == 1
 	file := func(name, format string, get func(up bool) any) {
 		ents[name] = k.dynFile(func(k *Kernel, _ *Process) string {
-			_, _, _, up, loUp := k.net.Config()
+			_, _, _, up, loUp := w.Config()
 			if lo {
 				up = loUp
 			}
@@ -56,7 +56,7 @@ func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
 	}
 	mac, brd := "00:00:00:00:00:00", "00:00:00:00:00:00"
 	if !lo {
-		m := k.net.MAC
+		m := w.MAC
 		mac, brd = fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]), "ff:ff:ff:ff:ff:ff"
 	}
 	is("address", "%s", mac)
@@ -75,7 +75,7 @@ func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
 	is("uevent", "%s", fmt.Sprintf("INTERFACE=%s\nIFINDEX=%d", pick("lo", "eth0"), idx))
 	nic := func() (speed any, duplex string) { // of the card at the time of the question
 		n := k.activeNIC()
-		if n == nil || n.info.Speed == 0 || !k.net.Carrier() {
+		if n == nil || n.info.Speed == 0 || !w.Carrier() {
 			return -1, "unknown"
 		}
 		return n.info.Speed, n.info.Duplex
@@ -90,7 +90,7 @@ func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
 		if !up {
 			return nil
 		}
-		if !lo && !k.net.Carrier() {
+		if !lo && !w.Carrier() {
 			return 0
 		}
 		return 1
@@ -118,7 +118,7 @@ func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
 		return f
 	})
 	file("operstate", "%s", func(up bool) any {
-		if !up || !lo && !k.net.Carrier() {
+		if !up || !lo && !w.Carrier() {
 			return "down"
 		}
 		return pick("unknown", "up")
@@ -129,7 +129,7 @@ func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
 		"tx_aborted_errors", "tx_bytes", "tx_carrier_errors", "tx_compressed", "tx_dropped", "tx_errors", "tx_fifo_errors",
 		"tx_heartbeat_errors", "tx_packets", "tx_window_errors"} {
 		stats[n] = k.dynFile(func(k *Kernel, _ *Process) string { // what is not counted here is 0
-			eth, l := k.net.Traffic()
+			eth, l := w.Traffic()
 			c := eth
 			if lo {
 				c = l
@@ -146,13 +146,14 @@ func (k *Kernel) sysNetDev(idx int, ents map[string]*inode) *inode {
 func procNetDev(k *Kernel, p *Process) string {
 	s := "Inter-|   Receive                                                |  Transmit\n" +
 		" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+	w := p.netw(k)
 	line := func(name string, c knet.Counters) {
 		s += fmt.Sprintf("%6s: %7d %7d    0 %4d    0     0          0         0 %8d %7d    0    0    0     0       0          0\n",
 			name, c.RxBytes, c.RxPackets, c.RxDropped, c.TxBytes, c.TxPackets)
 	}
-	eth, lo := k.net.Traffic()
+	eth, lo := w.Traffic()
 	line("lo", lo)
-	if k.netNIC {
+	if w.nic {
 		line("eth0", eth)
 	}
 	return s

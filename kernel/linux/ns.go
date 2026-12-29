@@ -542,6 +542,9 @@ func (k *Kernel) nsGC() {
 			case *netNS:
 				b = &n.nsBase
 			}
+			if n, ok := o.(*netNS); ok && n.socks > 0 {
+				continue
+			}
 			if used[o] || b.node != nil && b.node.openCount > 0 {
 				continue
 			}
@@ -551,7 +554,7 @@ func (k *Kernel) nsGC() {
 				k.dropMntNS(n)
 				again = true
 			case *netNS:
-				n.close()
+				n.Close()
 			}
 		}
 	}

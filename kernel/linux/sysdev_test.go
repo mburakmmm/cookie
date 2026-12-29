@@ -10,7 +10,7 @@ import (
 
 func TestDevices(t *testing.T) {
 	k, th := testKernel(t)
-	root := k.sysRoot()
+	root := k.sysRoot(k.net)
 	k.mounts = append(k.mounts, &mount{fstype: "sysfs", root: root})
 	n, e := k.newNetlink(th, sockDgram, netlinkUevent)
 	if e != 0 || n.bind(th, []byte{afNetlink, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0}) != 0 {
@@ -44,7 +44,7 @@ func TestDevices(t *testing.T) {
 	if l := told(); len(l) != 3 || l[0] != "add@/devices/pci0000:00/0000:00:03.0/usb1/1-3" || l[2] != "add@/"+disk {
 		t.Errorf("told %q", l)
 	}
-	for _, r := range []*inode{root, k.sysRoot()} { // the live one and a new one
+	for _, r := range []*inode{root, k.sysRoot(k.net)} { // the live one and a new one
 		for p, want := range map[string]string{disk + "/size": "2048\n", disk + "/removable": "1\n", disk + "/ro": "0\n", disk + "/dev": "8:0\n"} {
 			if i := at(r, p); i == nil || i.gen(k, nil) != want {
 				t.Errorf("%s: %v", p, i)
@@ -89,8 +89,8 @@ func TestDevices(t *testing.T) {
 func TestDevicesNIC(t *testing.T) {
 	for _, first := range []string{"device", "card"} { // what goes first
 		k, _ := testKernel(t)
-		k.net = knet.New(&nopLink{}, [6]byte{})
-		root := k.sysRoot()
+		k.net = &netNS{k: k, Stack: knet.New(&nopLink{}, [6]byte{})}
+		root := k.sysRoot(k.net)
 		k.mounts = append(k.mounts, &mount{fstype: "sysfs", root: root})
 		hub := []string{"pci0000:00", "0000:00:03.0", "usb1"}
 		dev := append(slices.Clone(hub), "1-3")
@@ -100,7 +100,7 @@ func TestDevicesNIC(t *testing.T) {
 		k.AddDevice(SysDevice{Path: itf, Bus: "usb", Attrs: map[string]string{"own": "1"}})
 		n := k.AddNIC(&nopLink{}, [6]byte{2, 0, 0, 0, 0, 1}, NICInfo{Path: itf, Attrs: map[string]string{"own": "2", "more": "3"}})
 		at := "devices/" + strings.Join(itf, "/")
-		for _, r := range []*inode{root, k.sysRoot()} {
+		for _, r := range []*inode{root, k.sysRoot(k.net)} {
 			if sysAt(r, at+"/net/eth0/address") == nil || sysAt(r, "class/net/eth0") == nil || sysAt(r, at+"/more") == nil || sysAt(r, at+"/own").gen(k, nil) != "1\n" {
 				t.Error("the card is not where it belongs")
 			}

@@ -84,14 +84,12 @@ type Kernel struct {
 	hcis        []*hciDev
 	sleep       sleep
 	asleep      atomic.Bool
-	efi         EFIVars // its variable store (nil: no runtime services; efivarfs.go)
-	net         *knet.Stack
-	netNIC      bool
+	efi         EFIVars           // its variable store (nil: no runtime services; efivarfs.go)
+	net         *netNS            // the first (nil in an nsSet)
 	nics        []*NIC            // the first is eth0
 	drivers     map[string]string // those in use, and their versions (drivers.go)
 	sysDevs     []*SysDevice      // sysdev.go: what is below comes later
 	ueventSeq   uint64
-	abstract    map[string]*unixSock
 	unixBound   map[*inode]*unixSock
 	uts         utsNS
 	firstNS     [8]nsBase // those of the first namespaces, by kind (ns.go)
@@ -136,9 +134,9 @@ func New(console io.Writer, log io.Writer) *Kernel {
 	k.mountAt = map[mkey]*mount{}
 	k.waitq = sync.NewCond(&k.mu)
 	k.console = newTTY(k, console)
-	k.net = knet.New(nil, [6]byte{}) // loopback only; AddNIC gives it a card
-	k.abstract, k.unixBound = map[string]*unixSock{}, map[*inode]*unixSock{}
-	go k.netEvents(k.net)
+	k.net = &netNS{k: k, Stack: knet.New(nil, [6]byte{}), abstract: map[string]*unixSock{}} // loopback only; AddNIC gives it a card
+	k.unixBound = map[*inode]*unixSock{}
+	go k.netEvents(k.net.Stack)
 	go k.dispatch()
 	go k.readInput(k.stdin)
 	k.wbEvery, k.wbSet = defaultWriteback, make(chan int, 1)

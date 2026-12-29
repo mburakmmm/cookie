@@ -85,9 +85,9 @@ func (k *Kernel) readSockaddrUn(t *Thread, va, n uint64) (string, int64) {
 	return string(p), 0
 }
 
-func (k *Kernel) unixLookup(t *Thread, path string) (*unixSock, int64) {
+func (k *Kernel) unixLookup(t *Thread, w *netNS, path string) (*unixSock, int64) {
 	if strings.HasPrefix(path, "@") {
-		u := k.abstract[path]
+		u := w.abstract[path]
 		if u == nil {
 			return nil, -ECONNREFUSED
 		}
@@ -110,7 +110,7 @@ func (k *Kernel) unixLookup(t *Thread, path string) (*unixSock, int64) {
 	return u, 0
 }
 
-func (k *Kernel) unixBind(t *Thread, u *unixSock, va, n uint64) int64 {
+func (k *Kernel) unixBind(t *Thread, w *netNS, u *unixSock, va, n uint64) int64 {
 	path, e := k.readSockaddrUn(t, va, n)
 	if e != 0 {
 		return e
@@ -119,10 +119,10 @@ func (k *Kernel) unixBind(t *Thread, u *unixSock, va, n uint64) int64 {
 		return -EINVAL
 	}
 	if strings.HasPrefix(path, "@") {
-		if k.abstract[path] != nil {
+		if w.abstract[path] != nil {
 			return -EADDRINUSE
 		}
-		k.abstract[path] = u
+		w.abstract[path] = u
 		u.path = path
 		return 0
 	}
@@ -162,7 +162,7 @@ func (k *Kernel) unixConnect(t *Thread, s *socket, va, n uint64) int64 {
 	if e != 0 {
 		return e
 	}
-	srv, e := k.unixLookup(t, path)
+	srv, e := k.unixLookup(t, s.net, path)
 	if e != 0 {
 		return e
 	}
@@ -204,7 +204,7 @@ func (k *Kernel) unixAccept(t *Thread, f *openFile, s *socket, va, lenVA uint64,
 	if e := k.writeAddr(t, va, lenVA, sockaddrUn(c.peer.path)); e != 0 {
 		return e
 	}
-	return k.installSocket(t, &socket{family: afUnix, typ: sockStream, ux: c}, flags)
+	return k.installSocket(t, &socket{net: s.net, family: afUnix, typ: sockStream, ux: c}, flags)
 }
 
 func (k *Kernel) unixSend(t *Thread, f *openFile, s *socket, b []byte, nonblock bool, to string, flags int) int64 {
@@ -216,7 +216,7 @@ func (k *Kernel) unixSend(t *Thread, f *openFile, s *socket, b []byte, nonblock 
 		dst := u.peer
 		if to != "" {
 			var e int64
-			if dst, e = k.unixLookup(t, to); e != 0 {
+			if dst, e = k.unixLookup(t, s.net, to); e != 0 {
 				return e
 			}
 		}
@@ -415,11 +415,11 @@ func (k *Kernel) sysSocketpair(t *Thread, family, typ, proto int, sv uint64) int
 	a := &unixSock{typ: typ, connected: true, peerCred: credOf(t)}
 	b := &unixSock{typ: typ, connected: true, peer: a, peerCred: credOf(t)}
 	a.peer = b
-	fa := k.installSocket(t, &socket{family: afUnix, typ: typ, ux: a}, flags)
+	fa := k.installSocket(t, &socket{net: t.netw(k), family: afUnix, typ: typ, ux: a}, flags)
 	if fa < 0 {
 		return fa
 	}
-	fb := k.installSocket(t, &socket{family: afUnix, typ: typ, ux: b}, flags)
+	fb := k.installSocket(t, &socket{net: t.netw(k), family: afUnix, typ: typ, ux: b}, flags)
 	if fb < 0 {
 		t.p.fds.close(int(fa))
 		return fb

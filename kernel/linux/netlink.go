@@ -57,6 +57,7 @@ const (
 
 type netlinkSock struct {
 	k      *Kernel
+	net    *netNS
 	proto  int
 	portID uint32
 	groups uint32
@@ -68,8 +69,6 @@ type netlinkSock struct {
 // nlNet is the kernel-side netlink state the stack does not keep.
 type nlNet struct {
 	socks    []*netlinkSock
-	loAddr   bool   // 127.0.0.1/8 on lo (added, or lo brought up: as Linux)
-	gwMetric uint32 // RTA_PRIORITY of the default route
 	nextPort uint32
 	wiphys   uint32 // Wi-Fi cards so far
 }
@@ -81,7 +80,7 @@ func (k *Kernel) newNetlink(t *Thread, typ, proto int) (*netlinkSock, int64) {
 	if proto != netlinkRoute && proto != netlinkGeneric && proto != netlinkUevent {
 		return nil, -EPROTONOSUPPORT // (no audit...)
 	}
-	n := &netlinkSock{k: k, proto: proto}
+	n := &netlinkSock{k: k, net: t.netw(k), proto: proto}
 	k.nl.socks = append(k.nl.socks, n)
 	return n, 0
 }
@@ -92,7 +91,7 @@ func (n *netlinkSock) autobind(pid int) {
 	}
 	used := func(id uint32) bool {
 		for _, o := range n.k.nl.socks {
-			if o.portID == id && o.proto == n.proto {
+			if o.portID == id && o.proto == n.proto && o.net == n.net {
 				return true
 			}
 		}
@@ -305,15 +304,15 @@ func (k *Kernel) nlErr(n *netlinkSock, req []byte, errno int64) {
 
 // --- the model ---
 
-func (k *Kernel) nlLinks() []int {
-	if k.netNIC {
+func (w *netNS) nlLinks() []int {
+	if w.nic {
 		return []int{1, 2}
 	}
 	return []int{1}
 }
 
-func (k *Kernel) nlLinkMsg(typ uint16, flags uint16, seq, pid uint32, idx int) []byte {
-	_, _, _, up, loUp := k.net.Config()
+func (w *netNS) nlLinkMsg(typ uint16, flags uint16, seq, pid uint32, idx int) []byte {
+	_, _, _, up, loUp := w.Config()
 	body := make([]byte, 16)
 	var name string
 	var iff uint32
@@ -327,11 +326,11 @@ func (k *Kernel) nlLinkMsg(typ uint16, flags uint16, seq, pid uint32, idx int) [
 			oper = ifOperUnknown
 		}
 	} else {
-		name, iff, hw = "eth0", iffBroadcast|iffMulticast, k.net.MAC[:]
+		name, iff, hw = "eth0", iffBroadcast|iffMulticast, w.MAC[:]
 		binary.LittleEndian.PutUint16(body[2:], arphrdEther)
 		if up {
 			iff |= iffUp
-			if k.net.Carrier() {
+			if w.Carrier() {
 				iff |= iffRunning | iffLowerUp
 				oper = ifOperUp
 			}
@@ -360,13 +359,13 @@ type nlAddr struct {
 	prefix int
 }
 
-func (k *Kernel) nlAddrs() []nlAddr {
-	ip, mask, _, _, loUp := k.net.Config()
+func (w *netNS) nlAddrs() []nlAddr {
+	ip, mask, _, _, loUp := w.Config()
 	var r []nlAddr
-	if k.nl.loAddr || loUp {
+	if w.loAddr || loUp {
 		r = append(r, nlAddr{1, knet.V4(127, 0, 0, 1), 8})
 	}
-	if k.netNIC && !ip.IsZero() {
+	if w.nic && !ip.IsZero() {
 		r = append(r, nlAddr{2, ip, maskLen(mask)})
 	}
 	return r
@@ -381,7 +380,7 @@ func lenMask(n int) knet.IP {
 	return knet.FromU32(^uint32(0) << (32 - n))
 }
 
-func (k *Kernel) nlAddrMsg(typ, flags uint16, seq, pid uint32, a nlAddr) []byte {
+func (w *netNS) nlAddrMsg(typ, flags uint16, seq, pid uint32, a nlAddr) []byte {
 	body := make([]byte, 8)
 	body[0], body[1] = afInet, byte(a.prefix)
 	body[2] = 0x80 // IFA_F_PERMANENT
@@ -413,21 +412,21 @@ type nlRoute struct {
 	hasPrio bool
 }
 
-func (k *Kernel) nlRoutes() []nlRoute {
-	ip, mask, gw, up, _ := k.net.Config()
-	if !k.netNIC || !up || ip.IsZero() {
+func (w *netNS) nlRoutes() []nlRoute {
+	ip, mask, gw, up, _ := w.Config()
+	if !w.nic || !up || ip.IsZero() {
 		return nil
 	}
 	var r []nlRoute
 	if !gw.IsZero() {
-		r = append(r, nlRoute{gw: gw, proto: rtprotBoot, scope: rtScopeUniverse, metric: k.nl.gwMetric, hasPrio: k.nl.gwMetric != 0})
+		r = append(r, nlRoute{gw: gw, proto: rtprotBoot, scope: rtScopeUniverse, metric: w.gwMetric, hasPrio: w.gwMetric != 0})
 	}
 	net := knet.FromU32(ip.U32() & mask.U32())
 	r = append(r, nlRoute{dst: net, dstLen: maskLen(mask), src: ip, proto: rtprotKernel, scope: rtScopeLink})
 	return r
 }
 
-func (k *Kernel) nlRouteMsg(typ, flags uint16, seq, pid uint32, rt nlRoute) []byte {
+func (w *netNS) nlRouteMsg(typ, flags uint16, seq, pid uint32, rt nlRoute) []byte {
 	body := make([]byte, 12)
 	body[0], body[1], body[4], body[5], body[6], body[7] = afInet, byte(rt.dstLen), rtTableMain, rt.proto, rt.scope, rtnUnicast
 	m := newNlMsg(typ, flags, seq, pid, body)
@@ -449,9 +448,9 @@ func (k *Kernel) nlRouteMsg(typ, flags uint16, seq, pid uint32, rt nlRoute) []by
 }
 
 // nlNotify sends a change to the sockets in group.
-func (k *Kernel) nlNotify(group uint32, msg func(seq, pid uint32) []byte) {
-	for _, s := range k.nl.socks {
-		if s.proto == netlinkRoute && s.groups&group != 0 {
+func (w *netNS) nlNotify(group uint32, msg func(seq, pid uint32) []byte) {
+	for _, s := range w.k.nl.socks {
+		if s.net == w && s.proto == netlinkRoute && s.groups&group != 0 {
 			s.put(msg(0, 0))
 		}
 	}
@@ -460,6 +459,7 @@ func (k *Kernel) nlNotify(group uint32, msg func(seq, pid uint32) []byte) {
 // --- requests ---
 
 func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
+	w := n.net
 	typ := binary.LittleEndian.Uint16(req[4:])
 	flags := binary.LittleEndian.Uint16(req[6:])
 	seq := le32(req[8:])
@@ -490,7 +490,7 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 	switch typ {
 	case rtmGetlink, rtmGetaddr, rtmGetroute:
 	default:
-		if !t.cred.can(capNetAdmin) {
+		if !t.cred.capIn(w.owner, capNetAdmin) {
 			result(-EPERM)
 			return
 		}
@@ -499,18 +499,18 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 	case rtmGetlink:
 		var msgs [][]byte
 		if dump {
-			for _, i := range k.nlLinks() {
-				msgs = append(msgs, k.nlLinkMsg(rtmNewlink, nlmFMulti, seq, pid, i))
+			for _, i := range w.nlLinks() {
+				msgs = append(msgs, w.nlLinkMsg(rtmNewlink, nlmFMulti, seq, pid, i))
 			}
 			reply(msgs...)
 			return
 		}
-		idx, e := k.nlLinkIndex(body)
+		idx, e := w.nlLinkIndex(body)
 		if e != 0 {
 			result(e)
 			return
 		}
-		reply(k.nlLinkMsg(rtmNewlink, 0, seq, pid, idx))
+		reply(w.nlLinkMsg(rtmNewlink, 0, seq, pid, idx))
 	case rtmGetaddr:
 		if !dump {
 			result(-EOPNOTSUPP)
@@ -522,12 +522,12 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 		}
 		var msgs [][]byte
 		if fam == 0 || fam == afInet {
-			for _, a := range k.nlAddrs() {
-				msgs = append(msgs, k.nlAddrMsg(rtmNewaddr, nlmFMulti, seq, pid, a))
+			for _, a := range w.nlAddrs() {
+				msgs = append(msgs, w.nlAddrMsg(rtmNewaddr, nlmFMulti, seq, pid, a))
 			}
 		}
 		if fam == 0 || fam == afInet6 {
-			for _, a := range k.nlAddrs6() {
+			for _, a := range w.nlAddrs6() {
 				msgs = append(msgs, nlAddr6Msg(rtmNewaddr, nlmFMulti, seq, pid, a))
 			}
 		}
@@ -543,22 +543,22 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 		}
 		var msgs [][]byte
 		if fam == 0 || fam == afInet {
-			for _, r := range k.nlRoutes() {
-				msgs = append(msgs, k.nlRouteMsg(rtmNewroute, nlmFMulti, seq, pid, r))
+			for _, r := range w.nlRoutes() {
+				msgs = append(msgs, w.nlRouteMsg(rtmNewroute, nlmFMulti, seq, pid, r))
 			}
 		}
 		if fam == 0 || fam == afInet6 {
-			for _, r := range k.nlRoutes6() {
+			for _, r := range w.nlRoutes6() {
 				msgs = append(msgs, nlRoute6Msg(rtmNewroute, nlmFMulti, seq, pid, r))
 			}
 		}
 		reply(msgs...)
 	case rtmNewlink, rtmSetlink:
-		result(k.nlSetLink(body))
+		result(w.nlSetLink(body))
 	case rtmNewaddr, rtmDeladdr:
-		result(k.nlChangeAddr(typ == rtmNewaddr, flags, body))
+		result(w.nlChangeAddr(typ == rtmNewaddr, flags, body))
 	case rtmNewroute, rtmDelroute:
-		result(k.nlChangeRoute(typ == rtmNewroute, flags, body))
+		result(w.nlChangeRoute(typ == rtmNewroute, flags, body))
 	case rtmDellink:
 		result(-EOPNOTSUPP)
 	default:
@@ -566,7 +566,7 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 	}
 }
 
-func (k *Kernel) nlLinkIndex(body []byte) (int, int64) {
+func (w *netNS) nlLinkIndex(body []byte) (int, int64) {
 	if len(body) < 16 {
 		return 0, -EINVAL
 	}
@@ -581,7 +581,7 @@ func (k *Kernel) nlLinkIndex(body []byte) (int, int64) {
 			return 0, -ENODEV
 		}
 	}
-	if idx != 1 && !(idx == 2 && k.netNIC) {
+	if idx != 1 && !(idx == 2 && w.nic) {
 		return 0, -ENODEV
 	}
 	return idx, 0
@@ -597,8 +597,8 @@ func trimNul(b []byte) []byte {
 }
 
 // nlSetLink: "ip link set DEV up|down" (IFF_UP in ifi_change).
-func (k *Kernel) nlSetLink(body []byte) int64 {
-	idx, e := k.nlLinkIndex(body)
+func (w *netNS) nlSetLink(body []byte) int64 {
+	idx, e := w.nlLinkIndex(body)
 	if e != 0 {
 		return e
 	}
@@ -628,25 +628,25 @@ func (k *Kernel) nlSetLink(body []byte) int64 {
 	}
 	on := iff&iffUp != 0
 	if idx == 1 {
-		_, _, _, _, was := k.net.Config()
-		k.net.SetLoopback(on)
+		_, _, _, _, was := w.Config()
+		w.SetLoopback(on)
 		if on {
-			k.nl.loAddr = true // Linux gives lo 127.0.0.1 when it comes up
+			w.loAddr = true // Linux gives lo 127.0.0.1 when it comes up
 		}
 		if was != on {
-			k.nlNotify(rtmgrpLink, func(s, p uint32) []byte { return k.nlLinkMsg(rtmNewlink, 0, s, p, 1) })
+			w.nlNotify(rtmgrpLink, func(s, p uint32) []byte { return w.nlLinkMsg(rtmNewlink, 0, s, p, 1) })
 		}
 		return 0
 	}
-	_, _, _, was, _ := k.net.Config()
-	k.net.SetUp(on)
+	_, _, _, was, _ := w.Config()
+	w.SetUp(on)
 	if was != on {
-		k.nlNotify(rtmgrpLink, func(s, p uint32) []byte { return k.nlLinkMsg(rtmNewlink, 0, s, p, 2) })
+		w.nlNotify(rtmgrpLink, func(s, p uint32) []byte { return w.nlLinkMsg(rtmNewlink, 0, s, p, 2) })
 	}
 	return 0
 }
 
-func (k *Kernel) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
+func (w *netNS) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
 	if len(body) < 8 {
 		return -EINVAL
 	}
@@ -668,28 +668,28 @@ func (k *Kernel) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
 			return -EOPNOTSUPP
 		}
 	}
-	cur, mask, _, _, _ := k.net.Config()
+	cur, mask, _, _, _ := w.Config()
 	switch {
 	case idx == 1:
 		if ip != knet.V4(127, 0, 0, 1) || prefix != 8 {
 			return -EOPNOTSUPP // lo carries 127.0.0.1/8 only
 		}
 		if add {
-			if k.nl.loAddr && flags&nlmFExcl != 0 {
+			if w.loAddr && flags&nlmFExcl != 0 {
 				return -EEXIST
 			}
-			k.nl.loAddr = true
+			w.loAddr = true
 		} else {
-			if !k.nl.loAddr {
+			if !w.loAddr {
 				return -EADDRNOTAVAIL
 			}
-			k.nl.loAddr = false
+			w.loAddr = false
 		}
-		k.nlNotify(rtmgrpIPv4Ifaddr, func(s, p uint32) []byte {
-			return k.nlAddrMsg(map[bool]uint16{true: rtmNewaddr, false: rtmDeladdr}[add], 0, s, p, nlAddr{1, ip, 8})
+		w.nlNotify(rtmgrpIPv4Ifaddr, func(s, p uint32) []byte {
+			return w.nlAddrMsg(map[bool]uint16{true: rtmNewaddr, false: rtmDeladdr}[add], 0, s, p, nlAddr{1, ip, 8})
 		})
 		return 0
-	case idx == 2 && k.netNIC:
+	case idx == 2 && w.nic:
 	default:
 		return -ENODEV
 	}
@@ -706,21 +706,21 @@ func (k *Kernel) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
 		if prefix == 0 {
 			prefix = 32
 		}
-		k.net.SetAddr(ip, lenMask(prefix))
+		w.SetAddr(ip, lenMask(prefix))
 	} else {
 		if cur.IsZero() || cur != ip {
 			return -EADDRNOTAVAIL
 		}
-		k.net.SetAddr(knet.Any4, knet.Any4)
-		k.net.SetGateway(knet.Any4) // its routes go with it, as Linux
+		w.SetAddr(knet.Any4, knet.Any4)
+		w.SetGateway(knet.Any4) // its routes go with it, as Linux
 	}
-	k.nlNotify(rtmgrpIPv4Ifaddr, func(s, p uint32) []byte {
-		return k.nlAddrMsg(map[bool]uint16{true: rtmNewaddr, false: rtmDeladdr}[add], 0, s, p, nlAddr{2, ip, prefix})
+	w.nlNotify(rtmgrpIPv4Ifaddr, func(s, p uint32) []byte {
+		return w.nlAddrMsg(map[bool]uint16{true: rtmNewaddr, false: rtmDeladdr}[add], 0, s, p, nlAddr{2, ip, prefix})
 	})
 	return 0
 }
 
-func (k *Kernel) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
+func (w *netNS) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
 	if len(body) < 12 {
 		return -EINVAL
 	}
@@ -738,7 +738,7 @@ func (k *Kernel) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
 	if o, ok := at[rtaOif]; ok && (len(o) < 4 || le32(o) != 2) {
 		return -EOPNOTSUPP
 	}
-	ip, mask, gw, _, _ := k.net.Config()
+	ip, mask, gw, _, _ := w.Config()
 	if dstLen != 0 {
 		// The connected subnet exists while eth0 has its address.
 		d := at[rtaDst]
@@ -770,11 +770,11 @@ func (k *Kernel) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
 		if !knet.SameNet4(nw, ip, mask) {
 			return -ENETUNREACH
 		}
-		k.nl.gwMetric = 0
+		w.gwMetric = 0
 		if p := at[rtaPriority]; len(p) >= 4 {
-			k.nl.gwMetric = le32(p)
+			w.gwMetric = le32(p)
 		}
-		k.net.SetGateway(nw)
+		w.SetGateway(nw)
 	} else {
 		if gw.IsZero() {
 			return -ESRCH
@@ -782,14 +782,14 @@ func (k *Kernel) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
 		if g := at[rtaGateway]; len(g) == 4 && knet.From4(g) != gw {
 			return -ESRCH
 		}
-		k.net.SetGateway(knet.Any4)
+		w.SetGateway(knet.Any4)
 	}
-	r := nlRoute{gw: gw, proto: rtprotBoot, metric: k.nl.gwMetric, hasPrio: k.nl.gwMetric != 0}
+	r := nlRoute{gw: gw, proto: rtprotBoot, metric: w.gwMetric, hasPrio: w.gwMetric != 0}
 	if add {
 		r.gw = knet.From4(at[rtaGateway]) // checked above: 4 bytes
 	}
-	k.nlNotify(rtmgrpIPv4Route, func(s, p uint32) []byte {
-		return k.nlRouteMsg(map[bool]uint16{true: rtmNewroute, false: rtmDelroute}[add], 0, s, p, r)
+	w.nlNotify(rtmgrpIPv4Route, func(s, p uint32) []byte {
+		return w.nlRouteMsg(map[bool]uint16{true: rtmNewroute, false: rtmDelroute}[add], 0, s, p, r)
 	})
 	return 0
 }

@@ -3,6 +3,7 @@ package net
 import (
 	"crypto/rand"
 	"encoding/binary"
+	"slices"
 	"time"
 )
 
@@ -56,6 +57,7 @@ type TCPConn struct {
 	local  Addr
 	remote Addr
 	bound  bool
+	reuse  bool  // SO_REUSEADDR when it was bound
 	err    error // pending socket error (SO_ERROR), reported once
 
 	// listening
@@ -191,7 +193,7 @@ func (s *Stack) NewTCP() *TCPConn { return &TCPConn{s: s, state: stClosed, mss: 
 func (s *Stack) NewTCP6() *TCPConn { c := s.NewTCP(); c.V6 = true; return c }
 
 func (s *Stack) tcpPortUsed(p uint16) bool {
-	if len(s.listen[p]) > 0 {
+	if len(s.binds[p]) > 0 {
 		return true
 	}
 	for k := range s.tcp {
@@ -223,20 +225,21 @@ func (c *TCPConn) bindLocked(a Addr, reuse bool) error {
 		}
 		a.Port = p
 	} else {
-		for _, l := range s.listen[a.Port] {
-			if overlap(l.local.IP, l.V6Only, a.IP, c.V6Only) {
+		// (inet_csk_bind_conflict: only sockets that all say SO_REUSEADDR
+		// share, and with none that listens)
+		for _, o := range s.binds[a.Port] {
+			if (!reuse || !o.reuse || o.state == stListen) && overlap(o.local.IP, o.V6Only, a.IP, c.V6Only) {
 				return ErrAddrInUse
 			}
 		}
-		if !reuse {
-			for k, o := range s.tcp {
-				if k.lport == a.Port && o.state != stTimeWait {
-					return ErrAddrInUse
-				}
+		for k, o := range s.tcp {
+			if k.lport == a.Port && o.state != stTimeWait && !(reuse && o.reuse) && overlap(o.local.IP, o.V6Only, a.IP, c.V6Only) {
+				return ErrAddrInUse
 			}
 		}
 	}
-	c.local, c.bound = a, true
+	c.local, c.bound, c.reuse = a, true, reuse
+	s.binds[a.Port] = append(s.binds[a.Port], c)
 	return nil
 }
 
@@ -265,6 +268,11 @@ func (c *TCPConn) Listen(backlog int) error {
 	}
 	c.backlog = backlog
 	if c.state != stListen {
+		for _, l := range s.listen[c.local.Port] {
+			if overlap(l.local.IP, l.V6Only, c.local.IP, c.V6Only) {
+				return ErrAddrInUse
+			}
+		}
 		c.state = stListen
 		s.listen[c.local.Port] = append(s.listen[c.local.Port], c)
 	}
@@ -478,6 +486,11 @@ func (c *TCPConn) Close() {
 	s.mu.Lock()
 	defer s.unlock()
 	c.closed = true
+	if l := slices.DeleteFunc(s.binds[c.local.Port], func(o *TCPConn) bool { return o == c }); len(l) > 0 {
+		s.binds[c.local.Port] = l
+	} else {
+		delete(s.binds, c.local.Port)
+	}
 	switch c.state {
 	case stListen:
 		l := s.listen[c.local.Port]
@@ -809,7 +822,7 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 			if len(l.pending)+len(l.ready) >= l.backlog {
 				return // backlog full: the peer retries
 			}
-			n := &TCPConn{s: s, state: stSynRcvd, local: Addr{IP: dst, Port: dp}, remote: Addr{IP: src, Port: sp}, bound: true,
+			n := &TCPConn{s: s, state: stSynRcvd, local: Addr{IP: dst, Port: dp}, remote: Addr{IP: src, Port: sp}, bound: true, reuse: l.reuse,
 				parent: l, rto: rtoInit, irs: seq, rcvNxt: seq + 1, sndWnd: wnd, V6: l.V6, V6Only: l.V6Only}
 			n.mss = min(max(mss, 64), n.maxMSS())
 			n.setScale(scale)

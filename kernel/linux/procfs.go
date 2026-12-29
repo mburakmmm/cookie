@@ -233,7 +233,7 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 	case "proc":
 		root = k.procRoot(t.p.pidNS)
 	case "sysfs":
-		root = k.sysRoot()
+		root = k.sysRoot(t.netw(k))
 	case "efivarfs":
 		if root, e = k.mountEfivarfs(); e != 0 {
 			return e
@@ -1186,7 +1186,7 @@ func procVersion() string {
 // sysfs (read-only subset)
 // ---------------------------------------------------------------------------
 
-func (k *Kernel) sysRoot() *inode {
+func (k *Kernel) sysRoot(w *netNS) *inode {
 	online := func(*Kernel, *Process) string { return fmt.Sprintf("0-%d\n", runtime.NumCPU()-1) }
 	if runtime.NumCPU() == 1 {
 		online = func(*Kernel, *Process) string { return "0\n" }
@@ -1194,7 +1194,7 @@ func (k *Kernel) sysRoot() *inode {
 	cpu := k.staticDir(map[string]*inode{"online": k.dynFile(online, 0444), "possible": k.dynFile(online, 0444)})
 	thp := k.staticDir(map[string]*inode{"enabled": k.dynFile(func(*Kernel, *Process) string { return "always madvise [never]\n" }, 0444)})
 	devices := map[string]*inode{"system": k.staticDir(map[string]*inode{"cpu": cpu})}
-	class := k.staticDir(map[string]*inode{"net": k.sysNet(devices)})
+	class := k.staticDir(map[string]*inode{"net": k.sysNet(w, devices)})
 	root := k.staticDir(map[string]*inode{
 		"devices":  k.staticDir(devices),
 		"class":    class,
@@ -1203,6 +1203,7 @@ func (k *Kernel) sysRoot() *inode {
 		"module":   k.sysModules(),
 		"power":    k.sysPower(),
 	})
+	root.nsObj = w
 	root.parent = root
 	k.sysDevices(root)
 	return root
@@ -1317,10 +1318,11 @@ func (k *Kernel) RemoveDisk(d BlockDevice) {
 // /proc/net/route: the default route and the local subnet (hex, host order).
 func procNetRoute(k *Kernel, p *Process) string {
 	s := "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
-	if !k.netNIC {
+	w := p.netw(k)
+	if !w.nic {
 		return s
 	}
-	ip, mask, gw, up, _ := k.net.Config()
+	ip, mask, gw, up, _ := w.Config()
 	if !up || ip.IsZero() {
 		return s
 	}
