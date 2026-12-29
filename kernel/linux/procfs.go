@@ -66,6 +66,18 @@ func (k *Kernel) sysctl(gen func(k *Kernel, p *Process) string, set func(k *Kern
 	return i
 }
 
+// numFile is a sysctl that is a number (proc_dointvec_minmax from 0).
+func (k *Kernel) numFile(v *int) *inode {
+	return k.sysctl(func(*Kernel, *Process) string { return fmt.Sprintln(*v) }, func(k *Kernel, _ *Thread, b []byte) int64 {
+		n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 0, 32)
+		if err != nil || n < 0 {
+			return -EINVAL
+		}
+		*v = int(n)
+		return int64(len(b))
+	})
+}
+
 func (k *Kernel) dynLink(target func(k *Kernel, p *Process) string) *inode {
 	i := k.fs.newInode(sIFLNK|0777, 0, 0)
 	i.genLink, i.synth = target, true
@@ -722,8 +734,11 @@ func (k *Kernel) procRoot(ns *pidNS) *inode {
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444),
 				"file-max":      k.dynFile(func(*Kernel, *Process) string { return "9223372036854775807\n" }, 0444),
+				"inotify":       k.staticDir(map[string]*inode{"max_queued_events": k.numFile(&inMaxQueued), "max_user_instances": k.numFile(&inMaxInstances), "max_user_watches": k.numFile(&inMaxWatches)}),
 				"nr_open":       k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", maxFDs) }, 0444),
 				"pipe-max-size": k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", pipeSize) }, 0444)}),
+			"net": k.staticDir(map[string]*inode{"unix": k.staticDir(map[string]*inode{"max_dgram_qlen": k.numFile(&dgramQueue)}),
+				"core": k.staticDir(map[string]*inode{"somaxconn": k.numFile(&somaxconn)})}),
 			// 1: memory is given out on first use and never refused beforehand.
 			"vm": k.staticDir(map[string]*inode{"overcommit_memory": k.dynFile(func(*Kernel, *Process) string { return "1\n" }, 0444),
 				"dirty_writeback_centisecs": k.sysctl(func(k *Kernel, p *Process) string { return fmt.Sprintln(k.wbEvery) }, setWriteback)}),
@@ -945,6 +960,8 @@ func (k *Kernel) fdTarget(o *Process, f *openFile) string {
 		return "anon_inode:[signalfd]"
 	case filePidfd:
 		return "anon_inode:[pidfd]"
+	case fileInotify:
+		return "anon_inode:inotify"
 	case fileNotify:
 		return "anon_inode:seccomp notify"
 	case fileSocket:

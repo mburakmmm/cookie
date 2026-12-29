@@ -25,6 +25,13 @@ func (k *Kernel) newPidNS(parent *pidNS, b nsBase) *pidNS {
 	return &pidNS{nsBase: b, parent: parent, depth: parent.level() + 1, in: map[int]int{}, out: map[int]int{}}
 }
 
+func (n *pidNS) ownerNS() *userNS {
+	if n == nil {
+		return nil
+	}
+	return n.owner
+}
+
 func (n *pidNS) level() int {
 	if n == nil {
 		return 0

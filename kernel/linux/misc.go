@@ -132,6 +132,16 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 		return 0
 	}
 	switch e.f.kind {
+	case fileInotify:
+		if cmd != fionread {
+			return -ENOTTY
+		}
+		var b [4]byte
+		put32(b[:], uint32(e.f.in.bytes()))
+		if k.copyOutLocked(t.p, arg, b[:]) != nil {
+			return -EFAULT
+		}
+		return 0
 	case fileSocket:
 		if cmd == fionread {
 			var b [4]byte
@@ -150,6 +160,10 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 				}
 				if s.ux.typ == sockStream {
 					n = len(s.ux.rx)
+				} else if s.ux.typ == sockSeqpacket {
+					for _, d := range s.ux.dq {
+						n += len(d.data)
+					}
 				} else if len(s.ux.dq) > 0 {
 					n = len(s.ux.dq[0].data) // the next datagram (unix_inq_len)
 				}

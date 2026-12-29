@@ -80,6 +80,9 @@ type Kernel struct {
 	cgOpts      string                  // of the cgroup2 mount
 	cgDelegate  bool                    // nsdelegate: a cgroup namespace is a border
 	listeners   int                     // of seccomp notifications
+	inotifies   []*inotify
+	watching    int // inotify watches
+	inCookie    uint32
 	scLogged    int
 	reader      *nsSet          // the namespaces of who opened the file that is generated now
 	charge      int             // the group that files read now are charged to

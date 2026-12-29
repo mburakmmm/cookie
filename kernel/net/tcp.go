@@ -391,6 +391,13 @@ func (c *TCPConn) Ready() (rd, wr, hup, errp bool) {
 	return rd, wr, hup, c.err != nil
 }
 
+// Ended: the peer sends no more.
+func (c *TCPConn) Ended() bool {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return c.finRcvd || c.state == stClosed && c.remote.Port != 0
+}
+
 // Write queues data (partial on a full buffer; ErrWouldBlock if none fits).
 func (c *TCPConn) Write(b []byte) (int, error) {
 	s := c.s

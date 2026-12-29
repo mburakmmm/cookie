@@ -12,6 +12,7 @@ type netNS struct {
 	nic      bool // there is an eth0
 	loAddr   bool // 127.0.0.1/8 on lo (added, or lo brought up: as Linux)
 	gwMetric uint32
+	lastAuto uint32 // unixAutobind
 	abstract map[string]*unixSock
 	socks    int // open sockets: they keep it
 }

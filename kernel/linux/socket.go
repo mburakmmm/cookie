@@ -35,18 +35,20 @@ const (
 )
 
 type socket struct {
-	family, typ, proto int
-	tcp                *knet.TCPConn
-	udp                *knet.UDPConn
-	ux                 *unixSock
-	net                *netNS
-	ops                sockOps // netlink, AF_PACKET, raw (sockops.go)
-	bindDev            string  // SO_BINDTODEVICE
-	reuse, keepalive   bool
-	broadcast          bool
-	rcvtimeo, sndtimeo time.Duration
-	shutRD, shutWR     bool
-	id                 uint64 // inode number (fstat, /proc/<pid>/fd "socket:[id]")
+	family, typ, proto  int
+	tcp                 *knet.TCPConn
+	udp                 *knet.UDPConn
+	ux                  *unixSock
+	net                 *netNS
+	ops                 sockOps // netlink, AF_PACKET, raw (sockops.go)
+	bindDev             string  // SO_BINDTODEVICE
+	reuse, keepalive    bool
+	broadcast           bool
+	rcvtimeo, sndtimeo  time.Duration
+	shutRD, shutWR      bool
+	passcred, passpidfd bool
+	stamp               int    // SO_TIMESTAMP or SO_TIMESTAMPNS
+	id                  uint64 // inode number (fstat, /proc/<pid>/fd "socket:[id]")
 }
 
 // sockErrno maps stack errors to errno.
@@ -155,13 +157,17 @@ func (k *Kernel) sysSocket(t *Thread, family, typ, proto int) int64 {
 			return -ESOCKTNOSUPPORT
 		}
 	case afUnix:
-		if typ != sockStream && typ != sockDgram {
+		if typ == sockRaw {
+			typ = sockDgram // (as Linux)
+			s.typ = typ
+		}
+		if typ != sockStream && typ != sockDgram && typ != sockSeqpacket {
 			return -ESOCKTNOSUPPORT
 		}
-		if proto != 0 {
+		if proto != 0 && proto != afUnix {
 			return -EPROTONOSUPPORT
 		}
-		s.ux = &unixSock{typ: typ}
+		s.proto, s.ux = 0, &unixSock{typ: typ}
 	case afNetlink:
 		n, e := k.newNetlink(t, typ, proto)
 		if e != 0 {
@@ -350,7 +356,7 @@ func (k *Kernel) sysListen(t *Thread, fd, backlog int) int64 {
 	switch {
 	case s.tcp != nil:
 		return sockErrno(s.tcp.Listen(backlog))
-	case s.ux != nil && s.typ == sockStream:
+	case s.ux != nil && s.typ != sockDgram:
 		return k.unixListen(t, s.ux, backlog)
 	}
 	return -EOPNOTSUPP
@@ -425,7 +431,7 @@ func (k *Kernel) sysConnect(t *Thread, fd int, va, n uint64) int64 {
 		return e
 	}
 	if s.ux != nil {
-		return k.unixConnect(t, s, va, n)
+		return k.unixConnect(t, f, s, va, n)
 	}
 	if s.ops != nil {
 		a, e := k.sockAddrBytes(t, va, n)
@@ -546,7 +552,7 @@ func (k *Kernel) sockRecv(t *Thread, f *openFile, s *socket, n int, flags int) (
 	nonblock := flags&msgDontwait != 0
 	if s.ux != nil {
 		releaseFiles(t.scmIn) // left by a read(2)/recv(2): dropped, as Linux
-		t.scmIn = nil
+		t.scmIn, t.scmFrom = nil, scm{}
 		return k.unixRecv(t, f, s, n, flags)
 	}
 	if s.ops != nil {
@@ -658,7 +664,7 @@ func (k *Kernel) sysRecvfrom(t *Thread, fd int, buf, n uint64, flags int, va, le
 			return e
 		}
 	}
-	if flags&msgTrunc != 0 && s.typ == sockDgram {
+	if flags&msgTrunc != 0 && s.typ != sockStream {
 		return int64(full)
 	}
 	return int64(len(data))
@@ -702,7 +708,7 @@ func (k *Kernel) sysSendmsg(t *Thread, fd int, msg uint64, flags int) int64 {
 			return e
 		}
 		t.scmOut = files
-		defer func() { releaseFiles(t.scmOut); t.scmOut = nil }() // not consumed: an error before queueing
+		defer func() { releaseFiles(t.scmOut); t.scmOut, t.scmCred = nil, ucred{} }() // not consumed: an error before queueing
 	}
 	var to *knet.Addr
 	toUnix := ""
@@ -753,7 +759,14 @@ func (k *Kernel) sysRecvmsg(t *Thread, fd int, msg uint64, flags int) int64 {
 	if isRaw {
 		hop, hopTrunc = r.hopMsg(int(min(le64(m[40:]), 4096))) // of the packet just taken, before the lock may be dropped
 	}
-	ctl, ctrunc := k.deliverRights(t, files, int(le64(m[40:])), flags&msgCmsgCloexec != 0)
+	room := int(min(le64(m[40:]), 1<<20))
+	if le64(m[32:]) == 0 {
+		room = 0
+	}
+	if s.ux == nil && s.passcred { // (what the kernel says itself comes from nobody: pid 0, uid 0)
+		t.scmFrom = scm{cred: ucred{set: true}}
+	}
+	ctl, ctrunc := k.deliverScm(t, s, t.scmFrom, files, room, flags&msgCmsgCloexec != 0)
 	if isRaw {
 		ctl, ctrunc = hop, hopTrunc
 	}
@@ -772,7 +785,7 @@ func (k *Kernel) sysRecvmsg(t *Thread, fd int, msg uint64, flags int) int64 {
 		off += c
 	}
 	mflags := uint32(0)
-	if full > len(data) && (s.typ == sockDgram || s.ops != nil) {
+	if full > len(data) && (s.typ != sockStream || s.ops != nil) {
 		mflags |= msgTrunc
 	}
 	var out [56]byte
@@ -794,7 +807,7 @@ func (k *Kernel) sysRecvmsg(t *Thread, fd int, msg uint64, flags int) int64 {
 	if k.copyOutLocked(t.p, msg, out[:]) != nil {
 		return -EFAULT
 	}
-	if flags&msgTrunc != 0 && (s.typ == sockDgram || s.ops != nil) {
+	if flags&msgTrunc != 0 && (s.typ != sockStream || s.ops != nil) {
 		return int64(full)
 	}
 	return int64(len(data))
@@ -948,6 +961,24 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 		case soBroadcast:
 			s.broadcast = v != 0
 		}
+	case level == solSocket && (name == soPasscred || name == soPasspidfd || (name == soTimestamp || name == soTimestampns) && s.ux != nil):
+		v, e := ival()
+		if e != 0 {
+			return e
+		}
+		switch name {
+		case soPasscred:
+			s.passcred = v != 0
+		case soPasspidfd:
+			s.passpidfd = v != 0
+		default:
+			if s.stamp = 0; v != 0 {
+				s.stamp = name
+			}
+		}
+		if s.ux != nil {
+			s.ux.passcred = s.passcred || s.passpidfd
+		}
 	case level == solSocket && (name == soRcvtimeo || name == soSndtimeo):
 		if len(b) < 16 {
 			return -EINVAL
@@ -1021,6 +1052,27 @@ func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64)
 		}
 	case level == solSocket && name == soPeercred:
 		out = k.peerCredOpt(t, s)
+	case level == solSocket && name == soPasscred:
+		out = i32(b2i(s.passcred))
+	case level == solSocket && name == soPasspidfd:
+		out = i32(b2i(s.passpidfd))
+	case level == solSocket && (name == soTimestamp || name == soTimestampns) && s.ux != nil:
+		out = i32(b2i(s.stamp == name))
+	case level == solSocket && name == soPeergroups:
+		return k.peerGroups(t, s, va, lenVA)
+	case level == solSocket && name == soPeerpidfd:
+		if s.ux == nil || !s.ux.peerCred.set {
+			return -ENODATA
+		}
+		p := k.procs[s.ux.peerCred.pid]
+		if p == nil || p.reaped {
+			return -ESRCH
+		}
+		fd := k.installPidfd(t, p, 0)
+		if fd < 0 {
+			return fd
+		}
+		out = i32(int(fd))
 	case level == solSocket && name == soDomain:
 		out = i32(s.family)
 	case level == solSocket && name == soProtocol:
@@ -1069,6 +1121,9 @@ func (s *socket) ready() uint32 {
 	switch {
 	case s.tcp != nil:
 		rd, wr, hup, errp := s.tcp.Ready()
+		if s.shutRD || s.tcp.Ended() {
+			r |= epollRdhup
+		}
 		if rd {
 			r |= epollIn
 		}

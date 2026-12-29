@@ -262,6 +262,9 @@ func (k *Kernel) fdinfoText(f *openFile) string {
 		mnt = k.mountID(f.mnt)
 	}
 	s := fmt.Sprintf("pos:\t%d\nflags:\t0%o\nmnt_id:\t%d\nino:\t%d\n", f.off, f.flags, mnt, k.fileInode(f).ino)
+	if f.kind == fileInotify {
+		s += f.in.text()
+	}
 	if f.kind == filePidfd {
 		pid := f.pidfd.pid
 		if f.pidfd.reaped {

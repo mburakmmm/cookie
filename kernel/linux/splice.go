@@ -222,6 +222,8 @@ func (k *Kernel) pipeToFile(t *Thread, in, out *openFile, outOff, n uint64, flag
 	if w <= 0 {
 		return w
 	}
+	k.fileEvent(in, inAccess)
+	k.fileEvent(out, inModify)
 	if e := k.setOffset(t, out, outOff, off+w); e != 0 {
 		return e
 	}
@@ -282,6 +284,8 @@ func (k *Kernel) fileToPipe(t *Thread, in *openFile, inOff uint64, out *openFile
 	}
 	q.buf = append(q.buf, b...)
 	k.anyChangedLocked()
+	k.fileEvent(in, inAccess)
+	k.fileEvent(out, inModify)
 	if e := k.setOffset(t, in, inOff, off+int64(len(b))); e != 0 {
 		return e
 	}

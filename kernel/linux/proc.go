@@ -69,6 +69,8 @@ type Process struct {
 type Thread struct {
 	scmOut     []*openFile // SCM_RIGHTS being sent (sendmsg -> unixSend)
 	scmIn      []*openFile // SCM_RIGHTS received (unixRecv -> recvmsg)
+	scmCred    ucred       // SCM_CREDENTIALS being sent
+	scmFrom    scm         // what else came with what was received
 	execName   string      // execve: base name of the file asked for (the new comm)
 	lockWait   any         // F_SETLKW: the lock owner this thread waits for (deadlock detection)
 	tid        int

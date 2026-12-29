@@ -48,6 +48,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	created := false
 	var ino *inode
 	var im *mount
+	var dn *dent
 	if flags&oCreat != 0 && flags&oPath == 0 {
 		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, wantParent: true, follow: flags&(oExcl|oNofollow) == 0})
 		if e != 0 {
@@ -57,6 +58,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			return -EISDIR
 		}
 		ino, im = res.ino, res.mnt
+		at, name := res.at, res.name
 		if ino != nil && flags&oExcl != 0 {
 			return -EEXIST
 		}
@@ -88,11 +90,13 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			if res.parent.efv != nil {
 				k.efiAttach(ino, vname, vguid, efiRemovable(vname, &vguid))
 			}
-			im = res.pmnt
+			im, at, name = res.pmnt, res.parent, res.last
 			flags &^= oTrunc
+			k.dirEvent(at, ino, name, inCreate)
 		} else if ino.isLink() {
 			return -ELOOP // O_NOFOLLOW (or O_EXCL) on a symlink
 		}
+		dn = dentOf(ino, at, name)
 	} else {
 		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&oNofollow == 0})
 		if e != 0 {
@@ -101,6 +105,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		ino, im = res.ino, res.mnt
 		if ino.isLink() && flags&oPath == 0 {
 			return -ELOOP
+		}
+		if flags&oPath == 0 {
+			dn = dentOf(ino, res.at, res.name)
 		}
 	}
 	if flags&oDirectory != 0 && !ino.isDir() {
@@ -141,7 +148,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		}
 		ino = &snap
 	}
-	f := &openFile{k: k, kind: fileInode, ino: ino, mnt: im, flags: acc | flags&(oAppend|oNonblock|oDsync|oDirect|oNoatime|oLargefile)}
+	f := &openFile{k: k, kind: fileInode, ino: ino, mnt: im, dent: dn, flags: acc | flags&(oAppend|oNonblock|oDsync|oDirect|oNoatime|oLargefile)}
 	if dirfd == atFDCWD || strings.HasPrefix(path, "/") {
 		f.path, _ = k.realpathLocked(t, path)
 	}
@@ -214,6 +221,10 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if fd >= 0 {
 		ino.openCount++
 		f.counted = true
+		k.fileEvent(f, inOpen)
+		if flags&oTrunc != 0 && ino.isReg() {
+			k.fileEvent(f, inModify)
+		}
 	} else if f.blk != nil {
 		f.blk.closed(acc != oRDONLY, f.blkExcl)
 	}
@@ -254,7 +265,7 @@ func (k *Kernel) fileInode(f *openFile) *inode {
 	}
 	mode := uint32(sIFIFO | 0600)
 	switch f.kind {
-	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify:
+	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify:
 		mode = 0600 // anon_inode: no file type bits
 	}
 	if f.kind == fileSocket {
@@ -467,6 +478,7 @@ func (k *Kernel) getdents(t *Thread, fd int, buf, n uint64, old bool) int64 {
 		return -EFAULT
 	}
 	d.atime = wallNow()
+	k.fileEvent(f, inAccess)
 	return int64(len(out))
 }
 
@@ -553,7 +565,11 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 		if !dir {
 			return -EPERM
 		}
-		return k.cgMkdir(t, res.parent, res.last, perm&^uint32(t.fsys().umask))
+		r := k.cgMkdir(t, res.parent, res.last, perm&^uint32(t.fsys().umask))
+		if i := res.parent.ents[res.last]; r == 0 && i != nil {
+			k.dirEvent(res.parent, i, res.last, inCreate)
+		}
+		return r
 	}
 	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, typ|(perm&^uint32(t.fsys().umask)))
 	if e != 0 {
@@ -563,6 +579,7 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 		major, minor := uint32(dev>>8)&0xfff, uint32(dev&0xff|dev>>12&0xfff00)
 		i.rdev = major<<8 | minor&0xff
 	}
+	k.dirEvent(res.parent, i, res.last, inCreate)
 	return 0
 }
 
@@ -622,7 +639,11 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 			return -ENOTDIR
 		}
 		if v.cg != nil {
-			return k.cgRmdir(v)
+			r := k.cgRmdir(v)
+			if r == 0 {
+				k.dirEvent(res.parent, v, res.last, inDelete)
+			}
+			return r
 		}
 		if e := k.dirLoad(v); e != 0 {
 			return e
@@ -642,7 +663,12 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 		}
 	}
 	k.fs.unlink(res.parent, res.last)
+	dentsMoved(v, res.parent, res.last, nil, "")
+	if !rmdir {
+		k.tell(v, inAttrib, "", 0, false)
+	}
 	k.entryGone(v)
+	k.dirEvent(res.parent, v, res.last, inDelete)
 	return 0
 }
 
@@ -677,6 +703,7 @@ func (k *Kernel) sysSymlinkat(t *Thread, targetVA uint64, dirfd int, pathVA uint
 			return ext2Errno(err)
 		}
 	}
+	k.dirEvent(res.parent, i, res.last, inCreate)
 	return 0
 }
 
@@ -728,6 +755,8 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 	src.ino.nlink++
 	src.ino.ctime = wallNow()
 	k.fs.link(res.parent, res.last, src.ino)
+	k.tell(src.ino, inAttrib, "", 0, false)
+	k.dirEvent(res.parent, src.ino, res.last, inCreate)
 	return 0
 }
 
@@ -835,6 +864,10 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 		if dst.isDir() {
 			dst.parent = o.parent
 		}
+		dentsMoved(src, o.parent, o.last, n.parent, n.last)
+		dentsMoved(dst, n.parent, n.last, o.parent, o.last)
+		k.moved(o.parent, o.last, n.parent, n.last, src, nil)
+		k.moved(n.parent, n.last, o.parent, o.last, dst, nil)
 		return 0
 	}
 	if n.parent.x != nil && n.parent.x.fs.fat != nil && (dst == nil || dst.isDir() == src.isDir()) {
@@ -851,7 +884,8 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 		case dst.isDir() && len(dst.ents) > 0:
 			return -ENOTEMPTY
 		}
-		k.entryGone(k.fs.unlink(n.parent, n.last))
+		k.fs.unlink(n.parent, n.last)
+		dentsMoved(dst, n.parent, n.last, nil, "")
 	}
 	k.fs.unlink(o.parent, o.last)
 	if !src.isDir() {
@@ -861,6 +895,11 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 		src.nlink, src.unlinked = 2+countDirs(src), false
 	}
 	k.fs.link(n.parent, n.last, src)
+	dentsMoved(src, o.parent, o.last, n.parent, n.last)
+	k.moved(o.parent, o.last, n.parent, n.last, src, dst)
+	if dst != nil {
+		k.entryGone(dst)
+	}
 	return 0
 }
 
@@ -1004,7 +1043,7 @@ func (k *Kernel) sysFchmodat(t *Thread, dirfd int, pathVA uint64, mode uint32, f
 	if e != 0 {
 		return e
 	}
-	return k.chmodLocked(t, res.mnt, res.ino, mode)
+	return k.attrib(res, k.chmodLocked(t, res.mnt, res.ino, mode))
 }
 
 func (k *Kernel) sysFchownat(t *Thread, dirfd int, pathVA uint64, uid, gid uint32, flags int) int64 {
@@ -1019,7 +1058,30 @@ func (k *Kernel) sysFchownat(t *Thread, dirfd int, pathVA uint64, uid, gid uint3
 	if e != 0 {
 		return e
 	}
-	return k.chownLocked(t, res.mnt, res.ino, uid, gid)
+	return k.attrib(res, k.chownLocked(t, res.mnt, res.ino, uid, gid))
+}
+
+// attrib tells that r, a change of what res found, was one.
+func (k *Kernel) attrib(res lookupRes, r int64) int64 {
+	if r == 0 {
+		k.event(res.ino, res.at, res.name, inAttrib)
+	}
+	return r
+}
+
+// fdRes is what a lookup of the open file fd would have found.
+func (k *Kernel) fdRes(t *Thread, fd int) lookupRes {
+	e := t.p.fds.fd[fd]
+	if e == nil {
+		return lookupRes{}
+	}
+	r := lookupRes{ino: k.fileInode(e.f), mnt: e.f.mnt}
+	if d := e.f.dent; d != nil {
+		if r.ino = d.ino; !d.gone {
+			r.at, r.name = d.dir, d.name
+		}
+	}
+	return r
 }
 
 func (k *Kernel) fdLoc(t *Thread, fd int) (*mount, *inode, int64) {
@@ -1050,7 +1112,9 @@ func (k *Kernel) setTimes(t *Thread, dirfd int, pathVA uint64, b []byte, flags i
 	}
 	var i *inode
 	var m *mount
+	var res lookupRes
 	if pathVA == 0 { // futimens
+		res = k.fdRes(t, dirfd)
 		var e int64
 		if m, i, e = k.fdLoc(t, dirfd); e != 0 {
 			return e
@@ -1060,7 +1124,7 @@ func (k *Kernel) setTimes(t *Thread, dirfd int, pathVA uint64, b []byte, flags i
 		if e != 0 {
 			return e
 		}
-		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
+		res, e = k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
 		if e != 0 {
 			return e
 		}
@@ -1105,6 +1169,15 @@ func (k *Kernel) setTimes(t *Thread, dirfd int, pathVA uint64, b []byte, flags i
 		}
 	}
 	i.atime, i.mtime, i.ctime = at, mt, now
+	omit := func(o int) bool { return b != nil && int64(le64(b[o+8:])) == utimeOmit }
+	switch {
+	case !omit(0) && !omit(16):
+		k.event(i, res.at, res.name, inAttrib)
+	case !omit(0):
+		k.event(i, res.at, res.name, inAccess)
+	case !omit(16):
+		k.event(i, res.at, res.name, inModify)
+	}
 	return 0
 }
 
@@ -1136,10 +1209,15 @@ func (k *Kernel) truncateLocked(t *Thread, i *inode, size int64) int64 {
 }
 
 func (k *Kernel) sysTruncate(t *Thread, pathVA uint64, size int64) int64 {
-	m, i, e := k.locAt(t, atFDCWD, pathVA, true)
+	path, e := k.pathArg(t, pathVA)
 	if e != 0 {
 		return e
 	}
+	res, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: path, follow: true})
+	if e != 0 {
+		return e
+	}
+	m, i := res.mnt, res.ino
 	if i.isReg() && roAt(m, i) {
 		return -EROFS
 	}
@@ -1149,7 +1227,11 @@ func (k *Kernel) sysTruncate(t *Thread, pathVA uint64, size int64) int64 {
 	if i.isReg() && k.running(i) {
 		return -ETXTBSY
 	}
-	return k.truncateLocked(t, i, size)
+	r := k.truncateLocked(t, i, size)
+	if r == 0 {
+		k.event(i, res.at, res.name, inModify)
+	}
+	return r
 }
 
 func (k *Kernel) sysFtruncate(t *Thread, fd int, size int64) int64 {
@@ -1160,7 +1242,11 @@ func (k *Kernel) sysFtruncate(t *Thread, fd int, size int64) int64 {
 	if e.f.kind != fileInode || !e.f.writable() {
 		return -EINVAL
 	}
-	return k.truncateLocked(t, e.f.ino, size)
+	r := k.truncateLocked(t, e.f.ino, size)
+	if r == 0 {
+		k.fileEvent(e.f, inModify)
+	}
+	return r
 }
 
 // ---------------------------------------------------------------------------
@@ -1350,6 +1436,8 @@ func (k *Kernel) sysSendfile(t *Thread, outfd, infd int, offp, count uint64) int
 	if w <= 0 {
 		return w
 	}
+	k.fileEvent(in.f, inAccess)
+	k.fileEvent(out.f, inModify)
 	if offp != 0 {
 		var b [8]byte
 		put64(b[:], uint64(off+w))

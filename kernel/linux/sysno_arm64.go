@@ -3,6 +3,7 @@ package linux
 // Linux/arm64 syscall numbers (asm-generic/unistd.h).
 const (
 	nrSeccomp                                                                       = 277
+	nrInotifyInit1, nrInotifyAddWatch, nrInotifyRmWatch                             = 26, 27, 28
 	auditArch                                                                       = 0xc00000b7
 	nrFallocate, nrPreadv, nrPwritev, nrRecvmmsg, nrSendmmsg                        = 47, 69, 70, 243, 269
 	nrMemfdCreate, nrCopyFileRange, nrPreadv2, nrPwritev2                           = 279, 285, 286, 287

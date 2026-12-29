@@ -77,6 +77,8 @@ type inode struct {
 	served    bool           // read from the start before
 	grp       int            // tmpfs: the control group its pages are charged to
 	released  bool           // tmpfs: no longer charged
+	watches   []*inWatch     // inotify.go
+	dents     []*dent        // the names it is open under
 	sealable  bool           // memfd (fileops.go)
 	seals     uint32
 }
@@ -249,8 +251,10 @@ type lookupRes struct {
 	mnt     *mount // the mount ino was reached through
 	pmnt    *mount // and parent
 	last    string
-	slashed bool // the path ended with '/'
-	covered bool // with wantParent: the last name is a mount point
+	slashed bool   // the path ended with '/'
+	covered bool   // with wantParent: the last name is a mount point
+	at      *inode // the directory where ino is
+	name    string // called so (nil: a directory, or without a name)
 }
 
 func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
@@ -300,6 +304,8 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 		}
 		return lookupRes{ino: cur, mnt: cm}, 0
 	}
+	var at *inode
+	var name string
 	for i, c := range comps {
 		if len(c) > nameMax {
 			return lookupRes{}, -ENAMETOOLONG
@@ -331,7 +337,13 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 				if e != 0 {
 					return lookupRes{}, e
 				}
-				res.ino, res.mnt = r.ino, r.mnt
+				res.ino, res.mnt, res.at, res.name = r.ino, r.mnt, r.parent, r.last
+				if r.at != nil {
+					res.at, res.name = r.at, r.name
+				}
+			}
+			if res.at == nil {
+				res.at, res.name = cur, res.last
 			}
 			return res, 0
 		}
@@ -357,12 +369,13 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 			}
 			return k.followLocked(t, cm, cur, next, rest, rq, depth)
 		}
+		at, name = cur, c
 		cm, cur = nm, next
 	}
 	if slashed && !cur.isDir() {
 		return lookupRes{}, -ENOTDIR
 	}
-	return lookupRes{ino: cur, mnt: cm, slashed: slashed}, 0
+	return lookupRes{ino: cur, mnt: cm, slashed: slashed, at: at, name: name}, 0
 }
 
 // followLocked continues the walk through symlink l found in dir (reached
@@ -380,7 +393,11 @@ func (k *Kernel) followLocked(t *Thread, dm *mount, dir, l *inode, rest string, 
 	if l.fdRef != nil { // magic link: the open file itself, not its name
 		if tg := k.magicTarget(l.fdRef); tg != nil {
 			if rest == "" {
-				return lookupRes{ino: tg, mnt: l.fdRef.mnt}, 0
+				res := lookupRes{ino: tg, mnt: l.fdRef.mnt}
+				if d := l.fdRef.dent; d != nil && !d.gone {
+					res.at, res.name = d.dir, d.name
+				}
+				return res, 0
 			}
 			if tg.isDir() {
 				return k.walkLocked(t, l.fdRef.mnt, tg, rest, rq, depth+1)

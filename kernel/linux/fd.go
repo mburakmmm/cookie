@@ -51,6 +51,8 @@ type openFile struct {
 	sfd        *signalfd // sigfd.go
 	notif      *scNotif  // seccomp's listener
 	pidfd      *Process
+	in         *inotify
+	dent       *dent // where it was opened
 }
 
 func (f *openFile) readable() bool { return !f.pathOnly && f.flags&oAccmode != oWRONLY }
@@ -125,6 +127,13 @@ func (t *fdTable) close(fd int) int64 {
 }
 
 func (f *openFile) closeInode() {
+	if f.counted && f.dent != nil && f.k.watching > 0 {
+		if f.flags&oAccmode != oRDONLY {
+			f.k.fileEvent(f, inCloseWrite)
+		} else {
+			f.k.fileEvent(f, inCloseNowrite)
+		}
+	}
 	if f.counted && f.ino.openCount > 0 { // any kind: device and FIFO nodes count too
 		f.counted = false
 		f.ino.openCount--
@@ -181,7 +190,10 @@ func (f *openFile) release() {
 			f.pipe.writers--
 		}
 		f.k.anyChangedLocked()
-	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify:
+	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify:
+		if f.in != nil {
+			f.in.closed(f.k)
+		}
 		if f.notif != nil {
 			f.notif.closed(f.k)
 		}
@@ -353,6 +365,8 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 		return k.timerfdRead(t, f, buf, n)
 	case fileSignalfd:
 		return k.signalfdRead(t, f, buf, n)
+	case fileInotify:
+		return k.inotifyRead(t, f, buf, n)
 	case fileEpoll:
 		return -EINVAL
 	case fileSocket:
@@ -367,9 +381,17 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 		}
 		return int64(len(data))
 	case fileDevice:
-		return f.dev.read(k, t, f, buf, n)
+		r := f.dev.read(k, t, f, buf, n)
+		if r > 0 {
+			k.fileEvent(f, inAccess)
+		}
+		return r
 	case filePipe:
-		return k.pipeRead(t, f.pipe, f, buf, n)
+		r := k.pipeRead(t, f.pipe, f, buf, n)
+		if r > 0 {
+			k.fileEvent(f, inAccess)
+		}
+		return r
 	case fileInode:
 		f.refs++ // a close by another thread meanwhile must not end the description (pageio.go)
 		defer f.release()
@@ -381,6 +403,7 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 			r = k.readInodeLocked(t, f.ino, f.off, buf, n)
 		}
 		if r > 0 {
+			k.fileEvent(f, inAccess)
 			f.off += r
 		}
 		return r
@@ -409,15 +432,24 @@ func (k *Kernel) sysWrite(t *Thread, fd int, buf, n uint64) int64 {
 		}
 		return k.sockSend(t, f, f.sock, b, 0, nil, "")
 	case fileDevice:
-		return f.dev.write(k, t, f, buf, n)
+		r := f.dev.write(k, t, f, buf, n)
+		if r > 0 {
+			k.fileEvent(f, inModify)
+		}
+		return r
 	case filePipe:
-		return k.pipeWrite(t, f.pipe, f, buf, n)
+		r := k.pipeWrite(t, f.pipe, f, buf, n)
+		if r > 0 {
+			k.fileEvent(f, inModify)
+		}
+		return r
 	case fileInode:
 		if f.blk != nil {
 			f.refs++
 			r := k.blkWriteLocked(t, f.blk, f.off, buf, n)
 			f.release()
 			if r > 0 {
+				k.fileEvent(f, inModify)
 				f.off += r
 			}
 			return r
@@ -427,6 +459,7 @@ func (k *Kernel) sysWrite(t *Thread, fd int, buf, n uint64) int64 {
 		}
 		r := k.writeInodeLocked(t, f.ino, f.off, buf, n)
 		if r > 0 {
+			k.fileEvent(f, inModify)
 			f.off += r
 		}
 		return r
@@ -612,7 +645,21 @@ func (k *Kernel) sysReadv(t *Thread, fd int, iov uint64, cnt int, write bool) in
 // pread64 / pwrite64: regular files only (ESPIPE elsewhere).
 func (k *Kernel) sysPrw(t *Thread, fd int, buf, n uint64, off int64, write bool) int64 {
 	e := t.p.fds.fd[fd]
-	if e == nil || write && !e.f.writable() || !write && !e.f.readable() {
+	if e == nil {
+		return -EBADF
+	}
+	f := e.f
+	r := k.prw(t, e, buf, n, off, write)
+	if r > 0 && write {
+		k.fileEvent(f, inModify)
+	} else if r > 0 {
+		k.fileEvent(f, inAccess)
+	}
+	return r
+}
+
+func (k *Kernel) prw(t *Thread, e *fdEntry, buf, n uint64, off int64, write bool) int64 {
+	if write && !e.f.writable() || !write && !e.f.readable() {
 		return -EBADF
 	}
 	if e.f.kind != fileInode {
@@ -638,6 +685,9 @@ func (k *Kernel) sysPrw(t *Thread, fd int, buf, n uint64, off int64, write bool)
 }
 
 func (k *Kernel) sysLseek(t *Thread, fd int, off int64, whence int) int64 {
+	if e := t.p.fds.fd[fd]; e != nil && e.f.kind == fileInotify {
+		return 0 // noop_llseek
+	}
 	e := t.p.fds.fd[fd]
 	if e == nil {
 		return -EBADF

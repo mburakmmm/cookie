@@ -13,7 +13,7 @@ const (
 	EPERM, ENOENT, ESRCH, EINTR, EIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN   = 1, 2, 3, 4, 5, 7, 8, 9, 10, 11
 	ENOMEM, EACCES, EFAULT, EEXIST, ENOTDIR, EINVAL, EMFILE, ENOTTY           = 12, 13, 14, 17, 20, 22, 24, 25
 	ERANGE, ENOSYS, ENAMETOOLONG, EOPNOTSUPP, ENODEV, ETIMEDOUT               = 34, 38, 36, 95, 19, 110
-	EBADFD                                                                    = 77
+	EBADFD, ENODATA                                                           = 77, 61
 	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY      = 6, 16, 18, 21, 27, 28, 29, 32, 39
 	ELOOP                                                                     = 40
 	ELIBBAD                                                                   = 80
@@ -116,7 +116,7 @@ func (k *Kernel) syscall(t *Thread) {
 		if m, i, e := k.fdLoc(t, int(int32(a[0]))); e != 0 {
 			set(e)
 		} else {
-			set(k.chmodLocked(t, m, i, uint32(a[1])))
+			set(k.attrib(k.fdRes(t, int(int32(a[0]))), k.chmodLocked(t, m, i, uint32(a[1]))))
 		}
 	case nrFchmodat:
 		set(k.sysFchmodat(t, int(int32(a[0])), a[1], uint32(a[2]), 0))
@@ -128,7 +128,7 @@ func (k *Kernel) syscall(t *Thread) {
 		if m, i, e := k.fdLoc(t, int(int32(a[0]))); e != 0 {
 			set(e)
 		} else {
-			set(k.chownLocked(t, m, i, uint32(a[1]), uint32(a[2])))
+			set(k.attrib(k.fdRes(t, int(int32(a[0]))), k.chownLocked(t, m, i, uint32(a[1]), uint32(a[2]))))
 		}
 	case nrUtimensat:
 		set(k.sysUtimensat(t, int(int32(a[0])), a[1], a[2], int(int32(a[3]))))
@@ -429,6 +429,12 @@ func (k *Kernel) syscall(t *Thread) {
 		}
 	case nrGetRobustList:
 		set(k.sysGetRobustList(t, int(int32(a[0])), a[1], a[2]))
+	case nrInotifyInit1:
+		set(k.sysInotifyInit(t, int(int32(a[0]))))
+	case nrInotifyAddWatch:
+		set(k.sysInotifyAddWatch(t, int(int32(a[0])), a[1], uint32(a[2])))
+	case nrInotifyRmWatch:
+		set(k.sysInotifyRmWatch(t, int(int32(a[0])), int(int32(a[1]))))
 	case nrTimerfdCreate:
 		set(k.sysTimerfdCreate(t, int(int32(a[0])), int(int32(a[1]))))
 	case nrTimerfdSettime:

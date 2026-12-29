@@ -46,6 +46,8 @@ func (f *openFile) readyLocked() uint32 {
 			return epollIn
 		}
 		return 0
+	case fileInotify:
+		return f.in.ready()
 	case fileNotify:
 		return f.notif.ready(f.k)
 	case fileDevice:
@@ -82,7 +84,7 @@ func pollBits(ready uint32, events uint16) uint16 {
 	if ready&epollPri != 0 {
 		r |= pollPri
 	}
-	r &= events | pollRdnorm | pollWrnorm
+	r |= uint16(ready & (epollWrband | epollRdhup))
 	r &= events
 	if ready&epollErr != 0 {
 		r |= pollErr

@@ -269,6 +269,9 @@ func (k *Kernel) reapMapOrphansLocked() {
 
 // fileClosed is called when the last open file of i closes.
 func (k *Kernel) fileClosed(i *inode) {
+	if i.dents = nil; i.unlinked {
+		k.inodeGone(i)
+	}
 	k.tmpfsFree(i)
 	if i.x != nil && i.unlinked && i.openCount == 0 {
 		if k.inodeMapped(i) {

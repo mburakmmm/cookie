@@ -4,6 +4,7 @@ package linux
 // Those asm-generic has no counterpart for are in compat_amd64.go.
 const (
 	nrSeccomp                                                                                                                                        = 317
+	nrInotifyInit1, nrInotifyAddWatch, nrInotifyRmWatch                                                                                              = 294, 254, 255
 	auditArch                                                                                                                                        = 0xc000003e
 	nrFallocate, nrPreadv, nrPwritev, nrRecvmmsg, nrSendmmsg, nrMemfdCreate, nrCopyFileRange, nrPreadv2                                              = 285, 295, 296, 299, 307, 319, 326, 327
 	nrPwritev2                                                                                                                                       = 328

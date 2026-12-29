@@ -493,6 +493,7 @@ func (k *Kernel) takeOff(all []*mount, lazy bool) int64 {
 			return -EBUSY
 		}
 	}
+	k.sayUnmount(all)
 	for i := len(all) - 1; i >= 0; i-- {
 		x := all[i]
 		last := x.ext != nil && k.lastOfFS(x, all[:i+1])
@@ -513,6 +514,20 @@ func (k *Kernel) takeOff(all []*mount, lazy bool) int64 {
 	}
 	k.reapTmpfs()
 	return 0
+}
+
+// sayUnmount tells the inotify watches in the file systems that nobody shows
+// any more once all are off.
+func (k *Kernel) sayUnmount(all []*mount) {
+	if k.watching == 0 {
+		return
+	}
+	for _, x := range all {
+		key := fsKey(x.root)
+		if !x.root.synth && !slices.ContainsFunc(k.mounts, func(m *mount) bool { return fsKey(m.root) == key && !slices.Contains(all, m) }) {
+			k.fsGone(func(i *inode) bool { return fsKey(i) == key })
+		}
+	}
 }
 
 // mayMount: who administers the namespace he is in.

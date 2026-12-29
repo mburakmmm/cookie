@@ -17,6 +17,7 @@ const (
 	efdSemaphore = 1
 
 	epollIn, epollPri, epollOut, epollErr, epollHup = 0x1, 0x2, 0x4, 0x8, 0x10
+	epollRdnorm, epollWrnorm, epollWrband           = 0x40, 0x100, 0x200
 	epollRdhup                                      = 0x2000
 	epollET, epollOneshot                           = 1 << 31, 1 << 30
 	epollExclusive, epollWakeup                     = 1 << 28, 1 << 29
@@ -195,7 +196,14 @@ func (set *epollSet) collect(max int) (out [][2]uint64) {
 		if it.off {
 			continue
 		}
-		r := it.f.readyLocked() & (it.events | epollErr | epollHup)
+		r := it.f.readyLocked()
+		if r&epollIn != 0 {
+			r |= epollRdnorm
+		}
+		if r&epollOut != 0 {
+			r |= epollWrnorm
+		}
+		r &= it.events | epollErr | epollHup
 		if it.events&epollET != 0 {
 			// An edge is new activity on the file (its generation moved: an
 			// I/O call, an eventfd write) or a readiness bit that was not

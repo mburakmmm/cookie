@@ -167,7 +167,7 @@ func TestPacketSocket(t *testing.T) {
 }
 
 // SCM_RIGHTS on a stream pair: the description travels with its bytes, a
-// read stops at them, and a socket closed with descriptions in flight
+// read stops behind them, and a socket closed with descriptions in flight
 // releases them.
 func TestUnixRights(t *testing.T) {
 	k := &Kernel{fdChange: make(chan struct{}), procs: map[int]*Process{}}
@@ -184,21 +184,17 @@ func TestUnixRights(t *testing.T) {
 	k.unixSend(th, f, sa, []byte("FD"), true, "", 0)
 	k.unixSend(th, f, sa, []byte("tail"), true, "", 0)
 	d, _, _, _ := k.unixRecv(th, f, sb, 100, 0)
-	if string(d) != "head" || th.scmIn != nil {
-		t.Fatalf("first read %q (rights %v): must stop before the passed fd", d, th.scmIn)
+	if string(d) != "headFD" || len(th.scmIn) != 1 || th.scmIn[0] != passed {
+		t.Fatalf("first read %q (rights %v): must stop behind the passed fd", d, th.scmIn)
 	}
-	d, _, _, _ = k.unixRecv(th, f, sb, 100, 0)
-	if string(d) != "FD" || len(th.scmIn) != 1 || th.scmIn[0] != passed {
-		t.Fatalf("second read %q rights %v", d, th.scmIn)
-	}
-	ctl, trunc := k.deliverRights(th, th.scmIn, 64, false)
+	ctl, trunc := k.deliverScm(th, sb, scm{}, th.scmIn, 64, false)
 	th.scmIn = nil
-	if trunc || len(ctl) != 20 || le32(ctl[16:]) != 0 || th.p.fds.fd[0].f != passed || passed.refs != 2 {
+	if trunc || len(ctl) != 24 || le32(ctl[16:]) != 0 || th.p.fds.fd[0].f != passed || passed.refs != 2 {
 		t.Fatalf("cmsg %x trunc=%v refs=%d", ctl, trunc, passed.refs)
 	}
 	d, _, _, _ = k.unixRecv(th, f, sb, 100, 0)
 	if string(d) != "tail" {
-		t.Fatalf("third read %q", d)
+		t.Fatalf("second read %q", d)
 	}
 	// In flight when the receiver closes: the reference is dropped.
 	passed.refs++

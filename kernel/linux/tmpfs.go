@@ -262,6 +262,9 @@ func (k *Kernel) tmpfsFree(i *inode) {
 // entryGone: a directory entry of v was removed.
 func (k *Kernel) entryGone(v *inode) {
 	if v.unlinked {
+		if v.openCount == 0 {
+			k.inodeGone(v)
+		}
 		k.linkGone(v)
 	} else {
 		v.tm.dropInode() // one hard link less

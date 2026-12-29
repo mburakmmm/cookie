@@ -12,6 +12,7 @@ const (
 	nrCreat, nrLink, nrUnlink, nrSymlink, nrReadlink, nrChmod, nrChown, nrLchown = 85, 86, 87, 88, 89, 90, 92, 94
 	nrGetpgrp, nrUtime, nrMknod, nrArchPrctl, nrTime, nrEpollCreate, nrEpollWait = 111, 132, 133, 158, 201, 213, 232
 	nrUtimes, nrFutimesat, nrSignalfd, nrEventfd                                 = 235, 261, 282, 284
+	nrInotifyInit                                                                = 253
 	archSetGS, archSetFS, archGetFS, archGetGS, archGetCpuid                     = 0x1001, 0x1002, 0x1003, 0x1004, 0x1011
 )
 
@@ -70,6 +71,8 @@ func (k *Kernel) syscallArch(t *Thread, nr *uint64, a *[6]uint64) (v int64, done
 		return to(nrGetpgid, 0)
 	case nrEpollWait:
 		return to(nrEpollPwait, a[0], a[1], a[2], a[3], 0, 0)
+	case nrInotifyInit:
+		return to(nrInotifyInit1, 0)
 	case nrEpollCreate:
 		if int32(a[0]) <= 0 {
 			return -EINVAL, true

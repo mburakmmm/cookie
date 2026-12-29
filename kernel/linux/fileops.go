@@ -164,6 +164,8 @@ func (k *Kernel) sysCopyFileRange(t *Thread, infd int, inOff uint64, outfd int, 
 		}
 	}
 	a.ino.atime = wallNow()
+	k.fileEvent(a, inAccess)
+	k.fileEvent(b, inModify)
 	return done
 }
 
@@ -214,6 +216,7 @@ func (k *Kernel) sysFallocate(t *Thread, fd, mode int, off, n int64) int64 {
 			}
 		}
 		if mode&zeroRange == 0 {
+			k.fileEvent(f, inModify)
 			return 0
 		}
 	}
@@ -233,6 +236,7 @@ func (k *Kernel) sysFallocate(t *Thread, fd, mode int, off, n int64) int64 {
 		}
 		off += r
 	}
+	k.fileEvent(f, inModify)
 	return 0
 }
 
