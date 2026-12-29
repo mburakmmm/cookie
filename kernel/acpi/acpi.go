@@ -238,7 +238,7 @@ func (m *Machine) start() {
 
 // attach finds the devices that this package drives.
 func (m *Machine) attach(k system) *service {
-	s := &service{m: m, k: k}
+	s := &service{m: m, k: k, jobs: make(chan func(), 8)}
 	there := func(ids ...string) (l []string) {
 		for _, p := range m.vm.Find(ids...) {
 			if m.vm.Status(p)&present != 0 {
@@ -259,12 +259,15 @@ func (m *Machine) attach(k system) *service {
 	for i, p := range there("PNP0C0C") {
 		s.addButton(p, i)
 	}
+	s.addScreens()
 	return s
 }
 
 // wanted: the machine has something for this package. (The status is asked
 // for later: it may need the EC.)
-func (m *Machine) wanted() bool { return len(m.vm.Find("PNP0C0A", "ACPI0003", "PNP0C0D")) > 0 }
+func (m *Machine) wanted() bool {
+	return len(m.vm.Find("PNP0C0A", "ACPI0003", "PNP0C0D")) > 0 || len(m.screens()) > 0
+}
 
 // Start looks into the tables; found is called when there is a device that
 // this package drives.
@@ -281,8 +284,14 @@ func Start(k *linux.Kernel, log io.Writer, found func()) {
 		m.start()
 		found()
 		s := m.attach(k)
-		for range time.Tick(200 * time.Millisecond) {
-			s.tick(time.Now())
+		tick := time.Tick(200 * time.Millisecond)
+		for {
+			select {
+			case <-tick:
+				s.tick(time.Now())
+			case f := <-s.jobs:
+				f()
+			}
 		}
 	}()
 }

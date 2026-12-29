@@ -97,13 +97,17 @@ func (p *pcFake) set16(at int, v ...uint16) {
 	}
 }
 
-type kernelFake struct{ changed, input []string }
+type kernelFake struct {
+	changed, input []string
+	lights         []linux.Backlight
+}
 
 func (k *kernelFake) AddDevice(d linux.SysDevice) {
 	k.DeviceChanged([]string{"+" + d.Path[len(d.Path)-1]})
 }
-func (k *kernelFake) RemoveDevice(p []string)  { k.DeviceChanged([]string{"-" + p[len(p)-1]}) }
-func (k *kernelFake) DeviceChanged(p []string) { k.changed = append(k.changed, p[len(p)-1]) }
+func (k *kernelFake) AddBacklight(b linux.Backlight) { k.lights = append(k.lights, b) }
+func (k *kernelFake) RemoveDevice(p []string)        { k.DeviceChanged([]string{"-" + p[len(p)-1]}) }
+func (k *kernelFake) DeviceChanged(p []string)       { k.changed = append(k.changed, p[len(p)-1]) }
 func (k *kernelFake) AddInput(d linux.InputDevice) func(typ, code uint16, value int32) {
 	return func(typ, code uint16, value int32) {
 		if typ != 0 {

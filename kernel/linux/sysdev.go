@@ -11,7 +11,7 @@ import (
 // /sys/devices, links to them in /sys/bus, /sys/class, /sys/block and
 // /sys/dev, and a message (uevent) on the netlink group of the kernel when
 // one comes or goes, as on Linux. A subset: files only for what the drivers
-// know, all of them read-only (nothing can be bound, unbound or triggered).
+// know, nearly all of them read-only (nothing can be bound or triggered).
 
 // sysNoDev instead of a file's text: there is no value now.
 const sysNoDev = "\x00ENODEV"
@@ -27,6 +27,8 @@ type SysDevice struct {
 
 	Live    map[string]func() string // files whose text changes; "": reading fails with ENODEV
 	EnvLive func() []string          // variables that change
+
+	Store map[string]func(s string) int64 // those of Live that can be written: 0, or a negative errno
 
 	links map[string]string // to places below /sys
 }
@@ -182,12 +184,17 @@ func (k *Kernel) sysShow(root *inode, d *SysDevice) {
 		k.sysPut(dir, n, k.dynFile(func(*Kernel, *Process) string { return v + "\n" }, 0444))
 	}
 	for n, f := range d.Live {
-		k.sysPut(dir, n, k.dynFile(func(*Kernel, *Process) string {
+		gen := func(*Kernel, *Process) string {
 			if s := f(); s != "" {
 				return s + "\n"
 			}
 			return sysNoDev
-		}, 0444))
+		}
+		if d.Store[n] != nil {
+			k.sysPut(dir, n, k.storeFile(d, n, gen))
+		} else {
+			k.sysPut(dir, n, k.dynFile(gen, 0444))
+		}
 	}
 	k.sysPut(dir, "uevent", k.dynFile(func(*Kernel, *Process) string {
 		s := ""
@@ -246,10 +253,10 @@ func (k *Kernel) sysPrune(root *inode, p string) {
 
 // uevent tells those who listen, in the form of Linux's
 // lib/kobject_uevent.c: "add@/devices/...", then variables, each ended by 0.
-func (k *Kernel) uevent(action string, d *SysDevice) {
+func (k *Kernel) uevent(action string, d *SysDevice, more ...string) {
 	k.ueventSeq++
 	s := action + "@/" + d.devpath() + "\x00ACTION=" + action + "\x00DEVPATH=/" + d.devpath() + "\x00SUBSYSTEM=" + path.Base(d.subsystem()) + "\x00"
-	for _, e := range d.env() {
+	for _, e := range append(d.env(), more...) {
 		s += e + "\x00"
 	}
 	s += fmt.Sprintf("SEQNUM=%d\x00", k.ueventSeq)

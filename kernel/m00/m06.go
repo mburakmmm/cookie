@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cookie/kernel/acpi"
+	"cookie/kernel/backlight"
 	"cookie/kernel/disks"
 	"cookie/kernel/hda"
 	"cookie/kernel/intelnet"
@@ -213,6 +214,8 @@ func attachDesktop(k *linux.Kernel) {
 		k.UseDriver("touchpad", touchpad.Version)
 	}
 	if os.Getenv("cookie.acpi") != "off" {
+		lit := backlight.Attach(k, log)
+		acpi.Native = func() bool { return lit }
 		acpi.Start(k, log, func() { k.UseDriver("acpi", acpi.Version) })
 	}
 	for n, d := range shim.Devices() {

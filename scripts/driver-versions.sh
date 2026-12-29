@@ -35,5 +35,6 @@ virtio kernel/virtio
 i6300esb platform/i6300esb
 hda kernel/hda
 acpi kernel/acpi kernel/aml
+backlight kernel/backlight
 L
 exit $bad

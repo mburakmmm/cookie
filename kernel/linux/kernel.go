@@ -80,7 +80,8 @@ type Kernel struct {
 	blocks      []*blockDev     // disks and their partitions, by registration (gpt.go)
 	diskSeq     uint64          // how many disks there ever were
 	efiBoot     bool            // started by UEFI firmware (/sys/firmware/efi)
-	efi         EFIVars         // its variable store (nil: no runtime services; efivarfs.go)
+	lights      []*backlight
+	efi         EFIVars // its variable store (nil: no runtime services; efivarfs.go)
 	net         *knet.Stack
 	netNIC      bool
 	nics        []*NIC            // the first is eth0

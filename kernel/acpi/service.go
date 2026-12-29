@@ -17,7 +17,9 @@ type service struct {
 	supplies []supply
 	shown    map[supply]bool
 	lids     []*lid
+	screens  map[string]func(note uint64)
 	buttons  map[string]func()
+	jobs     chan func()
 	ask      time.Time // the supplies next
 	look     time.Time // at the lids next
 }
@@ -27,6 +29,7 @@ type system interface {
 	AddDevice(linux.SysDevice)
 	DeviceChanged(path []string)
 	RemoveDevice(path []string)
+	AddBacklight(linux.Backlight)
 	AddInput(linux.InputDevice) func(typ, code uint16, value int32)
 }
 
@@ -135,6 +138,9 @@ func (s *service) tick(now time.Time) {
 				all = true
 				info[n.path] = info[n.path] || n.v != 0x80
 			}
+		}
+		if f := s.screens[n.path]; f != nil {
+			f(n.v)
 		}
 		for _, l := range s.lids {
 			if l.path == n.path {

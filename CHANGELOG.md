@@ -7,6 +7,13 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
+- **New (`acpi`, `backlight` 0.1.0):** the light of the screen, in
+  `/sys/class/backlight` as on Linux: through ACPI (`_BCL`, `_BCM`), compared
+  with Linux 6.12 (`scripts/m14backlight.py`, 151 lines), and at the chip itself
+  on AMD's Renoir, Lucienne, Cezanne and Barcelo, whose firmware leaves it to
+  the graphics driver. The latter is **written and tested on imitated registers
+  only, not yet on a real machine**. The keys for more and less light arrive as
+  key events. Not there: Intel's graphics where ACPI cannot set the light.
 - **New:** exFAT, reading and writing: what memory sticks and cards above
   32 GB carry. It shares the vfat driver's order of writes, so that a stick
   that is pulled out loses at most what was being written. The same
