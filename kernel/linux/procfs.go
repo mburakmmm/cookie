@@ -618,7 +618,7 @@ func (k *Kernel) populateDev(d *inode) {
 		major, minor uint32
 		mode         uint32
 	}{{"console", 5, 1, 0600}, {"tty", 5, 0, 0666}, {"ptmx", 5, 2, 0666}, {"null", 1, 3, 0666}, {"zero", 1, 5, 0666},
-		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}, {"rtc0", rtcMajor, 0, 0600}} {
+		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}, {"rtc0", rtcMajor, 0, 0600}, {"vhci", miscMajor, vhciMinor, 0600}, {"uhid", miscMajor, uhidMinor, 0600}} {
 		i := k.fs.newInode(sIFCHR|n.mode, 0, 0)
 		i.rdev = n.major<<8 | n.minor
 		k.fs.link(d, n.name, i)

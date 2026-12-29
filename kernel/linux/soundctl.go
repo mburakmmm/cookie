@@ -269,10 +269,15 @@ func (d *soundDir) info(b []byte, sub int) {
 		}
 	}
 	clear(b)
+	put32(b, uint32(d.dev))
 	put32(b[4:], uint32(sub))
 	put32(b[8:], uint32(d.stream))
-	putString(b[16:80], d.c.d.PCM)
-	putString(b[80:160], d.c.d.PCM)
+	name := d.c.d.PCM
+	if d.dev == 1 {
+		name = "What is played"
+	}
+	putString(b[16:80], name)
+	putString(b[80:160], name)
 	putString(b[160:192], fmt.Sprintf("subdevice #%d", sub))
 	put32(b[200:], uint32(len(d.subs)))
 	put32(b[204:], uint32(len(d.subs)-used))
@@ -668,8 +673,10 @@ func (x *soundCtl) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uint
 			return -EFAULT
 		}
 		v := ^uint32(0)
-		if cmd == 0x80045530 && int32(le32(b)) < 0 && (c.dir[0] != nil || c.dir[1] != nil) {
+		if at := int32(le32(b)); cmd == 0x80045530 && at < 0 && (c.dir[0] != nil || c.dir[1] != nil) {
 			v = 0
+		} else if cmd == 0x80045530 && at < 1 && c.dir[2] != nil {
+			v = 1
 		}
 		put32(b, v)
 		return out()
@@ -678,13 +685,16 @@ func (x *soundCtl) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uint
 			return -EFAULT
 		}
 		dev, sub, stream := le32(b), le32(b[4:]), le32(b[8:])
-		if dev != 0 {
+		if dev > 1 || dev == 1 && c.dir[2] == nil {
 			return -ENXIO
 		}
 		if stream > 1 {
 			return -EINVAL
 		}
 		d := c.dir[stream]
+		if dev == 1 {
+			d = []*soundDir{nil, c.dir[2]}[stream]
+		}
 		if d == nil {
 			return -ENOENT
 		}
@@ -730,6 +740,9 @@ func (k *Kernel) procSound() *inode {
 					s += fmt.Sprintf("%3d: [ 0- 0]: digital audio %s\n", 16+8*i, w)
 				}
 			}
+			if c.dir[2] != nil {
+				s += " 25: [ 0- 1]: digital audio capture\n"
+			}
 			return s
 		}),
 		"pcm": text(func(c *soundCard) string {
@@ -742,7 +755,11 @@ func (k *Kernel) procSound() *inode {
 					s += fmt.Sprintf(" : %s %d", w, len(c.dir[i].subs))
 				}
 			}
-			return s + "\n"
+			s += "\n"
+			if d := c.dir[2]; d != nil {
+				s += fmt.Sprintf("00-01: What is played : What is played : capture %d\n", len(d.subs))
+			}
+			return s
 		}),
 	})
 }

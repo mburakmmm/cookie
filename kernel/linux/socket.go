@@ -161,6 +161,12 @@ func (k *Kernel) sysSocket(t *Thread, family, typ, proto int) int64 {
 			return e
 		}
 		s.ops = n
+	case afBluetooth:
+		h, e := k.newBluetooth(typ, proto)
+		if e != 0 {
+			return e
+		}
+		s.ops = h
 	case afPacket:
 		p, e := k.newPacket(t, typ, proto)
 		if e != 0 {

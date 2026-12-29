@@ -12,6 +12,10 @@ import (
 // every program that records the same. All of it is in one form, two
 // channels of signed 16 bits at 48000 Hz: alsa-lib's "plug" converts others.
 //
+// A second device, which only records, has what the programs play. While
+// somebody listens there, the card itself stays silent: that is how the sound
+// goes to headphones over Bluetooth, whichever program plays.
+//
 // The card needs no interrupts. While somebody plays, a goroutine looks
 // every few milliseconds where the card is, and keeps the ring ahead of it.
 
@@ -63,7 +67,7 @@ const (
 type soundCard struct {
 	k     *Kernel
 	d     SoundCard
-	dir   [2]*soundDir // play, capture
+	dir   [3]*soundDir // play, capture, what is played
 	ctls  map[*soundCtl]bool
 	bytes int // of the programs' buffers
 }
@@ -72,6 +76,7 @@ type soundDir struct {
 	c       *soundCard
 	hw      SoundRing
 	stream  int // 0 play, 1 capture
+	dev     int // the number of the device
 	subs    []*pcmFile
 	wake    chan struct{}
 	ahead   int64 // frames mixed that the card has not played yet
@@ -119,6 +124,9 @@ func (k *Kernel) AttachSound(d SoundCard) {
 		c.dir[i] = s
 		go s.run()
 	}
+	if c.dir[0] != nil {
+		c.dir[2] = &soundDir{c: c, stream: 1, dev: 1, subs: make([]*pcmFile, captureSubs)}
+	}
 	k.sound = c
 	if k.devTm != nil {
 		k.soundNodes(k.devTm.root)
@@ -148,7 +156,7 @@ type soundNode struct {
 
 func (c *soundCard) nodes() []soundNode {
 	l := []soundNode{{"controlC0", 0}}
-	for i, n := range []soundNode{{"pcmC0D0p", 16}, {"pcmC0D0c", 24}} {
+	for i, n := range []soundNode{{"pcmC0D0p", 16}, {"pcmC0D0c", 24}, {"pcmC0D1c", 25}} {
 		if c.dir[i] != nil {
 			l = append(l, n)
 		}
@@ -170,8 +178,8 @@ func (c *soundCard) open(f *openFile, minor uint32) (chardev, int64) {
 		x := &soundCtl{c: c, f: f}
 		c.ctls[x] = true
 		return x, 0
-	case minor == 16 && c.dir[0] != nil, minor == 24 && c.dir[1] != nil:
-		d := c.dir[(minor-16)/8]
+	case minor == 16 && c.dir[0] != nil, minor == 24 && c.dir[1] != nil, minor == 25 && c.dir[2] != nil:
+		d := c.dir[(minor-16)/8+minor&1]
 		n := slices.Index(d.subs, nil)
 		if n < 0 {
 			return nil, -EAGAIN
@@ -268,6 +276,10 @@ func (d *soundDir) run() {
 			d.c.k.mu.Lock()
 			if d.stream == 0 {
 				d.mix(acc[:2*n], b)
+				if m := d.c.dir[2]; m.busy() {
+					m.give(b)
+					clear(b)
+				}
 			} else {
 				d.give(b)
 			}

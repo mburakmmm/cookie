@@ -18,6 +18,8 @@ func Attach(k *linux.Kernel, log io.Writer) []*Host {
 		switch {
 		case f.Class == classHID:
 			err = startHID(k, d, f)
+		case isBluetooth(f):
+			err = startBluetooth(k, d, f)
 		case isStorage(f):
 			err = startStorage(k, d, f)
 		case f.Class == classComm || f.Class == classData:

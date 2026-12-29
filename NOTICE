@@ -73,6 +73,22 @@ The notices of OpenBSD's:
 The card's firmware is Intel's. It is not part of the kernel, its images or
 this repository.
 
+kernel/usb/bluetooth.go: how Intel's Bluetooth controllers are given their
+program follows FreeBSD's iwmbtfw (usr.sbin/bluetooth/iwmbtfw, Copyright (c)
+2013 Adrian Chadd, 2019 Vladimir Kondratyev, 2023 Future Crew LLC), under the
+BSD 2-Clause License:
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+  1. Redistributions of source code must retain the above copyright notice,
+  this list of conditions and the following disclaimer. 2. Redistributions in
+  binary form must reproduce the above copyright notice, this list of
+  conditions and the following disclaimer in the documentation and/or other
+  materials provided with the distribution. THIS SOFTWARE IS PROVIDED BY THE
+  AUTHOR AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES ARE
+  DISCLAIMED. IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE FOR ANY
+  DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE.
+
 kernel/backlight: the registers of AMD's display engine 2.1 and the order in
 which they are written follow AMD's display driver in Linux 6.12
 (drivers/gpu/drm/amd, Copyright 2012-2019 Advanced Micro Devices, Inc.),

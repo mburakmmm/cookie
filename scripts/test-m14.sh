@@ -19,7 +19,9 @@
 #   - network cards (e1000e, igb, a USB adapter): scripts/m14net.py, against
 #     Linux; cables and cards that come and go
 #   - the power button, power-off and reset: scripts/m14power.py
-#   - battery, charger, lid: scripts/m14battery.py
+#   - battery, charger, lid: scripts/m14battery.py; the light of the screen:
+#     scripts/m14backlight.py; sleep: scripts/m14sleep.py; a Bluetooth controller
+#     and an input device that programs play: scripts/m14bluetooth.py
 #   - full tier: installation from a USB stick on NVMe and SATA disks, network,
 #     kernel update and rollback, power button (cookie-os tests/kernel/pc.sh)
 #   - the PC's own keyboard (PS/2) against Linux: scripts/m14kbd.py
@@ -109,7 +111,8 @@ if [ -f "$BUILD/linux-ref-full/k.deb" ]; then
   for c in $CPU_PROFILES; do SMP=$c spawn other keyboard-$c python3 "$ROOT/scripts/m14kbd.py" "$out/keyboard-$c"; SMP=$c spawn other usb-$c python3 "$ROOT/scripts/m14usb.py" "$out/usb-$c"
     SMP=$c spawn other devices-$c python3 "$ROOT/scripts/m14dev.py" "$out/devices-$c"
     SMP=$c spawn other disks-$c python3 "$ROOT/scripts/m14disks.py" "$out/disks-$c"
-    SMP=$c spawn other net-$c python3 "$ROOT/scripts/m14net.py" "$out/net-$c"; SMP=$c spawn other power-$c python3 "$ROOT/scripts/m14power.py" "$out/power-$c"; SMP=$c spawn other battery-$c python3 "$ROOT/scripts/m14battery.py" "$out/battery-$c"; done
+    SMP=$c spawn other net-$c python3 "$ROOT/scripts/m14net.py" "$out/net-$c"; SMP=$c spawn other power-$c python3 "$ROOT/scripts/m14power.py" "$out/power-$c"; SMP=$c spawn other battery-$c python3 "$ROOT/scripts/m14battery.py" "$out/battery-$c"
+    for n in backlight bluetooth sleep; do SMP=$c spawn other $n-$c python3 "$ROOT/scripts/m14$n.py" "$out/$n-$c"; done; done
 fi
 OS=${COOKIE_OS:-$ROOT/../cookie-os}
 if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ -d "$OS/build/amd64/packages" ]; then
@@ -142,6 +145,9 @@ if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6
     expect disks-$c "the PC's own disks are read-only without cookie.disks=rw, $c vCPUs" "read-only /dev/nvme0n1 <nil> <nil> operation not permitted" "read-only /dev/sda <nil> <nil> operation not permitted" "READONLY unchanged True" "allowed /dev/sda <nil> operation not permitted <nil> 512 <nil> <nil>" "allowed /dev/nvme0n1 <nil> operation not permitted <nil> 512 <nil> <nil>"
     for n in e1000e igb usb; do expect net-$c "network card $n against Linux 6.12: state, TCP, cable or adapter out and in, $c vCPUs" "NET $n lines=" "NET $n lines=2" "!NET $n: "; done
     expect battery-$c "battery, charger and lid from ACPI bytecode against Linux 6.12, $c vCPUs" "BATTERY lines=192 differences=0" "OWN BAT1 is away: true"
+    expect backlight-$c "the light of the screen and its keys against Linux 6.12, $c vCPUs" "BACKLIGHT lines=151 differences=0"
+    expect bluetooth-$c "/dev/vhci, the HCI user channel and /dev/uhid against Linux 6.12, $c vCPUs" "BLUETOOTH lines=42 differences=0"
+    expect sleep-$c "sleep; awake by the alarm, a key and the power button, $c vCPUs" "== END PASS"
     expect power-$c "the power button, power-off and reset against Linux 6.12, $c vCPUs" "POWER poweroff lines=21 differences=0" "POWER reboot lines=21 differences=0" "{'guest': True, 'reason': 'guest-shutdown'}" "{'guest': True, 'reason': 'guest-reset'}"
   done
 else skip=$((skip+1)); record "SKIP ABI, keyboard, USB, disks, network cards, power button, battery: no reference kernel; scripts/m10abi.py fetches it"; fi

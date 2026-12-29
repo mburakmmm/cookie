@@ -7,6 +7,17 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
+- **New (`usb` 0.2.0):** Bluetooth controllers on USB, with the program that
+  Intel's want (`/lib/firmware/intel/ibt-*`). A program gets the whole
+  controller through Linux's HCI user channel (`AF_BLUETOOTH`); `/dev/uhid`
+  makes input devices out of reports, `/dev/vhci` plays a controller for tests.
+  All three compared with Linux 6.12 (`scripts/m14bluetooth.py`, 42 lines). The
+  driver for the controller itself is **written and tested on an imitated one
+  only, not yet on a real one**. Not there: the other sockets of the family
+  (L2CAP, RFCOMM, SCO), the management channel, voice.
+- **New:** a second recording device of the sound card has what the programs
+  play; while somebody listens there the card is silent. For headphones over
+  Bluetooth.
 - **New:** sleep. `mem` or `freeze` written to `/sys/power/state` writes back
   the disks, stops every program, puts out the light and wakes by a key, the
   power button, a lid that opens or the clock's alarm

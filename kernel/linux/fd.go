@@ -717,6 +717,10 @@ func (k *Kernel) openDevice(t *Thread, f *openFile, ino *inode) (chardev, int64)
 		return k.openPtySlave(int(minor))
 	case major == rtcMajor && minor == 0:
 		return openRTC()
+	case major == miscMajor && minor == vhciMinor:
+		return &vhci{k: k, f: f}, 0
+	case major == miscMajor && minor == uhidMinor:
+		return &uhid{k: k, f: f}, 0
 	case major == 10 && minor == 130, major == watchdogMajor && minor == 0:
 		return k.openWatchdog()
 	case major == drmMajor && minor == 0 && k.drm != nil:

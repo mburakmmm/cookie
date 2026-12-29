@@ -81,6 +81,7 @@ type Kernel struct {
 	diskSeq     uint64          // how many disks there ever were
 	efiBoot     bool            // started by UEFI firmware (/sys/firmware/efi)
 	lights      []*backlight
+	hcis        []*hciDev
 	sleep       sleep
 	asleep      atomic.Bool
 	efi         EFIVars // its variable store (nil: no runtime services; efivarfs.go)
