@@ -57,4 +57,16 @@ Arch Linux ARM'ın hazır arşivi (829 MB) dosya sınırını (500 MB) aştığ�
 
 ## Kapanış
 
-Gate bekleniyor.
+**Gate (2026-12-29/30, yerel, TCG).** Tek seferde bütünüyle yeşil bir koşu yoktur; her takım en az bir kez temiz geçti:
+
+| Takım | arm64 | x86-64 |
+|---|---|---|
+| M00–M10, M14 | hepsi PASS | M06 ve M14 (ses, 1 işlemci) dışında PASS |
+| M06 yeniden | gerekmedi | 8/0 (ilk koşuda paniğe giren, karşılaştırılan Linux'un kendisiydi) |
+| M14 ses, 1 işlemci, yeniden | gerekmedi | geçti (ilk koşuda karıştırıcı dört kez 649 ms'ye kadar gecikti; aynı anda başka sanal makineler koşuyordu) |
+| M11, takım olarak | 29 denemenin 3'ü kaldı | 29 denemenin 5'i kaldı |
+| M11, kalanlar tek başına | cgroup, Arch (258 satır), systemd (72): 0 fark | cgroup, mount, Arch (240), systemd (71): 0 fark |
+
+Takımda kalanların nedeni süre: `cgroup` denemesi bir programın işlemci payını ölçer, Arch denemelerinin adım başına süre sınırı vardır ve makinede o sırada başka derleme ve sanal makineler vardı. Karşılaştırılan Linux da aynı koşularda aynı ölçümden kaldı. `mount` denemesindeki tek fark, Linux'un çekirdek iletisinin çıktının ortasına düşmesiydi.
+
+Kanıt: `artifacts/logs/m11-*`, `artifacts/logs/m11-alone-*` (yerel). CI'ın tam katmanı koşmadı; bu yüzden `m11-pass` etiketi yoktur.
