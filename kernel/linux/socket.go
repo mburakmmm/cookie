@@ -167,7 +167,7 @@ func (k *Kernel) sysSocket(t *Thread, family, typ, proto int) int64 {
 		if proto != 0 && proto != afUnix {
 			return -EPROTONOSUPPORT
 		}
-		s.proto, s.ux = 0, &unixSock{typ: typ}
+		s.proto, s.ux = 0, &unixSock{typ: typ, ll: t.ll}
 	case afNetlink:
 		n, e := k.newNetlink(t, typ, proto)
 		if e != 0 {
@@ -343,6 +343,9 @@ func (k *Kernel) sysBind(t *Thread, fd int, va, n uint64) int64 {
 		return -EACCES
 	}
 	if s.tcp != nil {
+		if e := t.llPort(a.Port, llBindTCP); e != 0 {
+			return e
+		}
 		return sockErrno(s.tcp.Bind(a, s.reuse))
 	}
 	return sockErrno(s.udp.Bind(a))
@@ -458,6 +461,9 @@ func (k *Kernel) sysConnect(t *Thread, fd int, va, n uint64) int64 {
 	}
 	if e == 1 {
 		return -EAFNOSUPPORT
+	}
+	if e := t.llPort(a.Port, llConnectTCP); e != 0 {
+		return e
 	}
 	err := s.tcp.Connect(a)
 	if !errors.Is(err, knet.ErrInProgress) {

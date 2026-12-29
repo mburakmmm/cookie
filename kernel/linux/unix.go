@@ -23,6 +23,7 @@ var (
 )
 
 type unixSock struct {
+	ll                    *llDomain // of who made it
 	typ                   int
 	path                  string // bound name ("" unbound; "@x" abstract)
 	ino                   *inode
@@ -117,6 +118,11 @@ func (k *Kernel) readSockaddrUn(t *Thread, va, n uint64) (string, int64) {
 }
 
 // unixFind is unixLookup for a socket of the given type.
+// keptFrom: Landlock's scope has the abstract address of u outside.
+func (t *Thread) keptFrom(u *unixSock) bool {
+	return strings.HasPrefix(u.path, "@") && t.ll.scopedFrom(u.ll, llAbstract)
+}
+
 func (k *Kernel) unixFind(t *Thread, w *netNS, path string, typ int) (*unixSock, int64) {
 	u, e := k.unixLookup(t, w, path)
 	if e == 0 && u.typ != typ {
@@ -193,7 +199,7 @@ func (k *Kernel) unixBind(t *Thread, w *netNS, u *unixSock, va, n uint64) int64 
 	if res.ino != nil {
 		return -EADDRINUSE
 	}
-	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
+	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) || t.llCheck(res.pmnt, nil, res.parent, llMakeSock) != 0 {
 		return -EACCES
 	}
 	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFSOCK|(0777&^uint32(t.fsys().umask)))
@@ -244,6 +250,9 @@ func (k *Kernel) unixConnect(t *Thread, f *openFile, s *socket, va, n uint64) in
 			if srv.peer != nil && srv.peer != u {
 				return -EPERM
 			}
+			if t.keptFrom(srv) {
+				return -EPERM
+			}
 			u.peer, u.connected = srv, true
 			k.anyChangedLocked()
 			return 0
@@ -264,6 +273,9 @@ func (k *Kernel) unixConnect(t *Thread, f *openFile, s *socket, va, n uint64) in
 				return e
 			}
 			continue
+		}
+		if t.keptFrom(srv) {
+			return -EPERM
 		}
 		// The server side of the connection, waiting in the accept queue.
 		n2 := &unixSock{typ: u.typ, path: srv.path, peer: u, connected: true, peerCred: credOf(t), peerGroups: t.cred.Groups}
@@ -295,6 +307,7 @@ func (k *Kernel) unixAccept(t *Thread, f *openFile, s *socket, va, lenVA uint64,
 	if e := k.writeAddr(t, va, lenVA, sockaddrUn(c.peer.path)); e != 0 {
 		return e
 	}
+	c.ll = t.ll
 	return k.installSocket(t, &socket{net: s.net, family: afUnix, typ: u.typ, ux: c}, flags)
 }
 
@@ -325,7 +338,7 @@ func (k *Kernel) unixSend(t *Thread, f *openFile, s *socket, b []byte, nonblock 
 			if dst, e = k.unixFind(t, s.net, to, u.typ); e != 0 {
 				return e
 			}
-			if dst.peer != nil && dst.peer != u {
+			if dst.peer != nil && dst.peer != u || dst != u.peer && t.keptFrom(dst) {
 				return -EPERM
 			}
 		}
@@ -634,8 +647,8 @@ func (k *Kernel) sysSocketpair(t *Thread, family, typ, proto int, sv uint64) int
 	if proto != 0 && proto != afUnix {
 		return -EPROTONOSUPPORT
 	}
-	a := &unixSock{typ: typ, connected: true, peerCred: credOf(t), peerGroups: t.cred.Groups}
-	b := &unixSock{typ: typ, connected: true, peer: a, peerCred: credOf(t), peerGroups: t.cred.Groups}
+	a := &unixSock{typ: typ, connected: true, ll: t.ll, peerCred: credOf(t), peerGroups: t.cred.Groups}
+	b := &unixSock{typ: typ, connected: true, ll: t.ll, peer: a, peerCred: credOf(t), peerGroups: t.cred.Groups}
 	a.peer = b
 	fa := k.installSocket(t, &socket{net: t.netw(k), family: afUnix, typ: typ, ux: a}, flags)
 	if fa < 0 {

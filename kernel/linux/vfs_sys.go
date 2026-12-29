@@ -46,7 +46,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		return -EMFILE
 	}
 	created := false
-	var ino *inode
+	var ino, from *inode // (from: the directory where it is)
 	var im *mount
 	var dn *dent
 	if flags&oCreat != 0 && flags&oPath == 0 {
@@ -72,7 +72,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			if res.parent.synth {
 				return -ENOENT // procfs/sysfs have no create operation (Linux: ENOENT)
 			}
-			if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
+			if !permitted(t.cred, res.parent, mayWrite|mayExec, false) || t.llCheck(res.pmnt, nil, res.parent, llMakeReg) != 0 {
 				return -EACCES
 			}
 			var vname []uint16
@@ -96,7 +96,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		} else if ino.isLink() {
 			return -ELOOP // O_NOFOLLOW (or O_EXCL) on a symlink
 		}
-		dn = dentOf(ino, at, name)
+		dn, from = dentOf(ino, at, name), at
 	} else {
 		res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&oNofollow == 0})
 		if e != 0 {
@@ -109,6 +109,9 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 		if flags&oPath == 0 {
 			dn = dentOf(ino, res.at, res.name)
 		}
+		if from = res.at; from == nil {
+			from = res.was
+		}
 	}
 	if flags&oDirectory != 0 && !ino.isDir() {
 		return -ENOTDIR
@@ -116,7 +119,8 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if ino.nsKind != 0 && acc != oRDONLY {
 		return -EPERM
 	}
-	if ino.gen != nil { // procfs/sysfs file: contents generated now (seq_file style)
+	made := ino
+	if ino.gen != nil && flags&oPath == 0 { // procfs/sysfs file: contents generated now (seq_file style)
 		if acc != oRDONLY && ino.set == nil {
 			return -EACCES
 		}
@@ -177,6 +181,12 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	}
 	if ft := ino.mode & sIFMT; (ft == sIFCHR || ft == sIFBLK) && im != nil && (im.flags&msNodev != 0 || im.by != nil) {
 		return -EACCES // may_open_dev
+	}
+	if e := t.llOpen(f, im, made, from, acc, false); e != 0 {
+		return e
+	}
+	if flags&oTrunc != 0 && f.denied&llTruncate != 0 {
+		return -EACCES
 	}
 	switch ino.mode & sIFMT {
 	case sIFCHR:
@@ -265,7 +275,7 @@ func (k *Kernel) fileInode(f *openFile) *inode {
 	}
 	mode := uint32(sIFIFO | 0600)
 	switch f.kind {
-	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify:
+	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify, fileLandlock:
 		mode = 0600 // anon_inode: no file type bits
 	}
 	if f.kind == fileSocket {
@@ -542,6 +552,9 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 	}
 	switch typ {
 	case sIFCHR, sIFBLK:
+		if t.llCheck(res.pmnt, nil, res.parent, llMake(typ)) != 0 {
+			return -EACCES
+		}
 		if !t.cred.can(capMknod) {
 			return -EPERM
 		}
@@ -551,7 +564,7 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 	default:
 		return -EINVAL
 	}
-	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
+	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) || t.llCheck(res.pmnt, nil, res.parent, llMake(typ)) != 0 {
 		return -EACCES
 	}
 	perm := mode & 07777
@@ -622,6 +635,13 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 	if res.slashed && !v.isDir() {
 		return -ENOTDIR
 	}
+	remove := uint32(llRemoveFile)
+	if rmdir {
+		remove = llRemoveDir
+	}
+	if e := t.llCheck(res.pmnt, nil, res.parent, remove); e != 0 {
+		return e
+	}
 	if !mayDelete(t.cred, res.parent, v) {
 		if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
 			return -EACCES
@@ -687,7 +707,7 @@ func (k *Kernel) sysSymlinkat(t *Thread, targetVA uint64, dirfd int, pathVA uint
 	if res.ino != nil || res.last == "." || res.last == ".." {
 		return -EEXIST
 	}
-	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
+	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) || t.llCheck(res.pmnt, nil, res.parent, llMakeSym) != 0 {
 		return -EACCES
 	}
 	if res.parent.cg != nil {
@@ -719,9 +739,6 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 	if e != 0 {
 		return e
 	}
-	if src.ino.isDir() {
-		return -EPERM
-	}
 	res, e := k.parentForNew(t, newdir, newVA)
 	if e == 0 && (fsKey(res.parent) != fsKey(src.ino) || res.pmnt != src.mnt) {
 		return -EXDEV // another file system, or another mount of it
@@ -741,6 +758,17 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 	// protected_hardlinks (Linux default 1): the owner, or read+write access.
 	if c := t.cred; !c.owns(src.ino) &&
 		(!src.ino.isReg() || src.ino.mode&sISUID != 0 || !permitted(c, src.ino, mayRead|mayWrite, false)) {
+		return -EPERM
+	}
+	if src.ino.isDir() {
+		src.at = src.ino.parent
+	}
+	if src.at != nil {
+		if e := t.llMove(src.mnt, src.ino, src.at, nil, res.parent, false, false); e != 0 {
+			return e
+		}
+	}
+	if src.ino.isDir() {
 		return -EPERM
 	}
 	if e := k.dirLoad(res.parent); e != 0 {
@@ -831,6 +859,9 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 			return -ENOTEMPTY
 		}
 	}
+	if e := t.llMove(o.pmnt, src, o.parent, dst, n.parent, true, exchange); e != 0 {
+		return e
+	}
 	c := t.cred
 	if !mayDelete(c, o.parent, src) || !permitted(c, n.parent, mayWrite|mayExec, false) {
 		return -EACCES
@@ -906,6 +937,9 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 // isAncestor reports whether d is dir or a directory above it.
 func isAncestor(d, dir *inode) bool {
 	for ; dir != d; dir = dir.parent {
+		if dir == nil {
+			return false
+		}
 		if dir == dir.parent {
 			return false
 		}
@@ -938,7 +972,7 @@ func (k *Kernel) sysReadlinkat(t *Thread, dirfd int, pathVA, buf, size uint64) i
 	if !res.ino.isLink() {
 		return -EINVAL
 	}
-	if o := res.ino.guard; o != nil && o != t.p && !mayTrace(t.cred, o, true) {
+	if o := res.ino.guard; o != nil && o != t.p && !t.mayTrace(o, true) {
 		return -EACCES
 	}
 	tg := k.linkTarget(t.p, res.ino)
@@ -1227,6 +1261,11 @@ func (k *Kernel) sysTruncate(t *Thread, pathVA uint64, size int64) int64 {
 	if i.isReg() && k.running(i) {
 		return -ETXTBSY
 	}
+	if !i.isDir() {
+		if e := t.llCheck(m, i, res.at, llTruncate); e != 0 {
+			return e
+		}
+	}
 	r := k.truncateLocked(t, i, size)
 	if r == 0 {
 		k.event(i, res.at, res.name, inModify)
@@ -1241,6 +1280,9 @@ func (k *Kernel) sysFtruncate(t *Thread, fd int, size int64) int64 {
 	}
 	if e.f.kind != fileInode || !e.f.writable() {
 		return -EINVAL
+	}
+	if e.f.denied&llTruncate != 0 {
+		return -EACCES
 	}
 	r := k.truncateLocked(t, e.f.ino, size)
 	if r == 0 {

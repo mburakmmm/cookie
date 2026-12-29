@@ -33,7 +33,8 @@ const (
 )
 
 const noID = ^uint32(0)
-const overflowID = 65534
+
+var overflowUID, overflowGID = 65534, 65534 // /proc/sys/kernel/overflowuid
 
 // Cred holds the credentials of a process.
 type Cred struct {
@@ -449,7 +450,10 @@ func (n *userNS) show(id uint32, gid bool) uint32 {
 	if v := n.in(id, gid); v != noID || n == nil {
 		return v
 	}
-	return overflowID
+	if gid {
+		return uint32(overflowGID)
+	}
+	return uint32(overflowUID)
 }
 
 func (n *userNS) knows(id uint32, gid bool) bool { return n == nil || n.in(id, gid) != noID }
@@ -793,6 +797,12 @@ func (k *Kernel) sysSetgroups(t *Thread, n int, list uint64) int64 {
 	c.Groups = g
 	t.setCred(c)
 	return 0
+}
+
+// mayTrace: and Landlock lets a thread look only into what comes from its own
+// domain.
+func (t *Thread) mayTrace(o *Process, fs bool) bool {
+	return mayTrace(t.cred, o, fs) && o.domain().within(t.ll)
 }
 
 // mayTrace is ptrace_may_access: with the caller's fs ids, or its real ones.

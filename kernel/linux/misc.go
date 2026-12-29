@@ -88,6 +88,9 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 	if e == nil || e.f.pathOnly {
 		return -EBADF
 	}
+	if r := e.f.llIoctl(cmd); r != 0 {
+		return r
+	}
 	if e.f.ino != nil && e.f.ino.nsKind != 0 && cmd>>8 == 0xb7 {
 		return k.nsIoctl(t, e.f.ino, cmd, arg)
 	}

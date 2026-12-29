@@ -178,7 +178,7 @@ func (k *Kernel) queueSignal(t *Thread, tgid, tid, sig int, info sigInfo, thread
 	if p == nil || p.reaped {
 		return -ESRCH
 	}
-	if !mayKill(t.cred, p.cred) {
+	if !mayKill(t.cred, p.cred) || p != t.p && t.ll.scopedFrom(p.domain(), llSignal) {
 		return -EPERM
 	}
 	switch {
@@ -241,7 +241,7 @@ func (k *Kernel) queueSignalUser(t *Thread, p *Process, sig int) int64 {
 	if sig < 0 || sig > nsig {
 		return -EINVAL
 	}
-	if !mayKill(t.cred, p.cred) {
+	if !mayKill(t.cred, p.cred) || p != t.p && t.ll.scopedFrom(p.domain(), llSignal) {
 		return -EPERM
 	}
 	if sig == 0 {

@@ -435,7 +435,7 @@ func (k *Kernel) sysSetns(t *Thread, fd int, flags uint64) int64 {
 		if o.zombie || lead == nil {
 			return -ESRCH
 		}
-		if !mayTrace(t.cred, o, false) {
+		if !t.mayTrace(o, false) {
 			return -EPERM
 		}
 		for _, kind := range []int{kindUser, kindMnt, kindUTS, kindIPC, kindPID, kindCgroup, kindNet} {

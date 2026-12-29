@@ -50,6 +50,8 @@ type openFile struct {
 	tfd        *timerfd  // ktimer.go
 	sfd        *signalfd // sigfd.go
 	notif      *scNotif  // seccomp's listener
+	rules      *llRules  // landlock.go
+	denied     uint32    // and what the domain it was opened in does not let it do
 	pidfd      *Process
 	in         *inotify
 	dent       *dent // where it was opened
@@ -190,7 +192,7 @@ func (f *openFile) release() {
 			f.pipe.writers--
 		}
 		f.k.anyChangedLocked()
-	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify:
+	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify, fileInotify, fileLandlock:
 		if f.in != nil {
 			f.in.closed(f.k)
 		}

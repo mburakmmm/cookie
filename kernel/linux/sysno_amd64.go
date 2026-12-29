@@ -3,6 +3,7 @@ package linux
 // Linux/x86-64 syscall numbers (arch/x86/entry/syscalls/syscall_64.tbl).
 // Those asm-generic has no counterpart for are in compat_amd64.go.
 const (
+	nrLandlockCreateRuleset, nrLandlockAddRule, nrLandlockRestrictSelf                                                                               = 444, 445, 446
 	nrSeccomp                                                                                                                                        = 317
 	nrInotifyInit1, nrInotifyAddWatch, nrInotifyRmWatch                                                                                              = 294, 254, 255
 	auditArch                                                                                                                                        = 0xc000003e

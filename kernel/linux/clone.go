@@ -83,7 +83,7 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 		return -EAGAIN
 	}
 	c.cred, c.noNewPrivs = t.cred, t.noNewPrivs
-	c.sc, c.scStrict = t.sc, t.scStrict
+	c.sc, c.scStrict, c.ll = t.sc, t.scStrict, t.ll
 	c.fs, c.ns = t.fs, t.ns
 	c.mask = t.mask
 	c.alt = altStack{flags: ssDisable}
@@ -209,7 +209,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		}
 	}
 	c.sig = &sh
-	c.exitSig, c.exe, c.exeMnt = exitSig, p.exe, p.exeMnt
+	c.exitSig, c.exe, c.exeMnt, c.exeDent = exitSig, p.exe, p.exeMnt, p.exeDent
 	c.auxv = p.auxv
 	c.argv, c.envp, c.exePath = p.argv, p.envp, p.exePath // (/proc shows its parent's until it execs)
 	r := t.regs
@@ -229,7 +229,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 	done = true
 	ct.mask, ct.alt = t.mask, t.alt
 	ct.noNewPrivs = t.noNewPrivs
-	ct.sc, ct.scStrict = t.sc, t.scStrict
+	ct.sc, ct.scStrict, ct.ll = t.sc, t.scStrict, t.ll
 	var b [4]byte
 	put32(b[:], uint32(t.showPid(c.pid)))
 	if flags&cloneParentSettid != 0 {

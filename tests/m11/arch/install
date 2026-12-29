@@ -1,0 +1,31 @@
+#!/bin/busybox sh
+# PID 1 of the machine that installs Arch Linux (Linux 6.12, scripts/
+# mkarch.sh), as pacstrap does: a first pacman, unpacked from outside, makes
+# the distribution's keyring and installs every package with it, signatures
+# checked, their scripts and hooks run.
+/bin/busybox mkdir -p /proc /sys /dev /t; /bin/busybox --install -s /bin; export PATH=/bin
+mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev
+for m in virtio_mmio virtio_blk; do [ ! -f /mods/$m.ko ] || insmod /mods/$m.ko; done
+n=0; while [ ! -b /dev/vda ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+mount -t ext4 /dev/vda /t || exec poweroff -f
+S=/t/cookie/strap; mkdir -p /t/var/lib/pacman $S/new $S/pk $S/dev $S/proc $S/sys $S/tmp $S/run
+tar -xf /t/cookie/first.tar -C $S && rm /t/cookie/first.tar
+mount --bind /t $S/new; mount --bind /t/cookie/pk $S/pk
+for r in $S /t; do mkdir -p $r/dev $r/proc $r/sys $r/run $r/tmp; chmod 1777 $r/tmp; mount -t proc p $r/proc; mount -t sysfs s $r/sys; mount --bind /dev $r/dev; mkdir -p $r/dev/pts $r/dev/shm; mount -t devpts x $r/dev/pts; done
+cat > $S/go.sh <<'G'
+export PATH=/usr/bin LC_ALL=C HOME=/root
+umask 022; mkdir -p /root
+pacman-key --init > /key.log 2>&1 || { cat /key.log; echo "INSTALL FAILED key"; }
+pacman-key --populate >> /key.log 2>&1 || { tail -20 /key.log; echo "INSTALL FAILED populate"; }
+sed -i 's/^LocalFileSigLevel.*/LocalFileSigLevel = Required/; s/^CheckSpace/#&/; s/^DownloadUser/#&/' /etc/pacman.conf
+pacman --noconfirm --noprogressbar -r /new -U /pk/*.pkg.tar.xz /pk/*.pkg.tar.zst 2>&1 || echo "INSTALL FAILED pacman"
+rm -rf /new/etc/pacman.d/gnupg; cp -a /etc/pacman.d/gnupg /new/etc/pacman.d/
+gpgconf --homedir /etc/pacman.d/gnupg --kill all
+G
+ls /t/cookie/pk | grep -q 'zst$' && x=xz || x=zst; sed -i "s: /pk/\*.pkg.tar.$x::" $S/go.sh
+chroot $S /usr/bin/bash /go.sh
+echo; echo "installed: $(ls /t/var/lib/pacman/local | grep -vc ALPM)"
+sleep 1; umount $S/new $S/pk; for r in $S /t; do umount $r/dev/pts $r/dev $r/sys $r/proc; done
+rm -rf /t/cookie
+umount /t && echo "== INSTALLED"
+poweroff -f

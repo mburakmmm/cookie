@@ -1,0 +1,23 @@
+#!/usr/bin/bash
+# PID 1 on the Arch root when systemd is not: the virtual file systems, then
+# the scenarios one after the other.
+export PATH=/usr/bin HOME=/root TERM=linux LANG=C.UTF-8
+mount -t proc proc /proc; mount -t sysfs sysfs /sys
+grep -q " /dev " /proc/mounts || mount -t devtmpfs devtmpfs /dev
+for l in fd:/proc/self/fd stdin:/proc/self/fd/0 stdout:/proc/self/fd/1 stderr:/proc/self/fd/2; do ln -sf "${l#*:}" "/dev/${l%%:*}"; done
+mkdir -p /dev/shm /dev/pts; mount -t tmpfs -o mode=1777 shm /dev/shm; mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+mount -t tmpfs tmpfs /tmp; mount -t tmpfs tmpfs /run; mount -t cgroup2 cgroup2 /sys/fs/cgroup
+ip link set lo up; hostname cookie-arch 2>/dev/null || echo cookie-arch > /proc/sys/kernel/hostname
+only=$(cat /cookie/only 2>/dev/null)
+echo "== START"
+for t in /cookie/tests/[0-9][0-9]-*.sh; do
+	n=${t##*/}; case " $only " in "  " | *" ${n%%-*} "*) ;; *) continue ;; esac
+	echo "== RUN $n"; read -r t0 _ < /proc/uptime
+	mkdir -p /root/w; cd /root/w || exit; timeout -k 5 300 bash "$t" 2>&1 < /dev/null
+	echo "== STATUS $n status=$?"; read -r t1 _ < /proc/uptime
+	cd /; rm -rf /root/w; echo "[time] $n $t0 $t1"
+done
+echo "== END"
+kill -TERM -1 2>/dev/null; sleep 0.5; kill -KILL -1 2>/dev/null; sync
+mount -o remount,ro / || echo "REMOUNT RO FAILED"
+exec /cookie/busybox poweroff -f

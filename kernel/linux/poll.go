@@ -48,6 +48,8 @@ func (f *openFile) readyLocked() uint32 {
 		return 0
 	case fileInotify:
 		return f.in.ready()
+	case fileLandlock:
+		return epollIn | epollOut | epollRdnorm | epollWrnorm
 	case fileNotify:
 		return f.notif.ready(f.k)
 	case fileDevice:

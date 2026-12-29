@@ -13,7 +13,7 @@ const (
 	EPERM, ENOENT, ESRCH, EINTR, EIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN   = 1, 2, 3, 4, 5, 7, 8, 9, 10, 11
 	ENOMEM, EACCES, EFAULT, EEXIST, ENOTDIR, EINVAL, EMFILE, ENOTTY           = 12, 13, 14, 17, 20, 22, 24, 25
 	ERANGE, ENOSYS, ENAMETOOLONG, EOPNOTSUPP, ENODEV, ETIMEDOUT               = 34, 38, 36, 95, 19, 110
-	EBADFD, ENODATA                                                           = 77, 61
+	EBADFD, ENODATA, ENOMSG                                                   = 77, 61, 42
 	ENXIO, EBUSY, EXDEV, EISDIR, EFBIG, ENOSPC, ESPIPE, EPIPE, ENOTEMPTY      = 6, 16, 18, 21, 27, 28, 29, 32, 39
 	ELOOP                                                                     = 40
 	ELIBBAD                                                                   = 80
@@ -461,6 +461,12 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysSigqueue(t, tgidArg(t, int(int32(a[0]))), tgidArg(t, int(int32(a[1]))), int(int32(a[2])), a[3], true))
 	case nrSeccomp:
 		set(k.sysSeccomp(t, uint32(a[0]), uint32(a[1]), a[2]))
+	case nrLandlockCreateRuleset:
+		set(k.sysLandlockCreateRuleset(t, a[0], a[1], uint32(a[2])))
+	case nrLandlockAddRule:
+		set(k.sysLandlockAddRule(t, int(int32(a[0])), int(int32(a[1])), a[2], uint32(a[3])))
+	case nrLandlockRestrictSelf:
+		set(k.sysLandlockRestrictSelf(t, int(int32(a[0])), uint32(a[1])))
 	case nrPidfdOpen:
 		set(k.sysPidfdOpen(t, int(int32(a[0])), int(int32(a[1]))))
 	case nrPidfdSendSignal:

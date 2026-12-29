@@ -165,7 +165,7 @@ func (k *Kernel) deliverScm(t *Thread, s *socket, m scm, files []*openFile, room
 		b := make([]byte, 12)
 		put32(b, uint32(t.showPid(m.cred.pid)))
 		if !m.cred.set {
-			m.cred.uid, m.cred.gid = overflowID, overflowID
+			m.cred.uid, m.cred.gid = uint32(overflowUID), uint32(overflowGID)
 		}
 		put32(b[4:], t.cred.ns.show(m.cred.uid, false))
 		put32(b[8:], t.cred.ns.show(m.cred.gid, true))

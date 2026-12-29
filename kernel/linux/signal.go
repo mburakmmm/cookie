@@ -557,7 +557,7 @@ func (k *Kernel) sysKill(t *Thread, pid int, sig int) int64 {
 	}
 	sent, denied := 0, 0
 	for _, p := range targets {
-		if !mayKill(t.cred, p.cred) {
+		if !mayKill(t.cred, p.cred) || p != t.p && t.ll.scopedFrom(p.domain(), llSignal) {
 			denied++
 			continue
 		}
@@ -591,7 +591,7 @@ func (k *Kernel) sysTgkill(t *Thread, tgid, tid, sig int) int64 {
 	if o == nil || tgid != -1 && o.p.pid != tgid {
 		return -ESRCH
 	}
-	if o.p != t.p && !mayKill(t.cred, o.cred) {
+	if o.p != t.p && (!mayKill(t.cred, o.cred) || t.ll.scopedFrom(o.ll, llSignal)) {
 		return -EPERM
 	}
 	if sig != 0 {

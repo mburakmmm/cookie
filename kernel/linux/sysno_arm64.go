@@ -2,6 +2,7 @@ package linux
 
 // Linux/arm64 syscall numbers (asm-generic/unistd.h).
 const (
+	nrLandlockCreateRuleset, nrLandlockAddRule, nrLandlockRestrictSelf              = 444, 445, 446
 	nrSeccomp                                                                       = 277
 	nrInotifyInit1, nrInotifyAddWatch, nrInotifyRmWatch                             = 26, 27, 28
 	auditArch                                                                       = 0xc00000b7

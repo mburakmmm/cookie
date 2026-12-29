@@ -357,6 +357,9 @@ func (k *Kernel) lift(t *tree) {
 }
 
 func (k *Kernel) sysPivotRoot(t *Thread, newVA, oldVA uint64) int64 {
+	if t.ll != nil && t.ll.anyFS {
+		return -EPERM
+	}
 	if !t.cred.capIn(t.nss().mnt.ownerNS(), capSysAdmin) {
 		return -EPERM
 	}

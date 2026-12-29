@@ -25,17 +25,44 @@ const (
 	vTIME, vMIN, vSUSP, vEOL, vWERASE      = 5, 6, 10, 11, 14
 	nccs                                   = 19
 
-	tcgets, tcsets, tcsetsw, tcsetsf = 0x5401, 0x5402, 0x5403, 0x5404
-	tcsbrk, tcxonc, tcflsh           = 0x5409, 0x540a, 0x540b
-	tiocsctty, tiocgpgrp, tiocspgrp  = 0x540e, 0x540f, 0x5410
-	tiocgwinsz, tiocswinsz           = 0x5413, 0x5414
-	fionread, tiocnotty, tiocgsid    = 0x541b, 0x5422, 0x5429
+	tcgets, tcsets, tcsetsw, tcsetsf     = 0x5401, 0x5402, 0x5403, 0x5404
+	tcgets2, tcsets2, tcsetsw2, tcsetsf2 = 0x802c542a, 0x402c542b, 0x402c542c, 0x402c542d // with speeds as numbers
+	tcsbrk, tcxonc, tcflsh               = 0x5409, 0x540a, 0x540b
+	tiocsctty, tiocgpgrp, tiocspgrp      = 0x540e, 0x540f, 0x5410
+	tiocgwinsz, tiocswinsz               = 0x5413, 0x5414
+	fionread, tiocnotty, tiocgsid        = 0x541b, 0x5422, 0x5429
 )
 
 type termios struct {
 	iflag, oflag, cflag, lflag uint32
 	line                       byte
 	cc                         [nccs]byte
+	ispeed, ospeed             uint32
+}
+
+const tCBAUD, tCBAUDEX, tCIBAUD = 0010017, 0010000, 002003600000
+
+var baudRates = [...]uint32{0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400,
+	0, 57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000, 2000000, 2500000, 3000000, 3500000, 4000000}
+
+// setSpeeds makes the numbers what the bits of cflag say; BOTHER leaves them
+// (tty_termios_baud_rate, tty_termios_input_baud_rate).
+func (t *termios) setSpeeds() {
+	rate := func(c, as uint32) uint32 {
+		if c &= tCBAUD; c == tCBAUDEX {
+			return as
+		} else if c&tCBAUDEX != 0 {
+			return baudRates[c&017+16]
+		} else {
+			return baudRates[c]
+		}
+	}
+	t.ospeed = rate(t.cflag, t.ospeed)
+	if in := t.cflag & tCIBAUD >> 16; in == 0 {
+		t.ispeed = t.ospeed
+	} else {
+		t.ispeed = rate(in, t.ispeed)
+	}
 }
 
 type tty struct {
@@ -326,30 +353,47 @@ func (t *tty) seekable() bool { return false }
 func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) int64 {
 	p := th.p
 	switch cmd {
-	case tcgets:
-		var b [36]byte
+	case tcgets, tcgets2:
+		var b [44]byte
 		put32(b[0:], t.tio.iflag)
 		put32(b[4:], t.tio.oflag)
 		put32(b[8:], t.tio.cflag)
 		put32(b[12:], t.tio.lflag)
 		b[16] = t.tio.line
 		copy(b[17:], t.tio.cc[:])
-		if k.copyOutLocked(p, arg, b[:]) != nil {
+		n := 36
+		if cmd == tcgets2 {
+			sp := t.tio
+			sp.setSpeeds()
+			put32(b[36:], sp.ispeed)
+			put32(b[40:], sp.ospeed)
+			n = 44
+		}
+		if k.copyOutLocked(p, arg, b[:n]) != nil {
 			return -EFAULT
 		}
 		return 0
-	case tcsets, tcsetsw, tcsetsf:
+	case tcsets, tcsetsw, tcsetsf, tcsets2, tcsetsw2, tcsetsf2:
 		if e := t.jobCheck(th, sigTTOU); e != 0 {
 			return k.restartOrEINTR(th, true)
 		}
-		var b [36]byte
-		if k.copyInLocked(p, arg, b[:]) != nil {
+		var b [44]byte
+		n := 36
+		if cmd >= tcsets2 {
+			n = 44
+		}
+		if k.copyInLocked(p, arg, b[:n]) != nil {
 			return -EFAULT
 		}
 		wasCanon := t.tio.lflag&tICANON != 0
-		t.tio = termios{iflag: le32(b[0:]), oflag: le32(b[4:]), cflag: le32(b[8:]), lflag: le32(b[12:]), line: b[16]}
+		is, os := t.tio.ispeed, t.tio.ospeed
+		if n == 44 {
+			is, os = le32(b[36:]), le32(b[40:])
+		}
+		t.tio = termios{ispeed: is, ospeed: os, iflag: le32(b[0:]), oflag: le32(b[4:]), cflag: le32(b[8:]), lflag: le32(b[12:]), line: b[16]}
 		copy(t.tio.cc[:], b[17:17+nccs])
-		if cmd == tcsetsf {
+		t.tio.setSpeeds()
+		if cmd == tcsetsf || cmd == tcsetsf2 {
 			t.edit, t.lines, t.raw = nil, nil, nil
 		}
 		t.modeChanged(wasCanon)

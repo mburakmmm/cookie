@@ -46,6 +46,7 @@ type Process struct {
 	envp       []string
 	exePath    string
 	exeMnt     *mount        // that exe was found through
+	exeDent    *dent         // and as what
 	deadCPU    time.Duration // CPU time of exited threads
 	childCPU   time.Duration // of reaped children
 
@@ -95,7 +96,8 @@ type Thread struct {
 	noNewPrivs bool      // PR_SET_NO_NEW_PRIVS
 	sc         *scFilter // seccomp.go
 	scStrict   bool
-	exit       bool // thread leaves after the current kernel entry
+	ll         *llDomain // landlock.go
+	exit       bool      // thread leaves after the current kernel entry
 	name       [16]byte
 	sigWaiters []chan struct{} // rt_sigtimedwait sleepers (woken on any new signal)
 	asleep     bool            // it waits in a system call

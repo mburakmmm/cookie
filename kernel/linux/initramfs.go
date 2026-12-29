@@ -231,7 +231,11 @@ func (k *Kernel) spawnInitLocked(path string, argv, envp []string, depth int) (*
 			nargv = append(nargv, arg)
 		}
 		nargv = append(append(nargv, path), argv[1:]...)
-		return k.spawnInitLocked(interp, nargv, envp, depth+1)
+		p, err := k.spawnInitLocked(interp, nargv, envp, depth+1)
+		if p != nil {
+			p.name = baseName(path) // (a script goes by its own name)
+		}
+		return p, err
 	}
 	entry, sp, err := k.loadELF(p, src, argv, envp)
 	if err != nil {
@@ -239,7 +243,7 @@ func (k *Kernel) spawnInitLocked(path string, argv, envp []string, depth int) (*
 		k.dropProcessLocked(p)
 		return nil, err
 	}
-	p.execed, p.exe, p.exeMnt = true, res.ino, res.mnt
+	p.execed, p.exe, p.exeMnt, p.exeDent = true, res.ino, res.mnt, dentOf(res.ino, res.at, res.name)
 	r := shim.NewUserRegs(entry, sp)
 	t, err := k.newThreadLocked(p, &r)
 	if err != nil {

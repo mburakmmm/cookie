@@ -87,7 +87,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	if res.mnt != nil && (res.mnt.flags&msNosuid != 0 || res.mnt.ns != t.nss().mnt) {
 		setid = 0 // nosuid: the set-id bits are ignored (and so is AT_SECURE)
 	}
-	if !permitted(t.cred, ino, mayExec, false) {
+	if !permitted(t.cred, ino, mayExec, false) || t.llOpen(nil, res.mnt, ino, res.at, oRDONLY, true) != 0 {
 		return -EACCES, false
 	}
 	if k.openForWrite(ino) {
@@ -134,7 +134,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		if e != 0 {
 			return e, false
 		}
-		if !ir.ino.isReg() || !permitted(t.cred, ir.ino, mayExec, false) || ir.mnt != nil && ir.mnt.flags&msNoexec != 0 {
+		if !ir.ino.isReg() || !permitted(t.cred, ir.ino, mayExec, false) || ir.mnt != nil && ir.mnt.flags&msNoexec != 0 || t.llOpen(nil, ir.mnt, ir.ino, ir.at, oRDONLY, true) != 0 {
 			return -EACCES, false
 		}
 		k.prefetchPinnedLocked(ir.ino, 1<<20)
@@ -217,7 +217,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	}
 	t.alt = altStack{flags: ssDisable}
 	t.savedMask = nil
-	p.name, p.execed, p.exe, p.exeMnt = name, true, ino, res.mnt
+	p.name, p.execed, p.exe, p.exeMnt, p.exeDent = name, true, ino, res.mnt, dentOf(ino, res.at, res.name)
 	t.name = [16]byte{} // comm is the new program's
 	p.exitSig = sigCHLD
 	k.stopPtimersLocked(p)

@@ -67,10 +67,12 @@ func (k *Kernel) sysctl(gen func(k *Kernel, p *Process) string, set func(k *Kern
 }
 
 // numFile is a sysctl that is a number (proc_dointvec_minmax from 0).
-func (k *Kernel) numFile(v *int) *inode {
+func (k *Kernel) numFile(v *int) *inode { return k.numUpTo(v, math.MaxInt32) }
+
+func (k *Kernel) numUpTo(v *int, most int64) *inode {
 	return k.sysctl(func(*Kernel, *Process) string { return fmt.Sprintln(*v) }, func(k *Kernel, _ *Thread, b []byte) int64 {
 		n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 0, 32)
-		if err != nil || n < 0 {
+		if err != nil || n < 0 || n > most {
 			return -EINVAL
 		}
 		*v = int(n)
@@ -128,6 +130,9 @@ func (k *Kernel) dirNames(p *Process, d *inode) []string {
 // ---------------------------------------------------------------------------
 
 func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, data uint64) int64 {
+	if t.ll != nil && t.ll.anyFS {
+		return -EPERM
+	}
 	if !t.mayMount() {
 		return -EPERM
 	}
@@ -444,6 +449,9 @@ func (k *Kernel) sysUmount2(t *Thread, dirVA uint64, flags int) int64 {
 	if e != 0 {
 		return e
 	}
+	if t.ll != nil && t.ll.anyFS {
+		return -EPERM
+	}
 	res.mnt, res.ino, _ = k.cross(res.mnt, res.ino) // ("." with something on it)
 	if res.mnt != nil && res.mnt.ns != t.nss().mnt {
 		return -EINVAL
@@ -692,6 +700,7 @@ func (k *Kernel) procRoot(ns *pidNS) *inode {
 			"entropy_avail": k.dynFile(func(*Kernel, *Process) string { return "256\n" }, 0444),
 			"poolsize":      k.dynFile(func(*Kernel, *Process) string { return "256\n" }, 0444),
 		}),
+		"overflowuid": k.numUpTo(&overflowUID, 65535), "overflowgid": k.numUpTo(&overflowGID, 65535),
 		"pid_max": k.dynFile(func(*Kernel, *Process) string { return "4194304\n" }, 0644),
 		"pty": k.staticDir(map[string]*inode{
 			"nr":  k.dynFile(func(k *Kernel, p *Process) string { return fmt.Sprintf("%d\n", k.ptysInUse()) }, 0444),
@@ -808,7 +817,7 @@ func (k *Kernel) exeLink(o *Process) *inode {
 		return o.exePath
 	})
 	if o.exe != nil {
-		l.fdRef, l.guard = &openFile{kind: fileInode, ino: o.exe, mnt: o.exeMnt}, o
+		l.fdRef, l.guard = &openFile{kind: fileInode, ino: o.exe, mnt: o.exeMnt, dent: o.exeDent}, o
 	}
 	return l
 }
@@ -964,6 +973,8 @@ func (k *Kernel) fdTarget(o *Process, f *openFile) string {
 		return "anon_inode:inotify"
 	case fileNotify:
 		return "anon_inode:seccomp notify"
+	case fileLandlock:
+		return "anon_inode:[landlock-ruleset]"
 	case fileSocket:
 		return fmt.Sprintf("socket:[%d]", f.sock.id)
 	}

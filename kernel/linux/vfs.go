@@ -255,6 +255,7 @@ type lookupRes struct {
 	covered bool   // with wantParent: the last name is a mount point
 	at      *inode // the directory where ino is
 	name    string // called so (nil: a directory, or without a name)
+	was     *inode // where an open file is, or was when it had a name
 }
 
 func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
@@ -385,7 +386,7 @@ func (k *Kernel) followLocked(t *Thread, dm *mount, dir, l *inode, rest string, 
 		return lookupRes{}, -ELOOP
 	}
 	l.atime = wallNow()
-	if o := l.guard; o != nil && o != t.p && !mayTrace(t.cred, o, true) { // proc_fd_access_allowed
+	if o := l.guard; o != nil && o != t.p && !t.mayTrace(o, true) { // proc_fd_access_allowed
 		{
 			return lookupRes{}, -EACCES
 		}
@@ -394,8 +395,10 @@ func (k *Kernel) followLocked(t *Thread, dm *mount, dir, l *inode, rest string, 
 		if tg := k.magicTarget(l.fdRef); tg != nil {
 			if rest == "" {
 				res := lookupRes{ino: tg, mnt: l.fdRef.mnt}
-				if d := l.fdRef.dent; d != nil && !d.gone {
-					res.at, res.name = d.dir, d.name
+				if d := l.fdRef.dent; d != nil {
+					if res.was = d.dir; !d.gone {
+						res.at, res.name = d.dir, d.name
+					}
 				}
 				return res, 0
 			}
@@ -428,6 +431,9 @@ func (k *Kernel) dotdot(p *fsState, m *mount, cur *inode) (*mount, *inode) {
 		}
 		if cur.parent == nil || cur.parent == cur {
 			return m, cur // the top of the name space (outside a chroot)
+		}
+		if m != nil && m.root.parent != nil && m.root.parent != m.root && !isAncestor(m.root, cur.parent) {
+			return m, nil // moved out of what this mount shows (path_connected)
 		}
 		nm, ni, _ := k.cross(m, cur.parent)
 		return nm, ni

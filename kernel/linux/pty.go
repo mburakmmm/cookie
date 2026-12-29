@@ -338,7 +338,7 @@ func (m *ptyMaster) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uin
 			return -ENOTTY
 		}
 		return put(uint32(t.showPid(p.slave.sid)))
-	case tcgets, tcsets, tcsetsw, tcsetsf, tiocgwinsz, tiocswinsz, tcflsh, tcsbrk, tcxonc:
+	case tcgets, tcsets, tcsetsw, tcsetsf, tcgets2, tcsets2, tcsetsw2, tcsetsf2, tiocgwinsz, tiocswinsz, tcflsh, tcsbrk, tcxonc:
 		return p.slave.ioctl(k, t, f, cmd, arg)
 	}
 	return -ENOTTY

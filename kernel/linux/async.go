@@ -23,8 +23,9 @@ const (
 )
 
 type asyncState struct {
-	owner int  // > 0 pid, < 0 process group, 0 none
-	cred  Cred // of the F_SETOWN caller
+	ll    *llDomain // of who set the owner
+	owner int       // > 0 pid, < 0 process group, 0 none
+	cred  Cred      // of the F_SETOWN caller
 	last  uint32
 }
 
@@ -57,7 +58,7 @@ func (k *Kernel) setOwnerLocked(t *Thread, f *openFile, owner int) int64 {
 	if f.asyncOwner == nil {
 		f.asyncOwner = &asyncState{}
 	}
-	f.asyncOwner.owner, f.asyncOwner.cred = owner, t.cred
+	f.asyncOwner.owner, f.asyncOwner.cred, f.asyncOwner.ll = owner, t.cred, t.ll
 	return 0
 }
 
@@ -95,7 +96,7 @@ func (k *Kernel) asyncNotifyLocked() {
 		r := f.readyLocked()
 		if r&^st.last&asyncEvents != 0 && st.owner != 0 {
 			for _, p := range k.procs {
-				if (st.owner > 0 && p.pid == st.owner || st.owner < 0 && p.pgid == -st.owner) && sigioPerm(st.cred, p.cred) {
+				if (st.owner > 0 && p.pid == st.owner || st.owner < 0 && p.pgid == -st.owner) && sigioPerm(st.cred, p.cred) && !st.ll.scopedFrom(p.domain(), llSignal) {
 					k.sendProcessSignalLocked(p, sigIO, sigInfo{code: siKernel})
 				}
 			}
