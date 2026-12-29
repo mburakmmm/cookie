@@ -120,6 +120,23 @@ func memparse(s string) (uint64, bool) {
 	return n << shift, err == nil && n<<shift>>shift == n
 }
 
+// by: its root directory is c's who mounts it, but for the ids that o names,
+// which are those of c's name space.
+func (o tmpfsOpts) by(c *Cred) (tmpfsOpts, int64) {
+	uid, gid := c.FSUID, c.FSGID
+	if o.uid != nil {
+		uid = c.ns.out(*o.uid, false)
+	}
+	if o.gid != nil {
+		gid = c.ns.out(*o.gid, true)
+	}
+	if uid == noID || gid == noID {
+		return o, -EINVAL
+	}
+	o.uid, o.gid = &uid, &gid
+	return o, 0
+}
+
 // mountTmpfs makes an instance with its root directory.
 func (k *Kernel) mountTmpfs(o tmpfsOpts) *tmpfs {
 	k.reapTmpfs()

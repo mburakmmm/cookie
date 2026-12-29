@@ -499,9 +499,61 @@ var steps = []step{
 			mnt("bind", "/m", "/m/x", "", bind, ""), mnt("bind /", "/", "/m/x", "", bind, ""), mnt("rbind /", "/", "/m/x", "", bind|rec, ""),
 			mnt("remount", "", "/proc", "", bind|remount, ""), mnt("remount ro", "", "/m", "", bind|remount|1, ""), mnt("sb", "", "/m", "", remount|1, ""),
 			become("hello", "mounts"))...)
+		// A tmpfs is its mounter's.
+		do("tmpfs", append([]op{mnt("", "t", "/m", "tmpfs", 0, ""), mkdir("/m/x"), setgid(1000), setuid(1000), sys("", syscall.SYS_PRCTL, 4, 1), unshare("", newUser|newNS)},
+			g[0], g[1], g[2], write("", "$.g", "deny"), write("", "$.u", "1000 1000 1"), write("", "$.i", "1000 1000 1"),
+			mnt("mode", "a", "/m/x", "tmpfs", 0, "mode=0755"), sys("mkdir", syscall.SYS_MKDIRAT, -100, "/m/x/y", 0755), sys("chmod", syscall.SYS_FCHMODAT, -100, "/m/x", 0700),
+			mnt("uid", "a", "/m/x", "tmpfs", 0, "mode=0755,uid=1000,gid=1000"), sys("mkdir", syscall.SYS_MKDIRAT, -100, "/m/x/y", 0755),
+			mnt("unknown", "a", "/m/x", "tmpfs", 0, "uid=0"), mnt("unknown", "a", "/m/x", "tmpfs", 0, "gid=5"))...)
 		do("flags", mnt("", "t", "/m", "tmpfs", 1|2|8, ""), setgid(1000), setuid(1000), unshare("u", newUser|newNS),
 			mnt("rw", "", "/m", "", bind|remount|2|8, ""), mnt("suid", "", "/m", "", bind|remount|1|8, ""), mnt("exec", "", "/m", "", bind|remount|1|2, ""), mnt("same", "", "/m", "", bind|remount|1|2|8, ""), mnt("more", "", "/m", "", bind|remount|1|2|8|4, ""))
 		clean()
+	}},
+	{"how many", func() {
+		const at = "/proc/sys/user/"
+		d, _ := os.ReadDir(at)
+		for _, e := range d {
+			if n := e.Name(); strings.HasSuffix(n, "namespaces") && n != "max_time_namespaces" {
+				i, _ := e.Info()
+				v, _ := strconv.Atoi(cat(at + n))
+				say(n, i.Mode(), v > 100, put(at+n, "-1"), put(at+n, "x"), put(at+n, "2147483648"))
+			}
+		}
+		set := func(kind, v string) []op {
+			return []op{open(".m"+kind+v, at+"max_"+kind+"_namespaces", 1), write("set "+kind+" "+v, "$.m"+kind+v, v)}
+		}
+		ids := func(uid int) []op {
+			m := fmt.Sprintf("%d %d 1", uid, uid)
+			return []op{open(".g", "/proc/self/setgroups", 1), open(".u", "/proc/self/uid_map", 1), open(".i", "/proc/self/gid_map", 1), write("", "$.g", "deny"), write("um", "$.u", m), write("", "$.i", m)}
+		}
+		var user []op
+		user = append(user, setgid(1000), setuid(1000), sys("", syscall.SYS_PRCTL, 4, 1))
+		join := func(l ...[]op) []op { return slices.Concat(l...) }
+		// As bubblewrap does it (--disable-userns).
+		do("not another", join(user, []op{unshare("u1", newUser)}, ids(1000), set("user", "1"), []op{unshare("u2", newUser)}, ids(1000), []op{unshare("u3", newUser)}, set("user", "7"), []op{unshare("u4", newUser)})...)
+		do("not one", join(user, []op{unshare("u1", newUser|newNS)}, set("mnt", "1"), []op{unshare("mnt", newNS), unshare("mnt", newNS)}, set("uts", "0"), []op{unshare("uts", newUTS), unshare("both", newUTS|newIPC), unshare("ipc", newIPC)})...)
+		do("unwritten", join(user, set("user", "5"), []op{unshare("u", newUser)})...)
+		for _, x := range []struct {
+			name string
+			flag int
+		}{{"uts", newUTS}, {"ipc", newIPC}, {"pid", newPID}, {"net", newNet}, {"cgroup", newCgroup}, {"mnt", newNS}, {"user", newUser}} {
+			f := at + "max_" + x.name + "_namespaces"
+			was := cat(f)
+			say(x.name, put(f, "0"), cat(f))
+			do(x.name, unshare("none", x.flag))
+			do(x.name, fork("clone", x.flag|17), wait("wait", "-1x"))
+			put(f, was)
+			do(x.name, unshare("again", x.flag))
+		}
+		// Those that are gone do not count.
+		was := cat(at + "max_uts_namespaces")
+		put(at+"max_uts_namespaces", "3")
+		for range 5 {
+			do("gone", unshare("uts", newUTS))
+			time.Sleep(50 * time.Millisecond)
+		}
+		do("one after the other", unshare("1", newUTS), unshare("2", newUTS), unshare("3", newUTS), unshare("4", newUTS), unshare("5", newUTS))
+		put(at+"max_uts_namespaces", was)
 	}},
 	{"chrooted", func() {
 		do("chroot", sys("c", syscall.SYS_CHROOT, "/t"), unshare("user", newUser), unshare("ns", newNS))

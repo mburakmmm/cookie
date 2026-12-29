@@ -1,0 +1,11 @@
+app() { flatpak run --user "$@"; }
+app --command=sh org.gnome.Calculator -c 'id -u; cat /etc/os-release | grep ^ID; ls /; echo $FLATPAK_ID; cat /.flatpak-info | grep -v instance | grep -v -i path'
+echo "-- what it may"
+echo secret > ~/secret
+app --command=sh org.gnome.Calculator -c 'cat ~/secret; touch /usr/x; touch /app/x; echo mine > ~/mine; cat ~/mine; ls ~; ps ax 2>/dev/null | wc -l; ls /proc | grep -c "^[0-9]"; grep -E "Seccomp:|NoNewPrivs|CapEff" /proc/self/status; ls /dev | tr "\n" " "'
+app --filesystem=home --command=cat org.gnome.Calculator ~/secret
+app --unshare=network --command=sh org.gnome.Calculator -c 'cat /proc/net/dev | tail -n +3 | cut -d: -f1'
+app --command=python3 org.gnome.Calculator -c 'import ctypes,os
+l=ctypes.CDLL(None,use_errno=True)
+for n,a in (("unshare",(0x10000000,)),("ptrace",(0,0,0,0)),("personality",(8,))):
+    r=getattr(l,n)(*a); print(n,r,os.strerror(ctypes.get_errno()) if r<0 else "")'

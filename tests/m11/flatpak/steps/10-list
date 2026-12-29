@@ -1,0 +1,3 @@
+flatpak --version
+flatpak --user list --columns=ref,active | cat
+flatpak info --user --show-permissions org.gnome.Calculator

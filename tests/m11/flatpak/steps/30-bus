@@ -1,0 +1,1 @@
+flatpak run --user --command=sh org.gnome.Calculator -c 'gdbus call --session -d org.freedesktop.DBus -o /org/freedesktop/DBus -m org.freedesktop.DBus.ListNames; gdbus call --session -d org.gnome.Nothing -o / -m a.b.c'

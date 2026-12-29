@@ -9,6 +9,7 @@ import m10abi
 R, B, AMD64 = m10abi.ROOT, m10abi.BUILD, m10abi.AMD64
 CON = "ttyS0" if AMD64 else "ttyAMA0"
 SYSTEMD = os.environ.get("INIT") == "systemd"
+FIRST = "/usr/lib/systemd/systemd" if SYSTEMD else "/cookie/stage2"  # process 1
 
 
 def disk(path, only):
@@ -38,13 +39,13 @@ def disk(path, only):
             sys.exit("m11arch: " + "\n".join(bad))
 
 
-def boot(kind, out, only):
+def boot(kind, out, only, drop=os.unlink):
     img = f"{out}/{kind}.img"
     disk(img, only)
     accel = os.environ.get("ACCEL", "tcg" if AMD64 else "hvf")
     cpu = os.environ.get("CPU", "max" if AMD64 or accel == "tcg" else "host")
     bus = "pci" if AMD64 else "device"
-    init = "/usr/lib/systemd/systemd" if SYSTEMD else "/cookie/stage2"
+    init = FIRST
     args = [m10abi.QEMU] + (["-M", "q35,i8042=off", "-vga", "none"] if AMD64 else ["-M", "virt,gic-version=3", "-global", "virtio-mmio.force-legacy=false"])
     args += ["-cpu", cpu, "-accel", accel, "-m", os.environ.get("MEM", "2G"), "-smp", os.environ.get("SMP", "4"),
              "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-nodefaults",
@@ -72,7 +73,7 @@ def boot(kind, out, only):
     with open(f"{out}/{kind}.fsck", "w") as f:
         if subprocess.run([m10abi.E2 + "/e2fsck", "-fn", img], stdout=f, stderr=subprocess.STDOUT).returncode:
             print(f"m11arch: {kind}: e2fsck reports errors")
-    os.unlink(img)
+    drop(img)
 
 
 def main():

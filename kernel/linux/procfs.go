@@ -351,6 +351,9 @@ func (k *Kernel) newFS(t *Thread, fstype, src string, flags uint64, opts string)
 		if fstype == "devtmpfs" {
 			mTm = k.devTmpfs()
 		} else {
+			if o, e = o.by(&t.cred); e != 0 {
+				return nil, e
+			}
 			mTm = k.mountTmpfs(o)
 		}
 		root = mTm.root
@@ -971,7 +974,7 @@ func (k *Kernel) procRoot(ns *pidNS, opts *procOpts) *inode {
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
 			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tmqueue\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n\texfat\n"
 		}, 0444),
-		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys),
+		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys), "user": k.sysctlUser(),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444),
 				"file-max":      k.dynFile(func(*Kernel, *Process) string { return "9223372036854775807\n" }, 0444),
 				"inotify":       k.staticDir(map[string]*inode{"max_queued_events": k.numFile(&inMaxQueued), "max_user_instances": k.numFile(&inMaxInstances), "max_user_watches": k.numFile(&inMaxWatches)}),

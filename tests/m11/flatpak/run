@@ -1,0 +1,16 @@
+#!/bin/bash
+# PID 1 of the Flatpak trial (scripts/m115flatpak.py): the distribution's own
+# flatpak runs one application of Flathub for a user, with no network.
+export PATH=/usr/bin LC_ALL=C.UTF-8 HOME=/root
+mount -t proc p /proc; mount -t sysfs s /sys; mkdir -p /dev/pts /dev/shm; mount -t devpts x /dev/pts 2>/dev/null; mount -t tmpfs t /dev/shm; mount -t tmpfs t /run; mount -t tmpfs t /tmp; chmod 1777 /tmp /dev/shm
+mount -t cgroup2 c /sys/fs/cgroup; ip link set lo up
+ln -sf /proc/self/fd /dev/fd; [ -e /dev/stdin ] || ln -s /proc/self/fd/0 /dev/stdin; [ -e /dev/stdout ] || ln -s /proc/self/fd/1 /dev/stdout
+mkdir -p /run/user/1000; chown user /run/user/1000; chmod 700 /run/user/1000
+echo "== START"
+for s in /cookie/steps/*; do
+  echo "-- ${s##*/}"
+  runuser -u user -- env HOME=/home/user XDG_RUNTIME_DIR=/run/user/1000 LC_ALL=C.UTF-8 timeout -k 5 ${LIMIT:-60} dbus-run-session -- bash "$s" 2>&1
+  echo "exit $?"
+done
+echo "== END"
+sync; mount -o remount,ro / 2>/dev/null; echo o > /proc/sysrq-trigger; sleep 5; /cookie/busybox poweroff -f

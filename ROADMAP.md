@@ -32,7 +32,7 @@
 | M15 | Modernizasyon: tasarım dili, Türkçe arayüz, temel uygulamalar | M11 |
 | M16 | Geliştirici platformu: API düzeyi, izinler, SDK, kurallar | M11, M15 |
 | M17 | Cookie ID, tanıtım sitesi, geliştirici portalı, inceleme | M16 |
-| M17.1 | Cookie Connect: cihaz kaydı, şifreli ağ, relay (proje sahibi kararı, 2026-12-29) | M11.5, M17 |
+| M17.1 | Cookie Connect: cihaz kaydı, doğrudan (P2P) şifreli ağ (proje sahibi kararı, 2026-12-29) | M11.5, M17 |
 | M17.2 | Cookie Connect: uzaktan kurma, günlük, kabuk | M16, M17.1 |
 | M18 | Gerçek donanım B: ses, dizüstü, Wi-Fi | M14, M15 |
 | M19+ | Seçilebilir ileri kapsam | Sadece ayrı onaylanan kapsam |
@@ -281,8 +281,8 @@ Cookie ID ile kaydedilen cihazlar arasında uçtan uca şifreli ağ. `copkg` ile
 
 - Şifreleme `wireguard-go` ile; yeni protokol yazılmaz. NAT aşma ve relay `wireguard-go`'da yoktur: yazmadan önce açık kaynak Tailscale istemcisi ve Headscale (BSD-3) incelenir, seçim ADR ile kaydedilir.
 - Her cihazın kendi anahtarı vardır ve cihazdan çıkmaz. Yeni cihaz onay ister, kayıp cihaz iptal edilir. GitHub yalnız giriş yoludur; belirteci ağ anahtarı olmaz. Yerel oturum sunucusuz da çalışır.
-- **Başlamadan önce karar:** doğrudan bağlantı için gereken UDP ucu ve relay nerede duracak (2026-12-30'da Cloudflare belgelerinden denetlendi: relay HTTP üzerinden çalıştığı için var olan tünelin arkasında durabilir. Tünelin herkese açık adresleri UDP taşımaz; UDP özel ağda Cloudflare istemcisiyle ya da Spectrum ile geçer. Yalnız STUN için bir UDP ucu gerekir; o yoksa bağlantı relay üzerinden kurulur).
-- **Exit:** İki ayrı NAT arkasındaki cihazlar doğrudan, olmazsa relay ile konuşur; iptal edilen ve onaylanmamış cihaz bağlanamaz.
+- **Karar (proje sahibi, 2026-12-30): önce yalnız doğrudan bağlantı (P2P).** İlk sürümde relay yoktur; sonra ayrıca düşünülür ve tasarımda yeri boş bırakılır. Anahtar ve adres değiş tokuşu mevcut tünelin arkasındaki küçük bir HTTPS servisindedir; dış adres için ücretsiz, herkese açık bir STUN sunucusu kullanılır (adresi ayarlanabilir; kullanım koşulları işe başlarken doğrulanır). İki uç da kısıtlayan bir NAT'ın arkasındaysa bağlantı kurulamayabilir: bu açıkça söylenir, başarı gibi gösterilmez. Ek ücretli hizmet kullanılmaz.
+- **Exit:** Aynı ağdaki ve iki ayrı (kısıtlamayan) NAT arkasındaki cihazlar doğrudan konuşur; doğrudan yol yoksa nedeni söylenir; iptal edilen ve onaylanmamış cihaz bağlanamaz.
 
 ## M17.2 — Cookie Connect: uzaktan geliştirme (proje sahibi kararı, 2026-12-29)
 

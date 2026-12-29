@@ -20,6 +20,7 @@ const (
 type nsBase struct {
 	id    uint64
 	owner *userNS
+	by    uint32 // who made it
 	node  *inode // its file, once somebody asked
 }
 
@@ -130,26 +131,36 @@ func (k *Kernel) newNamespaces(t *Thread, flags uint64, c *Cred, fs *fsState) (*
 			return nil, -ENOSPC
 		}
 	}
-	base := func() nsBase { return nsBase{id: k.nsID(), owner: c.ns} }
+	if !k.nsMayMake(flags, c) {
+		return nil, -ENOSPC
+	}
+	base := func() nsBase { return nsBase{id: k.nsID(), owner: c.ns, by: c.EUID} }
 	if flags&cloneNewNS != 0 {
 		n.mnt = k.copyMntNS(old.mnt, c.ns, fs)
+		n.mnt.by = c.EUID
+		k.nsMadeOne(&n.mnt.nsBase, limMnt)
 	}
 	if flags&cloneNewUTS != 0 {
 		o := k.hostOf(old.uts)
 		n.uts = &utsNS{base(), o.host, o.domain}
+		k.nsMadeOne(&n.uts.nsBase, limUTS)
 	}
 	if flags&cloneNewIPC != 0 {
 		n.ipc = &ipcNS{nsBase: base()}
 		k.liveNS = append(k.liveNS, n.ipc)
+		k.nsMadeOne(&n.ipc.nsBase, limIPC)
 	}
 	if flags&cloneNewPID != 0 {
 		n.children = k.newPidNS(old.children, base())
+		k.nsMadeOne(&n.children.nsBase, limPID)
 	}
 	if flags&cloneNewCgroup != 0 {
 		n.cgroup = k.newCgroupNS(t.p, base())
+		k.nsMadeOne(&n.cgroup.nsBase, limCgroup)
 	}
 	if flags&cloneNewNet != 0 {
 		n.net = k.newNetNS(base())
+		k.nsMadeOne(&n.net.nsBase, limNet)
 	}
 	return &n, 0
 }

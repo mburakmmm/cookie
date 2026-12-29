@@ -1,0 +1,3 @@
+du -sm ~/.local/share/flatpak | cut -f1
+flatpak --user uninstall -y --noninteractive org.gnome.Calculator; echo "$?"
+flatpak --user list --columns=ref | cat

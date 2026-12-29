@@ -1,0 +1,10 @@
+weston --backend=headless --renderer=pixman --width=900 --height=700 --socket=w --idle-time=0 --debug > /tmp/weston.log 2>&1 &
+for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/w ] && break; sleep 0.1; done
+export WAYLAND_DISPLAY=w
+flatpak run --user org.gnome.Calculator > /tmp/calc.log 2>&1 & 
+sleep ${WAIT:-15}
+flatpak ps --columns=application | cat
+cd /tmp; weston-screenshooter > /tmp/shot.log 2>&1; mv /tmp/wayland-screenshot*.png /home/user/shot.png && echo picture
+tail -15 /tmp/calc.log; grep -i -E 'error|fail' /tmp/weston.log | head -5
+flatpak kill org.gnome.Calculator; echo "kill $?"; sleep 1; flatpak ps --columns=application | cat
+kill %1

@@ -410,6 +410,7 @@ type userNS struct {
 	below        [2][]idRange // the same as written: out is the parent's
 	noSetgroups  bool
 	ownerFcap    bool // whoever made it had CAP_SETFCAP
+	most         nsLimits
 }
 
 func (n *userNS) level() int {
@@ -475,7 +476,7 @@ func b2i(b bool) int {
 
 // createUserNS makes one for the caller, who becomes all-powerful in it.
 func (k *Kernel) createUserNS(c *Cred, chrooted bool) int64 {
-	if c.ns.level() >= 32 {
+	if c.ns.level() >= 32 || !k.nsRoom(limUser, c.ns, c.EUID) {
 		return -ENOSPC
 	}
 	if chrooted {
@@ -485,7 +486,8 @@ func (k *Kernel) createUserNS(c *Cred, chrooted bool) int64 {
 		return -EPERM
 	}
 	*c = c.explicit()
-	n := &userNS{parent: c.ns, owner: c.EUID, group: c.EGID, depth: c.ns.level() + 1, ownerFcap: c.eff&(1<<capSetfcap) != 0, nsBase: nsBase{id: k.nsID()}}
+	n := &userNS{parent: c.ns, owner: c.EUID, group: c.EGID, depth: c.ns.level() + 1, ownerFcap: c.eff&(1<<capSetfcap) != 0, nsBase: nsBase{id: k.nsID(), owner: c.ns, by: c.EUID}}
+	k.nsMadeOne(&n.nsBase, limUser)
 	if c.ns != nil {
 		n.noSetgroups = c.ns.noSetgroups
 	}

@@ -110,8 +110,10 @@ type Kernel struct {
 	ueventSeq   uint64
 	unixBound   map[*inode]*unixSock
 	uts         utsNS
-	firstNS     [8]nsBase // those of the first namespaces, by kind (ns.go)
-	liveNS      []any     // those that hold something (*mntNS, *netNS)
+	firstNS     [8]nsBase        // those of the first namespaces, by kind (ns.go)
+	liveNS      []any            // those that hold something (*mntNS, *netNS)
+	nsMade      [limKinds]nsMade // nslimit.go
+	nsMax       nsLimits
 	nsfs        *mount
 	peerIDs     map[int]bool  // in use (mntns.go)
 	nsLast      uint64        // number of the namespace made last
