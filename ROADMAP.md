@@ -261,6 +261,8 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 ## M18 — Gerçek donanım B (proje sahibi kararı, 2026-12-27)
 
 - **Öne alındı (2026-12-29, proje sahibi):** ses ve pil, 0.1.10'dan hemen sonra; parlaklık, Bluetooth ve uyku yeni uygulamalardan sonra.
+- **Durum (2026-12-29, `7a4ab76`):** ses (HD Audio, ALSA arayüzü, çekirdekte karıştırma), pil/şarj/kapak (ACPI), parlaklık (ACPI ve AMD), uyku ve uyanma (s2idle), USB Bluetooth taşıması, exFAT, Wi-Fi 6 ve istasyon bilgisi yazıldı ve QEMU'da ya da sanal aygıtla iki mimaride denendi. **Hiçbiri henüz gerçek makinede denenmedi.** Intel ekranlarda ACPI yolu yoksa parlaklık değişmez.
+- **Gate (2026-12-29, iki mimari, TCG):** M00–M07 ve M09 temiz; M08, M10 ve M14'te beş adım düştü. Üçü testin kendisindeydi (FAT hacmine sığmayan büyük dosya, takvimin açılış dosyası, dışarıda değişen paket dizini), biri dört işlemcide 3–4 ms ses boşluğuydu ve düzeltildi, biri yük altında zamanlamaydı. Düşen adımlar düzeltmeden sonra tek tek yeniden koşuldu ve geçti; bütün gate yeniden koşulmadı.
 - Ses, dokunmatik yüzey, pil, parlaklık, uyku, Wi-Fi, Bluetooth. Wi-Fi üretici başına sürücü ve firmware ister; desteklenecek yongalar faz başında seçilir, firmware lisansı denetlenir.
 - **Exit:** Seçilen gerçek dizüstünde her madde denenir; çalışmayanlar açıkça yazılır.
 
