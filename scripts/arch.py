@@ -16,7 +16,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 ARCH = os.environ.get("ARCH", "arm64")
 BASE = {"amd64": "https://archive.archlinux.org/repos/2026/12/01/{r}/os/x86_64", "arm64": "http://mirror.archlinuxarm.org/aarch64/{r}"}[ARCH]
-LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "m11", "arch", "packages.lock" if ARCH == "arm64" else f"packages.{ARCH}.lock")
+SET = os.environ.get("SET", "arch")  # another one: only what is not in the first (tests/m11/SET)
+AT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "m11")
+NAME = "packages.lock" if ARCH == "arm64" else f"packages.{ARCH}.lock"
+LOCK = os.path.join(AT, SET, NAME)
 MORE = "lua54 jq oniguruma".split()  # not installed: the tests do that (+ in the lock)
 LIMIT = 1000 << 20  # of an architecture; one file: 500 MB
 
@@ -90,6 +93,12 @@ def main():
         return
     if cmd != "fetch":
         have = resolve(cache, sys.argv[3:])
+        if SET != "arch":
+            first = {l.split()[0]: l.split()[1] for l in open(os.path.join(AT, "arch", NAME)) if l[0] not in "#+"}
+            old = [n for n in have if n in first and first[n] != have[n]["VERSION"][0]]
+            if old:
+                print("other versions on the disk:", *old)
+            have = {n: e for n, e in have.items() if n not in first}
         size = sum(int(e["CSIZE"][0]) for e in have.values())
         big = max(have.values(), key=lambda e: int(e["CSIZE"][0]))
         print(f"{len(have)} packages, {size / 1e6:.0f} MB to download, {sum(int(e['ISIZE'][0]) for e in have.values()) >> 20} MiB installed; largest {big['NAME'][0]} {int(big['CSIZE'][0]) / 1e6:.0f} MB")
@@ -102,7 +111,7 @@ def main():
                 for n in sorted(have):
                     e = have[n]
                     f.write(f"{n} {e['VERSION'][0]} {e['repo']} {e['FILENAME'][0]} {e['SHA256SUM'][0]}\n")
-                for n in MORE:
+                for n in MORE if SET == "arch" else []:
                     e = lists(cache)[0][n]
                     f.write(f"+{n} {e['VERSION'][0]} {e['repo']} {e['FILENAME'][0]} {e['SHA256SUM'][0]}\n")
         return

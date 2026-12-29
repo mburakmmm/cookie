@@ -314,9 +314,9 @@ func TestSLAAC(t *testing.T) {
 		t.Fatalf("no default route via the router: %+v", a.Routes6())
 	}
 	a.mu.Lock()
-	src, ok := a.srcFor6(From16([]byte{0x20, 1, 0xd, 0xb8, 15: 1}))
+	src, ok := a.srcFor(From16([]byte{0x20, 1, 0xd, 0xb8, 15: 1}), Way{})
 	a.mu.Unlock()
-	if !ok || src != want {
+	if ok != nil || src != want {
 		t.Fatalf("source for a global destination: %v %v", src, ok)
 	}
 	if want.String() != "fec0::ff:fe00:1" || Scope6(want) != 200 {

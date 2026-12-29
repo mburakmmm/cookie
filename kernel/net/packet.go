@@ -139,6 +139,9 @@ func (c *PacketConn) Close() {
 func (s *Stack) SetAddr(ip, mask IP) {
 	s.mu.Lock()
 	s.ip, s.mask = ip, mask
+	if ip.IsZero() {
+		s.cardRoutes(true)
+	}
 	s.mu.Unlock()
 	s.notify()
 }

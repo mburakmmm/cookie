@@ -1,0 +1,40 @@
+#!/bin/bash
+# PID 1 of the machine that prepares the Flatpak trial (Linux 6.12, scripts/
+# mkflatpak.sh): installs the distribution's flatpak from /dev/vdb, and for a
+# user the application and its runtime from Flathub. With other=ARCH on the
+# command line it does the second for the disk /dev/vdb of that architecture.
+export PATH=/usr/bin LC_ALL=C.UTF-8 HOME=/root
+mount -t proc p /proc; mount -t sysfs s /sys; mkdir -p /dev/pts /dev/shm; mount -t devpts x /dev/pts; mount -t tmpfs t /dev/shm; mount -t tmpfs t /run; mount -t tmpfs t /tmp; chmod 1777 /tmp /dev/shm
+mount -t cgroup2 c /sys/fs/cgroup
+ip link set lo up; ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; ip route add default via 10.0.2.2
+rm -f /etc/resolv.conf; echo nameserver 10.0.2.3 > /etc/resolv.conf
+APP=$(sed 's/.* app=\([^ ]*\).*/\1/' /proc/cmdline)
+other=$(sed -n 's/.* other=\([^ ]*\).*/\1/p' /proc/cmdline)
+fail() { echo "FLATPAK FAILED $*"; }
+if ! command -v flatpak > /dev/null; then
+  mkdir -p /mnt/pk; mount -o ro /dev/vdb /mnt/pk
+  sed -i 's/^LocalFileSigLevel.*/LocalFileSigLevel = Required/' /etc/pacman.conf
+  shopt -s nullglob; pacman --noconfirm --noprogressbar -U /mnt/pk/*.pkg.tar.xz /mnt/pk/*.pkg.tar.zst 2>&1 | grep -v '^installing\|^(' | tail -15
+  command -v flatpak || fail pacman
+  id user > /dev/null 2>&1 || useradd -m -u 1000 user
+  umount /mnt/pk
+fi
+apps() { # ARCH HOME
+  mkdir -p /run/user/1000; chown user /run/user/1000
+  chmod 700 /run/user/1000
+  cat > /tmp/go <<G
+export HOME=$2 XDG_RUNTIME_DIR=/run/user/1000 FLATPAK_USER_DIR=$2/.local/share/flatpak
+cd /tmp
+flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
+for i in 1 2 3; do flatpak --user install -y --noninteractive --arch=$1 flathub $APP && break; done || exit 1
+flatpak --user list --columns=ref,active,installation,size | cat
+du -sm \$FLATPAK_USER_DIR
+G
+  runuser -u user -- dbus-run-session -- bash /tmp/go || fail apps
+}
+if [ -z "$other" ]; then
+  case $(uname -m) in aarch64) apps aarch64 /home/user ;; *) [ -z "$(sed -n 's/.* apps=\([^ ]*\).*/\1/p' /proc/cmdline)" ] || apps x86_64 /home/user ;; esac
+else
+  mkdir -p /mnt/o; mount /dev/vdb /mnt/o; apps "$other" /mnt/o/home/user; umount /mnt/o
+fi
+sync; mount -o remount,ro /; echo "== PREPARED"; echo o > /proc/sysrq-trigger; sleep 20

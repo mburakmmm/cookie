@@ -14,6 +14,13 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   line by line on both architectures (`scripts/test-m11.sh`).
 - **New:** unmodified Arch Linux (x86-64 and Arch Linux ARM) with its own systemd
   as PID 1; pacman, bubblewrap and crun work. What is not there: LINUX_ABI.md.
+- **New:** `/dev/net/tun` (IP packets; offloads for TCP), addresses and routes that a
+  program may change over rtnetlink and the old ioctls, routing tables and rules
+  (`ip rule`) with marks, `SO_BINDTODEVICE` for such interfaces, `SO_MARK`,
+  `SO_REUSEPORT` with sharing between sockets, ICMP port unreachable both ways.
+  Unmodified Tailscale works between Cookie and Linux (`scripts/m115ts.py`).
+- **Fixed:** `writev` and `readv` on sockets take a whole datagram; each part was
+  a datagram of its own.
 - **New:** `linux.trace=NAME` writes down the system calls of the programs whose
   name contains NAME.
 - **New:** the serial console is a device (`/dev/ttyAMA0`, `/dev/ttyS0`), and

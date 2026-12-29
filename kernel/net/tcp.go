@@ -58,6 +58,7 @@ type TCPConn struct {
 	remote Addr
 	bound  bool
 	reuse  bool  // SO_REUSEADDR when it was bound
+	Share  int64 // SO_REUSEPORT: its user's id and 1 (0: not set)
 	err    error // pending socket error (SO_ERROR), reported once
 
 	// listening
@@ -106,6 +107,7 @@ type TCPConn struct {
 
 	V6     bool // an AF_INET6 socket (IPv4 peers appear IPv4-mapped)
 	V6Only bool // IPV6_V6ONLY: no IPv4 traffic (set before bind)
+	Way
 }
 
 // anyAddr is the wildcard of the socket's family.
@@ -145,6 +147,8 @@ func (c *TCPConn) maxMSS() int {
 	m := tcpMSS
 	if c.s.local(c.remote.IP) {
 		m = tcpMSSLocal // the loopback interface's MTU is 65536, a packet's limit 65535
+	} else {
+		m = min(m, c.s.mtuTo(c.remote.IP, c.Way)-40)
 	}
 	if c.local.IP.Is4() {
 		return m
@@ -228,12 +232,12 @@ func (c *TCPConn) bindLocked(a Addr, reuse bool) error {
 		// (inet_csk_bind_conflict: only sockets that all say SO_REUSEADDR
 		// share, and with none that listens)
 		for _, o := range s.binds[a.Port] {
-			if (!reuse || !o.reuse || o.state == stListen) && overlap(o.local.IP, o.V6Only, a.IP, c.V6Only) {
+			if (!reuse || !o.reuse || o.state == stListen) && !shared(c.Share, o.Share) && overlap(o.local.IP, o.V6Only, a.IP, c.V6Only) {
 				return ErrAddrInUse
 			}
 		}
 		for k, o := range s.tcp {
-			if k.lport == a.Port && o.state != stTimeWait && !(reuse && o.reuse) && overlap(o.local.IP, o.V6Only, a.IP, c.V6Only) {
+			if k.lport == a.Port && o.state != stTimeWait && !(reuse && o.reuse) && !shared(c.Share, o.Share) && overlap(o.local.IP, o.V6Only, a.IP, c.V6Only) {
 				return ErrAddrInUse
 			}
 		}
@@ -269,7 +273,7 @@ func (c *TCPConn) Listen(backlog int) error {
 	c.backlog = backlog
 	if c.state != stListen {
 		for _, l := range s.listen[c.local.Port] {
-			if overlap(l.local.IP, l.V6Only, c.local.IP, c.V6Only) {
+			if !shared(l.Share, c.Share) && overlap(l.local.IP, l.V6Only, c.local.IP, c.V6Only) {
 				return ErrAddrInUse
 			}
 		}
@@ -327,9 +331,9 @@ func (c *TCPConn) Connect(a Addr) error {
 	if c.V6Only && a.IP.Is4() {
 		return ErrNetUnreach // an IPv4-mapped peer on an IPv6-only socket
 	}
-	src, ok := s.srcFor(a.IP)
-	if !ok {
-		return ErrNetUnreach
+	src, e := s.srcFor(a.IP, c.way(c.local.IP))
+	if e != nil {
+		return e
 	}
 	if !c.bound {
 		if err := c.bindLocked(c.anyAddr(), false); err != nil {
@@ -613,7 +617,7 @@ func (c *TCPConn) send(seq uint32, flags byte, data []byte, mssOpt bool) {
 		s.Stats.Dropped++ // test hook: this segment is "lost"
 		return
 	}
-	s.ipOutput(c.local.IP, c.remote.IP, protoTCP, h, c)
+	s.ipOutput(c.local.IP, c.remote.IP, protoTCP, h, c, c.Way)
 }
 
 func seqLT(a, b uint32) bool  { return int32(a-b) < 0 }
@@ -809,9 +813,9 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 		// The best listener (Linux compute_score): a specific address over
 		// a wildcard, and for IPv4 an AF_INET socket over a dual-stack one.
 		var l *TCPConn
-		best := -1
+		best, n := -1, uint32(0)
 		for _, x := range s.listen[dp] {
-			if !accepts(x.local.IP, x.V6Only, dst) {
+			if !accepts(x.local.IP, x.V6Only, dst) || !s.from(x.Dev) {
 				continue
 			}
 			score := 0
@@ -821,8 +825,15 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 			if dst.Is4() && !x.V6 {
 				score++
 			}
-			if score >= best {
-				l, best = x, score
+			switch {
+			case score > best:
+				l, best, n = x, score, 1
+			case score == best && shared(l.Share, x.Share): // one of them, by the connection
+				if n++; flow(src, sp, dst, dp)%n == 0 {
+					l = x
+				}
+			case score == best:
+				l = x
 			}
 		}
 		if l != nil && flags&tcpSYN != 0 && flags&(tcpACK|tcpRST) == 0 {
@@ -830,7 +841,7 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 				return // backlog full: the peer retries
 			}
 			n := &TCPConn{s: s, state: stSynRcvd, local: Addr{IP: dst, Port: dp}, remote: Addr{IP: src, Port: sp}, bound: true, reuse: l.reuse,
-				parent: l, rto: rtoInit, irs: seq, rcvNxt: seq + 1, sndWnd: wnd, V6: l.V6, V6Only: l.V6Only}
+				parent: l, rto: rtoInit, irs: seq, rcvNxt: seq + 1, sndWnd: wnd, V6: l.V6, V6Only: l.V6Only, Way: l.Way, Share: l.Share}
 			n.mss = min(max(mss, 64), n.maxMSS())
 			n.setScale(scale)
 			n.sack = sack

@@ -30,6 +30,8 @@ const (
 	soBindtodevice                     = 25
 	soAcceptconn, soProtocol, soDomain = 30, 38, 39
 	soReuseport, soBroadcast           = 15, 6
+	soMark, soSndbufF, soRcvbufF       = 36, 32, 33
+	rmemMax                            = 212992 // net.core.rmem_max
 	tcpNodelay, tcpCork                = 1, 3
 	fileSocket                         = 30
 )
@@ -43,6 +45,9 @@ type socket struct {
 	ops                 sockOps // netlink, AF_PACKET, raw (sockops.go)
 	bindDev             string  // SO_BINDTODEVICE
 	reuse, keepalive    bool
+	share               bool   // SO_REUSEPORT
+	mark                uint32 // SO_MARK
+	rcvbuf              int    // of a datagram socket, as it is read back
 	broadcast           bool
 	rcvtimeo, sndtimeo  time.Duration
 	shutRD, shutWR      bool
@@ -87,6 +92,10 @@ func sockErrno(err error) int64 {
 		return -EMSGSIZE
 	case errors.Is(err, knet.ErrAlready):
 		return -EALREADY
+	case errors.Is(err, knet.ErrAccess):
+		return -EACCES
+	case errors.Is(err, knet.ErrNetDown):
+		return -ENETDOWN
 	}
 	return -EINVAL
 }
@@ -569,13 +578,18 @@ func (k *Kernel) sockRecv(t *Thread, f *openFile, s *socket, n int, flags int) (
 	if s.udp != nil {
 		var got, full int
 		var from knet.Addr
+		var rerr error
 		ok, e := k.waitSock(t, f, nonblock, s.rcvtimeo, func() bool {
 			var err error
 			got, full, from, err = s.udp.RecvFrom(buf)
-			return err == nil
+			rerr = err
+			return !errors.Is(err, knet.ErrWouldBlock)
 		})
 		if !ok {
 			return nil, nil, 0, e
+		}
+		if rerr != nil {
+			return nil, nil, 0, sockErrno(rerr)
 		}
 		return buf[:got], sockaddrFor(s, from), full, 0
 	}
@@ -963,25 +977,48 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 	}
 	switch {
 	case level == solSocket && name == soBindtodevice && (s.family == afInet || s.family == afInet6):
-		// With one NIC and loopback, eth0 is where every non-loopback
-		// packet goes; the binding is recorded and reported, but traffic
-		// to 127.0.0.0/8 is not excluded from an eth0-bound socket (report).
+		// What the machine sends itself (127.0.0.0/8, its own addresses) is
+		// not excluded from a socket that is bound to another interface.
 		if s.bindDev != "" && !t.cred.capIn(s.net.owner, capNetRaw) {
 			return -EPERM
 		}
 		name := string(trimNul(b))
-		if name != "" && name != "eth0" && name != "lo" || name == "eth0" && !s.net.nic {
+		idx := s.net.ifIndex(name)
+		if name != "" && idx == 0 {
 			return -ENODEV
 		}
 		s.bindDev = name
+		switch {
+		case s.tcp != nil:
+			s.tcp.BindDev(idx)
+		case s.udp != nil:
+			s.udp.BindDev(idx)
+		}
+		if r, ok := s.ops.(*rawSock); ok {
+			r.c.BindDev(idx)
+		}
 	case level == solSocket && (name == soReuseaddr || name == soReuseport || name == soKeepalive || name == soBroadcast):
 		v, e := ival()
 		if e != 0 {
 			return e
 		}
 		switch name {
-		case soReuseaddr, soReuseport:
+		case soReuseaddr:
 			s.reuse = v != 0
+			if s.udp != nil {
+				s.udp.SetReuse(s.reuse)
+			}
+		case soReuseport:
+			s.share = v != 0
+			id := int64(0)
+			if s.share {
+				id = int64(t.cred.EUID) + 1
+			}
+			if s.udp != nil {
+				s.udp.SetShare(id)
+			} else if s.tcp != nil {
+				s.tcp.SetShare(id)
+			}
 		case soKeepalive:
 			s.keepalive = v != 0 // accepted; keepalive probes are not sent (report)
 		case soBroadcast:
@@ -1018,8 +1055,39 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 		} else {
 			s.sndtimeo = d
 		}
-	case level == solSocket && (name == soRcvbuf || name == soSndbuf || name == soLinger):
-		// accepted: buffer sizes are fixed (64 KiB), linger is not applied
+	case level == solSocket && name == soMark:
+		v, e := ival()
+		if e != 0 {
+			return e
+		}
+		if !t.cred.capIn(s.net.owner, capNetRaw) && !t.cred.capIn(s.net.owner, capNetAdmin) {
+			return -EPERM
+		}
+		s.mark = uint32(v)
+		if s.udp != nil {
+			s.udp.SetMark(s.mark)
+		} else if s.tcp != nil {
+			s.tcp.SetMark(s.mark)
+		} else if r, ok := s.ops.(*rawSock); ok {
+			r.c.SetMark(s.mark)
+		}
+	case level == solSocket && (name == soRcvbuf || name == soRcvbufF) && s.udp != nil:
+		v, e := ival()
+		if e != 0 {
+			return e
+		}
+		if name == soRcvbuf {
+			v = int(min(uint32(v), rmemMax))
+		} else if !t.cred.capIn(s.net.owner, capNetAdmin) {
+			return -EPERM
+		}
+		s.rcvbuf = max(min(max(v, 0), 1<<30-1)*2, 2304)
+		s.udp.SetMax(s.rcvbuf)
+	case level == solSocket && (name == soRcvbufF || name == soSndbufF) && !t.cred.capIn(s.net.owner, capNetAdmin):
+		return -EPERM
+	case level == solSocket && (name == soRcvbuf || name == soSndbuf || name == soLinger || name == soRcvbufF || name == soSndbufF):
+		// accepted: these buffers are fixed (64 KiB; what is sent in datagrams
+		// does not wait), linger is not applied
 	case level == ipprotoTCP && name == tcpCork && s.tcp != nil:
 		v, e := ival()
 		if e != 0 {
@@ -1161,10 +1229,20 @@ func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64)
 		v := 0
 		if s.tcp != nil {
 			v = int(-sockErrno(s.tcp.Pending()))
+		} else if s.udp != nil {
+			v = int(-sockErrno(s.udp.Pending()))
 		}
 		out = i32(v)
 	case level == solSocket && name == soReuseaddr:
 		out = i32(b2i(s.reuse))
+	case level == solSocket && name == soReuseport:
+		out = i32(b2i(s.share))
+	case level == solSocket && name == soMark:
+		out = i32(int(int32(s.mark)))
+	case level == solSocket && name == soRcvbuf && s.udp != nil:
+		if out = i32(rmemMax); s.rcvbuf != 0 {
+			out = i32(s.rcvbuf)
+		}
 	case level == solSocket && name == soKeepalive:
 		out = i32(b2i(s.keepalive))
 	case level == solSocket && name == soAcceptconn:
@@ -1221,6 +1299,9 @@ func (s *socket) ready() uint32 {
 		if s.udp.Readable() {
 			r |= epollIn
 		}
+		if s.udp.Failed() {
+			r |= epollErr
+		}
 	case s.ux != nil:
 		r = s.ux.ready()
 	case s.ops != nil:
@@ -1262,6 +1343,8 @@ const (
 	siocSifbrdaddr, siocGifnetmask   = 0x891a, 0x891b
 	siocSifnetmask, siocGifmetric    = 0x891c, 0x891d
 	siocGifmtu, siocGifhwaddr        = 0x8921, 0x8927
+	siocSifmtu, siocGifname          = 0x8922, 0x8910
+	siocGifdstaddr, siocSifdstaddr   = 0x8917, 0x8918
 	siocGifindex                     = 0x8933
 	siocGiftxqlen                    = 0x8942
 	iffUp, iffBroadcast, iffLoopback = 1, 2, 8
@@ -1284,6 +1367,20 @@ func (k *Kernel) ifIoctl(t *Thread, w *netNS, cmd uint32, arg uint64) int64 {
 		return -EFAULT
 	}
 	name := strings.TrimRight(string(r[:16]), "\x00")
+	if cmd == siocGifname {
+		if name = w.ifName(int(int32(le32(r[16:])))); name == "" {
+			return -ENODEV
+		}
+		clear(r[:16])
+		copy(r[:], name)
+		if k.copyOutLocked(t.p, arg, r[:]) != nil {
+			return -EFAULT
+		}
+		return 0
+	}
+	if d := w.tunAt(w.ifIndex(name)); d != nil {
+		return d.ifIoctl(k, t, cmd, arg, r[:])
+	}
 	ip, mask, gw, up, loUp := w.Config()
 	_ = gw
 	var isLo bool
@@ -1430,6 +1527,13 @@ func (k *Kernel) ifconf(t *Thread, w *netNS, arg uint64) int64 {
 	ents := []ent{{"lo", knet.V4(127, 0, 0, 1)}}
 	if w.nic && !ip.IsZero() {
 		ents = append(ents, ent{"eth0", ip})
+	}
+	for _, d := range w.tuns {
+		for _, a := range d.State().Addrs {
+			if a.IP.Is4() {
+				ents = append(ents, ent{d.name, a.IP})
+			}
+		}
 	}
 	var out []byte
 	for _, e := range ents {

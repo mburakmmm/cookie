@@ -631,6 +631,61 @@ func (k *Kernel) readIovec(t *Thread, iov uint64, cnt int) ([]iovec, int64) {
 	return v, 0
 }
 
+// gathered is a device that takes or gives one whole packet at a time, also
+// when its parts are in several places.
+type gathered interface {
+	get(k *Kernel, t *Thread, f *openFile, n int) ([]byte, int64)
+	put(k *Kernel, b []byte) int64
+}
+
+// vector is readv and writev on what must not be cut up: a socket or g.
+func (k *Kernel) vector(t *Thread, f *openFile, g gathered, v []iovec, write bool) int64 {
+	if write && !f.writable() || !write && !f.readable() {
+		return -EBADF
+	}
+	n := 0
+	for _, x := range v {
+		n += int(min(x.len, 1<<20))
+	}
+	if n == 0 {
+		return 0
+	}
+	var b []byte
+	if write {
+		for _, x := range v {
+			p := make([]byte, min(x.len, uint64(1<<20-len(b))))
+			if k.copyInLocked(t.p, x.base, p) != nil {
+				return -EFAULT
+			}
+			b = append(b, p...)
+		}
+		if g != nil {
+			return g.put(k, b)
+		}
+		return k.sockSend(t, f, f.sock, b, 0, nil, "")
+	}
+	var e int64
+	if g != nil {
+		b, e = g.get(k, t, f, n)
+	} else {
+		b, _, _, e = k.sockRecv(t, f, f.sock, min(n, 1<<20), 0)
+		releaseFiles(t.scmIn) // read(2) drops passed descriptions
+		t.scmIn = nil
+	}
+	if e != 0 {
+		return e
+	}
+	done := 0
+	for _, x := range v {
+		c := int(min(x.len, uint64(len(b)-done)))
+		if k.copyOutLocked(t.p, x.base, b[done:done+c]) != nil {
+			return -EFAULT
+		}
+		done += c
+	}
+	return int64(done)
+}
+
 func (k *Kernel) sysReadv(t *Thread, fd int, iov uint64, cnt int, write bool) int64 {
 	if !t.p.fds.valid(fd) {
 		return -EBADF
@@ -638,6 +693,10 @@ func (k *Kernel) sysReadv(t *Thread, fd int, iov uint64, cnt int, write bool) in
 	v, e := k.readIovec(t, iov, cnt)
 	if e != 0 {
 		return e
+	}
+	f := t.p.fds.fd[fd].f
+	if g, ok := f.dev.(gathered); ok || f.kind == fileSocket {
+		return k.vector(t, f, g, v, write)
 	}
 	var done int64
 	for _, x := range v {
@@ -817,6 +876,8 @@ func (k *Kernel) openDevice(t *Thread, f *openFile, ino *inode) (chardev, int64)
 		return openRTC()
 	case major == miscMajor && minor == vhciMinor:
 		return &vhci{k: k, f: f}, 0
+	case major == miscMajor && minor == tunMinor:
+		return k.openTun(t, f)
 	case major == miscMajor && minor == uhidMinor:
 		return &uhid{k: k, f: f}, 0
 	case major == 10 && minor == 130, major == watchdogMajor && minor == 0:

@@ -10,12 +10,11 @@ import (
 
 // NETLINK_ROUTE sockets (rtnetlink, M07H): what ip(8), ifupdown and DHCP
 // client scripts use to see and set links, IPv4 addresses and routes.
-// The model is the one the stack has: "lo" (index 1) and "eth0" (index 2,
-// when there is a NIC), one IPv4 address on eth0, the loopback address on
-// lo, and in the main table the connected eth0 subnet plus a default
-// route. Requests outside it (a second address, other routes, renaming,
-// MTU changes, other families) are refused with EOPNOTSUPP rather than
-// accepted without effect. Changes need privilege (CAP_NET_ADMIN: uid 0).
+// The model is the one the stack has: "lo" (index 1), "eth0" (index 2,
+// when there is a NIC) and the interfaces of tun.go; one IPv4 address on
+// eth0, the loopback address on lo, any on the others; routes: route.go.
+// Requests outside it (a second address on eth0, renaming, eth0's MTU) are
+// refused with EOPNOTSUPP rather than accepted without effect. Changes need privilege (CAP_NET_ADMIN: uid 0).
 // Notifications go to sockets bound to RTMGRP_LINK, RTMGRP_IPV4_IFADDR
 // and RTMGRP_IPV4_ROUTE.
 
@@ -38,6 +37,7 @@ const (
 
 	iflaAddress, iflaBroadcast, iflaIfname, iflaMtu = 1, 2, 3, 4
 	iflaTxqlen, iflaOperstate, iflaLinkmode         = 13, 16, 17
+	iflaLinkinfo                                    = 18
 	ifaAddress, ifaLocal, ifaLabel, ifaBroadcast    = 1, 2, 3, 4
 	rtaDst, rtaOif, rtaGateway, rtaPriority         = 1, 4, 5, 6
 	rtaPrefsrc, rtaTable                            = 7, 15
@@ -172,7 +172,7 @@ func (n *netlinkSock) known() uint32 {
 	if n.proto == netlinkUevent {
 		return ^uint32(0) // 1 is the kernel's; what the others carry is up to root's programs (udev)
 	}
-	return rtmgrpLink | rtmgrpIPv4Ifaddr | rtmgrpIPv4Route
+	return rtmgrpLink | rtmgrpIPv4Ifaddr | rtmgrpIPv4Route | rtmgrpIPv6Ifaddr | rtmgrpIPv6 | rtmgrpIPv4Rule | rtmgrpIPv6Rule
 }
 
 // member joins the group of this number, or leaves it.
@@ -391,13 +391,20 @@ func (k *Kernel) nlErr(n *netlinkSock, req []byte, errno int64) {
 // --- the model ---
 
 func (w *netNS) nlLinks() []int {
+	l := []int{1}
 	if w.nic {
-		return []int{1, 2}
+		l = append(l, 2)
 	}
-	return []int{1}
+	for _, d := range w.tuns {
+		l = append(l, d.Index)
+	}
+	return l
 }
 
 func (w *netNS) nlLinkMsg(typ uint16, flags uint16, seq, pid uint32, idx int) []byte {
+	if d := w.tunAt(idx); d != nil {
+		return d.linkMsg(typ, flags, seq, pid)
+	}
 	_, _, _, up, loUp := w.Config()
 	body := make([]byte, 16)
 	var name string
@@ -496,27 +503,35 @@ type nlRoute struct {
 	scope   byte
 	metric  uint32
 	hasPrio bool
+	oif     int
+	table   uint32 // 0: main
+	typ     byte   // 0: unicast
 }
 
-func (w *netNS) nlRoutes() []nlRoute {
+// cardRoutes4 are eth0's own.
+func (w *netNS) cardRoutes4() []nlRoute {
 	ip, mask, gw, up, _ := w.Config()
 	if !w.nic || !up || ip.IsZero() {
 		return nil
 	}
 	var r []nlRoute
 	if !gw.IsZero() {
-		r = append(r, nlRoute{gw: gw, proto: rtprotBoot, scope: rtScopeUniverse, metric: w.gwMetric, hasPrio: w.gwMetric != 0})
+		r = append(r, nlRoute{gw: gw, proto: rtprotBoot, scope: rtScopeUniverse, metric: w.gwMetric, hasPrio: w.gwMetric != 0, oif: 2})
 	}
 	net := knet.FromU32(ip.U32() & mask.U32())
-	r = append(r, nlRoute{dst: net, dstLen: maskLen(mask), src: ip, proto: rtprotKernel, scope: rtScopeLink})
+	r = append(r, nlRoute{dst: net, dstLen: maskLen(mask), src: ip, proto: rtprotKernel, scope: rtScopeLink, oif: 2})
 	return r
 }
 
 func (w *netNS) nlRouteMsg(typ, flags uint16, seq, pid uint32, rt nlRoute) []byte {
 	body := make([]byte, 12)
-	body[0], body[1], body[4], body[5], body[6], body[7] = afInet, byte(rt.dstLen), rtTableMain, rt.proto, rt.scope, rtnUnicast
+	body[0], body[1], body[4], body[5], body[6], body[7] = afInet, byte(rt.dstLen), rtTableMain, rt.proto, rt.scope, max(rt.typ, rtnUnicast)
+	if rt.table == 0 {
+		rt.table = rtTableMain
+	}
+	setTable(body, rt.table)
 	m := newNlMsg(typ, flags, seq, pid, body)
-	m.attr32(rtaTable, rtTableMain)
+	m.attr32(rtaTable, rt.table)
 	if rt.dstLen > 0 {
 		m.attr(rtaDst, rt.dst.Bytes())
 	}
@@ -529,7 +544,9 @@ func (w *netNS) nlRouteMsg(typ, flags uint16, seq, pid uint32, rt nlRoute) []byt
 	if !rt.gw.IsZero() {
 		m.attr(rtaGateway, rt.gw.Bytes())
 	}
-	m.attr32(rtaOif, 2)
+	if rt.oif != 0 {
+		m.attr32(rtaOif, uint32(rt.oif))
+	}
 	return m.bytes()
 }
 
@@ -574,7 +591,7 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 		}
 	}
 	switch typ {
-	case rtmGetlink, rtmGetaddr, rtmGetroute:
+	case rtmGetlink, rtmGetaddr, rtmGetroute, rtmGetrule:
 	default:
 		if !t.cred.capIn(w.owner, capNetAdmin) {
 			result(-EPERM)
@@ -611,11 +628,13 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 			for _, a := range w.nlAddrs() {
 				msgs = append(msgs, w.nlAddrMsg(rtmNewaddr, nlmFMulti, seq, pid, a))
 			}
+			msgs = append(msgs, w.tunAddrs(true, seq, pid)...)
 		}
 		if fam == 0 || fam == afInet6 {
 			for _, a := range w.nlAddrs6() {
 				msgs = append(msgs, nlAddr6Msg(rtmNewaddr, nlmFMulti, seq, pid, a))
 			}
+			msgs = append(msgs, w.tunAddrs(false, seq, pid)...)
 		}
 		reply(msgs...)
 	case rtmGetroute:
@@ -637,16 +656,37 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 			for _, r := range w.nlRoutes6() {
 				msgs = append(msgs, nlRoute6Msg(rtmNewroute, nlmFMulti, seq, pid, r))
 			}
+			for _, r := range w.added6() {
+				msgs = append(msgs, nlAdded6(rtmNewroute, nlmFMulti, seq, pid, r))
+			}
 		}
 		reply(msgs...)
+	case rtmGetrule:
+		if !dump {
+			result(-EOPNOTSUPP)
+			return
+		}
+		fam := byte(0)
+		if len(body) > 0 {
+			fam = body[0]
+		}
+		reply(w.nlRules(fam, seq, pid)...)
+	case rtmNewrule, rtmDelrule:
+		result(w.nlRule(typ == rtmNewrule, flags, body))
 	case rtmNewlink, rtmSetlink:
 		result(w.nlSetLink(body))
 	case rtmNewaddr, rtmDeladdr:
 		result(w.nlChangeAddr(typ == rtmNewaddr, flags, body))
 	case rtmNewroute, rtmDelroute:
-		result(w.nlChangeRoute(typ == rtmNewroute, flags, body))
+		result(w.nlRoute(typ == rtmNewroute, flags, body))
 	case rtmDellink:
-		result(-EOPNOTSUPP)
+		idx, e := w.nlLinkIndex(body)
+		if d := w.tunAt(idx); e == 0 && d != nil {
+			d.remove()
+		} else if e == 0 {
+			e = -EOPNOTSUPP
+		}
+		result(e)
 	default:
 		result(-EOPNOTSUPP)
 	}
@@ -658,16 +698,9 @@ func (w *netNS) nlLinkIndex(body []byte) (int, int64) {
 	}
 	idx := int(int32(le32(body[4:])))
 	if name, ok := parseAttrs(body[16:])[iflaIfname]; ok && idx == 0 {
-		switch string(trimNul(name)) {
-		case "lo":
-			idx = 1
-		case "eth0":
-			idx = 2
-		default:
-			return 0, -ENODEV
-		}
+		idx = w.ifIndex(string(trimNul(name)))
 	}
-	if idx != 1 && !(idx == 2 && w.nic) {
+	if w.ifName(idx) == "" {
 		return 0, -ENODEV
 	}
 	return idx, 0
@@ -691,10 +724,19 @@ func (w *netNS) nlSetLink(body []byte) int64 {
 	for typ, v := range parseAttrs(body[16:]) {
 		switch typ {
 		case iflaIfname:
-			if want := map[int]string{1: "lo", 2: "eth0"}[idx]; string(trimNul(v)) != want {
+			if string(trimNul(v)) != w.ifName(idx) {
 				return -EOPNOTSUPP // renaming is not provided
 			}
 		case iflaMtu:
+			if d := w.tunAt(idx); d != nil {
+				if len(v) < 4 {
+					return -EINVAL
+				}
+				if e := d.setMTU(int(int32(le32(v)))); e != 0 {
+					return e
+				}
+				continue
+			}
 			if want := map[int]uint32{1: 65536, 2: 1500}[idx]; len(v) < 4 || le32(v) != want {
 				return -EOPNOTSUPP // fixed MTU
 			}
@@ -705,6 +747,9 @@ func (w *netNS) nlSetLink(body []byte) int64 {
 	change, iff := le32(body[12:]), le32(body[8:])
 	if change == 0 {
 		change = ^uint32(0) // 0 means "all flags given" (old semantics)
+	}
+	if d := w.tunAt(idx); d != nil {
+		return d.setFlags(iff&change | d.iff()&^change)
 	}
 	if change&^iffUp != 0 && change != ^uint32(0) {
 		return -EOPNOTSUPP // promiscuous, multicast... flags are not settable
@@ -735,6 +780,9 @@ func (w *netNS) nlSetLink(body []byte) int64 {
 func (w *netNS) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
 	if len(body) < 8 {
 		return -EINVAL
+	}
+	if d := w.tunAt(int(le32(body[4:]))); d != nil {
+		return d.nlAddr(add, flags, body)
 	}
 	if body[0] != afInet {
 		return -EAFNOSUPPORT // IPv4 only
@@ -860,6 +908,7 @@ func (w *netNS) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
 		if p := at[rtaPriority]; len(p) >= 4 {
 			w.gwMetric = le32(p)
 		}
+		w.SetMetric(w.gwMetric)
 		w.SetGateway(nw)
 	} else {
 		if gw.IsZero() {
@@ -870,7 +919,7 @@ func (w *netNS) nlChangeRoute(add bool, flags uint16, body []byte) int64 {
 		}
 		w.SetGateway(knet.Any4)
 	}
-	r := nlRoute{gw: gw, proto: rtprotBoot, metric: w.gwMetric, hasPrio: w.gwMetric != 0}
+	r := nlRoute{gw: gw, proto: rtprotBoot, metric: w.gwMetric, hasPrio: w.gwMetric != 0, oif: 2}
 	if add {
 		r.gw = knet.From4(at[rtaGateway]) // checked above: 4 bytes
 	}

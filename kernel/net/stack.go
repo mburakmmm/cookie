@@ -5,6 +5,7 @@
 // is ordinary Go with one mutex; the Linux socket layer (kernel/linux)
 // drives it with non-blocking calls and waits on Changed for readiness.
 // The link is any frame sender (virtio-net); frames come in via Input.
+// Interfaces without a card, and the choice of the way: tun.go.
 package net
 
 import (
@@ -57,6 +58,9 @@ const (
 
 // Stack is one network stack instance.
 type Stack struct {
+	icmpLeft float64 // unreachable: how many may go now
+	icmpAt   time.Time
+
 	mu      sync.Mutex
 	link    Link
 	MAC     [6]byte
@@ -84,6 +88,13 @@ type Stack struct {
 	changed chan struct{}
 	done    chan struct{}
 	v6      v6state // IPv6 addresses, neighbors, router (ipv6.go)
+
+	tuns     []*Tun // tun.go
+	rules    []Rule // nil: the usual ones
+	routes   []Route
+	gwMetric uint32
+	lastIf   int
+	in       int // (mu) the interface that the packet at hand came through
 
 	// DropEvery drops every n-th outbound TCP segment (test hook for
 	// retransmission; 0 = never).
@@ -230,29 +241,41 @@ func (s *Stack) local(dst IP) bool {
 	if !dst.Is4() {
 		return s.local6(dst)
 	}
-	return dst.IsLoopback() && s.loUp || s.up && dst == s.ip && !s.ip.IsZero()
+	return dst.IsLoopback() && s.loUp || s.up && dst == s.ip && !s.ip.IsZero() || s.localTun(dst)
 }
 
-// srcFor picks the source address for dst; false: no route.
-func (s *Stack) srcFor(dst IP) (IP, bool) {
-	if !dst.Is4() {
-		return s.srcFor6(dst)
-	}
+// srcFor picks the source address for dst; an error: no route.
+func (s *Stack) srcFor(dst IP, w Way) (IP, error) {
 	switch {
-	case dst.IsLoopback():
-		return V4(127, 0, 0, 1), s.loUp
-	case dst == s.ip && s.up:
-		return s.ip, true
-	case s.up && !s.ip.IsZero():
-		return s.ip, true
+	case dst == Loopback6:
+		return dst, s.lo()
+	case dst.Is4() && dst.IsLoopback():
+		return V4(127, 0, 0, 1), s.lo()
+	case s.local(dst):
+		return dst, nil
 	}
-	return Any4, false
+	p, e := s.route(dst, w)
+	if e != nil {
+		if dst.Is4() {
+			return Any4, e
+		}
+		return Any6, e
+	}
+	return p.src, nil
+}
+
+func (s *Stack) lo() error {
+	if !s.loUp {
+		return ErrNetUnreach
+	}
+	return nil
 }
 
 // Input processes one received Ethernet frame (from the driver).
 func (s *Stack) Input(frame []byte) {
 	s.mu.Lock()
 	defer s.unlock()
+	s.in = IfCard
 	s.Stats.RxFrames++
 	s.Stats.RxBytes += uint64(len(frame))
 	if len(frame) < 14 {
@@ -282,7 +305,7 @@ func (s *Stack) Input(frame []byte) {
 // own empty Read would wake it for ever.
 func (s *Stack) unlock() {
 	quiet := s.quiet && len(s.loopq) == 0
-	s.quiet = false
+	s.quiet, s.in = false, IfLo
 	for len(s.loopq) > 0 {
 		p := s.loopq[0]
 		s.loopq = s.loopq[1:]
@@ -409,16 +432,16 @@ func (s *Stack) arpRequest(ip IP) {
 
 // ipOutput sends an IPv4 or IPv6 packet (header built here); conn is told
 // when the next hop cannot be resolved.
-func (s *Stack) ipOutput(src, dst IP, proto byte, payload []byte, conn *TCPConn) error {
+func (s *Stack) ipOutput(src, dst IP, proto byte, payload []byte, conn *TCPConn, w Way) error {
 	if !dst.Is4() {
-		return s.ip6Output(src, dst, proto, payload, conn, 0)
+		return s.ip6Output(src, dst, proto, payload, conn, 0, w)
 	}
-	return s.ip4Send(ip4Packet(src, dst, proto, 64, 0, payload), dst, conn)
+	return s.ip4Send(ip4Packet(src, dst, proto, 64, 0, payload), dst, conn, w)
 }
 
 // ip4Reply answers an ICMP message with its own type of service.
 func (s *Stack) ip4Reply(src, dst IP, tos byte, m []byte) {
-	s.ip4Send(ip4Packet(src, dst, protoICMP, 64, tos, m), dst, nil)
+	s.ip4Send(ip4Packet(src, dst, protoICMP, 64, tos, m), dst, nil, Way{})
 }
 
 // ip4Packet puts an IPv4 header before payload.
@@ -437,21 +460,20 @@ func ip4Packet(src, dst IP, proto, ttl, tos byte, payload []byte) []byte {
 }
 
 // ip4Send sends a complete IPv4 packet towards dst.
-func (s *Stack) ip4Send(p []byte, dst IP, conn *TCPConn) error {
+func (s *Stack) ip4Send(p []byte, dst IP, conn *TCPConn, by Way) error {
 	if s.local(dst) {
 		s.loopq = append(s.loopq, p)
 		return nil
 	}
-	if !s.up || s.ip.IsZero() {
-		return ErrNetUnreach
+	by.src = From4(p[12:])
+	way, e := s.route(dst, by)
+	if e != nil {
+		return e
 	}
-	hop := dst
-	if dst.u32()&s.mask.u32() != s.ip.u32()&s.mask.u32() {
-		if s.gw.IsZero() {
-			return ErrNetUnreach
-		}
-		hop = s.gw
+	if way.tun != nil {
+		return way.tun.send(p)
 	}
+	hop := way.hop
 	if dst == bcast4 || dst.u32() == s.ip.u32()|^s.mask.u32() {
 		s.sendEth([6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, ethIPv4, p)
 		return nil
@@ -507,7 +529,7 @@ func (s *Stack) ipInput(p []byte) {
 	case protoICMP:
 		s.icmpInput(src, dst, p[1], body)
 	case protoUDP:
-		s.udpInput(src, dst, body)
+		s.udpInput(src, dst, body, p[:total])
 	case protoTCP:
 		s.tcpInput(src, dst, body)
 	}
@@ -516,6 +538,11 @@ func (s *Stack) ipInput(p []byte) {
 func (s *Stack) icmpInput(src, dst IP, tos byte, b []byte) {
 	if len(b) < 8 || checksum(b, 0) != 0 {
 		return
+	}
+	if b[0] == 3 && b[1] == 3 && len(b) >= 36 && b[8]>>4 == 4 && b[17] == protoUDP { // port unreachable
+		if h := 8 + int(b[8]&15)*4; h >= 28 && len(b) >= h+8 {
+			s.portGone(From4(b[20:24]), From4(b[24:28]), binary.BigEndian.Uint16(b[h:]), binary.BigEndian.Uint16(b[h+2:]))
+		}
 	}
 	if b[0] == 8 && dst != bcast4 { // echo request -> reply (none to a broadcast, as Linux)
 		r := append([]byte(nil), b...)

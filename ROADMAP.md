@@ -281,7 +281,7 @@ Cookie ID ile kaydedilen cihazlar arasında uçtan uca şifreli ağ. `copkg` ile
 
 - Şifreleme `wireguard-go` ile; yeni protokol yazılmaz. NAT aşma ve relay `wireguard-go`'da yoktur: yazmadan önce açık kaynak Tailscale istemcisi ve Headscale (BSD-3) incelenir, seçim ADR ile kaydedilir.
 - Her cihazın kendi anahtarı vardır ve cihazdan çıkmaz. Yeni cihaz onay ister, kayıp cihaz iptal edilir. GitHub yalnız giriş yoludur; belirteci ağ anahtarı olmaz. Yerel oturum sunucusuz da çalışır.
-- **Başlamadan önce karar:** doğrudan bağlantı için gereken UDP ucu ve relay nerede duracak (Cloudflare Tunnel UDP'yi dışarıya açmaz).
+- **Başlamadan önce karar:** doğrudan bağlantı için gereken UDP ucu ve relay nerede duracak (2026-12-30'da Cloudflare belgelerinden denetlendi: relay HTTP üzerinden çalıştığı için var olan tünelin arkasında durabilir. Tünelin herkese açık adresleri UDP taşımaz; UDP özel ağda Cloudflare istemcisiyle ya da Spectrum ile geçer. Yalnız STUN için bir UDP ucu gerekir; o yoksa bağlantı relay üzerinden kurulur).
 - **Exit:** İki ayrı NAT arkasındaki cihazlar doğrudan, olmazsa relay ile konuşur; iptal edilen ve onaylanmamış cihaz bağlanamaz.
 
 ## M17.2 — Cookie Connect: uzaktan geliştirme (proje sahibi kararı, 2026-12-29)

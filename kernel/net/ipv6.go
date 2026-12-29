@@ -119,6 +119,7 @@ func (s *Stack) setUpLocked(up bool) {
 	}
 	v := &s.v6
 	if !up {
+		s.cardRoutes(false)
 		v.addrs, v.prefixes, v.router = nil, nil, Any6
 		v.nd, v.ndWait = map[IP][6]byte{}, map[IP]*arpPending{}
 		v.rsSent = 0
@@ -155,40 +156,14 @@ func (s *Stack) local6(dst IP) bool {
 		return s.loUp
 	}
 	a := s.v6.find(dst)
-	return a != nil && a.usable() && s.up
+	return a != nil && a.usable() && s.up || s.localTun(dst)
 }
 
-// onLink reports whether dst is reached directly (link-local, or inside an
-// on-link prefix).
-func (v *v6state) onLink(dst IP) bool {
-	if dst.isLinkLocal6() || dst.isMulticast6() {
-		return true
-	}
-	for _, p := range v.prefixes {
-		if sameprefix(dst, p.ip, p.plen) {
-			return true
-		}
-	}
-	return false
-}
-
-// srcFor6 picks the source for dst (RFC 6724, reduced to the cases one
+// src6 picks the card's source for dst (RFC 6724, reduced to the cases one
 // interface has: same scope first, preferred over deprecated); false when
-// no address or route fits.
-func (s *Stack) srcFor6(dst IP) (IP, bool) {
+// no address fits.
+func (s *Stack) src6(dst IP) (IP, bool) {
 	v := &s.v6
-	if dst == Loopback6 {
-		return Loopback6, s.loUp
-	}
-	if a := v.find(dst); a != nil && a.usable() {
-		return dst, true
-	}
-	if !s.up {
-		return Any6, false
-	}
-	if !v.onLink(dst) && v.router == Any6 {
-		return Any6, false // no route (ENETUNREACH)
-	}
 	var best *addr6
 	for _, a := range v.addrs {
 		if !a.usable() || a.ip.isLinkLocal6() != (dst.isLinkLocal6() || dst.isMulticast6() && dst.b[1]&0xf == 2) {
@@ -213,7 +188,7 @@ func (s *Stack) srcFor6(dst IP) (IP, bool) {
 }
 
 // ip6Output sends an IPv6 packet; hop 0 is the default hop limit.
-func (s *Stack) ip6Output(src, dst IP, nh byte, payload []byte, conn *TCPConn, hop byte) error {
+func (s *Stack) ip6Output(src, dst IP, nh byte, payload []byte, conn *TCPConn, hop byte, by Way) error {
 	v := &s.v6
 	if hop == 0 {
 		hop = v.hopLimit
@@ -229,20 +204,19 @@ func (s *Stack) ip6Output(src, dst IP, nh byte, payload []byte, conn *TCPConn, h
 		s.loopq = append(s.loopq, p)
 		return nil
 	}
-	if !s.up {
-		return ErrNetUnreach
+	by.src = src
+	way, e := s.route(dst, by)
+	if e != nil {
+		return e
+	}
+	if way.tun != nil {
+		return way.tun.send(p)
 	}
 	if dst.isMulticast6() {
 		s.sendEth([6]byte{0x33, 0x33, dst.b[12], dst.b[13], dst.b[14], dst.b[15]}, ethIPv6, p)
 		return nil
 	}
-	hopIP := dst
-	if !v.onLink(dst) {
-		if v.router == Any6 {
-			return ErrNetUnreach
-		}
-		hopIP = v.router
-	}
+	hopIP := way.hop
 	if mac, ok := v.nd[hopIP]; ok {
 		s.sendEth(mac, ethIPv6, p)
 		return nil
@@ -266,7 +240,7 @@ func (s *Stack) ip6Output(src, dst IP, nh byte, payload []byte, conn *TCPConn, h
 func (s *Stack) icmp6Send(src, dst IP, m []byte, hop byte) {
 	m[2], m[3] = 0, 0
 	binary.BigEndian.PutUint16(m[2:], checksum(m, pseudo(src, dst, protoICMPv6, len(m))))
-	s.ip6Output(src, dst, protoICMPv6, m, nil, hop)
+	s.ip6Output(src, dst, protoICMPv6, m, nil, hop, Way{})
 }
 
 // sendNS solicits target: address resolution (to its solicited-node
@@ -284,7 +258,7 @@ func (s *Stack) sendNS(src, target IP, lla bool) {
 	copy(m[8:], target.b[:])
 	if lla {
 		if a := s.v6.find(src); a == nil || !a.usable() {
-			if src, _ = s.srcFor6(target); src == Any6 {
+			if src, _ = s.src6(target); src == Any6 {
 				return
 			}
 		}
@@ -357,7 +331,7 @@ func (s *Stack) ip6Input(p []byte, smac []byte) {
 		s.icmp6Input(src, dst, hop, body, smac)
 	case protoUDP:
 		if s.local6(dst) {
-			s.udpInput(src, dst, body)
+			s.udpInput(src, dst, body, p[:40+plen])
 		}
 	case protoTCP:
 		if s.local6(dst) {
@@ -398,11 +372,18 @@ func (s *Stack) icmp6Input(src, dst IP, hop byte, b []byte, smac []byte) {
 		return
 	}
 	v := &s.v6
+	if s.in > IfCard && b[0] >= icmp6RS && b[0] <= 137 {
+		return // no neighbors and routers there
+	}
 	switch b[0] {
+	case 1: // unreachable
+		if b[1] == 4 && len(b) >= 56 && b[14] == protoUDP {
+			s.portGone(From16(b[16:32]), From16(b[32:48]), binary.BigEndian.Uint16(b[48:]), binary.BigEndian.Uint16(b[50:]))
+		}
 	case icmp6EchoReq:
 		if dst.isMulticast6() {
-			var ok bool
-			if dst, ok = s.srcFor6(src); !ok {
+			var e error
+			if dst, e = s.srcFor(src, Way{}); e != nil {
 				return
 			}
 		}
@@ -735,12 +716,4 @@ func (s *Stack) Routes6() []Route6Info {
 		out = append(out, Route6Info{Plen: 0, Gw: v.router, Ifindex: 2, Proto: 9, Metric: 1024, Expires: secsLeft(now, v.routerUntil)})
 	}
 	return out
-}
-
-// MTU6 is the path MTU used for IPv6 on the interface.
-func (s *Stack) mtu6Locked(dst IP) int {
-	if s.local6(dst) {
-		return 65536
-	}
-	return s.v6.linkMTU
 }

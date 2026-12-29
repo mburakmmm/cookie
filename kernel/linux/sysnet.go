@@ -2,6 +2,7 @@ package linux
 
 import (
 	"fmt"
+	"slices"
 
 	knet "cookie/kernel/net"
 )
@@ -21,16 +22,24 @@ func (k *Kernel) sysNet(w *netNS, devices map[string]*inode) *inode {
 	devices["virtual"] = k.staticDir(map[string]*inode{"net": k.staticDir(map[string]*inode{
 		"lo": k.sysNetDev(w, 1, map[string]*inode{"subsystem": link("../../../../class/net")})})})
 	class["lo"] = link("../../devices/virtual/net/lo")
-	return k.staticDir(class)
+	classDir := k.staticDir(class)
+	for _, d := range w.tuns {
+		k.sysTunAt(devices["virtual"].ents["net"], classDir, d)
+	}
+	return classDir
 }
 
 func (k *Kernel) sysNetDev(w *netNS, idx int, ents map[string]*inode) *inode {
 	lo := idx == 1
+	tun := w.tunAt(idx)
 	file := func(name, format string, get func(up bool) any) {
 		ents[name] = k.dynFile(func(k *Kernel, _ *Process) string {
 			_, _, _, up, loUp := w.Config()
 			if lo {
 				up = loUp
+			}
+			if tun != nil {
+				up = tun.State().Up
 			}
 			v := get(up)
 			if v == nil {
@@ -81,7 +90,7 @@ func (k *Kernel) sysNetDev(w *netNS, idx int, ents map[string]*inode) *inode {
 		return n.info.Speed, n.info.Duplex
 	}
 	file("carrier_changes", "%d", func(bool) any {
-		if n := k.activeNIC(); !lo && n != nil {
+		if n := k.activeNIC(); idx == 2 && n != nil {
 			return n.changes
 		}
 		return 0
@@ -90,7 +99,7 @@ func (k *Kernel) sysNetDev(w *netNS, idx int, ents map[string]*inode) *inode {
 		if !up {
 			return nil
 		}
-		if !lo && !w.Carrier() {
+		if idx == 2 && !w.Carrier() || tun != nil && !tun.State().Carrier {
 			return 0
 		}
 		return 1
@@ -118,6 +127,15 @@ func (k *Kernel) sysNetDev(w *netNS, idx int, ents map[string]*inode) *inode {
 		return f
 	})
 	file("operstate", "%s", func(up bool) any {
+		if tun != nil {
+			switch {
+			case !up || !tun.State().Carrier:
+				return "down"
+			case tun.oper() == ifOperUp:
+				return "up"
+			}
+			return "unknown"
+		}
 		if !up || !lo && !w.Carrier() {
 			return "down"
 		}
@@ -134,11 +152,35 @@ func (k *Kernel) sysNetDev(w *netNS, idx int, ents map[string]*inode) *inode {
 			if lo {
 				c = l
 			}
+			if tun != nil {
+				c = tun.State().Count
+			}
 			return fmt.Sprintln(map[string]uint64{"rx_bytes": c.RxBytes, "rx_dropped": c.RxDropped, "rx_packets": c.RxPackets,
 				"tx_bytes": c.TxBytes, "tx_packets": c.TxPackets}[n])
 		}, 0444)
 	}
 	ents["statistics"] = k.staticDir(stats)
+	if tun != nil {
+		put := func(name, format string, get func() any) {
+			ents[name] = k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf(format, get()) }, 0444)
+		}
+		put("address", "%s\n", func() any { return "" }) // (it has none)
+		put("broadcast", "%s\n", func() any { return "" })
+		put("addr_len", "%d\n", func() any { return 0 })
+		put("type", "%d\n", func() any { return tun.typ })
+		put("mtu", "%d\n", func() any { return tun.State().MTU })
+		put("tx_queue_len", "%d\n", func() any { return 500 })
+		put("uevent", "%s\n", func() any { return fmt.Sprintf("INTERFACE=%s\nIFINDEX=%d", tun.name, idx) })
+		put("flags", "0x%x\n", func() any { return tun.iff() &^ (iffRunning | iffLowerUp) })
+		put("tun_flags", "0x%x\n", func() any {
+			if tun.persist {
+				return tun.flags | iffPersist
+			}
+			return tun.flags
+		})
+		put("owner", "%d\n", func() any { return tun.owner })
+		put("group", "%d\n", func() any { return tun.group })
+	}
 	return k.staticDir(ents)
 }
 
@@ -156,5 +198,35 @@ func procNetDev(k *Kernel, p *Process) string {
 	if w.nic {
 		line("eth0", eth)
 	}
+	for _, d := range w.tuns {
+		line(d.name, d.State().Count)
+	}
 	return s
+}
+
+// sysctlIPv6 is /proc/sys/net/ipv6: conf has a directory for each interface
+// that IPv6 is on, and it is on wherever its packets of 1280 bytes fit.
+func (k *Kernel) sysctlIPv6() *inode {
+	no := func() *inode { return k.dynFile(func(*Kernel, *Process) string { return "0\n" }, 0444) }
+	list := func(k *Kernel, p *Process) []string {
+		w := p.netw(k)
+		l := []string{"all", "default", "lo"}
+		if w.nic {
+			l = append(l, "eth0")
+		}
+		for _, d := range w.tuns {
+			if d.State().MTU >= knet.MinMTU6 {
+				l = append(l, d.name)
+			}
+		}
+		return l
+	}
+	conf := k.staticDir(nil)
+	conf.dyn = &dynDir{list, func(k *Kernel, p *Process, name string) *inode {
+		if !slices.Contains(list(k, p), name) {
+			return nil
+		}
+		return k.staticDir(map[string]*inode{"disable_ipv6": no(), "disable_policy": no()}) // (of IPsec, which there is none of)
+	}}
+	return k.staticDir(map[string]*inode{"conf": conf})
 }

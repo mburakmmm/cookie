@@ -14,20 +14,7 @@ MIB = 1 << 20
 
 
 def modules(mods=MODS):
-    ref = m10abi.reference()
-    have = {m: "%s/mods/%s.ko" % (ref, os.path.basename(m)) for m in mods}
-    missing = [m for m, p in have.items() if not os.path.exists(p)]
-    if missing:
-        want = ["./usr/lib/modules/6.12.107+deb13-amd64/kernel/%s.ko.xz" % (m[1:] if m[0] == "/" else "drivers/" + m) for m in missing]
-        with tempfile.TemporaryDirectory() as d:
-            subprocess.run(["ar", "x", ref + "/k.deb", "data.tar.xz"], cwd=d, check=True)
-            subprocess.run(["tar", "-xf", "data.tar.xz"] + want, cwd=d, check=True)
-            for m, p in zip(missing, want):
-                part = "%s.%d-%d" % (have[m], os.getpid(), threading.get_ident())  # (others may do the same at the same time)
-                with open(part, "wb") as f:
-                    subprocess.run(["xz", "-dc", os.path.join(d, p)], stdout=f, check=True)
-                os.rename(part, have[m])
-    return ref, have
+    return m10abi.modules(mods)
 
 
 def stick(path):

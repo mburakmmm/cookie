@@ -63,6 +63,14 @@ Unsupported syscall → `-ENOSYS` (raw ABI). Unsupported flags/features için re
 - **Terminaller:** sanal konsol (`/dev/tty1`…) yoktur; `/sys/class/tty` yalnız konsolu, `tty`, `ptmx` ve seri hattı gösterir.
 - **CPU topolojisi:** her CPU, tek paketin ayrı bir çekirdeği olarak bildirilir.
 
+**Sanal ağ arayüzü (M11.5, 2026-12-30).** `/dev/net/tun`, arayüz adresleri, yollar, başka tablolar ve kurallar (`ip rule`) 6.12 ile satır satır karşılaştırılır (`scripts/m11.py`, `tun` bölümü). Değiştirilmemiş Tailscale, Cookie ile Linux arasında dört yönde denenir (`scripts/m115ts.py`). Olmayanlar ve sapmalar:
+
+- **TUN:** yalnız IP düzeyi (`IFF_TUN`). `IFF_TAP`, çok kuyruk (`IFF_MULTI_QUEUE`), UDP parçalama (`TUN_F_USO*`) ve BPF süzgeçleri hata döndürür.
+- **Kurallar:** hizmet türü, port, protokol, kullanıcı aralığı, `goto` ve bölge (`realms`) `EOPNOTSUPP`. Yerel tablonun 0 numaralı kuralı silinemez, yerel tablo değiştirilemez.
+- **Yollar:** `ip route get`, çok yollu yönlendirme ve yol başına MTU yoktur.
+- **Paket süzme:** nftables ve iptables yoktur. Tailscale bu yüzden `--netfilter-mode=off` ile çalıştırılır; Cookie paketleri arayüzler arasında iletmez (yönlendirici değildir).
+- **IPv6:** kapatılamaz; `disable_ipv6` hep 0 okunur ve yazılamaz.
+
 **Bilinen sapma (vfat, 2026-12-29):** vfat'ta dosyayı büyüten bir `truncate` yer bitince başarısız olursa Cookie o çağrının aldığı kümeleri geri verir ve dosya eski boyunda kalır; Linux 6.12 dosyayı yarım büyümüş bırakır. İkisi de `ENOSPC` döner. Karşılaştırma testi (`tests/m08/fsdiff`) bu adımı bu yüzden yalnız exFAT'ta koşar.
 
 Tiers strict öncelik rehberidir; bir sonraki tier için gerekli syscall önceden eklenebilir ancak tier tamamlandı diye etiketlenmez. Linux 6.12 referansındaki her syscall uygulanana kadar 100% sayı kullanılmaz; tam uygulama davranışı bile Linux iç kernel modules ABI'si anlamına gelmez.

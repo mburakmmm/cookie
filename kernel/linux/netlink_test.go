@@ -129,9 +129,9 @@ func TestNetlinkRoute(t *testing.T) {
 	if got, _, gw, _, _ := k.net.Config(); !got.IsZero() || !gw.IsZero() {
 		t.Fatalf("after delete: %v via %v", got, gw)
 	}
-	// Outside the model: a second route is refused, not accepted silently.
+	// A route to nowhere is refused.
 	k.nlRequest(th, n, nlReq(rtmNewroute, nlmFAck, 10, []byte{afInet, 16, 0, 0, rtTableMain, 0, 0, rtnUnicast, 0, 0, 0, 0}, at(rtaDst, []byte{192, 168, 0, 0})))
-	if r := msgs(n.take()); int32(le32(r[0][1].([]byte))) != -EOPNOTSUPP {
+	if r := msgs(n.take()); int32(le32(r[0][1].([]byte))) != -ENODEV {
 		t.Fatalf("other route: %v", r)
 	}
 }

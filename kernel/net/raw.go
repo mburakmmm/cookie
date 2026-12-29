@@ -33,6 +33,7 @@ type RawConn struct {
 	q      []rawPacket
 	qbytes int
 
+	Way
 	HdrIncl      bool      // IP_HDRINCL: the caller writes the IPv4 header
 	TTL, MultTTL int       // -1: the default
 	TOS          byte      // IPv4 only
@@ -62,7 +63,7 @@ func (c *RawConn) Set(f func(*RawConn)) { c.s.mu.Lock(); f(c); c.s.mu.Unlock() }
 // IPv4 packet, or the payload of an IPv6 one; body is the payload.
 func (s *Stack) rawInput(src, dst IP, proto, hop byte, p, body []byte) {
 	for _, c := range s.raw {
-		if c.V6 == dst.Is4() || c.proto != proto || !c.local.IsZero() && c.local != dst || c.conn && c.peer != src {
+		if c.V6 == dst.Is4() || c.proto != proto || !s.from(c.Dev) || !c.local.IsZero() && c.local != dst || c.conn && c.peer != src {
 			continue
 		}
 		if proto == protoICMP && !c.V6 || proto == protoICMPv6 && c.V6 {
@@ -103,9 +104,9 @@ func (c *RawConn) Connect(ip IP) error {
 	if ip.IsZero() {
 		ip = c.loopback()
 	}
-	src, ok := c.s.srcFor(ip)
-	if !ok {
-		return ErrNetUnreach
+	src, e := c.s.srcFor(ip, c.Way)
+	if e != nil {
+		return e
 	}
 	if c.local.IsZero() {
 		c.local = src
@@ -160,12 +161,12 @@ func (c *RawConn) SendTo(b []byte, to *IP) error {
 	} else if c.HdrIncl {
 		hdr = 0
 	}
-	if len(b) > 65535 || hdr != 40 && len(b)+hdr > 65535 || len(b)+hdr > mtu && !s.local(dst) {
+	if len(b) > 65535 || hdr != 40 && len(b)+hdr > 65535 || len(b)+hdr > s.mtuTo(dst, c.Way) {
 		return ErrMsgSize // no fragmentation
 	}
-	src, ok := s.srcFor(dst)
-	if !ok {
-		return ErrNetUnreach
+	src, e := s.srcFor(dst, c.Way)
+	if e != nil {
+		return e
 	}
 	if !c.local.IsZero() {
 		src = c.local
@@ -187,7 +188,7 @@ func (c *RawConn) SendTo(b []byte, to *IP) error {
 		if dst.isMulticast6() {
 			hop = c.MultTTL
 		}
-		return s.ip6Output(src, dst, c.proto, m, nil, byte(max(hop, 0)))
+		return s.ip6Output(src, dst, c.proto, m, nil, byte(max(hop, 0)), c.Way)
 	}
 	if !c.HdrIncl {
 		ttl := c.TTL
@@ -198,7 +199,7 @@ func (c *RawConn) SendTo(b []byte, to *IP) error {
 			ttl = 64
 		}
 		p := ip4Packet(src, dst, c.proto, byte(ttl), c.TOS, b)
-		return s.ip4Send(p, dst, nil)
+		return s.ip4Send(p, dst, nil, c.Way)
 	}
 	if len(b) < 20 || int(b[0]&15)*4 > len(b) || b[0]&15 < 5 {
 		return ErrInval
@@ -211,7 +212,7 @@ func (c *RawConn) SendTo(b []byte, to *IP) error {
 	}
 	p[10], p[11] = 0, 0
 	binary.BigEndian.PutUint16(p[10:], checksum(p[:int(p[0]&15)*4], 0))
-	return s.ip4Send(p, dst, nil)
+	return s.ip4Send(p, dst, nil, c.Way)
 }
 
 // Recv takes the oldest packet (peek: leaves it): the bytes copied, the

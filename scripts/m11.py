@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import m10abi
 
 AMD64 = m10abi.AMD64
+MODS = {"tun": ["net/tun"]}  # what the reference kernel has as modules
 CON = "ttyS0" if AMD64 else "ttyAMA0"
 
 
@@ -17,8 +18,9 @@ def boot(kind, out, prog, words):
     args += ["-cpu", cpu, "-accel", accel, "-m", os.environ.get("MEM", "1G"), "-smp", os.environ.get("SMP", "2"),
              "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-nodefaults"]
     if kind == "linux":
-        ref = m10abi.reference()
-        subprocess.run([sys.executable, "-I", m10abi.ROOT + "/scripts/mkcpio.py", t + "/cpio", "/init=" + prog], check=True)
+        ref, have = m10abi.modules(MODS.get(os.path.basename(prog), []))
+        subprocess.run([sys.executable, "-I", m10abi.ROOT + "/scripts/mkcpio.py", t + "/cpio", "/init=" + prog] +
+                       ["/mods/%s.ko=%s" % (os.path.basename(m), p) for m, p in have.items()], check=True)
         args += ["-kernel", ref + "/Image", "-initrd", t + "/cpio", "-append", "console=%s rdinit=/init quiet -- %s" % (CON, " ".join(words))]
     else:
         os.makedirs(t + "/r/sbin")

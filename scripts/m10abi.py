@@ -131,6 +131,24 @@ def boot(kind, out, prog):
         os.unlink(disk)
 
 
+def modules(mods):
+    """The reference kernel and these modules of it: (directory, {name: file})."""
+    ref = reference()
+    have = {m: "%s/mods/%s.ko" % (ref, os.path.basename(m)) for m in mods}
+    missing = [m for m, p in have.items() if not os.path.exists(p)]
+    if missing:
+        want = ["./usr/lib/modules/6.12.107+deb13-%s/kernel/%s.ko.xz" % (ARCH, m[1:] if m[0] == "/" else "drivers/" + m) for m in missing]
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["ar", "x", ref + "/k.deb", "data.tar.xz"], cwd=d, check=True)
+            subprocess.run(["tar", "-xf", "data.tar.xz"] + want, cwd=d, check=True)
+            for m, p in zip(missing, want):
+                part = "%s.%d-%d" % (have[m], os.getpid(), threading.get_ident())  # (others may do the same at the same time)
+                with open(part, "wb") as f:
+                    subprocess.run(["xz", "-dc", os.path.join(d, p)], stdout=f, check=True)
+                os.rename(part, have[m])
+    return ref, have
+
+
 def section(path):
     t = open(path).read()
     if "== START" not in t or "== END" not in t:

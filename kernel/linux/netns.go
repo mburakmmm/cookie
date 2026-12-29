@@ -15,6 +15,7 @@ type netNS struct {
 	lastAuto uint32 // unixAutobind
 	abstract map[string]*unixSock
 	socks    int // open sockets: they keep it
+	tuns     []*tunDev
 }
 
 func (k *Kernel) newNetNS(b nsBase) *netNS {

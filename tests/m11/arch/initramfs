@@ -2,7 +2,7 @@
 # The reference Linux's way to the Arch disk: its modules, then the disk's init.
 /bin/busybox mkdir -p /proc /dev /t; /bin/busybox --install -s /bin; export PATH=/bin
 mount -t proc p /proc; mount -t devtmpfs d /dev
-for m in failover net_failover virtio_mmio virtio_blk virtio_net; do [ ! -f /mods/$m.ko ] || insmod /mods/$m.ko; done
+for m in failover net_failover virtio_mmio virtio_blk virtio_net tun; do [ ! -f /mods/$m.ko ] || insmod /mods/$m.ko; done
 n=0; while [ ! -b /dev/vda ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
 mount -t ext4 /dev/vda /t || exec poweroff -f
 i=$(sed 's/.* go=\([^ ]*\).*/\1/' /proc/cmdline); umount /proc; mount --move /dev /t/dev

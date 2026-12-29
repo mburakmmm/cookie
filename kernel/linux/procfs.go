@@ -863,9 +863,13 @@ func (k *Kernel) populateDev(d *inode) {
 		major, minor uint32
 		mode         uint32
 	}{{"console", 5, 1, 0600}, {"tty", 5, 0, 0666}, {"ptmx", 5, 2, 0666}, {"null", 1, 3, 0666}, {"zero", 1, 5, 0666},
-		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}, {"rtc0", rtcMajor, 0, 0600}, {"vhci", miscMajor, vhciMinor, 0600}, {"uhid", miscMajor, uhidMinor, 0600}} {
+		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}, {"rtc0", rtcMajor, 0, 0600}, {"vhci", miscMajor, vhciMinor, 0600}, {"uhid", miscMajor, uhidMinor, 0600}, {"net/tun", miscMajor, tunMinor, 0600}} {
 		i := k.fs.newInode(sIFCHR|n.mode, 0, 0)
 		i.rdev = n.major<<8 | n.minor
+		if dir, base, ok := strings.Cut(n.name, "/"); ok {
+			k.fs.link(k.devDir(d, dir), base, i)
+			continue
+		}
 		k.fs.link(d, n.name, i)
 	}
 	if name, rdev := serialTTY(); name != "" {
@@ -974,7 +978,7 @@ func (k *Kernel) procRoot(ns *pidNS, opts *procOpts) *inode {
 				"mqueue":        k.mqSysctls(),
 				"nr_open":       k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", maxFDs) }, 0444),
 				"pipe-max-size": k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintf("%d\n", pipeSize) }, 0444)}),
-			"net": k.staticDir(map[string]*inode{"unix": k.staticDir(map[string]*inode{"max_dgram_qlen": k.numFile(&dgramQueue)}),
+			"net": k.staticDir(map[string]*inode{"ipv6": k.sysctlIPv6(), "unix": k.staticDir(map[string]*inode{"max_dgram_qlen": k.numFile(&dgramQueue)}),
 				"core": k.staticDir(map[string]*inode{"somaxconn": k.numFile(&somaxconn)})}),
 			// 1: memory is given out on first use and never refused beforehand.
 			"vm": k.staticDir(map[string]*inode{"overcommit_memory": k.dynFile(func(*Kernel, *Process) string { return "1\n" }, 0444),
@@ -1690,26 +1694,35 @@ func (k *Kernel) RemoveDisk(d BlockDevice) {
 	k.sysDiskGone(gone)
 }
 
-// /proc/net/route: the default route and the local subnet (hex, host order).
+// /proc/net/route: the main table for IPv4 (hex, host order).
 func procNetRoute(k *Kernel, p *Process) string {
 	s := "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
 	w := p.netw(k)
-	if !w.nic {
-		return s
-	}
-	ip, mask, gw, up, _ := w.Config()
-	if !up || ip.IsZero() {
-		return s
-	}
 	le := func(a knet.IP) uint32 {
 		b := a.As4()
 		return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24
 	}
-	if !gw.IsZero() {
-		s += fmt.Sprintf("eth0\t%08X\t%08X\t0003\t0\t0\t0\t%08X\t0\t0\t0\n", 0, le(gw), 0)
+	s = fmt.Sprintf("%-127s\n", s[:len(s)-1])
+	for _, r := range w.nlRoutes() {
+		if r.table != rtTableMain {
+			continue
+		}
+		dev := w.ifName(r.oif)
+		flags := 1 // RTF_UP, RTF_GATEWAY, RTF_HOST
+		if !r.gw.IsZero() {
+			flags |= 2
+		}
+		if r.dstLen == 32 {
+			flags |= 4
+		}
+		if r.oif == 0 { // to nowhere
+			dev = "*"
+			if r.typ == knet.RouteUnreachable || r.typ == knet.RouteProhibit {
+				flags |= 0x200 // RTF_REJECT
+			}
+		}
+		s += fmt.Sprintf("%-127s\n", fmt.Sprintf("%s\t%08X\t%08X\t%04X\t0\t0\t%d\t%08X\t0\t0\t0", dev, le(r.dst), le(r.gw), flags, r.metric, le(lenMask(r.dstLen))))
 	}
-	net := knet.FromU32(ip.U32() & mask.U32())
-	s += fmt.Sprintf("eth0\t%08X\t%08X\t0001\t0\t0\t0\t%08X\t0\t0\t0\n", le(net), 0, le(mask))
 	return s
 }
 

@@ -27,7 +27,7 @@ func cpioEntry(name string, mode uint32, uid, gid int, data []byte, rmaj, rmin i
 }
 
 func testKernel(t *testing.T) (*Kernel, *Thread) {
-	k := &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{}), mountAt: map[mkey]*mount{}}
+	k := &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{}), mountAt: map[mkey]*mount{}, net: &netNS{}}
 	k.rootMnt = &mount{fstype: "rootfs", root: k.fs.root}
 	var a []byte
 	for _, e := range []struct {
@@ -186,7 +186,7 @@ func TestTTYLineDiscipline(t *testing.T) {
 // Unix98 pty pair: allocation, devpts node, lock, input/echo through the
 // slave's line discipline, hangup on master close.
 func TestPtyPair(t *testing.T) {
-	k := &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{}), mountAt: map[mkey]*mount{}}
+	k := &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{}), mountAt: map[mkey]*mount{}, net: &netNS{}}
 	k.rootMnt = &mount{fstype: "rootfs", root: k.fs.root}
 	th := &Thread{p: &Process{pid: 5, fsState: &fsState{}}, cred: Cred{EUID: 1000}}
 	if _, e := k.mountDevpts(""); e != 0 {
