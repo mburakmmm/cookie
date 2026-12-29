@@ -19,6 +19,10 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   (`ip rule`) with marks, `SO_BINDTODEVICE` for such interfaces, `SO_MARK`,
   `SO_REUSEPORT` with sharing between sockets, ICMP port unreachable both ways.
   Unmodified Tailscale works between Cookie and Linux (`scripts/m115ts.py`).
+- **New:** `/proc/sys/user/max_*_namespaces`: how many namespaces a user may make,
+  in every user namespace. **Fixed:** the root of a tmpfs belongs to who mounts it, and
+  `uid=`/`gid=` go through the user namespace. Unmodified Flatpak 1.18 installs and
+  runs an application of Flathub (a trial: `scripts/m115flatpak.py`).
 - **Fixed:** `writev` and `readv` on sockets take a whole datagram; each part was
   a datagram of its own.
 - **New:** `linux.trace=NAME` writes down the system calls of the programs whose

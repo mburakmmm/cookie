@@ -203,6 +203,8 @@ M16'dan önce gelir: uygulama izinlerimiz Flatpak'ın izinleri ve portallarıyla
 - Flatpak'ın değiştirilmemiş hâli (dağıtım paketi) ve bir basit GTK uygulaması denenir; Flathub yalnız test girdisidir. Eksikler (FUSE, xattr, D-Bus, portal, X11, ses, grafik) ölçülür ve M16 ile M20 için listelenir.
 - **Exit:** TUN iki mimaride Linux ile farksız; Tailscale ve Flatpak denemelerinin sonucu, çalışmayanlar nedenleriyle, raporda; M16'nın izin adları Flatpak'ınkilerle eşlenmiş.
 
+**Durum (2026-12-30):** tamam, yalnız QEMU'da. Sonuç, eksikler ve izin adları: `docs/m11.5/REPORT.md`. Gerçek Tailscale hesabıyla giriş proje sahibini bekliyor.
+
 ## M12 — x86-64 port
 
 - arch/amd64 ve QEMU q35 platformu: boot/UEFI, paging, APIC/timing, syscall entry (Ring0 runtime vs Ring3 user discrimination, stack/GS/context; x86 architecture-specific), separate ABI tables/signal frame/TLS. User developer Windows WSL2; TCG baseline, acceleration optional.

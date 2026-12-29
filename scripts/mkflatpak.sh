@@ -8,7 +8,7 @@
 . "$(dirname "$0")/common.sh"
 E2="${E2FSPROGS:-/opt/homebrew/opt/e2fsprogs/sbin}"
 APP="${APP:-org.gnome.Calculator}"
-d="$BUILD/flatpak"; mkdir -p "$d/pk"; img="$d/flatpak.img"; more=() say=""
+d="$BUILD/flatpak"; mkdir -p "$d/pk"; img="$d/flatpak.img" disk="${3:-$d/flatpak.img}"; more=() say=""
 if [ "${1:-}" = other ]; then more=(-drive "file=$3,if=none,format=raw,id=d2,cache=writeback"); say="other=$2"
 else
   SET=flatpak python3 -I "$ROOT/scripts/arch.py" fetch "$d/pk" > "$d/list"
@@ -25,12 +25,14 @@ python3 -I "$ROOT/scripts/mkcpio.py" "$d/prepare.cpio" /init="$ROOT/tests/m11/ar
 accel=$QEMU_ACCEL cpu=$QEMU_CPU bus=(-global virtio-mmio.force-legacy=false) dev=device
 [ $ARCH = amd64 ] && bus=() dev=pci
 [ $ARCH = arm64 ] && [ "$(sysctl -n kern.hv_support 2>/dev/null)" = 1 ] && accel=hvf cpu=host
-# (virtio-mmio: the last one given is the first the guest finds)
+# (virtio-mmio: the last one given is the first the guest finds; PCI: the first)
+if [ $ARCH = amd64 ]; then set -- d0 d2; else set -- d2 d0; fi
 "$QEMU" -M "$QEMU_MACHINE" -cpu "$cpu" -accel "$accel" -m 2G -smp 4 -nographic -monitor none -serial stdio -no-reboot \
-  -kernel "$BUILD/linux-ref/Image" -initrd "$d/prepare.cpio" -append "console=$CONSOLE rdinit=/init quiet go=/prepare app=$APP $say " ${bus[@]+"${bus[@]}"} \
-  "${more[@]}" -device virtio-blk-$dev,drive=d2 -drive "file=$img,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-$dev,drive=d0 \
+  -kernel "$BUILD/linux-ref/Image" -initrd "$d/prepare.cpio" -append "console=$CONSOLE rdinit=/init quiet panic=-1 go=/prepare app=$APP $say " ${bus[@]+"${bus[@]}"} \
+  "${more[@]}" -drive "file=$img,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-$dev,drive=$1 -device virtio-blk-$dev,drive=$2 \
   -device virtio-rng-$dev -netdev user,id=n0 -device virtio-net-$dev,netdev=n0 < /dev/null > "$d/prepare.log" 2>&1 || true
 grep -q '^== PREPARED' "$d/prepare.log" && ! grep -q 'FLATPAK FAILED' "$d/prepare.log" || { tail -25 "$d/prepare.log" >&2; exit 1; }
 [ -n "$say" ] || { "$E2/debugfs" -w -R "rm /prepare" "$img" > /dev/null 2>&1; rm -f "$d/pk.img"; mv "$img" "$d/flatpak.img"; }
 rm -f "$d/prepare.cpio"
+"$E2/e2fsck" -fy "$disk" > "$d/fsck.log" 2>&1 || [ $? = 1 ] # (what a program held open to the end)
 tr -d '\r' < "$d/prepare.log" | grep -E '^(org|io|com|app|runtime)[./]' | tee "$d/flathub.txt"

@@ -12,7 +12,7 @@ fi
 echo "== START"
 for s in /cookie/steps/*; do
   echo "-- ${s##*/}"
-  runuser -u user -- env HOME=/home/user XDG_RUNTIME_DIR=/run/user/1000 LC_ALL=C.UTF-8 timeout -k 5 ${LIMIT:-60} dbus-run-session -- bash "$s" 2>&1
+  runuser -u user -- env HOME=/home/user XDG_RUNTIME_DIR=/run/user/1000 LC_ALL=C.UTF-8 timeout -k 5 ${LIMIT:-90} dbus-run-session -- bash "$s" 2>&1
   echo "exit $?"
 done
 echo "== END"

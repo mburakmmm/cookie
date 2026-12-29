@@ -52,7 +52,7 @@ Unsupported syscall → `-ENOSYS` (raw ABI). Unsupported flags/features için re
 
 - **Çağrılar (`ENOSYS`):** `ptrace`, `bpf`, `io_uring`, `keyctl`, `rseq`, `statmount`, `listmount`, System V IPC, `fanotify`.
 - **cgroup v2:** yalnız `cpu`, `memory`, `pids`. `io`, `cpuset`, takas, PSI yoktur; iş parçacığı düzeyinde gruplar `EOPNOTSUPP`. `memory.stat` yalnız anon, file, shmem sayar.
-- **Ad alanları:** zaman ad alanı yoktur. `veth`, köprü ve ağ kartını başka ad alanına taşıma yoktur. Çok iş parçacıklı süreçte `unshare(CLONE_FILES)` `EINVAL`. Sınırlar kullanıcı ad alanı başına değildir. İlk sürecin grup ve oturum numarası 1'dir (Linux'ta 0).
+- **Ad alanları:** zaman ad alanı yoktur. `veth`, köprü ve ağ kartını başka ad alanına taşıma yoktur. Çok iş parçacıklı süreçte `unshare(CLONE_FILES)` `EINVAL`. Ad alanı sayısının sınırları (`/proc/sys/user/max_*_namespaces`) her kullanıcı ad alanında ve kullanıcı başına sayılır; inotify sınırları kullanıcı ad alanı başına değildir. İlk sürecin grup ve oturum numarası 1'dir (Linux'ta 0).
 - **Yetkiler:** dosya yetkileri yoktur (xattr yok).
 - **seccomp:** strict kip x86'da TSC'yi kapatmaz.
 - **Bağlama:** `RESOLVE_CACHED` hep `EAGAIN`; kimlik eşlemeli bağlama `EINVAL`; dosya tanıtıcıları yalnız cgroup2 için; paylaşılan üst bağlamanın altına bağlama yoktur; `O_TMPFILE` ve soket `mknod` `EOPNOTSUPP`.

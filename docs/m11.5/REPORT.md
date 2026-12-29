@@ -3,7 +3,7 @@
 ## Sonuç
 
 1. **Ağ tüneli çalışıyor.** Çekirdekte standart `/dev/net/tun`, yönlendirme tabloları ve kurallar (`ip rule`) var. Değiştirilmemiş Tailscale 1.106.6, Cookie ile Cookie ve Cookie ile Linux arasında iki yönde şifreli bağlantı kuruyor, iki mimaride.
-2. **Flatpak uygulanabilir.** Değiştirilmemiş `flatpak` 1.18.6 (Arch paketi) Cookie'de Flathub'dan uygulama indirip imzasını denetliyor, kuruyor, sandbox içinde çalıştırıyor ve kaldırıyor. GNOME Hesap Makinesi (GTK 4) hem Weston'da hem Cookie'nin kendi masaüstünde açıldı, klavyeden kullanıldı.
+2. **Flatpak uygulanabilir.** Değiştirilmemiş `flatpak` 1.18.6 (Arch paketi) Cookie'de Flathub'dan uygulama indirip imzasını denetliyor, kuruyor, sandbox içinde çalıştırıyor ve kaldırıyor. GNOME Hesap Makinesi (GTK 4) Weston'da iki mimaride, Cookie'nin kendi masaüstünde arm64'te açıldı ve klavyeden kullanıldı.
 3. **M20 için eksikler bellidir** (aşağıda). Hiçbiri temel mimari değişikliği istemiyor.
 
 Hepsi QEMU'dadır; gerçek makinede denenmedi. Flatpak denemesi bir fizibilitedir, ürün özelliği değildir: Cookie OS'de Flatpak yoktur.
@@ -22,6 +22,8 @@ Bu iş sırasında bulunan ve düzeltilen hata: datagram soketlerinde `writev` h
 **Yok:** `nftables`/`iptables` (Tailscale `--netfilter-mode=off` ile çalışır), TAP, çok kuyruk, paket yönlendirme (çıkış düğümü ya da alt ağ yönlendiricisi olunamaz). Tam liste: [LINUX_ABI.md](../../LINUX_ABI.md).
 
 ## Flatpak
+
+x86-64'te denenen: sandbox, izinler, D-Bus süzgeci, Weston'da pencere, kaldırma. Flathub'dan kurma (Linux'taki kurulumun aynısı) ve Cookie masaüstünde pencere yalnız arm64'te denendi.
 
 Deneme iki yerde yapıldı: Arch diskinde Weston ile (Linux 6.12'nin yanında) ve Cookie OS'de, dağıtımın sistemi ikinci diskten kendi ad alanlarında açılarak (cookie-os `tests/kernel/desktop.sh OUT flatpak`).
 
@@ -86,9 +88,11 @@ Depoda değiller, dağıtılmazlar.
 | `headscale_0.29.9_linux_arm64` | GitHub sürümü, BSD-3 | 49,2 MB | `06a6bd3a64847786bac16c1ee27a9fbd77e9bdeae2341c53b076e32acf30cea9` |
 | `headscale_0.29.9_linux_amd64` | aynı | 52,4 MB | `b40becb5d94675a05fa7ec11a5ccd0c5c92ecaf03aee80afd3b0c05ef1cfe746` |
 | Arch paketleri: flatpak, weston ve bağımlılıkları | Arch ve Arch Linux ARM | 113 ve 129 MB | `tests/m11/flatpak/packages*.lock`; `pacman` imzaları denetler |
-| `org.gnome.Calculator` stable | Flathub, GPL-3.0-or-later | 2 MB | `40a4a730925db4404a8682525594caaa2989d4e00b281f3ca1b5b0d5bb17d3bc` (arm64) |
-| `org.gnome.Platform` 51 | Flathub | yaklaşık 0,4 GB | `84e184cec0a7d6fcb48298ab5e8621d11e15a94d14596438c2ffcaeeb97da911` (arm64) |
+| `org.gnome.Calculator` stable | Flathub, GPL-3.0-or-later | 2 MB | `40a4a730925db4404a8682525594caaa2989d4e00b281f3ca1b5b0d5bb17d3bc` (arm64), `00516a24d410ad62ed3e955fa5deb5af221ab6b181ed5549103f3670d10d2fca` (x86-64) |
+| `org.gnome.Platform` 51 | Flathub | yaklaşık 0,4 GB | `84e184cec0a7d6fcb48298ab5e8621d11e15a94d14596438c2ffcaeeb97da911` (arm64), `18d6cb3c63a9e3578f1ae8607f67c8889bce00df7d7b57b60b282a9947a3bc1a` (x86-64) |
 | Tailscale'in üç kaynak dosyası (yalnız okundu) | GitHub, `v1.106.6`, BSD-3 | 0,15 MB | — |
+
+`org.gnome.Platform` ile gelen grafik ve codec eklentileri de aynı yerden, iki mimari için indirildi (yaklaşık 0,3 GB).
 
 ## Yeniden koşmak için
 

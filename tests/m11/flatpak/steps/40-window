@@ -2,7 +2,7 @@ weston --backend=headless --renderer=pixman --width=900 --height=700 --socket=w 
 for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/w ] && break; sleep 0.1; done
 export WAYLAND_DISPLAY=w
 flatpak run --user org.gnome.Calculator > /tmp/calc.log 2>&1 & 
-sleep ${WAIT:-15}
+sleep ${WAIT:-$([ $(uname -m) = x86_64 ] && echo 50 || echo 15)} # (x86-64 is emulated)
 flatpak ps --columns=application | cat
 cd /tmp; weston-screenshooter > /tmp/shot.log 2>&1; mv /tmp/wayland-screenshot*.png /home/user/shot.png && echo picture
 tail -15 /tmp/calc.log; grep -i -E 'error|fail' /tmp/weston.log | head -5
