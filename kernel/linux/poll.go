@@ -46,6 +46,8 @@ func (f *openFile) readyLocked() uint32 {
 			return epollIn
 		}
 		return 0
+	case fileNotify:
+		return f.notif.ready(f.k)
 	case fileDevice:
 		return f.dev.ready()
 	case fileSocket:

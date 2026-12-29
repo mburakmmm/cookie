@@ -658,6 +658,9 @@ func (k *Kernel) populateDev(d *inode) {
 
 func (k *Kernel) procRoot(ns *pidNS) *inode {
 	sys := map[string]*inode{
+		"seccomp": k.staticDir(map[string]*inode{"actions_avail": k.dynFile(func(*Kernel, *Process) string {
+			return "kill_process kill_thread trap errno user_notif trace log allow\n"
+		}, 0444)}),
 		"hostname":           k.sysctl(func(k *Kernel, p *Process) string { return k.hostOf(p.nss().uts).host + "\n" }, setHostname),
 		"domainname":         k.sysctl(func(k *Kernel, p *Process) string { return k.hostOf(p.nss().uts).domain + "\n" }, setDomainname),
 		"randomize_va_space": k.sysctl(procRandomizeVA, (*Kernel).setRandomizeVA),
@@ -942,6 +945,8 @@ func (k *Kernel) fdTarget(o *Process, f *openFile) string {
 		return "anon_inode:[signalfd]"
 	case filePidfd:
 		return "anon_inode:[pidfd]"
+	case fileNotify:
+		return "anon_inode:seccomp notify"
 	case fileSocket:
 		return fmt.Sprintf("socket:[%d]", f.sock.id)
 	}
@@ -1000,8 +1005,12 @@ func procPidStatus(k *Kernel, ns *pidNS, uns *userNS, o *Process, one *Thread) s
 	if one != nil {
 		pid, name, blk, pend, cpus = one.tid, one.comm(), one.mask, one.pending, one.cpus()
 	}
-	c, nnp := o.cred, false
+	c, nnp, mode, filters := o.cred, false, 0, 0
 	if one != nil {
+		mode = one.seccompMode()
+		if one.sc != nil {
+			filters = one.sc.n
+		}
 		c, nnp = one.cred, one.noNewPrivs
 	}
 	var sigIgn, sigCgt uint64
@@ -1031,13 +1040,13 @@ func procPidStatus(k *Kernel, ns *pidNS, uns *userNS, o *Process, one *Thread) s
 	return fmt.Sprintf("Name:\t%s\nUmask:\t%04o\nState:\t%s\nTgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t0\n"+
 		"Uid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nFDSize:\t%d\nGroups:\t%s\nNStgid:%s\nNSpid:%s\nNSpgid:%s\nNSsid:%s\n"+
 		"VmSize:\t%8d kB\nVmRSS:\t%8d kB\nThreads:\t%d\nSigPnd:\t%016x\nShdPnd:\t%016x\nSigBlk:\t%016x\nSigIgn:\t%016x\nSigCgt:\t%016x\n"+
-		"CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\nNoNewPrivs:\t%d\n"+
+		"CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\nNoNewPrivs:\t%d\nSeccomp:\t%d\nSeccomp_filters:\t%d\n"+
 		"Cpus_allowed:\t%x\nCpus_allowed_list:\t%s\n",
 		name, o.umask, state, ns.local(o.pid), ns.local(pid), ns.local(o.ppid),
 		u(c.UID), u(c.EUID), u(c.SUID), u(c.FSUID), g(c.GID), g(c.EGID), g(c.SGID), g(c.FSGID), 64, groups,
 		o.nsPids(ns, o.pid), o.nsPids(ns, pid), o.nsPids(ns, o.pgid), o.nsPids(ns, o.sid),
 		vsz/1024, o.mm.pagesMapped.Load()*4, max(1, len(o.threads)), pend, o.pending, blk, sigIgn, sigCgt,
-		c.inh, c.perm, c.eff, c.bounding(), c.amb, b2i(nnp), cpus, cpuList(cpus))
+		c.inh, c.perm, c.eff, c.bounding(), c.amb, b2i(nnp), mode, filters, cpus, cpuList(cpus))
 }
 
 func procMaps(k *Kernel, o *Process) string {

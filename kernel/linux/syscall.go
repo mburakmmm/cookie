@@ -31,6 +31,9 @@ const (
 // release it while they wait.
 func (k *Kernel) syscall(t *Thread) {
 	nr, a := t.regs.Syscall()
+	if (t.sc != nil || t.scStrict) && !k.seccompLocked(t, nr, a) {
+		return
+	}
 	v, done := k.syscallArch(t, &nr, &a)
 	if k.nrCount != nil {
 		k.nrCount[nr]++
@@ -450,6 +453,8 @@ func (k *Kernel) syscall(t *Thread) {
 		set(k.sysSigqueue(t, tgidArg(t, int(int32(a[0]))), 0, int(int32(a[1])), a[2], false))
 	case nrRtTgsigqueueinfo:
 		set(k.sysSigqueue(t, tgidArg(t, int(int32(a[0]))), tgidArg(t, int(int32(a[1]))), int(int32(a[2])), a[3], true))
+	case nrSeccomp:
+		set(k.sysSeccomp(t, uint32(a[0]), uint32(a[1]), a[2]))
 	case nrPidfdOpen:
 		set(k.sysPidfdOpen(t, int(int32(a[0])), int(int32(a[1]))))
 	case nrPidfdSendSignal:

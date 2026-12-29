@@ -79,13 +79,15 @@ type Kernel struct {
 	cgByID      [shim.MaxGroups]*cgroup // by the shim's number
 	cgOpts      string                  // of the cgroup2 mount
 	cgDelegate  bool                    // nsdelegate: a cgroup namespace is a border
-	reader      *nsSet                  // the namespaces of who opened the file that is generated now
-	charge      int                     // the group that files read now are charged to
-	pc          pageCache               // ext2 page-cache reclaim (pagecache.go)
-	mountAt     map[mkey]*mount         // top mount attached at (parent mount, point)
-	blocks      []*blockDev             // disks and their partitions, by registration (gpt.go)
-	diskSeq     uint64                  // how many disks there ever were
-	efiBoot     bool                    // started by UEFI firmware (/sys/firmware/efi)
+	listeners   int                     // of seccomp notifications
+	scLogged    int
+	reader      *nsSet          // the namespaces of who opened the file that is generated now
+	charge      int             // the group that files read now are charged to
+	pc          pageCache       // ext2 page-cache reclaim (pagecache.go)
+	mountAt     map[mkey]*mount // top mount attached at (parent mount, point)
+	blocks      []*blockDev     // disks and their partitions, by registration (gpt.go)
+	diskSeq     uint64          // how many disks there ever were
+	efiBoot     bool            // started by UEFI firmware (/sys/firmware/efi)
 	lights      []*backlight
 	hcis        []*hciDev
 	sleep       sleep

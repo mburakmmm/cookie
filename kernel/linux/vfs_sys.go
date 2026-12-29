@@ -254,7 +254,7 @@ func (k *Kernel) fileInode(f *openFile) *inode {
 	}
 	mode := uint32(sIFIFO | 0600)
 	switch f.kind {
-	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd:
+	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify:
 		mode = 0600 // anon_inode: no file type bits
 	}
 	if f.kind == fileSocket {

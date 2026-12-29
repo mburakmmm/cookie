@@ -308,6 +308,16 @@ func (k *Kernel) credPrctl(t *Thread, op int, a2, a3, a4, a5 uint64) (int64, boo
 			return -EINVAL, true
 		}
 		return int64(b2i(t.noNewPrivs)), true
+	case prGetSeccomp:
+		return int64(t.seccompMode()), true
+	case prSetSeccomp:
+		switch a2 {
+		case 1:
+			return k.seccompStrict(t), true
+		case 2:
+			return k.seccompFilter(t, 0, a3), true
+		}
+		return -EINVAL, true
 	case prSetSubreaper:
 		t.p.subreaper = a2 != 0
 		return 0, true

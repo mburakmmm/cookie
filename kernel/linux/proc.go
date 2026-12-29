@@ -90,7 +90,9 @@ type Thread struct {
 	affinity   uint64   // CPUs allowed (0: all), sched.go
 	fs         *fsState // its own (unshare), else the process's
 	ns         *nsSet
-	noNewPrivs bool // PR_SET_NO_NEW_PRIVS
+	noNewPrivs bool      // PR_SET_NO_NEW_PRIVS
+	sc         *scFilter // seccomp.go
+	scStrict   bool
 	exit       bool // thread leaves after the current kernel entry
 	name       [16]byte
 	sigWaiters []chan struct{} // rt_sigtimedwait sleepers (woken on any new signal)
@@ -425,6 +427,7 @@ func (k *Kernel) threadExitLocked(t *Thread) {
 	shim.FreeTask(t.task)
 	k.byTask[t.task&(shim.MaxTasks-1)].Store(nil)
 	delete(p.threads, t.tid)
+	k.seccompGone(t)
 	t.exited = true
 	if t.tid != p.pid {
 		k.forgetPid(p.pidNS, t.tid)

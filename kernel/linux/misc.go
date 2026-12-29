@@ -91,6 +91,9 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 	if e.f.ino != nil && e.f.ino.nsKind != 0 && cmd>>8 == 0xb7 {
 		return k.nsIoctl(t, e.f.ino, cmd, arg)
 	}
+	if e.f.kind == fileNotify && cmd>>8&0xff == '!' {
+		return k.notifIoctl(t, e.f, cmd, arg)
+	}
 	switch cmd {
 	case fioclex:
 		e.cloexec = true

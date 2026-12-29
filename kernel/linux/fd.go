@@ -49,6 +49,7 @@ type openFile struct {
 	sock       *socket
 	tfd        *timerfd  // ktimer.go
 	sfd        *signalfd // sigfd.go
+	notif      *scNotif  // seccomp's listener
 	pidfd      *Process
 }
 
@@ -180,7 +181,10 @@ func (f *openFile) release() {
 			f.pipe.writers--
 		}
 		f.k.anyChangedLocked()
-	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd:
+	case fileEventfd, fileEpoll, fileTimerfd, fileSignalfd, filePidfd, fileNotify:
+		if f.notif != nil {
+			f.notif.closed(f.k)
+		}
 		if f.tfd != nil {
 			f.tfd.stop()
 			delete(f.k.cancelOnSet, f)

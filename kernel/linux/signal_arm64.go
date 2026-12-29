@@ -162,3 +162,6 @@ func (k *Kernel) trap(t *Thread) {
 		k.forceSignalLocked(t, sigILL, illIllopc, r.PC, "undefined instruction")
 	}
 }
+
+// rollback puts the registers back as they were before the system call.
+func rollback(r *shim.UserRegs) {}

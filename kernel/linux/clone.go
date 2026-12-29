@@ -83,6 +83,7 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 		return -EAGAIN
 	}
 	c.cred, c.noNewPrivs = t.cred, t.noNewPrivs
+	c.sc, c.scStrict = t.sc, t.scStrict
 	c.fs, c.ns = t.fs, t.ns
 	c.mask = t.mask
 	c.alt = altStack{flags: ssDisable}
@@ -228,6 +229,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 	done = true
 	ct.mask, ct.alt = t.mask, t.alt
 	ct.noNewPrivs = t.noNewPrivs
+	ct.sc, ct.scStrict = t.sc, t.scStrict
 	var b [4]byte
 	put32(b[:], uint32(t.showPid(c.pid)))
 	if flags&cloneParentSettid != 0 {

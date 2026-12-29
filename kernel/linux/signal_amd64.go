@@ -174,3 +174,6 @@ func (k *Kernel) trap(t *Thread) {
 		k.forceSignalLocked(t, sigSEGV, siKernel, 0, "general protection fault")
 	}
 }
+
+// rollback puts the registers back as they were before the system call.
+func rollback(r *shim.UserRegs) { r.AX = r.OrigAX }

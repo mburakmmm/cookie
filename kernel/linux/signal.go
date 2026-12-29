@@ -41,7 +41,14 @@ type sigInfo struct {
 	status int
 	val    uint64  // si_value (sigqueue, timers)
 	tm     *ptimer // the timer it comes from
+	sys    *sigSys // SIGSYS of seccomp
 	said   bool    // pid and uid are what the sender wrote
+}
+
+// sigSys is what SIGSYS says besides the address.
+type sigSys struct {
+	errno int
+	nr    uint32
 }
 
 type sigaction struct {
@@ -197,6 +204,10 @@ func (k *Kernel) continueLocked(p *Process) {
 // ignored fault signal is reset to SIG_DFL and unblocked (force_sig_fault),
 // so an unhandled fault always terminates the process.
 func (k *Kernel) forceSignalLocked(t *Thread, sig, code int, addr uint64, why string) {
+	k.forceInfoLocked(t, sig, sigInfo{code: code}, addr, why)
+}
+
+func (k *Kernel) forceInfoLocked(t *Thread, sig int, info sigInfo, addr uint64, why string) {
 	a := &t.p.sig.act[sig]
 	if t.mask&bit(sig) != 0 || a.handler == sigIGN {
 		a.handler = sigDFL
@@ -206,7 +217,7 @@ func (k *Kernel) forceSignalLocked(t *Thread, sig, code int, addr uint64, why st
 		k.terminateLocked(t.p, sig, why)
 		return
 	}
-	if !k.setupFrameLocked(t, sig, sigInfo{code: code}, addr, true) {
+	if !k.setupFrameLocked(t, sig, info, addr, true) {
 		k.terminateLocked(t.p, sigSEGV, "signal frame could not be written")
 	}
 }
@@ -326,6 +337,11 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 		put32(si[0:], uint32(sig))
 		put32(si[8:], uint32(int32(info.code)))
 		put64(si[16:], addr) // si_addr
+		if s := info.sys; s != nil {
+			put32(si[4:], uint32(s.errno))
+			put32(si[24:], s.nr)
+			put32(si[28:], auditArch)
+		}
 	} else {
 		info.encode(si, sig)
 	}
