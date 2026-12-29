@@ -52,18 +52,26 @@ fi
 out="$ROOT/artifacts/linux-ref"; mkdir -p "$out"
 log="$out/${1:-m03}-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
 qargs=( -M "${MACHINE:-$QEMU_MACHINE}" -cpu "${CPU:-$QEMU_CPU}" -accel "${ACCEL:-tcg}" -m "${MEM:-1G}" -smp "${SMP:-2}" -nographic -monitor none
-  -serial stdio -no-reboot -kernel "$ref/Image" -initrd "$initrd" -append "console=$console rdinit=$rdinit quiet"
+  -serial stdio -no-reboot -kernel "$ref/Image" -initrd "$initrd" -append "console=$console rdinit=$rdinit quiet panic=-1"
 )
 dev=pci; [ $ARCH = arm64 ] && { dev=device; qargs+=( -global virtio-mmio.force-legacy=false ); }
 [ -n "${DISK:-}" ] && qargs+=( -drive "file=$DISK,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-$dev,drive=d0 )
 [ "${NET:-0}" = 1 ] && qargs+=( -netdev "user,id=n0,net=10.0.2.0/24,restrict=on${NETFWD:-}" -device virtio-net-$dev,netdev=n0,mac=52:54:00:12:34:56 )
-if [ -n "${FEED:-}" ]; then
-  rm -f "$log.fifo"; mkfifo "$log.fifo"; : > "$log"
-  python3 -I "$ROOT/scripts/feed.py" "$log.fifo" "$log" "$FEED" & feeder=$!
-  "$QEMU" "${qargs[@]}" < "$log.fifo" > "$log" 2>&1 || true
-  kill $feeder 2>/dev/null || true; wait $feeder 2>/dev/null || true; rm -f "$log.fifo"
-else
-  "$QEMU" "${qargs[@]}" </dev/null > "$log" 2>&1 || true
+boot() {
+  if [ -n "${FEED:-}" ]; then
+    rm -f "$log.fifo"; mkfifo "$log.fifo"; : > "$log"
+    python3 -I "$ROOT/scripts/feed.py" "$log.fifo" "$log" "$FEED" & feeder=$!
+    "$QEMU" "${qargs[@]}" < "$log.fifo" > "$log" 2>&1 || true
+    kill $feeder 2>/dev/null || true; wait $feeder 2>/dev/null || true; rm -f "$log.fifo"
+  else
+    "$QEMU" "${qargs[@]}" </dev/null > "$log" 2>&1 || true
+  fi
+}
+boot
+# Linux itself now and then panics at its boot in QEMU's emulation of x86-64.
+# That says nothing about Cookie: once more, on a disk as it was, and say so.
+if grep -aq 'Kernel panic - not syncing' "$log" && ! grep -aq '^== ' "$log"; then
+  mv "$log" "$log.panic"; echo "linux-ref: Linux panicked at its boot ($log.panic); again" >&2; boot
 fi
 grep -q '^== END' "$log" || { echo "linux-ref: run did not complete ($log)" >&2; exit 1; }
 echo "$log"
