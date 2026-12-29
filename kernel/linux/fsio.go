@@ -313,7 +313,7 @@ func (k *Kernel) writeback() {
 const defaultWriteback = 500 // hundredths of a second
 
 func setWriteback(k *Kernel, t *Thread, b []byte) int64 {
-	if t.p.cred.EUID != 0 {
+	if t.cred.EUID != 0 {
 		return -EPERM
 	}
 	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 32)

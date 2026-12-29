@@ -100,7 +100,7 @@ func (k *Kernel) unixLookup(t *Thread, path string) (*unixSock, int64) {
 	if res.ino.mode&sIFMT != sIFSOCK {
 		return nil, -ECONNREFUSED
 	}
-	if !permitted(t.p.cred, res.ino, mayWrite, false) {
+	if !permitted(t.cred, res.ino, mayWrite, false) {
 		return nil, -EACCES
 	}
 	u := k.unixBound[res.ino]
@@ -133,10 +133,10 @@ func (k *Kernel) unixBind(t *Thread, u *unixSock, va, n uint64) int64 {
 	if res.ino != nil {
 		return -EADDRINUSE
 	}
-	if !permitted(t.p.cred, res.parent, mayWrite|mayExec, false) {
+	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
 		return -EACCES
 	}
-	i, e := k.newChildLocked(t.p, res.pmnt, res.parent, res.last, sIFSOCK|(0777&^uint32(t.p.umask)))
+	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFSOCK|(0777&^uint32(t.p.umask)))
 	if e != 0 {
 		return e
 	}

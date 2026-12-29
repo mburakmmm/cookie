@@ -64,13 +64,14 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 	if flags&cloneSettls != 0 {
 		r.SetTLS(tls)
 	}
-	if k.nprocOver(p) {
+	if k.nprocOver(t) {
 		return -EAGAIN // RLIMIT_NPROC
 	}
 	c, err := k.newThreadLocked(p, &r)
 	if err != nil {
 		return -EAGAIN
 	}
+	c.cred, c.noNewPrivs = t.cred, t.noNewPrivs
 	c.mask = t.mask
 	c.alt = altStack{flags: ssDisable}
 	c.nice, c.affinity = t.nice, t.affinity
@@ -94,7 +95,7 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 
 func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ctid, pidfd uint64) int64 {
 	p := t.p
-	if k.nprocOver(p) {
+	if k.nprocOver(t) {
 		return -EAGAIN // RLIMIT_NPROC
 	}
 	if flags&clonePidfd != 0 && p.fds.full() {
@@ -128,7 +129,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		mm.lay, mm.none = p.mm.lay, p.mm.none
 		mm.membarrier = p.mm.membarrier // registrations survive fork (not exec), as Linux
 	}
-	c := k.newProcessLocked(t.comm(), p.cred, p)
+	c := k.newProcessLocked(t.comm(), t.cred, p)
 	c.setMM(mm)
 	c.fds = p.fds.clone()
 	sh := *p.sig
@@ -141,6 +142,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 	}
 	c.sig = &sh
 	c.exitSig, c.exe, c.exeMnt = exitSig, p.exe, p.exeMnt
+	c.auxv = p.auxv
 	c.argv, c.envp, c.exePath = p.argv, p.envp, p.exePath // (/proc shows its parent's until it execs)
 	r := t.regs
 	r.SetResult(0)
@@ -157,6 +159,7 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		return -EAGAIN
 	}
 	ct.mask, ct.alt = t.mask, t.alt
+	ct.noNewPrivs = t.noNewPrivs
 	var b [4]byte
 	put32(b[:], uint32(c.pid))
 	if flags&cloneParentSettid != 0 {

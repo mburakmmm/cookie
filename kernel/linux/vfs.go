@@ -54,6 +54,7 @@ type inode struct {
 	genLink   func(k *Kernel, p *Process) string         // generated symlink target
 	readErr   int64                                      // reading an opened generated file fails with this
 	set       func(k *Kernel, t *Thread, b []byte) int64 // writable generated file (sysctl): one write = one value
+	sysctl    bool                                       // its mode holds for everybody, whatever the capabilities
 	synth     bool                                       // part of procfs/sysfs: no creation or removal
 	x         *extInode                                  // ext2 backing (nil: tmpfs/proc/sys), M06
 	mem       *shmObj                                    // tmpfs content in frames once mapped MAP_SHARED (shm.go)
@@ -183,11 +184,6 @@ func permitted(c Cred, i *inode, mask int, real bool) bool {
 	if real {
 		uid, gid = c.UID, c.GID
 	}
-	if uid == 0 {
-		// CAP_DAC_OVERRIDE: everything, except executing a file without
-		// any execute bit.
-		return mask&mayExec == 0 || i.isDir() || i.mode&0111 != 0
-	}
 	bits := i.mode & 07
 	switch {
 	case uid == i.uid:
@@ -195,7 +191,24 @@ func permitted(c Cred, i *inode, mask int, real bool) bool {
 	case gid == i.gid || !real && c.inGroup(i.gid):
 		bits = (i.mode >> 3) & 07
 	}
-	return uint32(mask)&bits == uint32(mask)
+	if uint32(mask)&bits == uint32(mask) {
+		return true
+	}
+	if i.sysctl {
+		return false // (proc_sys_permission: root is its owner, nobody is above the mode)
+	}
+	c = c.explicit()
+	if real && c.sec&secNoSetuidFixup == 0 { // access(2): what the real user could
+		if c.eff = 0; c.UID == c.ns.root(false) {
+			c.eff = c.perm
+		}
+	}
+	// CAP_DAC_OVERRIDE: everything, except executing a file without any
+	// execute bit; CAP_DAC_READ_SEARCH: looking only.
+	if (i.isDir() && mask&mayWrite == 0 || mask == mayRead) && c.canOn(i, capDacReadSearch) {
+		return true
+	}
+	return (mask&mayExec == 0 || i.isDir() || i.mode&0111 != 0) && c.canOn(i, capDacOverride)
 }
 
 // mayDelete: write+search on the directory, and the sticky-bit rule.
@@ -203,7 +216,7 @@ func mayDelete(c Cred, dir, victim *inode) bool {
 	if !permitted(c, dir, mayWrite|mayExec, false) {
 		return false
 	}
-	if dir.mode&sISVTX != 0 && c.FSUID != 0 && c.FSUID != victim.uid && c.FSUID != dir.uid {
+	if dir.mode&sISVTX != 0 && c.FSUID != victim.uid && c.FSUID != dir.uid && !c.canOn(victim, capFowner) {
 		return false
 	}
 	return true
@@ -285,7 +298,7 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 		if !cur.isDir() {
 			return lookupRes{}, -ENOTDIR
 		}
-		if !permitted(p.cred, cur, mayExec, false) {
+		if !permitted(t.cred, cur, mayExec, false) {
 			return lookupRes{}, -EACCES
 		}
 		if last && rq.wantParent {
@@ -349,8 +362,8 @@ func (k *Kernel) followLocked(t *Thread, dm *mount, dir, l *inode, rest string, 
 		return lookupRes{}, -ELOOP
 	}
 	l.atime = wallNow()
-	if o := l.guard; o != nil && o != t.p && t.p.cred.EUID != 0 { // proc_fd_access_allowed
-		if u := t.p.cred.UID; o.undumpable || u != o.cred.UID || u != o.cred.EUID || u != o.cred.SUID {
+	if o := l.guard; o != nil && o != t.p && !mayTrace(t.cred, o, true) { // proc_fd_access_allowed
+		{
 			return lookupRes{}, -EACCES
 		}
 	}
@@ -443,7 +456,8 @@ func (k *Kernel) pathOf(p *Process, m *mount, d *inode) (string, bool) {
 
 // newChildLocked creates name in dir with the creating process's ids
 // (BSD group semantics when the directory is setgid).
-func (k *Kernel) newChildLocked(p *Process, dm *mount, dir *inode, name string, mode uint32) (*inode, int64) {
+func (k *Kernel) newChildLocked(t *Thread, dm *mount, dir *inode, name string, mode uint32) (*inode, int64) {
+	c := &t.cred
 	if roAt(dm, dir) {
 		return nil, -EROFS
 	}
@@ -451,14 +465,14 @@ func (k *Kernel) newChildLocked(p *Process, dm *mount, dir *inode, name string, 
 		return nil, e
 	}
 	if dir.x != nil && dir.x.fs.fat != nil {
-		if t := mode & sIFMT; t != sIFREG && t != sIFDIR {
+		if f := mode & sIFMT; f != sIFREG && f != sIFDIR {
 			return nil, -EPERM // no such operation on vfat
 		}
 		if err := dir.x.fs.fat.reserve(dir, name); err != nil {
 			return nil, ext2Errno(err)
 		}
 	}
-	gid := p.cred.FSGID
+	gid := c.FSGID
 	if dir.mode&sISGID != 0 {
 		gid = dir.gid
 		if mode&sIFMT == sIFDIR {
@@ -468,7 +482,7 @@ func (k *Kernel) newChildLocked(p *Process, dm *mount, dir *inode, name string, 
 	if !dir.tm.addInode() {
 		return nil, -ENOSPC
 	}
-	i := k.fs.newInode(mode, p.cred.FSUID, gid)
+	i := k.fs.newInode(mode, c.FSUID, gid)
 	i.tm = dir.tm
 	if dir.x != nil {
 		if err := dir.x.fs.adopt(dir, i); err != nil {

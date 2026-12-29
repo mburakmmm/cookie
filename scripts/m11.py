@@ -1,0 +1,68 @@
+"""m11.py OUT PART [ARG...]: what tests/m11/PART prints on Cookie and on Linux
+6.12, both architectures (ARCH). Env: SMP, CPU, ACCEL, EDK2_CODE (x86-64),
+BUILD, KINDS, TIMEOUT, MEM. Exit 1 on a difference."""
+import difflib, os, shutil, subprocess, sys, tempfile, threading
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import m10abi
+
+AMD64 = m10abi.AMD64
+CON = "ttyS0" if AMD64 else "ttyAMA0"
+
+
+def boot(kind, out, prog, words):
+    t = tempfile.mkdtemp(prefix="ck", dir="/tmp")
+    accel = os.environ.get("ACCEL", "tcg" if AMD64 else "hvf")
+    cpu = os.environ.get("CPU", "max" if AMD64 or accel == "tcg" else "host")
+    args = [m10abi.QEMU] + (["-M", "q35,i8042=off", "-vga", "none"] if AMD64 else ["-M", "virt,gic-version=3", "-global", "virtio-mmio.force-legacy=false"])
+    args += ["-cpu", cpu, "-accel", accel, "-m", os.environ.get("MEM", "1G"), "-smp", os.environ.get("SMP", "2"),
+             "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-nodefaults"]
+    if kind == "linux":
+        ref = m10abi.reference()
+        subprocess.run([sys.executable, "-I", m10abi.ROOT + "/scripts/mkcpio.py", t + "/cpio", "/init=" + prog], check=True)
+        args += ["-kernel", ref + "/Image", "-initrd", t + "/cpio", "-append", "console=%s rdinit=/init quiet -- %s" % (CON, " ".join(words))]
+    else:
+        os.makedirs(t + "/r/sbin")
+        for d in "dev", "proc", "sys":
+            os.mkdir(t + "/r/" + d)
+        shutil.copy(prog, t + "/r/sbin/init")
+        subprocess.run([m10abi.E2 + "/mke2fs", "-q", "-F", "-t", "ext4", "-d", t + "/r", t + "/root", "32M"], check=True)
+        bus = "pci" if AMD64 else "device"
+        args += ["-kernel", m10abi.BUILD + "/cookie-m00.img", "-append", "boot root=/dev/vda rootfstype=ext4 rw -- " + " ".join(words),
+                 "-drive", "file=%s/root,if=none,format=raw,id=d0" % t, "-device", "virtio-blk-%s,drive=d0" % bus, "-device", "virtio-rng-" + bus]
+        if AMD64:
+            args += ["-drive", "if=pflash,format=raw,readonly=on,file=" + os.environ["EDK2_CODE"]]
+    with open("%s/%s.log" % (out, kind), "w") as log:
+        p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        timer = threading.Timer(float(os.environ.get("TIMEOUT", "120")), p.kill)
+        timer.start()
+        for line in iter(p.stdout.readline, b""):
+            log.write(line.decode(errors="replace").replace("\r", ""))
+            log.flush()
+        p.wait()
+        timer.cancel()
+    shutil.rmtree(t)
+
+
+def main():
+    out, part = os.path.abspath(sys.argv[1]), sys.argv[2]
+    os.makedirs(out, exist_ok=True)
+    prog = os.path.join(out, part)
+    subprocess.run(["go", "build", "-trimpath", "-o", prog, "./tests/m11/" + part], cwd=m10abi.ROOT, check=True,
+                   env=dict(os.environ, GOOS="linux", GOARCH=m10abi.ARCH, CGO_ENABLED="0"))
+    ts = [threading.Thread(target=boot, args=(k, out, prog, sys.argv[3:])) for k in os.environ.get("KINDS", "linux cookie").split()]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    logs = {k: m10abi.section("%s/%s.log" % (out, k)) if os.path.exists("%s/%s.log" % (out, k)) else None for k in ("linux", "cookie")}
+    if None in logs.values():
+        sys.exit("M11 %s: a run did not finish: %s" % (part, [k for k, v in logs.items() if v is None]))
+    broken = [k for k, v in logs.items() if any("BROKEN" in l for l in v)]
+    if broken:
+        sys.exit("M11 %s: the test itself failed on %s" % (part, broken))
+    diff = [l for l in difflib.unified_diff(logs["linux"], logs["cookie"], "linux", "cookie", lineterm="", n=0) if not l.startswith(("---", "+++"))]
+    print("\n".join(diff))
+    print("M11 %s %s lines=%d differences=%d" % (m10abi.ARCH, part, len(logs["linux"]), len(diff)))
+    sys.exit(bool(diff) or len(logs["linux"]) < 20)
+
+
+if __name__ == "__main__":
+    main()

@@ -38,7 +38,7 @@ type packetSock struct {
 }
 
 func (k *Kernel) newPacket(t *Thread, typ, proto int) (*packetSock, int64) {
-	if t.p.cred.EUID != 0 {
+	if !t.cred.can(capNetRaw) {
 		return nil, -EPERM // CAP_NET_RAW
 	}
 	if typ != sockRaw && typ != sockDgram {

@@ -145,7 +145,7 @@ func (k *Kernel) genlDo(t *Thread, n *netlinkSock, family uint16, dump bool, seq
 	known := false
 	for _, o := range f.ops {
 		if o.id == cmd && o.flags&want != 0 {
-			if known = true; o.flags&opAdmin != 0 && t.p.cred.EUID != 0 {
+			if known = true; o.flags&opAdmin != 0 && !t.cred.can(capNetAdmin) {
 				return nil, -EPERM
 			}
 		}

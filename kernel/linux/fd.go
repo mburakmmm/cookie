@@ -500,7 +500,7 @@ func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fil
 		return e
 	}
 	ino.mtime, ino.ctime = wallNow(), wallNow()
-	if t.p.cred.FSUID != 0 && ino.mode&(sISUID|sISGID) != 0 {
+	if !t.cred.can(capFsetid) && ino.mode&(sISUID|sISGID) != 0 {
 		ino.mode &^= sISUID // a write by a non-root user drops setuid (and setgid-exec)
 		if ino.mode&0010 != 0 {
 			ino.mode &^= sISGID

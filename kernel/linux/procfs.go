@@ -55,7 +55,7 @@ func (k *Kernel) dynFile(gen func(k *Kernel, p *Process) string, mode uint32) *i
 // sysctl: a 0644 generated file whose writes go to set.
 func (k *Kernel) sysctl(gen func(k *Kernel, p *Process) string, set func(k *Kernel, t *Thread, b []byte) int64) *inode {
 	i := k.dynFile(gen, 0644)
-	i.set = set
+	i.set, i.sysctl = set, true
 	return i
 }
 
@@ -109,7 +109,7 @@ func (k *Kernel) dirNames(p *Process, d *inode) []string {
 // ---------------------------------------------------------------------------
 
 func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, data uint64) int64 {
-	if t.p.cred.EUID != 0 {
+	if !t.cred.can(capSysAdmin) {
 		return -EPERM
 	}
 	dir, e := k.pathArg(t, dirVA)
@@ -394,7 +394,7 @@ func (k *Kernel) bindLocked(res lookupRes, tm *mount, target *inode, rec bool) i
 }
 
 func (k *Kernel) sysUmount2(t *Thread, dirVA uint64, flags int) int64 {
-	if t.p.cred.EUID != 0 {
+	if !t.cred.can(capSysAdmin) {
 		return -EPERM
 	}
 	if flags&^(mntForce|mntDetach|4|8) != 0 {
@@ -785,6 +785,7 @@ func (k *Kernel) pidFiles(o *Process, t *Thread) map[string]*inode {
 	files := map[string]*inode{
 		"stat":      k.dynFile(func(k *Kernel, c *Process) string { return procPidStat(k, o, t) }, 0444),
 		"status":    k.dynFile(func(k *Kernel, c *Process) string { return procPidStatus(k, o, t) }, 0444),
+		"auxv":      k.dynFile(priv(func(k *Kernel, o *Process) string { return string(o.auxv) }), 0400),
 		"cmdline":   k.dynFile(priv(func(k *Kernel, o *Process) string { return nulJoin(o.argv) }), 0444),
 		"environ":   k.dynFile(priv(func(k *Kernel, o *Process) string { return nulJoin(o.envp) }), 0400),
 		"maps":      k.dynFile(priv(procMaps), 0444),
@@ -969,7 +970,10 @@ func procPidStatus(k *Kernel, o *Process, one *Thread) string {
 	if one != nil {
 		pid, name, blk, pend, cpus = one.tid, one.comm(), one.mask, one.pending, one.cpus()
 	}
-	c := o.cred
+	c, nnp := o.cred, false
+	if one != nil {
+		c, nnp = one.cred, one.noNewPrivs
+	}
 	var sigIgn, sigCgt uint64
 	for s := 1; s <= nsig; s++ {
 		switch h := o.sig.act[s].handler; {
@@ -983,7 +987,7 @@ func procPidStatus(k *Kernel, o *Process, one *Thread) string {
 	for _, v := range o.mm.vmas {
 		vsz += uint64(v.end - v.start)
 	}
-	eff, perm := capSets(c)
+	c = c.explicit()
 	state := map[string]string{"R": "R (running)", "S": "S (sleeping)", "Z": "Z (zombie)", "T": "T (stopped)"}[procState(o, one)]
 	groups := ""
 	for i, g := range c.Groups {
@@ -995,12 +999,12 @@ func procPidStatus(k *Kernel, o *Process, one *Thread) string {
 	return fmt.Sprintf("Name:\t%s\nUmask:\t%04o\nState:\t%s\nTgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t0\n"+
 		"Uid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nFDSize:\t%d\nGroups:\t%s\n"+
 		"VmSize:\t%8d kB\nVmRSS:\t%8d kB\nThreads:\t%d\nSigPnd:\t%016x\nShdPnd:\t%016x\nSigBlk:\t%016x\nSigIgn:\t%016x\nSigCgt:\t%016x\n"+
-		"CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\n"+
+		"CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\nNoNewPrivs:\t%d\n"+
 		"Cpus_allowed:\t%x\nCpus_allowed_list:\t%s\n",
 		name, o.umask, state, o.pid, pid, o.ppid,
 		c.UID, c.EUID, c.SUID, c.FSUID, c.GID, c.EGID, c.SGID, c.FSGID, 64, groups,
 		vsz/1024, o.mm.pagesMapped.Load()*4, max(1, len(o.threads)), pend, o.pending, blk, sigIgn, sigCgt,
-		0, perm, eff, uint64(capAll), 0, cpus, cpuList(cpus))
+		c.inh, c.perm, c.eff, c.bounding(), c.amb, b2i(nnp), cpus, cpuList(cpus))
 }
 
 func procMaps(k *Kernel, o *Process) string {
@@ -1205,7 +1209,7 @@ func (k *Kernel) blockSource(t *Thread, src string) (BlockDevice, int64) {
 	if res.ino.mode&sIFMT != sIFBLK {
 		return nil, -ENOTBLK
 	}
-	if !permitted(t.p.cred, res.ino, mayRead, false) {
+	if !permitted(t.cred, res.ino, mayRead, false) {
 		return nil, -EACCES
 	}
 	b := k.blockByRdev(res.ino.rdev)

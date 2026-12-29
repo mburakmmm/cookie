@@ -147,7 +147,7 @@ func (k *Kernel) openPtmx(t *Thread) (chardev, int64) {
 	for len(k.ptys) <= idx {
 		k.ptys = append(k.ptys, nil)
 	}
-	p := &pty{k: k, idx: idx, masters: 1, locked: true, uid: t.p.cred.EUID}
+	p := &pty{k: k, idx: idx, masters: 1, locked: true, uid: t.cred.EUID}
 	p.slave = newTTY(k, ptyOut{p})
 	p.slave.pty = p
 	p.slave.tio.cflag = 0xbf // B38400|CS8|CREAD, as pty_unix98 init_termios

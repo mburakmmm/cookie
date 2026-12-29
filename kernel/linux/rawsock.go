@@ -38,7 +38,7 @@ func (k *Kernel) newRaw(t *Thread, s *socket, proto int) (*rawSock, int64) {
 	if proto == 0 {
 		return nil, -EPROTONOSUPPORT
 	}
-	if t.p.cred.EUID != 0 {
+	if !t.cred.can(capNetRaw) {
 		return nil, -EPERM // CAP_NET_RAW
 	}
 	return &rawSock{k: k, sk: s, c: k.net.NewRaw(byte(proto), s.family == afInet6)}, 0

@@ -53,7 +53,7 @@ func (k *Kernel) sysPipe2(t *Thread, fds uint64, flags int) int64 {
 		return -EINVAL // packet mode pipes are not provided
 	}
 	pipeIDs++
-	p := &pipe{readers: 1, writers: 1, id: pipeIDs, uid: t.p.cred.FSUID, gid: t.p.cred.FSGID}
+	p := &pipe{readers: 1, writers: 1, id: pipeIDs, uid: t.cred.FSUID, gid: t.cred.FSGID}
 	r := &openFile{k: k, kind: filePipe, flags: oRDONLY | flags&oNonblock, pipe: p}
 	w := &openFile{k: k, kind: filePipe, flags: oWRONLY | flags&oNonblock, pipe: p}
 	rfd := t.p.fds.install(r, flags&oCloexec != 0)

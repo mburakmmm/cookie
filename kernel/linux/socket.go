@@ -326,7 +326,7 @@ func (k *Kernel) sysBind(t *Thread, fd int, va, n uint64) int64 {
 	if e == 1 {
 		return -EAFNOSUPPORT
 	}
-	if a.Port != 0 && a.Port < 1024 && t.p.cred.EUID != 0 {
+	if a.Port != 0 && a.Port < 1024 && !t.cred.can(capNetBindService) {
 		return -EACCES
 	}
 	if s.tcp != nil {
@@ -920,8 +920,8 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 		// With one NIC and loopback, eth0 is where every non-loopback
 		// packet goes; the binding is recorded and reported, but traffic
 		// to 127.0.0.0/8 is not excluded from an eth0-bound socket (report).
-		if t.p.cred.EUID != 0 {
-			return -EPERM // CAP_NET_RAW
+		if s.bindDev != "" && !t.cred.can(capNetRaw) {
+			return -EPERM
 		}
 		name := string(trimNul(b))
 		if name != "" && name != "eth0" && name != "lo" || name == "eth0" && !k.netNIC {
@@ -1153,7 +1153,7 @@ func (k *Kernel) ifIoctl(t *Thread, cmd uint32, arg uint64) int64 {
 		copy(r[20:], a.Bytes())
 	}
 	priv := func() int64 {
-		if t.p.cred.EUID != 0 {
+		if !t.cred.can(capNetAdmin) {
 			return -EPERM
 		}
 		return 0
@@ -1306,7 +1306,7 @@ func (k *Kernel) ifconf(t *Thread, arg uint64) int64 {
 
 // struct rtentry (64-bit): pad, dst@8, gateway@24, genmask@40, flags@56.
 func (k *Kernel) routeIoctl(t *Thread, cmd uint32, arg uint64) int64 {
-	if t.p.cred.EUID != 0 {
+	if !t.cred.can(capNetAdmin) {
 		return -EPERM
 	}
 	var r [120]byte

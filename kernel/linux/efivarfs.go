@@ -450,10 +450,10 @@ func (k *Kernel) efiIoctl(c Cred, i *inode, cmd uint32, flags uint32) (uint32, i
 		if flags&^fsImmutableFL != 0 {
 			return 0, -EOPNOTSUPP
 		}
-		if c.FSUID != i.uid && c.EUID != 0 {
+		if !c.owns(i) {
 			return 0, -EPERM
 		}
-		if (flags&fsImmutableFL != 0) != i.efv.immutable && c.EUID != 0 {
+		if (flags&fsImmutableFL != 0) != i.efv.immutable && !c.can(capLinuxImmutable) {
 			return 0, -EPERM
 		}
 		i.efv.immutable = flags&fsImmutableFL != 0

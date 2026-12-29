@@ -81,10 +81,13 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		return -EACCES, false // also on a noexec mount (path_noexec)
 	}
 	setid := ino.mode & (sISUID | sISGID)
+	if t.noNewPrivs || !t.cred.ns.knows(ino.uid, false) || !t.cred.ns.knows(ino.gid, true) {
+		setid = 0
+	}
 	if res.mnt != nil && res.mnt.flags&msNosuid != 0 {
 		setid = 0 // nosuid: the set-id bits are ignored (and so is AT_SECURE)
 	}
-	if !permitted(p.cred, ino, mayExec, false) {
+	if !permitted(t.cred, ino, mayExec, false) {
 		return -EACCES, false
 	}
 	if k.openForWrite(ino) {
@@ -131,7 +134,7 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 		if e != 0 {
 			return e, false
 		}
-		if !ir.ino.isReg() || !permitted(p.cred, ir.ino, mayExec, false) || ir.mnt != nil && ir.mnt.flags&msNoexec != 0 {
+		if !ir.ino.isReg() || !permitted(t.cred, ir.ino, mayExec, false) || ir.mnt != nil && ir.mnt.flags&msNoexec != 0 {
 			return -EACCES, false
 		}
 		k.prefetchPinnedLocked(ir.ino, 1<<20)
@@ -158,19 +161,20 @@ func (k *Kernel) execLocked(t *Thread, path string, argv, envp []string, depth i
 	old := p.mm
 	mm.maxPages = old.maxPages
 	p.setMM(mm)
+	prev := t.cred
+	cred := prev
 	if setid&sISUID != 0 {
-		p.cred.EUID, p.cred.SUID = ino.uid, ino.uid
+		cred.EUID = ino.uid
 	}
 	if setid&sISGID != 0 && ino.mode&0010 != 0 {
-		p.cred.EGID, p.cred.SGID = ino.gid, ino.gid
+		cred.EGID = ino.gid
 	}
-	p.cred.fsSyncUID()
-	p.cred.fsSyncGID()
-	p.secure = setid != 0
-	if p.secure {
+	p.secure = cred.exec(prev, t.noNewPrivs)
+	if cred.EUID != prev.EUID || cred.EGID != prev.EGID {
 		p.persona &^= addrNoRandomize // PER_CLEAR_ON_SETID: a set-id image is always randomized
 	}
-	p.undumpable = p.secure || p.cred.UID != p.cred.EUID || p.cred.GID != p.cred.EGID
+	p.undumpable = prev.UID != prev.EUID || prev.GID != prev.EGID || !permitted(prev, ino, mayRead, false)
+	t.setCred(cred)
 	if l, e := k.lookupLocked(t, lookupReq{dirfd: atFDCWD, path: path}); e == 0 && l.ino != nil && l.ino.guard != nil {
 		p.exePath = l.ino.guard.exePath // through /proc/<pid>/exe: the same file, which may have no name now
 	} else if abs, ok := k.realpathLocked(t, path); ok {

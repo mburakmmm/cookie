@@ -94,6 +94,7 @@ type Kernel struct {
 	abstract    map[string]*unixSock
 	unixBound   map[*inode]*unixSock
 	hostname    string
+	nsLast      uint64        // number of the namespace made last
 	randomizeVA int           // /proc/sys/kernel/randomize_va_space (aslr.go)
 	realtimeSet chan struct{} // closed and renewed when CLOCK_REALTIME is set (clock.go)
 
@@ -195,20 +196,6 @@ func (k *Kernel) dispatch() {
 		}
 	}
 }
-
-// Cred holds the credentials of a process.
-type Cred struct {
-	UID, EUID, SUID uint32
-	GID, EGID, SGID uint32
-	Groups          []uint32 // supplementary groups
-	// File system ids (setfsuid/setfsgid): used for every file access
-	// check and for new files' owners. They follow the effective ids
-	// whenever those change (fsSyncUID/fsSyncGID), as on Linux.
-	FSUID, FSGID uint32
-}
-
-func (c *Cred) fsSyncUID() { c.FSUID = c.EUID }
-func (c *Cred) fsSyncGID() { c.FSGID = c.EGID }
 
 // Status describes how a process ended.
 type Status struct {

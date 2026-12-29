@@ -32,7 +32,7 @@ func TestTmpfsAccounting(t *testing.T) {
 	o, _ := parseTmpfsOptions("size=16k,nr_inodes=4", 1000)
 	tm := k.mountTmpfs(o)
 	mk := func(n string) *inode {
-		i, e := k.newChildLocked(p, nil, tm.root, n, sIFREG|0644)
+		i, e := k.newChildLocked(&Thread{p: p, cred: p.cred}, nil, tm.root, n, sIFREG|0644)
 		if e != 0 {
 			t.Fatalf("create %s: %d", n, e)
 		}
@@ -67,7 +67,7 @@ func TestTmpfsAccounting(t *testing.T) {
 	}
 	want("full", 16384, 4, 3)
 	mk("c")
-	if _, e := k.newChildLocked(p, nil, tm.root, "d", sIFREG); e != -ENOSPC {
+	if _, e := k.newChildLocked(&Thread{p: p, cred: p.cred}, nil, tm.root, "d", sIFREG); e != -ENOSPC {
 		t.Fatalf("beyond nr_inodes=: %d", e)
 	}
 	b.openCount = 1

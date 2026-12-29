@@ -56,7 +56,7 @@ func (k *Kernel) setOwnerLocked(t *Thread, f *openFile, owner int) int64 {
 	if f.asyncOwner == nil {
 		f.asyncOwner = &asyncState{}
 	}
-	f.asyncOwner.owner, f.asyncOwner.cred = owner, t.p.cred
+	f.asyncOwner.owner, f.asyncOwner.cred = owner, t.cred
 	return 0
 }
 

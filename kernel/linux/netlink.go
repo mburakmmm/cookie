@@ -490,7 +490,7 @@ func (k *Kernel) nlRequest(t *Thread, n *netlinkSock, req []byte) {
 	switch typ {
 	case rtmGetlink, rtmGetaddr, rtmGetroute:
 	default:
-		if t.p.cred.EUID != 0 {
+		if !t.cred.can(capNetAdmin) {
 			result(-EPERM)
 			return
 		}

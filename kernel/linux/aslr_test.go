@@ -62,11 +62,11 @@ func TestPersonality(t *testing.T) {
 	if th.p.persona != addrNoRandomize {
 		t.Fatal("refused value was stored")
 	}
-	th.p.cred.EUID = 1000
+	th.cred.EUID = 1000
 	if r := k.setRandomizeVA(th, []byte("0\n")); r != -EPERM {
 		t.Fatalf("non-root sysctl write: %d", r)
 	}
-	th.p.cred.EUID = 0
+	th.cred.EUID = 0
 	if r := k.setRandomizeVA(th, []byte("3")); r != -EINVAL {
 		t.Fatalf("out of range: %d", r)
 	}

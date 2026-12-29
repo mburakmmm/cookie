@@ -88,7 +88,7 @@ func (k *Kernel) sysPersonality(t *Thread, persona uint64) int64 {
 
 // /proc/sys/kernel/randomize_va_space: 0, 1 or 2; root only.
 func (k *Kernel) setRandomizeVA(t *Thread, b []byte) int64 {
-	if t.p.cred.EUID != 0 {
+	if t.cred.EUID != 0 {
 		return -EPERM
 	}
 	v, err := strconv.Atoi(strings.TrimSpace(string(b)))
@@ -104,7 +104,7 @@ func procRandomizeVA(k *Kernel, p *Process) string { return fmt.Sprintf("%d\n", 
 // /proc/sys/kernel/hostname: as sethostname(2) (a trailing newline is
 // dropped, as proc_dostring does).
 func setHostname(k *Kernel, t *Thread, b []byte) int64 {
-	if t.p.cred.EUID != 0 {
+	if t.cred.EUID != 0 {
 		return -EPERM
 	}
 	s := strings.TrimSuffix(string(b), "\n")

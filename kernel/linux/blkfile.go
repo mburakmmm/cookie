@@ -266,7 +266,7 @@ func (k *Kernel) blkIoctl(t *Thread, b *blockDev, cmd uint32, arg uint64) int64 
 	out := v[:4]
 	switch cmd {
 	case blkRrPart, blkFlsBuf:
-		if t.p.cred.EUID != 0 {
+		if !t.cred.can(capSysAdmin) {
 			return -EACCES
 		}
 		if cmd == blkRrPart {
@@ -274,7 +274,7 @@ func (k *Kernel) blkIoctl(t *Thread, b *blockDev, cmd uint32, arg uint64) int64 
 		}
 		return 0 // nothing is kept
 	case blkRoSet:
-		if t.p.cred.EUID != 0 {
+		if !t.cred.can(capSysAdmin) {
 			return -EACCES
 		}
 		if k.copyInLocked(t.p, arg, out) != nil {

@@ -52,7 +52,7 @@ func rlimitHonoured(res int) bool {
 
 // rlimitPeer: may caller act on target's limits (prlimit64's check)?
 func rlimitPeer(c, tc Cred) bool {
-	return c.EUID == 0 || c.UID == tc.UID && c.UID == tc.EUID && c.UID == tc.SUID &&
+	return c.capIn(tc.ns, capSysResource) || c.UID == tc.UID && c.UID == tc.EUID && c.UID == tc.SUID &&
 		c.GID == tc.GID && c.GID == tc.EGID && c.GID == tc.SGID
 }
 
@@ -62,7 +62,7 @@ func (k *Kernel) sysPrlimit(t *Thread, pid, res int, newl, oldl uint64) int64 {
 		if p = k.procs[pid]; p == nil || p.zombie {
 			return -ESRCH
 		}
-		if !rlimitPeer(t.p.cred, p.cred) {
+		if !rlimitPeer(t.cred, p.cred) {
 			return -EPERM
 		}
 	}
@@ -80,7 +80,7 @@ func (k *Kernel) sysPrlimit(t *Thread, pid, res int, newl, oldl uint64) int64 {
 		if nl.cur > nl.max {
 			return -EINVAL
 		}
-		if nl.max > old.max && t.p.cred.EUID != 0 {
+		if nl.max > old.max && !t.cred.can(capSysResource) {
 			return -EPERM // CAP_SYS_RESOURCE
 		}
 		if res == rlimNOFILE && nl.max > maxFDs {
@@ -131,9 +131,10 @@ func (p *Process) vmOver(n uint64, data bool) bool {
 }
 
 // nprocOver: would one more task for p's real uid pass RLIMIT_NPROC?
-func (k *Kernel) nprocOver(p *Process) bool {
+func (k *Kernel) nprocOver(t *Thread) bool {
+	p := t.p
 	lim := p.rlim[rlimNPROC].cur
-	if lim == rlimInf || p.cred.UID == 0 || p.cred.EUID == 0 {
+	if lim == rlimInf || p.cred.UID == 0 || t.cred.can(capSysResource) || t.cred.can(capSysAdmin) {
 		return false
 	}
 	n := uint64(0)

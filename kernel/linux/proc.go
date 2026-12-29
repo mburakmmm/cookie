@@ -37,9 +37,12 @@ type Process struct {
 	execTime   time.Time
 	startTime  time.Time
 	reader     *Thread // the thread looking a path up last (/proc/thread-self)
+	deathSig   int     // PR_SET_PDEATHSIG
+	subreaper  bool    // PR_SET_CHILD_SUBREAPER
 	undumpable bool    // credentials changed (or set-id exec): /proc entries owned by root
 	persona    uint32  // personality(2) (aslr.go)
 	argv       []string
+	auxv       []byte // as it lies on the first stack
 	envp       []string
 	exePath    string
 	exeMnt     *mount        // that exe was found through
@@ -71,6 +74,7 @@ type Thread struct {
 	tid        int
 	task       int
 	p          *Process
+	cred       Cred          // of this thread; the leader's is the process's as others see it
 	ev         chan struct{} // upcall arrived
 	sentAt     atomic.Int64  // dispatcher signalled ev (M07.5 latency)
 	intr       chan struct{} // a signal may need attention (wakes blocking syscalls)
@@ -84,6 +88,7 @@ type Thread struct {
 	robust     uint64 // set_robust_list head
 	nice       int
 	affinity   uint64 // CPUs allowed (0: all), sched.go
+	noNewPrivs bool   // PR_SET_NO_NEW_PRIVS
 	exit       bool   // thread leaves after the current kernel entry
 	name       [16]byte
 	sigWaiters []chan struct{} // rt_sigtimedwait sleepers (woken on any new signal)
@@ -174,7 +179,7 @@ func (k *Kernel) newThreadLocked(p *Process, r *shim.UserRegs) (*Thread, error) 
 	if task < 0 {
 		return nil, errNoTask
 	}
-	t := &Thread{task: task, p: p, ev: make(chan struct{}, 1), intr: make(chan struct{}, 1), inSys: -1}
+	t := &Thread{task: task, p: p, cred: p.cred, ev: make(chan struct{}, 1), intr: make(chan struct{}, 1), inSys: -1}
 	if len(p.threads) == 0 {
 		t.tid = p.pid
 	} else {
@@ -481,33 +486,5 @@ func (k *Kernel) processDeadLocked(p *Process) {
 
 // mayKill: Linux check_kill_permission without capabilities beyond root.
 func mayKill(s, t Cred) bool {
-	return s.EUID == 0 || s.EUID == t.UID || s.EUID == t.SUID || s.UID == t.UID || s.UID == t.SUID
-}
-
-func (k *Kernel) sysSetuid(t *Thread, uid uint32) int64 {
-	c := &t.p.cred
-	switch {
-	case c.EUID == 0:
-		c.UID, c.EUID, c.SUID = uid, uid, uid
-	case uid == c.UID || uid == c.SUID:
-		c.EUID = uid
-	default:
-		return -EPERM
-	}
-	c.fsSyncUID()
-	return 0
-}
-
-func (k *Kernel) sysSetgid(t *Thread, gid uint32) int64 {
-	c := &t.p.cred
-	switch {
-	case c.EUID == 0:
-		c.GID, c.EGID, c.SGID = gid, gid, gid
-	case gid == c.GID || gid == c.SGID:
-		c.EGID = gid
-	default:
-		return -EPERM
-	}
-	c.fsSyncGID()
-	return 0
+	return s.capIn(t.ns, capKill) || s.EUID == t.UID || s.EUID == t.SUID || s.UID == t.UID || s.UID == t.SUID
 }

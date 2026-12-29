@@ -380,7 +380,7 @@ func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) 
 		if p.sid != p.pid || p.ctty != nil {
 			return -EPERM
 		}
-		if t.sid != 0 && !(arg == 1 && p.cred.EUID == 0) {
+		if t.sid != 0 && !(arg == 1 && p.cred.can(capSysAdmin)) {
 			return -EPERM
 		}
 		k.detachTTYLocked(t)

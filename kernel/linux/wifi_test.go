@@ -149,10 +149,10 @@ func TestWiFi(t *testing.T) {
 	scan, connect := at(nlaSSID, []byte("home")), at(nlaPMK, make([]byte, 32))
 	expect(-ENETDOWN, ask(genl80211, cmdTriggerScan, nlmFAck, eth))
 	k.net.SetUp(true)
-	th.p.cred.EUID = 1000
+	th.cred.EUID = 1000
 	expect(-EPERM, ask(genl80211, cmdTriggerScan, nlmFAck, eth))
 	expect(-EPERM, ask(genl80211, cmdConnect, nlmFAck, eth, scan, connect))
-	th.p.cred.EUID = 0
+	th.cred.EUID = 0
 	expect(-EINVAL, ask(genl80211, cmdTriggerScan, nlmFAck))
 	expect(-EOPNOTSUPP, ask(genl80211, cmdTriggerScan, nlmFAck, eth, at(nlaScanFreqs, u32(2412))))
 	expect(-EOPNOTSUPP, ask(genl80211, 99, nlmFAck, eth))

@@ -173,7 +173,7 @@ func (k *Kernel) queueSignal(t *Thread, tgid, tid, sig int, info sigInfo, thread
 	if p == nil || p.reaped {
 		return -ESRCH
 	}
-	if !mayKill(t.p.cred, p.cred) {
+	if !mayKill(t.cred, p.cred) {
 		return -EPERM
 	}
 	switch {
@@ -235,13 +235,13 @@ func (k *Kernel) queueSignalUser(t *Thread, p *Process, sig int) int64 {
 	if sig < 0 || sig > nsig {
 		return -EINVAL
 	}
-	if !mayKill(t.p.cred, p.cred) {
+	if !mayKill(t.cred, p.cred) {
 		return -EPERM
 	}
 	if sig == 0 {
 		return 0
 	}
-	return k.sendProcessSignalLocked(p, sig, sigInfo{code: siUser, pid: t.p.pid, uid: t.p.cred.UID})
+	return k.sendProcessSignalLocked(p, sig, sigInfo{code: siUser, pid: t.p.pid, uid: t.cred.UID})
 }
 
 // --- wait4, waitid ---------------------------------------------------------

@@ -12,7 +12,7 @@ func (k *Kernel) ReadFirmware(name string, limit int64) ([]byte, error) {
 		p.cwd, p.root, p.cwdM, p.rootM = k.initRoot.root, k.initRoot.root, k.initRoot, k.initRoot
 	}
 	path := "/lib/firmware/" + name
-	res, e := k.lookupLocked(&Thread{p: p}, lookupReq{dirfd: atFDCWD, path: path, follow: true})
+	res, e := k.lookupLocked(&Thread{p: p, cred: p.cred}, lookupReq{dirfd: atFDCWD, path: path, follow: true})
 	if e != 0 || !res.ino.isReg() {
 		return nil, fmt.Errorf("%s is not there", path)
 	}

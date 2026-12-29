@@ -21,7 +21,7 @@ func (k *Kernel) sysMemfdCreate(t *Thread, nameVA uint64, flags int) int64 {
 	} else if err != nil {
 		return -EINVAL
 	}
-	i := k.fs.newInode(sIFREG|0777, t.p.cred.FSUID, t.p.cred.FSGID)
+	i := k.fs.newInode(sIFREG|0777, t.cred.FSUID, t.cred.FSGID)
 	i.nlink, i.unlinked = 0, true
 	i.sealable, i.seals = true, sealSeal
 	if flags&allowSealing != 0 {

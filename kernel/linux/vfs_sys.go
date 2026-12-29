@@ -67,7 +67,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 			if res.parent.synth {
 				return -ENOENT // procfs/sysfs have no create operation (Linux: ENOENT)
 			}
-			if !permitted(p.cred, res.parent, mayWrite|mayExec, false) {
+			if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
 				return -EACCES
 			}
 			var vname []uint16
@@ -78,7 +78,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 				}
 			}
 			var e int64
-			if ino, e = k.newChildLocked(p, res.pmnt, res.parent, res.last, sIFREG|(mode&07777&^uint32(p.umask))); e != 0 {
+			if ino, e = k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFREG|(mode&07777&^uint32(p.umask))); e != 0 {
 				return e
 			}
 			created = true
@@ -137,7 +137,7 @@ func (k *Kernel) openLocked(t *Thread, dirfd int, path string, flags int, mode u
 	if acc != oRDONLY || flags&oTrunc != 0 {
 		mask |= mayWrite
 	}
-	if !permitted(p.cred, ino, mask, false) {
+	if !permitted(t.cred, ino, mask, false) {
 		return -EACCES
 	}
 	if mask&mayWrite != 0 && ino.isReg() && roAt(im, ino) {
@@ -361,7 +361,7 @@ func (k *Kernel) sysFaccessat(t *Thread, dirfd int, pathVA uint64, mode, flags i
 	if e != 0 {
 		return e
 	}
-	if mode != 0 && !permitted(t.p.cred, res.ino, mode, flags&atEaccess == 0) {
+	if mode != 0 && !permitted(t.cred, res.ino, mode, flags&atEaccess == 0) {
 		return -EACCES
 	}
 	return 0
@@ -509,7 +509,7 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 	}
 	switch typ {
 	case sIFCHR, sIFBLK:
-		if p.cred.FSUID != 0 {
+		if !t.cred.can(capMknod) {
 			return -EPERM
 		}
 	case sIFREG, sIFIFO, sIFDIR:
@@ -518,14 +518,14 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 	default:
 		return -EINVAL
 	}
-	if !permitted(p.cred, res.parent, mayWrite|mayExec, false) {
+	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
 		return -EACCES
 	}
 	perm := mode & 07777
 	if dir {
 		perm = mode & 01777
 	}
-	i, e := k.newChildLocked(p, res.pmnt, res.parent, res.last, typ|(perm&^uint32(p.umask)))
+	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, typ|(perm&^uint32(p.umask)))
 	if e != 0 {
 		return e
 	}
@@ -575,8 +575,8 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 	if res.slashed && !v.isDir() {
 		return -ENOTDIR
 	}
-	if !mayDelete(t.p.cred, res.parent, v) {
-		if !permitted(t.p.cred, res.parent, mayWrite|mayExec, false) {
+	if !mayDelete(t.cred, res.parent, v) {
+		if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
 			return -EACCES
 		}
 		return -EPERM // sticky directory
@@ -625,10 +625,10 @@ func (k *Kernel) sysSymlinkat(t *Thread, targetVA uint64, dirfd int, pathVA uint
 	if res.ino != nil || res.last == "." || res.last == ".." {
 		return -EEXIST
 	}
-	if !permitted(t.p.cred, res.parent, mayWrite|mayExec, false) {
+	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
 		return -EACCES
 	}
-	i, e := k.newChildLocked(t.p, res.pmnt, res.parent, res.last, sIFLNK|0777)
+	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFLNK|0777)
 	if e != 0 {
 		return e
 	}
@@ -669,11 +669,11 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 	if res.ino != nil || res.last == "." || res.last == ".." {
 		return -EEXIST
 	}
-	if !permitted(t.p.cred, res.parent, mayWrite|mayExec, false) {
+	if !permitted(t.cred, res.parent, mayWrite|mayExec, false) {
 		return -EACCES
 	}
 	// protected_hardlinks (Linux default 1): the owner, or read+write access.
-	if c := t.p.cred; c.FSUID != 0 && c.FSUID != src.ino.uid &&
+	if c := t.cred; !c.owns(src.ino) &&
 		(!src.ino.isReg() || src.ino.mode&sISUID != 0 || !permitted(c, src.ino, mayRead|mayWrite, false)) {
 		return -EPERM
 	}
@@ -760,7 +760,7 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 			return -ENOTEMPTY
 		}
 	}
-	c := t.p.cred
+	c := t.cred
 	if !mayDelete(c, o.parent, src) || !permitted(c, n.parent, mayWrite|mayExec, false) {
 		return -EACCES
 	}
@@ -857,6 +857,9 @@ func (k *Kernel) sysReadlinkat(t *Thread, dirfd int, pathVA, buf, size uint64) i
 	if !res.ino.isLink() {
 		return -EINVAL
 	}
+	if o := res.ino.guard; o != nil && o != t.p && !mayTrace(t.cred, o, true) {
+		return -EACCES
+	}
 	tg := k.linkTarget(t.p, res.ino)
 	if uint64(len(tg)) > size {
 		tg = tg[:size]
@@ -889,8 +892,8 @@ func (k *Kernel) chmodLocked(t *Thread, m *mount, i *inode, mode uint32) int64 {
 	if i.mode&sIFMT == sIFLNK {
 		return -EOPNOTSUPP
 	}
-	c := t.p.cred
-	if c.FSUID != 0 && c.FSUID != i.uid {
+	c := t.cred
+	if !c.owns(i) {
 		return -EPERM
 	}
 	mode &= 07777
@@ -900,7 +903,7 @@ func (k *Kernel) chmodLocked(t *Thread, m *mount, i *inode, mode uint32) int64 {
 			return e
 		}
 	}
-	if c.FSUID != 0 && !i.isDir() && c.FSGID != i.gid && !c.inGroup(i.gid) {
+	if !i.isDir() && c.FSGID != i.gid && !c.inGroup(i.gid) && !c.canOn(i, capFsetid) {
 		mode &^= sISGID
 	}
 	i.mode = i.mode&sIFMT | mode
@@ -912,27 +915,28 @@ func (k *Kernel) chownLocked(t *Thread, m *mount, i *inode, uid, gid uint32) int
 	if roAt(m, i) {
 		return -EROFS
 	}
-	c := t.p.cred
-	if c.FSUID != 0 {
-		if uid != ^uint32(0) && uid != i.uid {
+	c := t.cred
+	if !c.canOn(i, capChown) {
+		if uid != ^uint32(0) && (c.FSUID != i.uid || uid != i.uid) {
 			return -EPERM
 		}
-		if gid != ^uint32(0) && (c.FSUID != i.uid || gid != c.FSGID && !c.inGroup(gid)) {
+		if gid != ^uint32(0) && (c.FSUID != i.uid || gid != i.gid && gid != c.FSGID && !c.inGroup(gid)) {
 			return -EPERM
 		}
 	}
 	if i.x != nil && i.x.fs.fat != nil && (uid != ^uint32(0) && uid != i.uid || gid != ^uint32(0) && gid != i.gid) {
 		return -EPERM // vfat stores no owner
 	}
+	oldGID := i.gid
 	if uid != ^uint32(0) {
 		i.uid = uid
 	}
 	if gid != ^uint32(0) {
 		i.gid = gid
 	}
-	if !i.isDir() && !i.isLink() && (c.EUID != 0 || i.mode&0111 != 0) {
+	if !i.isDir() && !i.isLink() {
 		i.mode &^= sISUID
-		if i.mode&0010 != 0 {
+		if i.mode&0010 != 0 || c.FSGID != oldGID && !c.inGroup(oldGID) && !c.canOn(i, capFsetid) {
 			i.mode &^= sISGID
 		}
 	}
@@ -1044,8 +1048,8 @@ func (k *Kernel) setTimes(t *Thread, dirfd int, pathVA uint64, b []byte, flags i
 			return e
 		}
 	}
-	c := t.p.cred
-	if c.EUID != 0 && c.EUID != i.uid {
+	c := t.cred
+	if !c.owns(i) {
 		if explicit {
 			return -EPERM
 		}
@@ -1092,7 +1096,7 @@ func (k *Kernel) sysTruncate(t *Thread, pathVA uint64, size int64) int64 {
 	if i.isReg() && roAt(m, i) {
 		return -EROFS
 	}
-	if !i.isDir() && !permitted(t.p.cred, i, mayWrite, false) {
+	if !i.isDir() && !permitted(t.cred, i, mayWrite, false) {
 		return -EACCES
 	}
 	if i.isReg() && k.running(i) {
@@ -1120,7 +1124,7 @@ func (k *Kernel) chdirTo(t *Thread, m *mount, i *inode) int64 {
 	if !i.isDir() {
 		return -ENOTDIR
 	}
-	if !permitted(t.p.cred, i, mayExec, false) {
+	if !permitted(t.cred, i, mayExec, false) {
 		return -EACCES
 	}
 	t.p.cwdM, t.p.cwd = m, i
@@ -1154,10 +1158,10 @@ func (k *Kernel) sysChroot(t *Thread, pathVA uint64) int64 {
 	if !i.isDir() {
 		return -ENOTDIR
 	}
-	if !permitted(t.p.cred, i, mayExec, false) {
+	if !permitted(t.cred, i, mayExec, false) {
 		return -EACCES
 	}
-	if t.p.cred.EUID != 0 {
+	if !t.cred.has(capSysChroot) {
 		return -EPERM
 	}
 	t.p.rootM, t.p.root = m, i

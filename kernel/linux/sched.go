@@ -42,7 +42,9 @@ func (k *Kernel) schedTarget(t *Thread, pid int) (*Thread, int64) {
 	return nil, -ESRCH
 }
 
-func maySched(c, o Cred) bool { return c.EUID == 0 || c.EUID == o.EUID || c.EUID == o.UID }
+func maySched(c, o Cred) bool {
+	return c.EUID == o.EUID || c.EUID == o.UID || c.capIn(o.ns, capSysNice)
+}
 
 func onlineMask() uint64 { return uint64(1)<<uint(runtime.NumCPU()) - 1 }
 
@@ -62,7 +64,7 @@ func (k *Kernel) sysSchedSetaffinity(t *Thread, pid int, size, va uint64) int64 
 	if e != 0 {
 		return e
 	}
-	if !maySched(t.p.cred, o.p.cred) {
+	if !maySched(t.cred, o.cred) {
 		return -EPERM
 	}
 	m := le64(b) & onlineMask()
@@ -116,7 +118,7 @@ func (k *Kernel) sysSchedPolicy(t *Thread, nr uint64, pid int, pol int, va uint6
 		if prio != 0 {
 			return -EINVAL
 		}
-		if !maySched(t.p.cred, o.p.cred) {
+		if !maySched(t.cred, o.cred) {
 			return -EPERM
 		}
 		return 0
@@ -166,9 +168,9 @@ func (k *Kernel) sysPriority(t *Thread, which, who int, nice int, set bool) int6
 		}
 		all(func(p *Process) bool { return p.pgid == who })
 	case 2:
-		uid := uint32(who)
+		uid := t.cred.ns.out(uint32(who), false)
 		if who == 0 {
-			uid = t.p.cred.UID
+			uid = t.cred.UID
 		}
 		all(func(p *Process) bool { return p.cred.UID == uid })
 	default:
@@ -187,10 +189,10 @@ func (k *Kernel) sysPriority(t *Thread, which, who int, nice int, set bool) int6
 	nice = min(max(nice, -20), 19)
 	var e int64
 	for _, o := range ts {
-		switch c := t.p.cred; {
-		case !maySched(c, o.p.cred):
+		switch c := t.cred; {
+		case !maySched(c, o.cred):
 			e = -EPERM
-		case nice < o.nice && c.EUID != 0:
+		case nice < o.nice && !c.can(capSysNice):
 			e = -EACCES // RLIMIT_NICE is 0
 		default:
 			o.nice = nice
@@ -208,62 +210,6 @@ func (k *Kernel) sysGetcpu(t *Thread, cpuVA, nodeVA uint64) int64 {
 	}
 	if nodeVA != 0 && k.copyOutLocked(t.p, nodeVA, make([]byte, 4)) != nil {
 		return -EFAULT
-	}
-	return 0
-}
-
-// Capabilities follow uid 0 here: a process with it has all of them, any
-// other none. capget says so; capset accepts only what already holds.
-const capAll = 1<<41 - 1
-
-func capSets(c Cred) (eff, perm uint64) {
-	if c.EUID == 0 {
-		eff = capAll
-	}
-	if c.UID == 0 || c.EUID == 0 || c.SUID == 0 {
-		perm = capAll
-	}
-	return
-}
-
-func (k *Kernel) sysCap(t *Thread, hdr, data uint64, set bool) int64 {
-	const v3 = 0x20080522
-	var h [8]byte
-	if k.copyInLocked(t.p, hdr, h[:]) != nil {
-		return -EFAULT
-	}
-	if v := le32(h[:]); v != v3 && v != 0x20071026 {
-		put32(h[:], v3)
-		if k.copyOutLocked(t.p, hdr, h[:4]) != nil {
-			return -EFAULT
-		}
-		if data == 0 && !set {
-			return 0
-		}
-		return -EINVAL
-	}
-	o, e := k.schedTarget(t, int(int32(le32(h[4:]))))
-	if e != 0 {
-		return e
-	}
-	eff, perm := capSets(o.p.cred)
-	var b [24]byte
-	put32(b[0:], uint32(eff))
-	put32(b[4:], uint32(perm))
-	put32(b[12:], uint32(eff>>32))
-	put32(b[16:], uint32(perm>>32))
-	if !set {
-		if data != 0 && k.copyOutLocked(t.p, data, b[:]) != nil {
-			return -EFAULT
-		}
-		return 0
-	}
-	var w [24]byte
-	if k.copyInLocked(t.p, data, w[:]) != nil {
-		return -EFAULT
-	}
-	if o != t || w != b {
-		return -EPERM
 	}
 	return 0
 }

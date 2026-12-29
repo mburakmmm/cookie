@@ -64,14 +64,6 @@ func (k *Kernel) syscall(t *Thread) {
 	}
 	t.inSys = int64(nr)
 	defer func() { t.inSys = -1 }()
-	credBefore := t.p.cred
-	defer func() {
-		c := t.p.cred
-		if c.UID != credBefore.UID || c.EUID != credBefore.EUID || c.SUID != credBefore.SUID ||
-			c.GID != credBefore.GID || c.EGID != credBefore.EGID || c.SGID != credBefore.SGID {
-			t.p.undumpable = true // commit_creds: suid_dumpable = 0
-		}
-	}()
 	if done { // served there (sysno_<arch>.go)
 		set(v)
 		return
@@ -189,17 +181,17 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrSetpgid:
 		set(k.sysSetpgid(t, int(int32(a[0])), int(int32(a[1]))))
 	case nrSetresuid:
-		set(setres(&t.p.cred, uint32(a[0]), uint32(a[1]), uint32(a[2]), false))
+		set(k.setres(t, uint32(a[0]), uint32(a[1]), uint32(a[2]), false))
 	case nrSetresgid:
-		set(setres(&t.p.cred, uint32(a[0]), uint32(a[1]), uint32(a[2]), true))
+		set(k.setres(t, uint32(a[0]), uint32(a[1]), uint32(a[2]), true))
 	case nrGetresuid:
 		set(k.sysGetres(t, a[0], a[1], a[2], false))
 	case nrGetresgid:
 		set(k.sysGetres(t, a[0], a[1], a[2], true))
 	case nrSetreuid:
-		set(setre(&t.p.cred, uint32(a[0]), uint32(a[1]), false))
+		set(k.setre(t, uint32(a[0]), uint32(a[1]), false))
 	case nrSetregid:
-		set(setre(&t.p.cred, uint32(a[0]), uint32(a[1]), true))
+		set(k.setre(t, uint32(a[0]), uint32(a[1]), true))
 	case nrGetgroups:
 		set(k.sysGetgroups(t, int(int32(a[0])), a[1]))
 	case nrSetgroups:
@@ -249,9 +241,9 @@ func (k *Kernel) syscall(t *Thread) {
 		nrListxattr, nrLlistxattr, nrFlistxattr, nrRemovexattr, nrLremovexattr, nrFremovexattr:
 		set(k.sysXattr(t, nr, a[0]))
 	case nrSetfsuid:
-		set(setfs(&t.p.cred, uint32(a[0]), false))
+		set(k.setfs(t, uint32(a[0]), false))
 	case nrSetfsgid:
-		set(setfs(&t.p.cred, uint32(a[0]), true))
+		set(k.setfs(t, uint32(a[0]), true))
 	case nrGetitimer:
 		set(k.sysGetitimer(t, int(int32(a[0])), a[1]))
 	case nrSetitimer:
@@ -300,9 +292,9 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrRtSigreturn:
 		k.sysRtSigreturn(t) // restores every register, the result included
 	case nrSetuid:
-		set(k.sysSetuid(t, uint32(a[0])))
+		set(k.setid(t, uint32(a[0]), false))
 	case nrSetgid:
-		set(k.sysSetgid(t, uint32(a[0])))
+		set(k.setid(t, uint32(a[0]), true))
 	case nrUname:
 		set(k.sysUname(t, a[0]))
 	case nrGetpid:
@@ -312,13 +304,13 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrGetpgid:
 		set(k.sysGetpgid(t, int(int32(a[0]))))
 	case nrGetuid:
-		set(int64(t.p.cred.UID))
+		set(int64(t.cred.ns.show(t.cred.UID, false)))
 	case nrGeteuid:
-		set(int64(t.p.cred.EUID))
+		set(int64(t.cred.ns.show(t.cred.EUID, false)))
 	case nrGetgid:
-		set(int64(t.p.cred.GID))
+		set(int64(t.cred.ns.show(t.cred.GID, true)))
 	case nrGetegid:
-		set(int64(t.p.cred.EGID))
+		set(int64(t.cred.ns.show(t.cred.EGID, true)))
 	case nrGettid:
 		set(int64(t.tid))
 	case nrBrk:
@@ -392,7 +384,7 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrSethostname:
 		set(k.sysSethostname(t, a[0], int64(a[1])))
 	case nrPrctl:
-		set(k.sysPrctl(t, int(a[0]), a[1]))
+		set(k.sysPrctl(t, int(int32(a[0])), a[1], a[2], a[3], a[4]))
 	case nrGettimeofday:
 		set(k.sysGettimeofday(t, a[0], a[1]))
 	case nrSettimeofday:
@@ -718,13 +710,12 @@ func (k *Kernel) sysGetrandom(t *Thread, buf, n uint64, flags uint32) int64 {
 	return int64(n)
 }
 
-// prctl: thread names; PR_CAPBSET_READ; PR_SET_VMA fails as with
-// CONFIG_ANON_VMA_NAME=n; every other option is EINVAL (unknown or not
-// provided yet: PR_CAPBSET_DROP included, so the bounding set stays full).
-func (k *Kernel) sysPrctl(t *Thread, op int, arg uint64) int64 {
-	const prSetName, prGetName, prCapbsetRead = 15, 16, 23
-	const prGetDumpable, prSetDumpable = 3, 4
-	const capLastCap = 40 // CAP_CHECKPOINT_RESTORE, Linux 6.12
+// prctl: names, dumpable, what the credentials hold (cred.go); PR_SET_VMA fails
+// as with CONFIG_ANON_VMA_NAME=n; every other option is EINVAL.
+func (k *Kernel) sysPrctl(t *Thread, op int, arg, a3, a4, a5 uint64) int64 {
+	if r, ok := k.credPrctl(t, op, arg, a3, a4, a5); ok {
+		return r
+	}
 	switch op {
 	case prGetDumpable:
 		if t.p.undumpable {
@@ -739,13 +730,6 @@ func (k *Kernel) sysPrctl(t *Thread, op int, arg uint64) int64 {
 		}
 		t.p.undumpable = arg == 0
 		return 0
-	case prCapbsetRead:
-		// Capabilities are not split from uid 0 here; the bounding set is
-		// the full one every Linux process starts with and nothing drops.
-		if arg > capLastCap {
-			return -EINVAL
-		}
-		return 1
 	case prSetName:
 		var b [16]byte
 		for i := range b {
@@ -768,7 +752,7 @@ func (k *Kernel) sysPrctl(t *Thread, op int, arg uint64) int64 {
 }
 
 func (k *Kernel) sysSethostname(t *Thread, name uint64, n int64) int64 {
-	if t.p.cred.EUID != 0 {
+	if !t.cred.can(capSysAdmin) {
 		return -EPERM
 	}
 	if n < 0 || n > 64 {

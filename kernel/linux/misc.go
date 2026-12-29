@@ -77,137 +77,6 @@ func (k *Kernel) sysSetpgid(t *Thread, pid, pgid int) int64 {
 // Identity
 // ---------------------------------------------------------------------------
 
-const noChange = ^uint32(0)
-
-// setres implements setresuid/setresgid: unprivileged callers may only pick
-// among their current real, effective and saved ids.
-func setres(c *Cred, r, e, s uint32, gid bool) int64 {
-	cur := [3]*uint32{&c.UID, &c.EUID, &c.SUID}
-	if gid {
-		cur = [3]*uint32{&c.GID, &c.EGID, &c.SGID}
-	}
-	allowed := func(v uint32) bool {
-		return v == noChange || c.EUID == 0 || v == *cur[0] || v == *cur[1] || v == *cur[2]
-	}
-	if !allowed(r) || !allowed(e) || !allowed(s) {
-		return -EPERM
-	}
-	for i, v := range [3]uint32{r, e, s} {
-		if v != noChange {
-			*cur[i] = v
-		}
-	}
-	if gid {
-		c.fsSyncGID()
-	} else {
-		c.fsSyncUID()
-	}
-	return 0
-}
-
-func (k *Kernel) sysGetres(t *Thread, a, b, c uint64, gid bool) int64 {
-	cr := t.p.cred
-	v := [3]uint32{cr.UID, cr.EUID, cr.SUID}
-	if gid {
-		v = [3]uint32{cr.GID, cr.EGID, cr.SGID}
-	}
-	for i, va := range []uint64{a, b, c} {
-		var w [4]byte
-		put32(w[:], v[i])
-		if k.copyOutLocked(t.p, va, w[:]) != nil {
-			return -EFAULT
-		}
-	}
-	return 0
-}
-
-// setreuid/setregid: the real id may become the effective id; the saved id
-// follows the effective id when the real id changes or it differs from it.
-func setre(c *Cred, r, e uint32, gid bool) int64 {
-	ru, eu, su := &c.UID, &c.EUID, &c.SUID
-	if gid {
-		ru, eu, su = &c.GID, &c.EGID, &c.SGID
-	}
-	priv := c.EUID == 0
-	if r != noChange && !priv && r != *ru && r != *eu {
-		return -EPERM
-	}
-	if e != noChange && !priv && e != *ru && e != *eu && e != *su {
-		return -EPERM
-	}
-	oldR := *ru
-	if r != noChange {
-		*ru = r
-	}
-	if e != noChange {
-		*eu = e
-	}
-	if r != noChange || e != noChange && e != oldR {
-		*su = *eu
-	}
-	if gid {
-		c.fsSyncGID()
-	} else {
-		c.fsSyncUID()
-	}
-	return 0
-}
-
-// setfsuid/setfsgid: always return the previous id; change it when the
-// caller is privileged or names its real, effective, saved or current fs id.
-func setfs(c *Cred, id uint32, gid bool) int64 {
-	ids := [4]uint32{c.UID, c.EUID, c.SUID, c.FSUID}
-	cur := &c.FSUID
-	if gid {
-		ids, cur = [4]uint32{c.GID, c.EGID, c.SGID, c.FSGID}, &c.FSGID
-	}
-	old := *cur
-	if id != noChange && (c.EUID == 0 || id == ids[0] || id == ids[1] || id == ids[2] || id == ids[3]) {
-		*cur = id
-	}
-	return int64(old)
-}
-
-func (k *Kernel) sysGetgroups(t *Thread, n int, list uint64) int64 {
-	g := t.p.cred.Groups
-	if n < 0 {
-		return -EINVAL
-	}
-	if n == 0 {
-		return int64(len(g))
-	}
-	if n < len(g) {
-		return -EINVAL
-	}
-	b := make([]byte, 4*len(g))
-	for i, x := range g {
-		put32(b[i*4:], x)
-	}
-	if len(b) > 0 && k.copyOutLocked(t.p, list, b) != nil {
-		return -EFAULT
-	}
-	return int64(len(g))
-}
-
-func (k *Kernel) sysSetgroups(t *Thread, n int, list uint64) int64 {
-	if t.p.cred.EUID != 0 {
-		return -EPERM
-	}
-	if n < 0 || n > 65536 {
-		return -EINVAL
-	}
-	b := make([]byte, 4*n)
-	if n > 0 && k.copyInLocked(t.p, list, b) != nil {
-		return -EFAULT
-	}
-	g := make([]uint32, n)
-	for i := range g {
-		g[i] = le32(b[i*4:])
-	}
-	t.p.cred.Groups = g
-	return 0
-}
-
 // ---------------------------------------------------------------------------
 // ioctl
 // ---------------------------------------------------------------------------
@@ -315,7 +184,7 @@ func (k *Kernel) sysIoctl(t *Thread, fd int, cmd uint32, arg uint64) int64 {
 			if cmd == fsIocSetflags && roAt(e.f.mnt, e.f.ino) {
 				return -EROFS
 			}
-			fl, r := k.efiIoctl(t.p.cred, e.f.ino, cmd, le32(b[:]))
+			fl, r := k.efiIoctl(t.cred, e.f.ino, cmd, le32(b[:]))
 			if r != 0 {
 				return r
 			}
@@ -442,7 +311,7 @@ const (
 )
 
 func (k *Kernel) sysReboot(t *Thread, m1, m2, cmd uint32) int64 {
-	if t.p.cred.EUID != 0 {
+	if !t.cred.can(capSysBoot) {
 		return -EPERM
 	}
 	if m1 != rebootMagic1 || m2 != rebootMagic2a && m2 != rebootMagic2b && m2 != rebootMagic2c && m2 != rebootMagic2d {

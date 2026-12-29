@@ -267,7 +267,7 @@ func (k *Kernel) loadELF(p *Process, image elfSrc, argv, envp []string) (uint64,
 	}
 	entry, base := im.entry+bias, uint64(0)
 	if im.interp != "" {
-		res, e := k.lookupLocked(&Thread{p: p}, lookupReq{dirfd: atFDCWD, path: im.interp, follow: true})
+		res, e := k.lookupLocked(&Thread{p: p, cred: p.cred}, lookupReq{dirfd: atFDCWD, path: im.interp, follow: true})
 		if e != 0 {
 			return 0, 0, fmt.Errorf("%w: interpreter %q: errno %d", ErrNoInterp, im.interp, -e)
 		}
@@ -381,6 +381,10 @@ func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias,
 		put(e)
 	}
 	put(0)
+	p.auxv = make([]byte, 8*len(aux))
+	for i, a := range aux {
+		put64(p.auxv[8*i:], a)
+	}
 	for _, a := range aux {
 		put(a)
 	}

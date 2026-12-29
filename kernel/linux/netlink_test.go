@@ -115,12 +115,12 @@ func TestNetlinkRoute(t *testing.T) {
 		t.Fatalf("addr dump: %d messages", len(r))
 	}
 	// Unprivileged changes are refused; dumps are not.
-	th.p.cred.EUID = 1000
+	th.cred.EUID = 1000
 	k.nlRequest(th, n, nlReq(rtmDeladdr, 0, 8, addr, at(ifaLocal, ip)))
 	if r := msgs(n.take()); int32(le32(r[0][1].([]byte))) != -EPERM {
 		t.Fatalf("unprivileged delete: %v", r)
 	}
-	th.p.cred.EUID = 0
+	th.cred.EUID = 0
 	k.nlRequest(th, n, nlReq(rtmDeladdr, nlmFAck, 9, addr, at(ifaLocal, ip)))
 	if r := msgs(n.take()); le32(r[0][1].([]byte)) != 0 {
 		t.Fatalf("addr delete: %v", r)

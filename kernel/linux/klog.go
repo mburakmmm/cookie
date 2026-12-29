@@ -85,7 +85,7 @@ func (k *Kernel) sysSyslog(t *Thread, typ int, ubuf uint64, n int) int64 {
 		if typ < 0 || typ > syslogSizeBuffer {
 			return -EINVAL
 		}
-		if t.p.cred.EUID != 0 {
+		if !t.cred.can(capSyslog) {
 			return -EPERM
 		}
 	}

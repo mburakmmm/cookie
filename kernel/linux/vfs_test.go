@@ -91,7 +91,7 @@ func TestInitramfsAndLookup(t *testing.T) {
 			t.Errorf("%q: %d want %d", path, e, want)
 		}
 	}
-	th.p.cred = Cred{UID: 1000, EUID: 1000, GID: 1000, EGID: 1000, FSUID: 1000, FSGID: 1000}
+	th.cred = Cred{UID: 1000, EUID: 1000, GID: 1000, EGID: 1000, FSUID: 1000, FSGID: 1000}
 	if _, e := look("/root/secret", true); e != -EACCES {
 		t.Errorf("search permission: %d", e)
 	}
@@ -188,7 +188,7 @@ func TestTTYLineDiscipline(t *testing.T) {
 func TestPtyPair(t *testing.T) {
 	k := &Kernel{fs: newVFS(), procs: map[int]*Process{}, fdChange: make(chan struct{}), mountAt: map[mkey]*mount{}}
 	k.rootMnt = &mount{fstype: "rootfs", root: k.fs.root}
-	th := &Thread{p: &Process{pid: 5, cred: Cred{EUID: 1000}}}
+	th := &Thread{p: &Process{pid: 5}, cred: Cred{EUID: 1000}}
 	if _, e := k.mountDevpts(th, 0); e != 0 {
 		t.Fatal(e)
 	}

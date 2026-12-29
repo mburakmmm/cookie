@@ -137,7 +137,7 @@ func (k *Kernel) sysClockSettime(t *Thread, clk int, ts uint64) int64 {
 	if k.copyInLocked(t.p, ts, b[:]) != nil {
 		return -EFAULT
 	}
-	if t.p.cred.EUID != 0 {
+	if !t.cred.can(capSysTime) {
 		return -EPERM // CAP_SYS_TIME
 	}
 	sec, nsec := int64(le64(b[:])), int64(le64(b[8:]))
@@ -191,7 +191,7 @@ func (k *Kernel) sysSettimeofday(t *Thread, tv, tz uint64) int64 {
 	if tz != 0 && (mins < -15*60 || mins > 15*60) {
 		return -EINVAL
 	}
-	if t.p.cred.EUID != 0 {
+	if !t.cred.can(capSysTime) {
 		return -EPERM
 	}
 	if tz != 0 {
@@ -236,7 +236,7 @@ func (k *Kernel) clockAdjtime(t *Thread, clk int, buf uint64) int64 {
 		return -EFAULT
 	}
 	modes := le32(b[txModes:])
-	if modes != 0 && modes != adjOffsetSSRead && t.p.cred.EUID != 0 {
+	if modes != 0 && modes != adjOffsetSSRead && !t.cred.can(capSysTime) {
 		return -EPERM
 	}
 	sgn := func(off int) int64 { return int64(le64(b[off:])) }

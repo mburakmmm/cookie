@@ -434,7 +434,7 @@ func (df *drmFile) call(k *Kernel, t *Thread, nr uint32, b []byte) int64 {
 		}
 		return -EINVAL
 	case 0x07: // SET_VERSION
-		if d.master != df || t.p.cred.EUID != 0 {
+		if d.master != df || !t.cred.can(capSysAdmin) {
 			return -EACCES
 		}
 		maj, min, dmaj, dmin := int32(le32(b)), int32(le32(b[4:])), int32(le32(b[8:])), int32(le32(b[12:]))
@@ -463,7 +463,7 @@ func (df *drmFile) call(k *Kernel, t *Thread, nr uint32, b []byte) int64 {
 		return -EOPNOTSUPP
 	case 0x1e: // SET_MASTER
 		switch {
-		case t.p.cred.EUID != 0 && !df.wasMaster:
+		case !t.cred.can(capSysAdmin) && !df.wasMaster:
 			return -EACCES
 		case d.master == df:
 			return 0
@@ -473,7 +473,7 @@ func (df *drmFile) call(k *Kernel, t *Thread, nr uint32, b []byte) int64 {
 		d.master, df.wasMaster, df.authed = df, true, true
 		return 0
 	case 0x1f: // DROP_MASTER
-		if t.p.cred.EUID != 0 && !df.wasMaster {
+		if !t.cred.can(capSysAdmin) && !df.wasMaster {
 			return -EACCES
 		}
 		if d.master != df {
@@ -548,7 +548,7 @@ func (df *drmFile) call(k *Kernel, t *Thread, nr uint32, b []byte) int64 {
 		for i, v := range []uint32{uint32(fb.w), uint32(fb.h), uint32(fb.pitch), 32, depth, 0} {
 			put32(b[4+4*i:], v)
 		}
-		if d.master == df || t.p.cred.EUID == 0 {
+		if d.master == df || t.cred.can(capSysAdmin) {
 			h := uint32(0)
 			for n, g := range df.handles {
 				if g == fb.gem {

@@ -109,7 +109,7 @@ func TestRenameDirPermission(t *testing.T) {
 	h.create(a, "d", sIFDIR|0555, nil).uid = 5
 	h.create(b, "f", sIFREG|0644, nil)
 	th := h.thread()
-	h.p.cred = Cred{UID: 5, EUID: 5, FSUID: 5}
+	th.cred = Cred{UID: 5, EUID: 5, FSUID: 5}
 	for _, x := range []struct {
 		from, to string
 		flags    int
@@ -275,7 +275,7 @@ func faultWork(h *ext4Harness, d *faultDev) (synced, renamed bool, err int64) {
 			err = e
 			return nil
 		}
-		i, e := h.k.newChildLocked(h.p, r.pmnt, r.parent, r.last, sIFREG|0644)
+		i, e := h.k.newChildLocked(&Thread{p: h.p, cred: h.p.cred}, r.pmnt, r.parent, r.last, sIFREG|0644)
 		if e == 0 {
 			e = h.k.writeAt(i, 0, b)
 		}
@@ -588,7 +588,7 @@ func TestWriteRunError(t *testing.T) {
 	if e != 0 {
 		t.Fatal(e)
 	}
-	i, e := h.k.newChildLocked(h.p, r.pmnt, r.parent, r.last, sIFREG|0644)
+	i, e := h.k.newChildLocked(&Thread{p: h.p, cred: h.p.cred}, r.pmnt, r.parent, r.last, sIFREG|0644)
 	if e != 0 {
 		t.Fatal(e)
 	}

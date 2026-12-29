@@ -131,7 +131,7 @@ func (h *hciSock) bind(t *Thread, a []byte) int64 {
 		return -EINVAL // (Linux says so of channels it does not have)
 	case h.d != nil:
 		return -EALREADY
-	case t.p.cred.EUID != 0:
+	case !t.cred.can(capNetAdmin):
 		return -EPERM // CAP_NET_ADMIN
 	case n >= len(h.k.hcis) || h.k.hcis[n] == nil:
 		return -ENODEV

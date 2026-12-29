@@ -15,7 +15,7 @@ func mkdirs(k *Kernel, th *Thread, names ...string) {
 	for _, n := range names {
 		r, _ := k.lookupLocked(th, lookupReq{dirfd: atFDCWD, path: n, wantParent: true})
 		if r.ino == nil {
-			k.newChildLocked(th.p, r.pmnt, r.parent, r.last, sIFDIR|0755)
+			k.newChildLocked(th, r.pmnt, r.parent, r.last, sIFDIR|0755)
 		}
 	}
 }
@@ -76,11 +76,11 @@ func TestBindMount(t *testing.T) {
 	xr := look(t, k, th, "/mnt/x")
 	xr.mnt.flags |= msRdonly
 	p1, _ := k.lookupLocked(th, lookupReq{dirfd: atFDCWD, path: "/mnt/x/new", wantParent: true})
-	if _, e := k.newChildLocked(th.p, p1.pmnt, p1.parent, p1.last, sIFREG|0644); e != -EROFS {
+	if _, e := k.newChildLocked(th, p1.pmnt, p1.parent, p1.last, sIFREG|0644); e != -EROFS {
 		t.Fatalf("create through a read-only bind: %d", e)
 	}
 	p2, _ := k.lookupLocked(th, lookupReq{dirfd: atFDCWD, path: "/a/new", wantParent: true})
-	if _, e := k.newChildLocked(th.p, p2.pmnt, p2.parent, p2.last, sIFREG|0644); e != 0 {
+	if _, e := k.newChildLocked(th, p2.pmnt, p2.parent, p2.last, sIFREG|0644); e != 0 {
 		t.Fatalf("create through the source: %d", e)
 	}
 	// Recursive bind with submounts: EBUSY unless detached, which takes the tree.

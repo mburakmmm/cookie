@@ -92,7 +92,7 @@ func TestExfatNames(t *testing.T) {
 			t.Errorf("create %q: %d, want %d", p, e, want)
 		}
 	}
-	if _, e := h.k.newChildLocked(h.p, h.m, h.root, "l", sIFLNK|0777); e != -EPERM {
+	if _, e := h.k.newChildLocked(&Thread{p: h.p, cred: h.p.cred}, h.m, h.root, "l", sIFLNK|0777); e != -EPERM {
 		t.Errorf("symlink: %d", e)
 	}
 	f := h.at("/Çok Uzun İsim ß.efi")

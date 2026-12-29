@@ -67,7 +67,7 @@ func (k *Kernel) sysGetRobustList(t *Thread, pid int, headVA, lenVA uint64) int6
 		if o = k.threadByTID(pid); o == nil {
 			return -ESRCH
 		}
-		if !rlimitPeer(t.p.cred, o.p.cred) {
+		if !rlimitPeer(t.cred, o.cred) {
 			return -EPERM
 		}
 	}

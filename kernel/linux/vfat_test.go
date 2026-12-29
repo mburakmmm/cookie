@@ -132,7 +132,7 @@ func (h *fatHarness) make(path string, data []byte) (*inode, int64) {
 	if strings.HasSuffix(path, "/") {
 		mode = sIFDIR | 0755
 	}
-	i, e := h.k.newChildLocked(h.p, r.pmnt, r.parent, r.last, mode)
+	i, e := h.k.newChildLocked(&Thread{p: h.p, cred: h.p.cred}, r.pmnt, r.parent, r.last, mode)
 	if e == 0 && len(data) > 0 {
 		e = h.k.writeAt(i, 0, data)
 	}
@@ -282,7 +282,7 @@ func TestVfatNames(t *testing.T) {
 			t.Errorf("create %q: %d, want %d", p, e, want)
 		}
 	}
-	if _, e := h.k.newChildLocked(h.p, h.m, h.root, "l", sIFLNK|0777); e != -EPERM {
+	if _, e := h.k.newChildLocked(&Thread{p: h.p, cred: h.p.cred}, h.m, h.root, "l", sIFLNK|0777); e != -EPERM {
 		t.Errorf("symlink: %d", e)
 	}
 	for n := range 15 { // aliases past ~9

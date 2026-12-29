@@ -57,7 +57,7 @@ func (rtcDev) ioctl(k *Kernel, t *Thread, f *openFile, cmd uint32, arg uint64) i
 		}
 		return 0
 	case rtcSetTime:
-		if t.p.cred.EUID != 0 {
+		if !t.cred.can(capSysTime) {
 			return -EACCES // CAP_SYS_TIME (rtc_dev_ioctl returns EACCES)
 		}
 		var b [rtcTimeLen]byte

@@ -500,7 +500,7 @@ func (k *Kernel) sysKill(t *Thread, pid int, sig int) int64 {
 		if pid == 1 && k.procs[1] == nil {
 			// No user init: PID 1 is the runtime domain, which takes no
 			// user signals.
-			if t.p.cred.EUID != 0 {
+			if !t.cred.can(capKill) {
 				return -EPERM
 			}
 			return 0
@@ -532,13 +532,13 @@ func (k *Kernel) sysKill(t *Thread, pid int, sig int) int64 {
 	}
 	sent, denied := 0, 0
 	for _, p := range targets {
-		if !mayKill(t.p.cred, p.cred) {
+		if !mayKill(t.cred, p.cred) {
 			denied++
 			continue
 		}
 		sent++
 		if sig != 0 {
-			if e := k.sendProcessSignalLocked(p, sig, sigInfo{code: siUser, pid: t.p.pid, uid: t.p.cred.UID}); e != 0 {
+			if e := k.sendProcessSignalLocked(p, sig, sigInfo{code: siUser, pid: t.p.pid, uid: t.cred.UID}); e != 0 {
 				return e
 			}
 		}
@@ -566,11 +566,11 @@ func (k *Kernel) sysTgkill(t *Thread, tgid, tid, sig int) int64 {
 	if o == nil || tgid != -1 && o.p.pid != tgid {
 		return -ESRCH
 	}
-	if !mayKill(t.p.cred, o.p.cred) {
+	if !mayKill(t.cred, o.cred) {
 		return -EPERM
 	}
 	if sig != 0 {
-		return k.sendThreadSignalLocked(o, sig, sigInfo{code: siTkill, pid: t.p.pid, uid: t.p.cred.UID})
+		return k.sendThreadSignalLocked(o, sig, sigInfo{code: siTkill, pid: t.p.pid, uid: t.cred.UID})
 	}
 	return 0
 }

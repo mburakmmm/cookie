@@ -124,7 +124,7 @@ func (h *ext4Harness) dir(path ...string) *inode {
 }
 
 func (h *ext4Harness) create(dir *inode, name string, mode uint32, data []byte) *inode {
-	i, e := h.k.newChildLocked(h.p, h.m, dir, name, mode)
+	i, e := h.k.newChildLocked(&Thread{p: h.p, cred: h.p.cred}, h.m, dir, name, mode)
 	if e != 0 {
 		h.t.Fatalf("create %s: %d", name, e)
 	}
@@ -500,7 +500,7 @@ func TestExt4StaleSuperblock(t *testing.T) {
 // based operations.
 func (h *ext4Harness) thread() *Thread {
 	h.p.root, h.p.cwd, h.p.rootM, h.p.cwdM = h.root, h.root, h.m, h.m
-	return &Thread{p: h.p}
+	return &Thread{p: h.p, cred: h.p.cred}
 }
 
 // A directory whose entries were never read must not be taken for an empty
