@@ -483,6 +483,7 @@ func poll(fd int, ms int) string {
 }
 
 func work(a string) {
+	runtime.GOMAXPROCS(8) // (a thread that is killed takes its place in Go's scheduler with it)
 	runtime.LockOSThread()
 	me := syscall.Gettid()
 	switch a {

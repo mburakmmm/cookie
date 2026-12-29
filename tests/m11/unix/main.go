@@ -595,6 +595,11 @@ var steps = []struct {
 }
 
 func main() {
+	if os.Getenv("GODEBUG") == "" {
+		// Without the signals of Go's scheduler: a wait with a time limit ends with EINTR when one comes.
+		os.Setenv("GODEBUG", "asyncpreemptoff=1")
+		fmt.Println("BROKEN exec", syscall.Exec(os.Args[0], os.Args, os.Environ()))
+	}
 	words := os.Args[1:]
 	if len(words) > 0 && words[0] == "--" {
 		words = words[1:]

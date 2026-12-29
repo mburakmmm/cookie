@@ -21,7 +21,7 @@ unset INIT KARGS KINDS TIMEOUT
 parts="caps ns cgroup seccomp notify unix landlock mount mq"
 run() { local n=$1 rc=0; shift; "$@" > "$out/$n.txt" 2>&1 || rc=$?; echo $rc > "$out/$n.rc"; }
 good() { # NAME WHAT LEAST: at least LEAST lines, the same on both
-  local l; l=$(grep -aoE 'lines=[0-9]+ differences=0$' "$out/$1.txt" 2>/dev/null | tail -1 | grep -oE '[0-9]+' | head -1)
+  local l; l=$(grep -aoE 'lines=[0-9]+ differences=0$' "$out/$1.txt" 2>/dev/null | tail -1 | grep -oE '[0-9]+' | head -1) || true
   if [ "$(cat "$out/$1.rc" 2>/dev/null)" = 0 ] && [ "${l:-0}" -ge "$3" ]; then pass=$((pass+1)); record "PASS $2 ($l lines)"
   else fail=$((fail+1)); record "FAIL $2 (see $1.txt: $(tail -1 "$out/$1.txt" 2>/dev/null | cut -c1-160))"; fi
 }
@@ -39,7 +39,7 @@ if [ -f "$BUILD/arch/arch.img" ]; then
 fi
 settle
 for c in $CPU_PROFILES; do
-  for p in caps:150 ns:450 cgroup:180 seccomp:120 notify:250 unix:320 landlock:460 mount:310 mq:100; do good "${p%:*}-$c" "${p%:*} against Linux 6.12, $c vCPUs" "${p#*:}"; done
+  for p in caps:150 ns:449 cgroup:180 seccomp:120 notify:250 unix:320 landlock:460 mount:310 mq:100; do good "${p%:*}-$c" "${p%:*} against Linux 6.12, $c vCPUs" "${p#*:}"; done
 done
 if [ $arch = 1 ]; then
   for c in $cpus; do

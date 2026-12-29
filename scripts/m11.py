@@ -1,6 +1,6 @@
 """m11.py OUT PART [ARG...]: what tests/m11/PART prints on Cookie and on Linux
 6.12, both architectures (ARCH). Env: SMP, CPU, ACCEL, EDK2_CODE (x86-64),
-BUILD, KINDS, TIMEOUT, MEM. Exit 1 on a difference."""
+BUILD, KINDS, TIMEOUT, MEM, KARGS (Cookie's). Exit 1 on a difference."""
 import difflib, os, shutil, subprocess, sys, tempfile, threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import m10abi
@@ -27,7 +27,7 @@ def boot(kind, out, prog, words):
         shutil.copy(prog, t + "/r/sbin/init")
         subprocess.run([m10abi.E2 + "/mke2fs", "-q", "-F", "-t", "ext4", "-d", t + "/r", t + "/root", "32M"], check=True)
         bus = "pci" if AMD64 else "device"
-        args += ["-kernel", m10abi.BUILD + "/cookie-m00.img", "-append", "boot root=/dev/vda rootfstype=ext4 rw -- " + " ".join(words),
+        args += ["-kernel", m10abi.BUILD + "/cookie-m00.img", "-append", "boot root=/dev/vda rootfstype=ext4 rw %s -- " % os.environ.get("KARGS", "") + " ".join(words),
                  "-drive", "file=%s/root,if=none,format=raw,id=d0" % t, "-device", "virtio-blk-%s,drive=d0" % bus, "-device", "virtio-rng-" + bus]
         if AMD64:
             args += ["-drive", "if=pflash,format=raw,readonly=on,file=" + os.environ["EDK2_CODE"]]

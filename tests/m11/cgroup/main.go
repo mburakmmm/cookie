@@ -408,7 +408,7 @@ var steps = []struct {
 		// memory.high slows, and does not kill.
 		write("a/b/memory.high", "16M")
 		big = child("a/b", "memory", "24")
-		say(until(func() bool { return field("a/b/memory.events", "high") > 0 }), field("a/b/memory.events", "oom_kill"))
+		say(until(func() bool { return field("a/b/memory.events", "high") > 0 }), field("a/b/memory.events", "oom_kill") >= 6) // (6 on Linux if the chosen one's memory was gone before its group's turn, else 7)
 		big.Process.Kill()
 		say(end(big))
 		write("a/b/memory.high", "max")

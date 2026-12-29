@@ -28,11 +28,17 @@
 | M13 | Performans turu: çekirdek ve Cookie OS | M12 |
 | M14 | Gerçek donanım A: açılış, disk, USB, ekran, kablolu ağ | M13 |
 | M11 | Arch Linux (iki mimari) ve yalıtım: namespace, cgroup v2, seccomp | M09, M12; **M14'ten sonra** |
+| M11.5 | Fizibilite: TUN, Tailscale denemesi, Flatpak (proje sahibi kararı, 2026-12-29) | M11, 0.1.10; **M16'dan önce** |
 | M15 | Modernizasyon: tasarım dili, Türkçe arayüz, temel uygulamalar | M11 |
 | M16 | Geliştirici platformu: API düzeyi, izinler, SDK, kurallar | M11, M15 |
 | M17 | Cookie ID, tanıtım sitesi, geliştirici portalı, inceleme | M16 |
+| M17.1 | Cookie Connect: cihaz kaydı, şifreli ağ, relay (proje sahibi kararı, 2026-12-29) | M11.5, M17 |
+| M17.2 | Cookie Connect: uzaktan kurma, günlük, kabuk | M16, M17.1 |
 | M18 | Gerçek donanım B: ses, dizüstü, Wi-Fi | M14, M15 |
 | M19+ | Seçilebilir ileri kapsam | Sadece ayrı onaylanan kapsam |
+| M20 | Flatpak: çalışma ortamı, lisans denetimi, Cookie deposu, birleşik mağaza, bot (proje sahibi kararı, 2026-12-29) | M11.5, M16, M17, M17.2 |
+
+**Sıra kararı (2026-12-29, proje sahibi):** M11 → 0.1.10 → M11.5 → M16 → M17 → M17.1 → M17.2 → M20. Dosya paylaşımı, uzak masaüstü ve büyük Linux uygulamaları bunlardan sonradır.
 
 M12 sonrasındaki sıra proje sahibinin kararıdır (2026-12-27): M13 → M14 → M11 → M15 → M16 → M17 → M18. 2026-12-29 kararıyla M15 öne alındı ve M18'in bir bölümü ona katıldı: masaüstü turu → 0.1.10 yayını ve gerçek dizüstünde toplu deneme → ses ve pil → yeni uygulamalar → parlaklık, Bluetooth, uyku; sonra M11, M16, M17.
 
@@ -179,7 +185,7 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 
 ## M11 — Arch Linux ve yalıtım
 
-**Durum (2026-12-29):** yazıldı ve iki mimaride Linux 6.12 ile karşılaştırıldı: yalıtım (dokuz bölüm), değiştirilmemiş Arch Linux paketleri, PID 1 olarak systemd. Kanıt, eksikler ve sapmalar: [docs/m11/REPORT.md](docs/m11/REPORT.md). Gerçek makinede denenmedi. M16'dan önce proje sahibinin plan eklemesi alınacak.
+**Durum (2026-12-29):** yazıldı ve iki mimaride Linux 6.12 ile karşılaştırıldı: yalıtım (dokuz bölüm), değiştirilmemiş Arch Linux paketleri, PID 1 olarak systemd. Kanıt, eksikler ve sapmalar: [docs/m11/REPORT.md](docs/m11/REPORT.md). Gerçek makinede denenmedi. Proje sahibinin plan eklemesi alındı: M11.5, M17.1, M17.2 ve M20.
 
 **Kapsam kararı (2026-12-27, proje sahibi):** M14'ten sonra yapılır. systemd'nin istediği namespace, cgroup v2 ve seccomp burada gelir; M16'daki uygulama izinleri de bunlara dayanır.
 
@@ -187,6 +193,15 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 
 - Arch Linux ARM aarch64 rootfs, glibc/pacman, service manager gereksinimleri ve pseudo-filesystem coverage. Minimal rootfs vs standard init/systemd boot açık ayrı baseline.
 - **Exit:** Exact Arch Linux ARM profile, shell/pacman operations ve servis hedefleriyle ölçülen compatibility. Bazı systemd features eksikse full Arch success yazma. Standart Arch Linux x86-64 aynı ölçütle burada (M12 sonrasında) test edilir.
+
+## M11.5 — Fizibilite: ağ tüneli ve Flatpak (proje sahibi kararı, 2026-12-29)
+
+M16'dan önce gelir: uygulama izinlerimiz Flatpak'ın izinleri ve portallarıyla uyumlu kurulmazsa mağazada iki ayrı izin dili oluşur ve SDK'dan sonra düzeltmek uygulamaları bozar.
+
+- Çekirdek: standart `/dev/net/tun` (`TUNSETIFF`), Linux 6.12 ile karşılaştırmalı; ayrıca adres ve yönlendirme için gereken netlink yüzeyi. Cookie'ye özel arayüz yoktur.
+- Değiştirilmemiş Tailscale istemcisi Cookie'de denenir. Hesaba giriş ve gerçek makinede kurulum proje sahibinindir.
+- Flatpak'ın değiştirilmemiş hâli (dağıtım paketi) ve bir basit GTK uygulaması denenir; Flathub yalnız test girdisidir. Eksikler (FUSE, xattr, D-Bus, portal, X11, ses, grafik) ölçülür ve M16 ile M20 için listelenir.
+- **Exit:** TUN iki mimaride Linux ile farksız; Tailscale ve Flatpak denemelerinin sonucu, çalışmayanlar nedenleriyle, raporda; M16'nın izin adları Flatpak'ınkilerle eşlenmiş.
 
 ## M12 — x86-64 port
 
@@ -260,6 +275,20 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 - **Başlamadan önce kararlar:** kalıcı alan adı (passkey ona bağlıdır), hesapların nerede barınacağı ve ayrı diskte yedeği, KVKK/GDPR metinleri, e-posta servisi.
 - **Exit:** Dışarıdan bir geliştirici hesabı başvurudan yayına kadar bütün yolu geçer; ret, askıya alma, hesap silme ve yetkisiz erişim denemeleri test edilir.
 
+## M17.1 — Cookie Connect: güvenli ağ (proje sahibi kararı, 2026-12-29)
+
+Cookie ID ile kaydedilen cihazlar arasında uçtan uca şifreli ağ. `copkg` ile ayrıca güncellenen bir kullanıcı alanı servisidir; çekirdekte yalnız standart TUN, yönlendirme ve soketler bulunur.
+
+- Şifreleme `wireguard-go` ile; yeni protokol yazılmaz. NAT aşma ve relay `wireguard-go`'da yoktur: yazmadan önce açık kaynak Tailscale istemcisi ve Headscale (BSD-3) incelenir, seçim ADR ile kaydedilir.
+- Her cihazın kendi anahtarı vardır ve cihazdan çıkmaz. Yeni cihaz onay ister, kayıp cihaz iptal edilir. GitHub yalnız giriş yoludur; belirteci ağ anahtarı olmaz. Yerel oturum sunucusuz da çalışır.
+- **Başlamadan önce karar:** doğrudan bağlantı için gereken UDP ucu ve relay nerede duracak (Cloudflare Tunnel UDP'yi dışarıya açmaz).
+- **Exit:** İki ayrı NAT arkasındaki cihazlar doğrudan, olmazsa relay ile konuşur; iptal edilen ve onaylanmamış cihaz bağlanamaz.
+
+## M17.2 — Cookie Connect: uzaktan geliştirme (proje sahibi kararı, 2026-12-29)
+
+- `cookie deploy`, `logs`, `shell`, `debug --device`. Cihazda varsayılan olarak kapalıdır; açılınca görünür, sınırlı ve kayıtlıdır.
+- **Exit:** SDK ile derlenen uygulama başka bir bilgisayardan cihaza kurulur ve günlüğü okunur; kapalıyken her erişim reddedilir.
+
 ## M18 — Gerçek donanım B (proje sahibi kararı, 2026-12-27)
 
 - **Öne alındı (2026-12-29, proje sahibi):** ses ve pil, 0.1.10'dan hemen sonra; parlaklık, Bluetooth ve uyku yeni uygulamalardan sonra.
@@ -271,6 +300,19 @@ Neden: copkg yoğun olarak dosya oluşturma, taşıma, değiştirme ve senkronla
 ## M19+ — Seçilebilir ileri kapsam
 
 ext4 journal/crash consistency, swap, IPv6, advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics compatibility, netlink coverage, secure boot, additional drivers. Her biri ayrı ADR, workload, risks ve gate; eklemeleri otomatik tamamlanmış sayma. Linux proprietary kernel modules veya physical Mac support bu planın implicit hedefi değildir.
+
+## M20 — Flatpak ve birleşik mağaza (proje sahibi kararı, 2026-12-29)
+
+`copkg` ana sistem paket yöneticisi kalır; Flatpak yeniden yazılmaz, uygulamaları sistem paketlerinden ayrı tutulur. Sıra:
+
+1. Çalışma ortamı: M11.5'te ölçülen eksikler, D-Bus, portallar, ses; değiştirilmemiş gerçek uygulamalarla sınanır. Sandbox'ı kapatan çözüm kabul edilmez.
+2. Lisans kaydı ve denetimi: portalın parçasıdır. Belirsiz lisans yönetici onayına gider; lisans değişikliği yayını durdurur.
+3. Kendi imzalı Flatpak depomuz ve elle paketlenen beş uygulama.
+4. App Store'da ortak kaynak arayüzü (copkg, Cookie Flatpak; ileride Flathub). Aynı uygulama başka kaynaktan onaysız değiştirilmez.
+5. En son paket botu: sürümü izler, derler, sınar, testing'e **hazırlar**. İmza proje sahibinindir; sunucuda ve derleme makinesinde imza anahtarı bulunmaz. Yabancı kod canlı sitelerin bulunduğu Mac mini'de derlenmez.
+
+- Flathub'ı mağazada sunmak ayrı karardır. Grafik hızlandırma olmadan ağır 3B uygulamalar hedef değildir.
+- **Exit:** 10–20 başvuru uygulaması iki mimaride kurulur, işlevleri sınanır, güncellenir ve geri alınır; izin verilmeyen erişim gerçekten engellenir; bozuk ya da lisansı değişmiş paket stable'a ulaşmaz.
 
 ## Her milestone için kanıt şablonu
 
