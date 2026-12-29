@@ -9,6 +9,10 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## 0.1.10
 
+- **Fixed:** a running system stopped by itself 55 minutes after it was
+  started, with "init-poweroff FAIL timeout" on the screen: a time limit that
+  was meant for the tests also counted in the release. **All releases before
+  this one have it.**
 - **New (x86-64):** touchpads of the kind that an Acer Swift 3 SF314-42 has
   (ELAN0504: HID over I2C, on AMD's I2C and GPIO controllers), as an evdev
   device like Linux's: up to five fingers, palms, the click of the pad. Where
