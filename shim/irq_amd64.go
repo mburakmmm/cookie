@@ -91,7 +91,7 @@ func uartPutc(c byte) {
 }
 
 //go:nosplit
-func uartPresent() bool { return !uartNone && pc.UARTPresent(uint16(bi(biUARTPA))) }
+func uartPresent() bool { return bootInfo != 0 && !uartNone && pc.UARTPresent(uint16(bi(biUARTPA))) }
 
 //go:nosplit
 func uartGetc() (byte, bool) { return pc.UARTGetc(uint16(bi(biUARTPA))) }
