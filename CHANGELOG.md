@@ -7,6 +7,9 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 
 ## Unreleased
 
+- **Fixed:** a gap of a few ms in the sound when the mixer came less than 5 ms
+  late: the card had fetched that part already. It counts as late now, and the
+  mixer goes further ahead.
 - **New (`usb` 0.2.0):** Bluetooth controllers on USB, with the program that
   Intel's want (`/lib/firmware/intel/ibt-*`). A program gets the whole
   controller through Linux's HCI user channel (`AF_BLUETOOTH`); `/dev/uhid`

@@ -71,7 +71,10 @@ write|exwrite)
 	t truncate -s 900000 big; st big; sha256sum big
 	s 'printf tail | dd of=big bs=1 seek=950000 conv=notrunc 2>/dev/null'; st big; sha256sum big
 	s 'echo appended >> big'; st big; sha256sum big
-	: > empty; st empty; t truncate -s 5000000000 empty; st empty; t truncate -s 268000000 empty; st empty
+	: > empty; st empty; t truncate -s 5000000000 empty; st empty
+	# (over 256 MB: exFAT only. It fills the vfat volume, and Cookie gives back what a
+	# failed truncate took, where Linux leaves the file longer than it was: LINUX_ABI.md)
+	[ $FS != exfat ] || { t truncate -s 268000000 empty; st empty; }
 	# rename and removal
 	echo one > r1; echo two > r2; t mv r1 r2; cat r2; t mv r2 R3; ls r* R*
 	mkdir d1 d1/sub d2; echo in > d1/f; t mv d1 d2/moved; st d2 d2/moved; t cat d2/moved/f
