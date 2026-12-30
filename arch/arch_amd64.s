@@ -415,7 +415,8 @@ TEXT ·CopyUserPCs(SB),NOSPLIT|NOFRAME,$0-24
 // stack; its upper half is the runtime domain's, so this code stays mapped)
 // and SP = stack (the 16-byte aligned top of an identity-mapped stack). The
 // firmware preserves RBX, RBP, RDI, RSI, R12-R15 and XMM6-15. Returns the
-// EFI_STATUS.
+// EFI_STATUS. What brings the caller back is on the EFI stack (EFIFrame below
+// its top), so that efiAbort can use it when the firmware faulted.
 TEXT ·EFICall(SB),NOSPLIT|NOFRAME,$0-72
 	MOVQ	cr3+0(FP), AX
 	MOVQ	stack+8(FP), BX
@@ -432,15 +433,35 @@ TEXT ·EFICall(SB),NOSPLIT|NOFRAME,$0-72
 	MOVQ	CR3, R13
 	MOVQ	SP, DI
 	MOVQ	AX, CR3 // first: only the EFI root maps the stack
-	SUBQ	$64, BX
+	SUBQ	$80, BX // EFIFrame
 	MOVQ	BX, SP
 	MOVQ	R11, 32(SP)
+	MOVQ	DI, 40(SP)
+	MOVQ	R13, 48(SP)
+	MOVQ	R12, 56(SP)
+	MOVQ	BP, 64(SP)
+	MOVQ	R14, 72(SP)
 	MOVQ	(R10), R10
 	MOVQ	$0x8000000000000003, AX
 	TESTQ	R10, R10
 	JZ	efi_ret
 	CALL	R10
 efi_ret:
+	JMP	·efiReturn(SB)
+
+// efiAbort: SP is what it was at the call, everything else is the firmware's.
+TEXT ·efiAbort(SB),NOSPLIT|NOFRAME,$0-72
+	CLD
+	MOVQ	$0x8000000000000015, AX // EFI_ABORTED
+	JMP	·efiReturn(SB)
+
+// efiReturn: the end of both, with the status in AX.
+TEXT ·efiReturn(SB),NOSPLIT|NOFRAME,$0-72
+	MOVQ	40(SP), DI
+	MOVQ	48(SP), R13
+	MOVQ	56(SP), R12
+	MOVQ	64(SP), BP
+	MOVQ	72(SP), R14
 	MOVQ	DI, SP
 	MOVQ	R13, CR3
 	TESTL	$0x200, R12
@@ -448,6 +469,12 @@ efi_ret:
 	STI
 off:
 	MOVQ	AX, ret+64(FP)
+	RET
+
+// func EFIAbortPC() uintptr
+TEXT ·EFIAbortPC(SB),NOSPLIT|NOFRAME,$0-8
+	MOVQ	$·efiAbort(SB), AX
+	MOVQ	AX, ret+0(FP)
 	RET
 
 // func CPUIndex() int  -- 32(GS): cpuBlock.cpu

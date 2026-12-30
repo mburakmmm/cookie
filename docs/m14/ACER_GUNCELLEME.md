@@ -1,5 +1,7 @@
 # Acer'ı USB bellekten güncelleme
 
+> **Bu tarif çalışmıyor (2026-12-30'da Acer'da görüldü):** kurulu sistemde `su`, sıradan bir kullanıcıda doğru parolayı da reddediyor; BusyBox setuid değil ve `/etc/shadow` dosyasını okuyamıyor. Ayrıca Acer'da çekirdek UEFI açılış değişkenlerine ulaşamıyor, bu yüzden çekirdek güncellemesi yapılamıyor. Programlar App Store'dan ağ üzerinden güncellenir. İkisi de düzeltilene kadar aşağıdaki adımları kullanma.
+
 Yeniden kurulum gerekmez: hesabın, dosyaların ve ayarların yerinde kalır. Paketler ağdan gelenlerle aynı imzayı taşır, copkg her zamanki gibi denetler.
 
 ## Belleği hazırla (Windows)

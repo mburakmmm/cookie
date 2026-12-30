@@ -48,9 +48,13 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 	if shim.EFIBooted() {
 		var v linux.EFIVars // nil interface: no runtime services
 		if shim.EFIAvailable() {
-			v = efiVars{}
+			v = efiVars{k}
 		}
 		k.SetEFI(v)
+		if s := shim.EFIProblem(); s != "" {
+			_, record := k.Log()
+			fmt.Fprintln(record, "[efi] no UEFI variables:", s)
+		}
 	}
 	if setup != nil {
 		setup(k)
@@ -147,23 +151,35 @@ func runRootfsWith(tag string, cpio []byte, initPath string, setup func(*linux.K
 
 // efiVars is the kernel's firmware variable store: UEFI runtime services
 // through the shim (shim/efirt.go).
-type efiVars struct{}
+type efiVars struct{ k *linux.Kernel }
 
-func (efiVars) Get(name []uint16, guid *[16]byte, buf []byte) (uint32, int, uint64) {
-	return shim.EFIGetVariable(name, guid, buf)
+// said passes on st; a call that ended with a fault of the firmware is noted
+// in the kernel log.
+func (v efiVars) said(st uint64) uint64 {
+	if st == shim.EFIAborted {
+		_, record := v.k.Log()
+		fmt.Fprintln(record, "[efi] no more UEFI variables:", shim.EFIProblem())
+	}
+	return st
 }
 
-func (efiVars) Set(name []uint16, guid *[16]byte, attr uint32, data []byte) uint64 {
-	return shim.EFISetVariable(name, guid, attr, data)
+func (v efiVars) Get(name []uint16, guid *[16]byte, buf []byte) (uint32, int, uint64) {
+	attr, n, st := shim.EFIGetVariable(name, guid, buf)
+	return attr, n, v.said(st)
 }
 
-func (efiVars) Info(attr uint32) (uint64, uint64, uint64) {
+func (v efiVars) Set(name []uint16, guid *[16]byte, attr uint32, data []byte) uint64 {
+	return v.said(shim.EFISetVariable(name, guid, attr, data))
+}
+
+func (v efiVars) Info(attr uint32) (uint64, uint64, uint64) {
 	max, remaining, _, st := shim.EFIQueryVariableInfo(attr)
-	return max, remaining, st
+	return max, remaining, v.said(st)
 }
 
-func (efiVars) Next(prev []uint16, guid *[16]byte) ([]uint16, [16]byte, uint64) {
-	return shim.EFINextVariable(prev, guid)
+func (v efiVars) Next(prev []uint16, guid *[16]byte) ([]uint16, [16]byte, uint64) {
+	name, next, st := shim.EFINextVariable(prev, guid)
+	return name, next, v.said(st)
 }
 
 // kernelPanic reports a fatal boot failure as Linux does; with the panic=N

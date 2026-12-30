@@ -204,7 +204,8 @@ func sysRtSigreturnImpl(ctx uintptr) string {
 //go:nosplit
 func faultSignal(ctx uintptr) {
 	if efiInCall(uintptr(ctxField(ctx, ctxSP))) {
-		fatalCtx("exception in a UEFI runtime service", ctx) // firmware state unknown: no recovery
+		efiAbort(ctx)
+		return
 	}
 	pc, cr2 := ctxField(ctx, ctxPC), ctxField(ctx, ctxCR2)
 	switch ctxField(ctx, ctxVec) {

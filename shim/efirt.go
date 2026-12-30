@@ -18,10 +18,21 @@ package shim
 // it with every exception masked. Calls are serialised by efiLock; the
 // buffers belong to the call holding it.
 //
-// No memory attributes table: runtime services are reported unavailable
-// (executing firmware code would need RWX pages).
+// Firmware without the memory attributes table, or that gives no permissions
+// for a code page in it, does not say which of these pages it writes: on
+// x86-64 they are mapped read/write/execute then, in this root alone, which is
+// used only during a call. arm64 cannot do that (WXN): runtime services are
+// reported unavailable there.
+//
+// A fault in the firmware ends the call with EFI_ABORTED on x86-64 (PCs' own
+// firmware is not to be relied on), and the services are not called again
+// (efiAbort). On arm64 it is fatal.
+//
+// The boot argument cookie.efi=nomat ignores the table, cookie.efi=nx maps no
+// firmware code executable, so that the first call faults; both for tests.
 
 import (
+	"fmt"
 	"sync"
 	"unsafe"
 
@@ -78,6 +89,18 @@ const (
 	efiStatusErr = 1 << 63
 )
 
+// Why the services cannot be called, for the kernel log (EFIProblem).
+const (
+	efiFine = iota
+	efiNoHandoff
+	efiNoTable
+	efiNoRegions
+	efiNoMemory
+	efiBadRegion
+	efiOutside
+	efiFaulted
+)
+
 // EFI_STATUS values the kernel interprets (UEFI 2.10 Appendix D).
 const (
 	EFISuccess          = 0
@@ -88,6 +111,7 @@ const (
 	EFIWriteProtected   = efiStatusErr | 8
 	EFIOutOfResources   = efiStatusErr | 9
 	EFINotFound         = efiStatusErr | 14
+	EFIAborted          = efiStatusErr | 21
 	EFISecurityViolate  = efiStatusErr | 26
 )
 
@@ -100,6 +124,12 @@ var efi struct {
 	stack   uintptr // PA of the stack top (identity mapped)
 	regions int
 	pages   uint64
+	why     int    // efiFine...
+	at      uint64 // the region, or the PC of the fault
+	addr    uint64 // the address that faulted
+	vec     uint64 // and the exception
+	open    bool   // code pages without permissions of their own: RWX
+	nx      bool
 }
 
 // efiMu serialises calls (the firmware is not reentrant, and the
@@ -121,6 +151,7 @@ func efiInit() {
 	}
 	if efiRead64(ho) != efiMagic {
 		logs("EFI: bad handoff block, runtime services unavailable")
+		efi.why = efiNoHandoff
 		return
 	}
 	efi.systab = uintptr(efiRead64(ho + efiHoSystab))
@@ -130,18 +161,32 @@ func efiInit() {
 	descs := uintptr(efiRead64(ho + efiHoDescs))
 	mat := uintptr(efiRead64(ho + efiHoMAT))
 	logDec("EFI: runtime regions=", uint64(nd))
+	if efiOption("cookie.efi=nomat") {
+		mat = 0
+	}
+	efi.nx = efiOption("cookie.efi=nx")
 	if mat == 0 {
-		logs("EFI: no memory attributes table, runtime services unavailable")
-		return
+		if arch.PTEFirmwareRWX == 0 {
+			logs("EFI: no memory attributes table, runtime services unavailable")
+			efi.why = efiNoTable
+			return
+		}
+		logs("EFI: no memory attributes table: firmware code is mapped writable")
+		efi.open = true
 	}
 	if dsz < 40 || nd == 0 || efi.rt == 0 {
 		logs("EFI: no runtime regions, runtime services unavailable")
+		efi.why = efiNoRegions
 		return
 	}
-	matN := int(*(*uint32)(unsafe.Pointer(p2v(mat + 4))))
-	matSz := uintptr(*(*uint32)(unsafe.Pointer(p2v(mat + 8))))
-	logDec("EFI: memory attributes entries=", uint64(matN))
+	matN, matSz := 0, uintptr(0)
+	if mat != 0 {
+		matN = int(*(*uint32)(unsafe.Pointer(p2v(mat + 4))))
+		matSz = uintptr(*(*uint32)(unsafe.Pointer(p2v(mat + 8))))
+		logDec("EFI: memory attributes entries=", uint64(matN))
+	}
 
+	efi.why = efiNoMemory // until all is mapped
 	root := allocFrame()
 	if root == 0 {
 		logs("EFI: out of memory, runtime services unavailable")
@@ -156,6 +201,7 @@ func efiInit() {
 		if start&(arch.PageSize-1) != 0 || pages == 0 || start+pages<<arch.PageShift > userVATop ||
 			(start < memEnd && start+pages<<arch.PageShift > memBase) {
 			logHex("EFI: unusable runtime region at ", uint64(start))
+			efi.why, efi.at = efiBadRegion, uint64(start)
 			return
 		}
 		for pg := uintptr(0); pg < pages; pg++ {
@@ -174,6 +220,7 @@ func efiInit() {
 			}
 			if !mapPage(root, pa, pa, attr) {
 				logHex("EFI: cannot map runtime page ", uint64(pa))
+				efi.at = uint64(pa)
 				return
 			}
 			efi.pages++
@@ -205,9 +252,10 @@ func efiInit() {
 	// the EFI root).
 	if !efiMapped(descs, dsz, nd, efi.rt, efiRTQueryVarInfo+8) {
 		logs("EFI: RuntimeServices outside runtime memory, unavailable")
+		efi.why, efi.at = efiOutside, uint64(efi.rt)
 		return
 	}
-	efi.ok = true
+	efi.ok, efi.why = true, efiFine
 	logDec("EFI: runtime services identity-mapped, pages=", efi.pages)
 }
 
@@ -216,6 +264,12 @@ func efiInit() {
 //
 //go:nosplit
 func efiCodeAttr(ents uintptr, n int, sz uintptr, pa uintptr) uint64 {
+	if efi.nx {
+		return arch.PTELocalRW
+	}
+	if efi.open {
+		return arch.PTEFirmwareRWX
+	}
 	for i := 0; i < n; i++ {
 		e := ents + uintptr(i)*sz
 		start := uintptr(efiRead64(e + efiMDStart))
@@ -231,6 +285,8 @@ func efiCodeAttr(ents uintptr, n int, sz uintptr, pa uintptr) uint64 {
 			return arch.PTEFirmwareRX // read/execute
 		case a&efiAttrRO != 0:
 			return arch.PTELocalRO
+		case a&efiAttrXP == 0 && arch.PTEFirmwareRWX != 0:
+			return arch.PTEFirmwareRWX // no permissions given
 		default:
 			return arch.PTELocalRW // XP, or neither (no RWX under WXN)
 		}
@@ -264,6 +320,9 @@ func efiCall(off uintptr, a0, a1, a2, a3, a4 uint64) uint64 {
 		*pteAt(efi.root, k) = *pteAt(rtRoot, k)
 	}
 	arch.PTEStoreBarrier()
+	if !efi.ok { // ended by a fault while this call waited for efiMu
+		return EFIUnsupported
+	}
 	return arch.EFICall(uint64(efi.root), uint64(efi.stack), uint64(efi.rt+off), a0, a1, a2, a3, a4)
 }
 
@@ -274,6 +333,49 @@ func efiCall(off uintptr, a0, a1, a2, a3, a4 uint64) uint64 {
 //go:nosplit
 func efiInCall(sp uintptr) bool {
 	return efi.root != 0 && sp > efi.stack-efiStkPages<<arch.PageShift && sp <= efi.stack
+}
+
+// efiOption reports whether the boot arguments have the word w. (They are
+// parsed only later.)
+//
+//go:nosplit
+func efiOption(w string) bool {
+	pa := uintptr(bi(biCmdlinePA))
+	if pa == 0 {
+		return false
+	}
+	start := true
+	for p := p2v(pa); *(*byte)(unsafe.Pointer(p)) != 0; p++ {
+		if start && hasPrefix(p, uintptr(len(w)), w) {
+			if c := *(*byte)(unsafe.Pointer(p + uintptr(len(w)))); c == 0 || c == ' ' {
+				return true
+			}
+		}
+		start = *(*byte)(unsafe.Pointer(p)) == ' '
+	}
+	return false
+}
+
+// EFIProblem says why variable services cannot be called ("": they can, or
+// the kernel was not started by UEFI firmware).
+func EFIProblem() string {
+	switch efi.why {
+	case efiNoHandoff:
+		return "bad handoff block"
+	case efiNoTable:
+		return "the firmware has no memory attributes table"
+	case efiNoRegions:
+		return "the firmware has no runtime regions"
+	case efiNoMemory:
+		return fmt.Sprintf("a runtime page cannot be mapped (%#x)", efi.at)
+	case efiBadRegion:
+		return fmt.Sprintf("unusable runtime region at %#x", efi.at)
+	case efiOutside:
+		return fmt.Sprintf("the services' table is outside runtime memory (%#x)", efi.at)
+	case efiFaulted:
+		return fmt.Sprintf("the firmware faulted (exception %d at %#x, address %#x)", efi.vec, efi.at, efi.addr)
+	}
+	return ""
 }
 
 // EFIBooted reports whether the kernel was started by UEFI firmware.

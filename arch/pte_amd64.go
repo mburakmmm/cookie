@@ -35,6 +35,10 @@ const (
 	PTELocalRO     = PTERuntimeRO &^ pteGlobal
 	PTELocalDevice = PTEDevice &^ pteGlobal
 	PTEFirmwareRX  = PTERuntimeRX &^ pteGlobal
+	// PTEFirmwareRWX: the firmware's code where it does not say which of its
+	// pages are code and which are data (no memory attributes table, or no
+	// permissions in it). Only ever in the firmware's own root.
+	PTEFirmwareRWX = PTEFirmwareRX | pteWrite | pteDirty
 
 	// PTENone is a process's page that it may not touch (PROT_NONE). The
 	// kernel could: it asks the VMAs first (userCopy).

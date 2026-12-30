@@ -14,6 +14,7 @@ const (
 	PTELocalRO     = PTERuntimeRO | PTENG
 	PTELocalDevice = PTEDevice | PTENG
 	PTEFirmwareRX  = PTERuntimeRX | PTENG
+	PTEFirmwareRWX = 0 // SCTLR_EL1.WXN forbids it
 
 	pteUserRO = PTERuntimeRO | PTENG | PTEAPUser // PXN and UXN
 

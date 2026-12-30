@@ -85,6 +85,13 @@ func CopyUserPCs() (fromMov, toMov, fault uintptr)
 // EFICall calls a UEFI runtime service; see arch_amd64.s.
 func EFICall(cr3, stack, fnp, a0, a1, a2, a3, a4 uint64) uint64
 
+// EFIFrame is how far below the top of its stack EFICall keeps what it needs
+// to come back; EFIAbortPC is where a fault in the firmware goes on, with the
+// stack pointer there: EFICall then returns EFI_ABORTED.
+const EFIFrame = 80
+
+func EFIAbortPC() uintptr
+
 var (
 	smap   bool // CR4.SMAP is on
 	rdseed bool

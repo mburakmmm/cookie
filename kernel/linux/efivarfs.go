@@ -57,6 +57,7 @@ const (
 	efiStWriteProtected   = efiErr | 8
 	efiStOutOfResources   = efiErr | 9
 	efiStNotFound         = efiErr | 14
+	efiStAborted          = efiErr | 21
 	efiStSecurityViolate  = efiErr | 26
 
 	efiVarNonVolatile = 0x1
@@ -110,6 +111,8 @@ func efiErrno(st uint64) int64 {
 		return -EACCES
 	case efiStNotFound:
 		return -ENOENT
+	case efiStAborted: // the firmware faulted
+		return -EINTR
 	}
 	return -EINVAL
 }

@@ -16,6 +16,13 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **Fixed:** a thread that a seccomp filter kills in a system call served by the dispatcher left
   a goroutine of the kernel behind (since 0.1.10), and with `/dev/fuse` an event for a task that
   was gone.
+- **Fixed:** UEFI variables, and with them updates of the kernel, on x86-64 firmware that has no
+  memory attributes table or gives no permissions in it. Such firmware's code is mapped writable
+  and executable, in the page tables that are used only during its calls. Before, the kernel
+  went on without variables and did not say so.
+- **Changed:** on x86-64 a fault in a runtime service of the firmware ends that call
+  (`EFI_ABORTED`) and the use of the firmware, not the machine; `dmesg` says why there are no
+  variables. On arm64 it is fatal as before.
 
 ## 0.1.10
 
