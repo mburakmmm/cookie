@@ -172,7 +172,7 @@ func (n *netlinkSock) known() uint32 {
 	if n.proto == netlinkUevent {
 		return ^uint32(0) // 1 is the kernel's; what the others carry is up to root's programs (udev)
 	}
-	return rtmgrpLink | rtmgrpIPv4Ifaddr | rtmgrpIPv4Route | rtmgrpIPv6Ifaddr | rtmgrpIPv6 | rtmgrpIPv4Rule | rtmgrpIPv6Rule
+	return rtmgrpLink | rtmgrpIPv4Ifaddr | rtmgrpIPv4Route | rtmgrpIPv6Ifaddr | rtmgrpIPv6 | rtmgrpIPv4Rule | rtmgrpIPv6Rule | rtmgrpNDOpt
 }
 
 // member joins the group of this number, or leaves it.
@@ -784,8 +784,11 @@ func (w *netNS) nlChangeAddr(add bool, flags uint16, body []byte) int64 {
 	if d := w.tunAt(int(le32(body[4:]))); d != nil {
 		return d.nlAddr(add, flags, body)
 	}
+	if body[0] == afInet6 {
+		return w.nlChangeAddr6(add, flags, body)
+	}
 	if body[0] != afInet {
-		return -EAFNOSUPPORT // IPv4 only
+		return -EAFNOSUPPORT
 	}
 	prefix, idx := int(body[1]), int(le32(body[4:]))
 	at := parseAttrs(body[8:])

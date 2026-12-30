@@ -68,17 +68,19 @@ type cgroup struct {
 	idle          bool
 	quota, period uint64 // microseconds
 
-	low, min, high, max   uint64 // bytes
-	oomGroup              bool
-	mem, memLocal         cgMemEvents
-	peaks                 []weak.Pointer[uint64] // of open files: memory.peak from when they were written to (pages)
-	memVer, memLocalVer   uint64
-	files, shmem          uint64 // pages of files and of tmpfs charged here
-	pidsMax, pidsPeak     uint64
-	pidsOver, pidsHere    uint64 // forks refused for the limit here or below; for the one here
-	pidsVer, pidsLocalVer uint64
-	highUntil             time.Time
-	loan                  bool // more than max for now, until who was killed is gone
+	low, min, high, max           uint64 // bytes
+	oomGroup                      bool
+	mem, memLocal                 cgMemEvents
+	peaks                         []weak.Pointer[uint64] // of open files: memory.peak from when they were written to (pages)
+	memVer, memLocalVer           uint64
+	swapped, swapMax, swapHigh    uint64 // pages in swap space, and the limits (bytes)
+	swapOver, swapHighN, swapFail uint64 // memory.swap.events
+	files, shmem                  uint64 // pages of files and of tmpfs charged here
+	pidsMax, pidsPeak             uint64
+	pidsOver, pidsHere            uint64 // forks refused for the limit here or below; for the one here
+	pidsVer, pidsLocalVer         uint64
+	highUntil                     time.Time
+	loan                          bool // more than max for now, until who was killed is gone
 }
 
 type cgMemEvents struct{ low, high, max, oom, oomKill, oomGroupKill uint64 }
@@ -535,6 +537,13 @@ func (c *cgroup) controllerFiles(set int) {
 			all := shim.GroupStat(c.id).Pages
 			return fmt.Sprintf("anon %d\nfile %d\nshmem %d\n", (all-min(all, file+shmem))*pageSize, (file+shmem)*pageSize, shmem*pageSize)
 		}, nil)
+		c.swapMax, c.swapHigh = cgNoLimit, cgNoLimit
+		c.file("memory.swap.current", 0444, func(*Kernel, *Process) string { return fmt.Sprintln(c.swapped * pageSize) }, nil)
+		c.amount("memory.swap.max", &c.swapMax, cgBytes, nil)
+		c.amount("memory.swap.high", &c.swapHigh, cgBytes, nil)
+		c.file("memory.swap.events", 0444, func(*Kernel, *Process) string {
+			return fmt.Sprintf("high %d\nmax %d\nfail %d\n", c.swapHighN, c.swapOver, c.swapFail)
+		}, nil)
 		c.file("memory.oom.group", 0644, func(*Kernel, *Process) string { return fmt.Sprintln(b2i(c.oomGroup)) }, func(t *Thread, s string) int64 {
 			n, e := cgInt(s, 32)
 			if e != 0 {
@@ -798,6 +807,7 @@ func (k *Kernel) cgRmdir(dir *inode) int64 {
 	c.dead, c.dir.unlinked = true, true
 	k.fs.unlink(up.dir, c.name)
 	up.kids = slices.DeleteFunc(up.kids, func(x *cgroup) bool { return x == c })
+	k.sw.regroup(c.id, up.id)
 	up.files, up.shmem = up.files+c.files, up.shmem+c.shmem // (who is still charged is so further up)
 	for i, x := range k.cgByID {
 		if x == c {
@@ -1019,12 +1029,16 @@ func (c *cgroup) shrinkTo(limit uint64) {
 	}
 }
 
-// reclaimGroup gives back up to n of the pages of files that c and the
-// groups below are charged for.
+// reclaimGroup gives back up to n of the pages that c and the groups below
+// are charged for: of files, then of processes, if there is swap space.
 func (k *Kernel) reclaimGroup(c *cgroup, n int) int {
 	k.pc.only = c
-	defer func() { k.pc.only = nil }()
-	return k.reclaimLocked(n)
+	freed := k.reclaimLocked(n)
+	k.pc.only = nil
+	if freed < n && k.swapOnFor(c) {
+		freed += k.swapOutLocked(n-freed, func(m *addrSpace) bool { return k.cgByID[m.grp&(shim.MaxGroups-1)].under(c) }, false)
+	}
+	return freed
 }
 
 func (e *cgMemEvents) bump(ver *uint64, f func(*cgMemEvents)) { f(e); *ver++ }
@@ -1155,6 +1169,45 @@ func (k *Kernel) chargePages(id int, n int64) {
 	if c := k.cgByID[id&(shim.MaxGroups-1)]; id != 0 && c != nil {
 		c.shmem += uint64(n)
 		shim.GroupCharge(id, n)
+	}
+}
+
+// cgSwapRoom reports whether the group grp and those above it may have a page
+// more in swap space.
+func (k *Kernel) cgSwapRoom(grp int) bool {
+	for c := k.cgByID[grp&(shim.MaxGroups-1)]; c != nil && c.parent != nil; c = c.parent {
+		if c.swapMax != cgNoLimit && c.swapped >= c.swapMax/pageSize {
+			for ; c != nil && c.parent != nil; c = c.parent {
+				c.swapOver++
+				c.swapFail++
+			}
+			return false
+		}
+	}
+	return true
+}
+
+// swapOnFor: pages of c's processes can go to swap space.
+func (k *Kernel) swapOnFor(c *cgroup) bool {
+	if !swapOn.Load() {
+		return false
+	}
+	for ; c != nil && c.parent != nil; c = c.parent {
+		if c.swapMax != cgNoLimit && c.swapped >= c.swapMax/pageSize {
+			return false
+		}
+	}
+	return true
+}
+
+// cgSwapped: a page of the group grp is in swap space now (n: 1), or no
+// longer (-1).
+func (k *Kernel) cgSwapped(grp, n int) {
+	if grp == 0 || k.cgroups == nil {
+		return
+	}
+	for c := k.cgByID[grp&(shim.MaxGroups-1)]; c != nil && c.parent != nil; c = c.parent {
+		c.swapped += uint64(n)
 	}
 }
 

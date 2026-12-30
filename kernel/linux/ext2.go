@@ -99,6 +99,7 @@ type extInode struct {
 	fat       *fatNode // vfat (vfat.go)
 	pages     map[int64]*cpage
 	shared    bool // MAP_SHARED at least once: its frames may be in page tables
+	swap      bool // a swap area is in it: nobody else writes to it
 	wshared   bool // a writable MAP_SHARED mapping since the last writeback (settleShared)
 	dirtyPg   bool // some page may be dirty (sync scans pages only then)
 	freed     bool

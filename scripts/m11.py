@@ -6,7 +6,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import m10abi, refcache
 
 AMD64 = m10abi.AMD64
-MODS = {"tun": ["net/tun"]}  # what the reference kernel has as modules
+MODS = {"tun": ["net/tun"], "ip6": ["net/tun"],
+        "swap": ["virtio/virtio_mmio", "block/virtio_blk", "/lib/crc16", "/fs/mbcache", "/fs/jbd2/jbd2", "/fs/ext4/ext4", "/lib/libcrc32c", "/crypto/crc32c_generic"]}
+if m10abi.AMD64:
+    MODS["swap"].remove("virtio/virtio_mmio")  # what the reference kernel has as modules
 CON = "ttyS0" if AMD64 else "ttyAMA0"
 
 
@@ -42,6 +45,14 @@ def boot(kind, out, prog, words):
                  "-drive", "file=%s/root,if=none,format=raw,id=d0" % t, "-device", "virtio-blk-%s,drive=d0" % bus, "-device", "virtio-rng-" + bus]
         if AMD64:
             args += ["-drive", "if=pflash,format=raw,readonly=on,file=" + os.environ["EDK2_CODE"]]
+    if os.path.basename(prog) == "swap":  # an empty disk and one with a file system, and little memory
+        for i, size in enumerate((700, 300)):
+            with open("%s/swap%d" % (t, i), "wb") as f:
+                f.truncate(size << 20)
+        subprocess.run([m10abi.E2 + "/mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", t + "/swap1"], check=True)
+        more = [a for i in (0, 1) for a in ("-drive", "file=%s/swap%d,if=none,format=raw,id=w%d" % (t, i, i), "-device", "virtio-blk-%s,drive=w%d" % ("pci" if AMD64 else "device", i))]
+        args = args + more if AMD64 else args[:1] + more + args[1:]  # (the last virtio-mmio device is the first disk, on PCI the first)
+        args[args.index("-m") + 1] = "512M"
     with open("%s/%s.log" % (out, kind), "w") as log:
         p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         timer = threading.Timer(float(os.environ.get("TIMEOUT", "120")), p.kill)

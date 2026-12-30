@@ -356,7 +356,7 @@ func TestRaw(t *testing.T) {
 	if n, _, from, hop, _ = all.Recv(buf, false); n != 128 || hop != 5 || from != V4(10, 0, 2, 15) || buf[20] != 8 {
 		t.Fatalf("the peer's copy of the request: %d %v %d", n, from, hop)
 	}
-	if err := c.SendTo(make([]byte, 1481), &gw); !errors.Is(err, ErrMsgSize) {
+	if err := c.SendTo(make([]byte, 65516), &gw); !errors.Is(err, ErrMsgSize) {
 		t.Fatal("over the MTU:", err)
 	}
 	// A damaged checksum: raw sockets see it (as on Linux), nobody answers.

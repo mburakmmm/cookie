@@ -28,6 +28,7 @@ var (
 type Way struct {
 	Dev  int    // SO_BINDTODEVICE: this interface only (0: any)
 	Mark uint32 // SO_MARK
+	NoDF bool   // IP_PMTUDISC_DONT: routers may cut it
 	src  IP     // where the packet starts, if that is known
 }
 

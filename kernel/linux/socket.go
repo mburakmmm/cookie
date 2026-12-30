@@ -24,6 +24,9 @@ const (
 	msgWaitall, msgNosignal            = 0x100, 0x4000
 	solSocket, ipprotoTCP, ipprotoIP   = 1, 6, 0
 	ipprotoIPv6, ipv6V6only            = 41, 26
+	ipMTUDiscover, ipMTU               = 10, 14
+	ipv6MTUDiscover, ipv6MTU           = 23, 24
+	ipv6Dontfrag                       = 62
 	soReuseaddr, soType, soError       = 2, 3, 4
 	soSndbuf, soRcvbuf, soKeepalive    = 7, 8, 9
 	soRcvtimeo, soSndtimeo, soLinger   = 20, 21, 13
@@ -41,6 +44,8 @@ type socket struct {
 	tcp                 *knet.TCPConn
 	udp                 *knet.UDPConn
 	ux                  *unixSock
+	dontfrag            bool  // IPV6_DONTFRAG
+	discover            uint8 // IP_MTU_DISCOVER and 1; 0: never set
 	net                 *netNS
 	ops                 sockOps // netlink, AF_PACKET, raw (sockops.go)
 	bindDev             string  // SO_BINDTODEVICE
@@ -92,6 +97,10 @@ func sockErrno(err error) int64 {
 		return -EMSGSIZE
 	case errors.Is(err, knet.ErrAlready):
 		return -EALREADY
+	case errors.Is(err, knet.ErrNoProto):
+		return -ENOPROTOOPT
+	case errors.Is(err, knet.ErrNoBufs):
+		return -ENOBUFS
 	case errors.Is(err, knet.ErrAccess):
 		return -EACCES
 	case errors.Is(err, knet.ErrNetDown):
@@ -103,7 +112,8 @@ func sockErrno(err error) int64 {
 // Net is the network stack.
 func (k *Kernel) Net() *knet.Stack { return k.net.Stack }
 
-func (k *Kernel) netEvents(s *knet.Stack) {
+func (k *Kernel) netEvents(w *netNS) {
+	s := w.Stack
 	for {
 		select {
 		case <-s.Done():
@@ -111,6 +121,9 @@ func (k *Kernel) netEvents(s *knet.Stack) {
 		case <-s.Changed():
 		}
 		k.mu.Lock()
+		for _, e := range w.News6() {
+			w.nlEvent6(e)
+		}
 		k.anyChangedLocked()
 		k.mu.Unlock()
 	}
@@ -1109,6 +1122,23 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 			return sockErrno(s.tcp.SetV6Only(v != 0))
 		}
 		return sockErrno(s.udp.SetV6Only(v != 0))
+	case s.udp != nil && (level == ipprotoIP && name == ipMTUDiscover || level == ipprotoIPv6 && s.family == afInet6 && (name == ipv6MTUDiscover || name == ipv6Dontfrag)):
+		v, e := ival()
+		if e != 0 {
+			return e
+		}
+		if name == ipv6Dontfrag {
+			s.dontfrag = v != 0
+			s.udp.Set(func(c *knet.UDPConn) { c.Whole = s.dontfrag || c.Probe || s.discover == 3 })
+			return 0
+		}
+		if v < 0 || v > 5 { // DONT, WANT, DO, PROBE, INTERFACE, OMIT
+			return -EINVAL
+		}
+		s.discover = uint8(v) + 1
+		s.udp.Set(func(c *knet.UDPConn) { // (4 and 5: routers may cut it, whatever they say of the way)
+			c.Whole, c.Probe, c.NoDF = s.dontfrag || v >= 2 && v <= 4, v == 3 || v == 4, v == 0 || v >= 4
+		})
 	case level == ipprotoIP && s.family == afInet && s.ops == nil:
 		// IP_TOS, IP_TTL...: accepted without effect
 	default:
@@ -1261,6 +1291,24 @@ func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64)
 		out = i32(b2i(s.tcp.NoDelay))
 	case level == ipprotoTCP && name == tcpCork && s.tcp != nil:
 		out = i32(b2i(s.tcp.Corked()))
+	case s.udp != nil && (level == ipprotoIP && name == ipMTUDiscover || level == ipprotoIPv6 && s.family == afInet6 && name == ipv6MTUDiscover):
+		out = i32(1) // IP_PMTUDISC_WANT
+		if s.discover != 0 {
+			out = i32(int(s.discover) - 1)
+		}
+	case s.udp != nil && level == ipprotoIPv6 && s.family == afInet6 && name == ipv6Dontfrag:
+		out = i32(b2i(s.dontfrag))
+	case (s.udp != nil || s.tcp != nil) && s.ops == nil && (level == ipprotoIP && name == ipMTU || level == ipprotoIPv6 && s.family == afInet6 && name == ipv6MTU):
+		n, ok := 0, false
+		if s.tcp != nil {
+			n, ok = s.tcp.PathMTU()
+		} else {
+			n, ok = s.udp.PathMTU()
+		}
+		if !ok {
+			return -ENOTCONN
+		}
+		out = i32(n)
 	case level == ipprotoIPv6 && name == ipv6V6only && s.family == afInet6 && s.ops == nil:
 		on := s.udp != nil && s.udp.V6Only
 		if s.tcp != nil {

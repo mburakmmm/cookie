@@ -290,9 +290,12 @@ func (k *Kernel) sysSysinfo(t *Thread, buf uint64) int64 {
 	s := shim.Snapshot()
 	b := make([]byte, 112)
 	put64(b[0:], uint64(time.Since(bootTime)/time.Second))
-	put64(b[32:], s.FramesTotal*pageSize)                    // totalram
-	put64(b[40:], (s.FramesTotal-s.FramesUsed)*pageSize)     // freeram
-	put64(b[48:], uint64(k.fs.used))                         // sharedram: tmpfs data
+	put64(b[32:], s.FramesTotal*pageSize)                // totalram
+	put64(b[40:], (s.FramesTotal-s.FramesUsed)*pageSize) // freeram
+	put64(b[48:], uint64(k.fs.used))                     // sharedram: tmpfs data
+	total, free := k.sw.total()
+	put64(b[64:], total*pageSize)
+	put64(b[72:], free*pageSize)
 	b[80], b[81] = byte(len(k.procs)), byte(len(k.procs)>>8) // procs (u16)
 	put32(b[104:], 1)                                        // mem_unit
 	if k.copyOutLocked(t.p, buf, b) != nil {
@@ -450,6 +453,7 @@ func (k *Kernel) sysMremap(t *Thread, old, oldSize, newSize uint64, flags int, n
 		m.carve(dst, dst+nn)
 		return -ENOMEM
 	}
+	m.moveSwap(a, dst, min(on, nn))
 	m.carve(a, a+on)
 	return int64(dst)
 }

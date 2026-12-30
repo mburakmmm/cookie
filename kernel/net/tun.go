@@ -136,8 +136,8 @@ func (s *Stack) lookup(dst IP, w Way, table uint32) (p path, n int, err error) {
 					try(x.plen, 256, path{hop: dst})
 				}
 			}
-			if v.router != Any6 {
-				try(0, 1024, path{hop: v.router})
+			if len(v.routers) > 0 {
+				try(0, 1024, path{hop: v.router(time.Now())})
 			}
 		}
 	}
@@ -242,18 +242,25 @@ func maskBits(m IP) (n int) {
 func (s *Stack) from(dev int) bool { return dev == 0 || s.in == dev || s.in == IfLo }
 
 // mtuTo is the longest packet that goes to dst.
-func (s *Stack) mtuTo(dst IP, w Way) int {
+func (s *Stack) mtuTo(dst IP, w Way) int { return s.wayMTU(dst, w, true) }
+
+// wayMTU: told says whether what routers said counts.
+func (s *Stack) wayMTU(dst IP, w Way, told bool) int {
 	if s.local(dst) {
 		return 65535
 	}
+	most := mtu
 	p, e := s.route(dst, w)
 	switch {
 	case e == nil && p.tun != nil:
-		return p.tun.mtu
+		most = p.tun.mtu
 	case !dst.Is4():
-		return s.v6.linkMTU
+		most = s.v6.linkMTU
 	}
-	return mtu
+	if x := s.exception(dst); told && x != nil && x.mtu > 0 {
+		most = min(most, x.mtu)
+	}
+	return most
 }
 
 // localTun: a is an address of a Tun that is up.

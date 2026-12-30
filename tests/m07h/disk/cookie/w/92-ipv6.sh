@@ -75,3 +75,19 @@ def conn(fam, a):
 print("v6only listener, IPv4 connect:", err(lambda: conn(socket.AF_INET, ('127.0.0.1', 7072))))
 print("v6only listener, ::1 connect:", err(lambda: conn(socket.AF_INET6, ('::1', 7072))))
 P
+# Addresses that are given, and IPv6 switched off and on again.
+lft() { sed -E 's/(valid|preferred)_lft [0-9]+sec/\1_lft Nsec/g; s/^/  /'; }
+ip -6 addr add fd12::1/64 dev eth0; echo "add: $?"
+ip -6 addr add fd12::1/64 dev eth0 2>&1; echo "again: $?"
+for i in $(seq 1 50); do ip -6 addr show dev eth0 | grep -q tentative || break; sleep 0.1; done
+ip -6 addr show dev eth0 | grep -A1 fd12 | lft
+ping -6 -c 1 -W 2 fd12::1 | grep -o '1 packets received'
+ip -6 addr del fd12::1/64 dev eth0; echo "del: $?"
+ip -6 addr del fd12::1/64 dev eth0 2>&1; echo "again: $?"
+c=/proc/sys/net/ipv6/conf/eth0
+echo 1 > $c/disable_ipv6; echo "off: $(grep -c eth0 /proc/net/if_inet6) $(ip -6 route show dev eth0 | wc -l)"
+ip -6 addr add fd12::3/64 dev eth0 2>&1; echo "add while off: $?"
+echo 2001:db8::77 > $c/stable_secret; echo "mode $(cat $c/addr_gen_mode)"
+echo 0 > $c/disable_ipv6
+for i in $(seq 1 100); do grep -q '^fec0.* 00 *eth0$' /proc/net/if_inet6 && break; sleep 0.1; done
+echo "on: $(grep -c '^fec0' /proc/net/if_inet6) $(grep -c '^fe80' /proc/net/if_inet6), made from the hardware address: $(grep -c fffe /proc/net/if_inet6)"

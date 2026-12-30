@@ -52,7 +52,7 @@ Unsupported syscall → `-ENOSYS` (raw ABI). Unsupported flags/features için re
 **Yalıtım (M11, 2026-12-29).** Ad alanları, cgroup v2, seccomp, Landlock, bağlama arayüzü ve `mqueue` 6.12 ile satır satır karşılaştırılır ([docs/m11/REPORT.md](docs/m11/REPORT.md)). Olmayanlar ve sapmalar:
 
 - **Çağrılar (`ENOSYS`):** `ptrace`, `bpf`, `io_uring`, `keyctl`, `rseq`, `statmount`, `listmount`, System V IPC, `fanotify`.
-- **cgroup v2:** yalnız `cpu`, `memory`, `pids`. `io`, `cpuset`, takas, PSI yoktur; iş parçacığı düzeyinde gruplar `EOPNOTSUPP`. `memory.stat` yalnız anon, file, shmem sayar.
+- **cgroup v2:** yalnız `cpu`, `memory`, `pids`. `io`, `cpuset`, PSI yoktur; takas `memory.swap.{current,max,high,events}` ile sayılır ve sınırlanır (`high` yavaşlatmaz, yalnız saklanır), `zswap` dosyaları yoktur; iş parçacığı düzeyinde gruplar `EOPNOTSUPP`. `memory.stat` yalnız anon, file, shmem sayar.
 - **Ad alanları:** zaman ad alanı yoktur. `veth`, köprü ve ağ kartını başka ad alanına taşıma yoktur. Çok iş parçacıklı süreçte `unshare(CLONE_FILES)` `EINVAL`. Ad alanı sayısının sınırları (`/proc/sys/user/max_*_namespaces`) her kullanıcı ad alanında ve kullanıcı başına sayılır; inotify sınırları kullanıcı ad alanı başına değildir. İlk sürecin grup ve oturum numarası 1'dir (Linux'ta 0).
 - **Yetkiler:** dosya yetkileri yoktur (xattr yok).
 - **seccomp:** strict kip x86'da TSC'yi kapatmaz.
@@ -70,7 +70,15 @@ Unsupported syscall → `-ENOSYS` (raw ABI). Unsupported flags/features için re
 - **Kurallar:** hizmet türü, port, protokol, kullanıcı aralığı, `goto` ve bölge (`realms`) `EOPNOTSUPP`. Yerel tablonun 0 numaralı kuralı silinemez, yerel tablo değiştirilemez.
 - **Yollar:** `ip route get`, çok yollu yönlendirme ve yol başına MTU yoktur.
 - **Paket süzme:** nftables ve iptables yoktur. Tailscale bu yüzden `--netfilter-mode=off` ile çalıştırılır; Cookie paketleri arayüzler arasında iletmez (yönlendirici değildir).
-- **IPv6:** kapatılamaz; `disable_ipv6` hep 0 okunur ve yazılamaz.
+- **IPv6:** aşağıdaki bölüme bakın.
+
+**IPv6 ve takas alanı (M18.1, 2026-12-31).** İkisi de 6.12 ile satır satır karşılaştırılır (`scripts/m11.py`, `ip6` ve `swap` bölümleri). Olmayanlar ve sapmalar:
+
+- **IPv6 var:** parçalama ve birleştirme, yol MTU'su, komşu denetimi (NUD), MLDv2, yönlendirici bildirimleri (yol önceliği, ad sunucuları `RTNLGRP_ND_USEROPT` ile), kalıcı özel adresler (`addr_gen_mode`, `stable_secret`), `disable_ipv6`. `/proc/sys/net/ipv6/conf` altında yalnız bu üçü yazılır; öbürleri salt okunur.
+- **IPv6'da olmayanlar:** DHCPv6 (kullanıcı programı işidir; Cookie OS'de yok), programların çok noktaya yayın grupları (`IPV6_JOIN_GROUP`, `IP_ADD_MEMBERSHIP`), geçici adresler (RFC 8981). 1280 baytın altını isteyen "Packet Too Big" iletileri yok sayılır.
+- **Takas:** `swapon`, `swapoff`, `/proc/swaps`; disk, bölüm ya da ext4 dosyası. Yazılan her sayfa şifrelenir ve değişikliğe karşı denetlenir; anahtar her `swapon`'da yenidir, bu yüzden uykuya diskten dönüş (hibernation) yoktur. `SWAP_FLAG_DISCARD` kabul edilir ama bir şey atılmaz.
+- **Takasa gitmeyenler:** paylaşılan bellek ve tmpfs, `fork` sonrası hâlâ paylaşılan sayfalar, `mlock` ile kilitlenenler. Blok boyu 4 KiB olmayan dosya sistemindeki takas dosyası `EINVAL`.
+- **`/proc/vmstat`:** yalnız `nr_free_pages`, `pswpin`, `pswpout`. `/proc/sys/vm/swappiness` 0–200; yalnız dosya önbelleği ile süreç sayfaları arasındaki sırayı değiştirir, Linux'taki oranı vermez.
 
 **Programların dosya sistemleri (M20, 2026-12-30).** `/dev/fuse` (sürüm 7.41) 6.12 ile satır satır karşılaştırılır (`scripts/m11.py`, `fuse` bölümü): bağlama, adlar, okuma ve yazma, izinler, bildirimler, kesilen istekler, biten sunucu, oradan çalıştırılan program. Olmayanlar ve sapmalar:
 

@@ -155,12 +155,27 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		// The parent's other threads may be in the fast fault path: its page
 		// tables and resident count are copied with its mm lock (mmLock).
 		p.mm.mu.Lock()
-		if !shim.ForkMM(mm.id, p.mm.id) {
+		ok := p.mm.settle() && shim.ForkMM(mm.id, p.mm.id)
+		if !ok && swapOn.Load() { // (what was copied so far goes again)
+			p.mm.mu.Unlock()
+			mm.free()
+			k.swapOutLocked(16*swapBatch, nil, false)
+			if mm, err = newAddrSpace(); err != nil {
+				return -EAGAIN
+			}
+			p.mm.mu.Lock()
+			ok = p.mm.settle() && shim.ForkMM(mm.id, p.mm.id)
+		}
+		if !ok {
 			p.mm.mu.Unlock()
 			mm.free()
 			return -ENOMEM
 		}
 		mm.vmas = append([]vma(nil), p.mm.vmas...)
+		for i := range mm.vmas {
+			mm.vmas[i].locked = false // (is not inherited)
+		}
+		p.mm.shareSwap(mm)
 		mm.pagesMapped.Store(p.mm.pagesMapped.Load())
 		p.mm.mu.Unlock()
 		mm.syncShm() // the child's page tables share the parent's shared frames

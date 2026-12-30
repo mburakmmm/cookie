@@ -188,8 +188,7 @@ func (k *Kernel) sysGetcpu(t *Thread, cpuVA, nodeVA uint64) int64 {
 	return 0
 }
 
-// mlock: memory is never swapped here, so a locked page is one that is
-// present; locking brings the pages in.
+// mlock brings the pages in, and they stay (vma.locked: swap.go).
 func (k *Kernel) sysMlock(t *Thread, addr, length uint64, lock bool) int64 {
 	m, a := t.p.mm, pageDown(uintptr(addr))
 	end, ok := pageUp(uintptr(addr) + uintptr(length))
@@ -203,7 +202,7 @@ func (k *Kernel) sysMlock(t *Thread, addr, length uint64, lock bool) int64 {
 		}
 		p = m.vmas[i].end
 	}
-	if lock {
+	if m.lock(a, end, lock); lock {
 		return k.populate(m, a, end)
 	}
 	return 0
@@ -229,6 +228,9 @@ func (k *Kernel) sysMlockall(t *Thread, flags int) int64 {
 	m := t.p.mm
 	if flags&2 != 0 { // MCL_FUTURE
 		m.lockFuture = true
+	}
+	if flags&1 != 0 {
+		m.lock(0, userLimit, true)
 	}
 	if flags&1 != 0 && flags&4 == 0 {
 		for _, v := range append([]vma(nil), m.vmas...) {

@@ -89,6 +89,7 @@ type TCPConn struct {
 	taken       int    // read since that last grew
 	smax        int    // the buffer for data to send; 0: tcpBuf
 	edge        uint32 // the end of the window that the peer knows
+	near        *neigh // where the last segment went
 	owes        int    // segments without an acknowledgement (Begin)
 	blocked     bool   // the link's queue was nearly full
 	sack        bool   // the peer wants to know what of ooo is there (RFC 2018)
@@ -768,6 +769,22 @@ func (c *TCPConn) retransmitFirst() {
 	}
 }
 
+// PathMTU is the longest packet to the peer (IP_MTU).
+func (c *TCPConn) PathMTU() (int, bool) {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return c.s.mtuTo(c.remote.IP, c.Way), !c.remote.IP.IsZero() && c.state != stListen
+}
+
+// tcpGone: a packet of ours, which began with h, did not get through. Only a
+// connection that is being made ends of that, as on Linux.
+func (s *Stack) tcpGone(src, dst IP, h []byte, e error) {
+	c := s.tcp[tcpKey{src, binary.BigEndian.Uint16(h), dst, binary.BigEndian.Uint16(h[2:])}]
+	if c != nil && c.state == stSynSent && binary.BigEndian.Uint32(h[4:]) == c.iss {
+		c.fail(e)
+	}
+}
+
 func (s *Stack) tcpInput(src, dst IP, b []byte) {
 	if len(b) < 20 {
 		return
@@ -952,6 +969,9 @@ func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data
 		}
 		if acked > c.sbuf.len() {
 			acked = c.sbuf.len()
+		}
+		if c.near != nil {
+			c.near.confirm(reachTime) // what we sent arrived: the neighbor is there
 		}
 		c.sbuf.drop(acked)
 		c.sndUna = ack

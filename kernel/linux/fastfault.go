@@ -66,6 +66,7 @@ func (k *Kernel) fastFault(t *Thread) bool {
 	ok = !m.freed && m.faultAnon(uintptr(addr), write, exec)
 	m.mu.Unlock()
 	if ok {
+		swapWake()
 		fastFaults.Add(1)
 		fastFaultNs.Add(uint64(time.Since(t0)))
 	}
@@ -94,6 +95,11 @@ func (m *addrSpace) faultAnon(va uintptr, write, exec bool) bool {
 	at, n := anonAround(v, pageDown(va))
 	if m.maxPages != 0 && m.pagesMapped.Load()+uint64(n) > m.maxPages {
 		at, n = pageDown(va), 1 // the quota is nearly used up: only what was asked for
+	}
+	if m.swap.has(at, n) {
+		if at, n = pageDown(va), 1; m.swap.get(at) != 0 {
+			return false // in swap space, or on its way
+		}
 	}
 	mapped, r := shim.MapZero(m.id, pageDown(va), at, n, v.prot)
 	m.pagesMapped.Add(uint64(mapped))

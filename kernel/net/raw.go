@@ -2,12 +2,13 @@ package net
 
 import (
 	"encoding/binary"
+	"slices"
 )
 
 // Raw IP sockets (SOCK_RAW): a RawConn gets a copy of every packet of its
 // protocol that is addressed to this host, before the protocol itself sees
 // it, and sends whole IP payloads (or, with HdrIncl, whole IPv4 packets).
-// Packets are not fragmented, and received fragments are not reassembled.
+// What is longer than its way allows goes in fragments, but for whole packets.
 
 const (
 	rawQueueMax = 212992 // net.core.rmem_default
@@ -138,6 +139,11 @@ func (c *RawConn) Peer() (IP, bool) { c.s.mu.Lock(); defer c.s.mu.Unlock(); retu
 // Local reports the bound address.
 func (c *RawConn) Local() IP { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.local }
 
+// hasRaw: a program takes this protocol itself.
+func (s *Stack) hasRaw(proto byte, v6 bool) bool {
+	return slices.ContainsFunc(s.raw, func(c *RawConn) bool { return c.V6 == v6 && c.proto == proto })
+}
+
 // SendTo sends b to dst (nil: the peer).
 func (c *RawConn) SendTo(b []byte, to *IP) error {
 	s := c.s
@@ -161,8 +167,8 @@ func (c *RawConn) SendTo(b []byte, to *IP) error {
 	} else if c.HdrIncl {
 		hdr = 0
 	}
-	if len(b) > 65535 || hdr != 40 && len(b)+hdr > 65535 || len(b)+hdr > s.mtuTo(dst, c.Way) {
-		return ErrMsgSize // no fragmentation
+	if len(b) > 65535 || hdr != 40 && len(b)+hdr > 65535 || c.HdrIncl && len(b) > s.mtuTo(dst, c.Way) {
+		return ErrMsgSize
 	}
 	src, e := s.srcFor(dst, c.Way)
 	if e != nil {

@@ -1,5 +1,5 @@
 // Package net is Cookie's network stack (M06, ADR-0007; IPv6 M07R):
-// Ethernet, ARP, IPv4 and IPv6 (no fragmentation), ICMP and ICMPv6 echo,
+// Ethernet, ARP, IPv4 and IPv6, ICMP and ICMPv6 echo,
 // IPv6 neighbor discovery and stateless autoconfiguration, UDP and TCP
 // over both, plus loopback. It
 // is ordinary Go with one mutex; the Linux socket layer (kernel/linux)
@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math/bits"
+	"math/rand/v2"
 	"sync"
 	"time"
 )
@@ -33,6 +34,8 @@ var (
 	ErrPipe         = errors.New("EPIPE")
 	ErrInval        = errors.New("EINVAL")
 	ErrMsgSize      = errors.New("EMSGSIZE")
+	ErrNoProto      = errors.New("ENOPROTOOPT")
+	ErrNoBufs       = errors.New("ENOBUFS")
 	ErrAlready      = errors.New("EALREADY")
 )
 
@@ -70,7 +73,7 @@ type Stack struct {
 	up      bool
 	off     bool // no carrier
 	loUp    bool
-	arp     map[IP][6]byte
+	arp     neighbors
 	arpWait map[IP]*arpPending
 	udp     map[uint16][]*UDPConn
 	tcp     map[tcpKey]*TCPConn
@@ -88,6 +91,10 @@ type Stack struct {
 	changed chan struct{}
 	done    chan struct{}
 	v6      v6state // IPv6 addresses, neighbors, router (ipv6.go)
+
+	frags    map[fragKey]*frags // frag.go
+	fragUsed int
+	exc      map[IP]*exception // neigh.go
 
 	tuns     []*Tun // tun.go
 	rules    []Rule // nil: the usual ones
@@ -120,7 +127,7 @@ type arpPending struct {
 
 // New creates a stack on link (nil: loopback only).
 func New(link Link, mac [6]byte) *Stack {
-	s := &Stack{link: link, MAC: mac, arp: map[IP][6]byte{}, arpWait: map[IP]*arpPending{},
+	s := &Stack{link: link, MAC: mac, arp: neighbors{}, arpWait: map[IP]*arpPending{}, frags: map[fragKey]*frags{}, exc: map[IP]*exception{},
 		udp: map[uint16][]*UDPConn{}, tcp: map[tcpKey]*TCPConn{}, listen: map[uint16][]*TCPConn{}, binds: map[uint16][]*TCPConn{},
 		changed: make(chan struct{}, 1), done: make(chan struct{}), nextEph: ephemeralLo}
 	s.v6.init()
@@ -168,12 +175,20 @@ func (s *Stack) SetLink(link Link, mac [6]byte) {
 	defer s.unlock()
 	s.setUpLocked(false)
 	s.ip, s.mask, s.gw = Any4, Any4, Any4
-	s.arp, s.arpWait = map[IP][6]byte{}, map[IP]*arpPending{}
+	s.arp, s.arpWait, s.exc = neighbors{}, map[IP]*arpPending{}, map[IP]*exception{}
 	s.link, s.MAC, s.off = link, mac, false
 }
 
 // SetCarrier says whether the cable is plugged in: without it nothing is sent.
-func (s *Stack) SetCarrier(on bool) { s.mu.Lock(); s.off = !on; s.mu.Unlock() }
+// When it is again, IPv6 begins anew.
+func (s *Stack) SetCarrier(on bool) {
+	s.mu.Lock()
+	defer s.unlock()
+	was := s.off
+	if s.off = !on; was && on {
+		s.another()
+	}
+}
 
 // Carrier: the cable is plugged in.
 func (s *Stack) Carrier() bool { s.mu.Lock(); defer s.mu.Unlock(); return !s.off }
@@ -291,7 +306,7 @@ func (s *Stack) Input(frame []byte) {
 	}
 	switch binary.BigEndian.Uint16(frame[12:]) {
 	case ethARP:
-		s.arpInput(frame[14:])
+		s.arpInput(frame[14:], frame[:6])
 	case ethIPv4:
 		s.ipInput(append([]byte(nil), frame[14:]...))
 	case ethIPv6:
@@ -327,7 +342,7 @@ func isBroadcast(m []byte) bool {
 	return m[0] == 0xff && m[1] == 0xff && m[2] == 0xff && m[3] == 0xff && m[4] == 0xff && m[5] == 0xff
 }
 
-func (s *Stack) arpInput(p []byte) {
+func (s *Stack) arpInput(p, mac []byte) {
 	if len(p) < 28 || binary.BigEndian.Uint16(p[0:]) != 1 || binary.BigEndian.Uint16(p[2:]) != ethIPv4 || p[4] != 6 || p[5] != 4 {
 		return
 	}
@@ -339,7 +354,10 @@ func (s *Stack) arpInput(p []byte) {
 		return
 	}
 	if !sip.IsZero() {
-		s.arp[sip] = smac
+		// Who asks for others is not noted, or one stranger could fill the table.
+		if s.arp[sip] != nil || s.arpWait[sip] != nil || tip == s.ip {
+			s.arp.set(sip, smac, op == 2 && tip == s.ip && [6]byte(mac) == s.MAC, reachTime)
+		}
 		if w := s.arpWait[sip]; w != nil {
 			delete(s.arpWait, sip)
 			for _, f := range w.frames {
@@ -416,19 +434,7 @@ func (s *Stack) End() {
 	s.ackDue = s.ackDue[:0]
 }
 
-func (s *Stack) arpRequest(ip IP) {
-	r := make([]byte, 28)
-	binary.BigEndian.PutUint16(r[0:], 1)
-	binary.BigEndian.PutUint16(r[2:], ethIPv4)
-	r[4], r[5] = 6, 4
-	binary.BigEndian.PutUint16(r[6:], 1)
-	ours, target := s.ip.As4(), ip.As4()
-	copy(r[8:], s.MAC[:])
-	copy(r[14:], ours[:])
-	copy(r[24:], target[:])
-	s.Stats.ARPRequests++
-	s.sendEth([6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, ethARP, r)
-}
+func (s *Stack) arpRequest(ip IP) { s.arpTo(ip, [6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}) }
 
 // ipOutput sends an IPv4 or IPv6 packet (header built here); conn is told
 // when the next hop cannot be resolved.
@@ -436,12 +442,24 @@ func (s *Stack) ipOutput(src, dst IP, proto byte, payload []byte, conn *TCPConn,
 	if !dst.Is4() {
 		return s.ip6Output(src, dst, proto, payload, conn, 0, w)
 	}
-	return s.ip4Send(ip4Packet(src, dst, proto, 64, 0, payload), dst, conn, w)
+	p := ip4Packet(src, dst, proto, 64, 0, payload)
+	if w.NoDF {
+		mayCut(p)
+	}
+	return s.ip4Send(p, dst, conn, w)
 }
 
 // ip4Reply answers an ICMP message with its own type of service.
 func (s *Stack) ip4Reply(src, dst IP, tos byte, m []byte) {
-	s.ip4Send(ip4Packet(src, dst, protoICMP, 64, tos, m), dst, nil, Way{})
+	s.ip4Send(mayCut(ip4Packet(src, dst, protoICMP, 64, tos, m)), dst, nil, Way{})
+}
+
+// mayCut lets routers cut the packet, which then has a number.
+func mayCut(p []byte) []byte {
+	binary.BigEndian.PutUint16(p[4:], uint16(rand.Uint32()))
+	p[6], p[7], p[10], p[11] = 0, 0, 0, 0
+	binary.BigEndian.PutUint16(p[10:], checksum(p[:20], 0))
+	return p
 }
 
 // ip4Packet puts an IPv4 header before payload.
@@ -470,16 +488,37 @@ func (s *Stack) ip4Send(p []byte, dst IP, conn *TCPConn, by Way) error {
 	if e != nil {
 		return e
 	}
+	most := mtu
 	if way.tun != nil {
-		return way.tun.send(p)
+		most = way.tun.mtu
+	}
+	if x := s.exception(dst); x != nil && x.mtu > 0 {
+		most = min(most, x.mtu)
+	}
+	l := [][]byte{p}
+	if len(p) > most && p[0] == 0x45 {
+		l = split4(p, most)
+	}
+	if way.tun != nil {
+		for _, p := range l {
+			e = errors.Join(e, way.tun.send(p))
+		}
+		return e
 	}
 	hop := way.hop
 	if dst == bcast4 || dst.u32() == s.ip.u32()|^s.mask.u32() {
-		s.sendEth([6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, ethIPv4, p)
+		for _, p := range l {
+			s.sendEth([6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, ethIPv4, p)
+		}
 		return nil
 	}
-	if mac, ok := s.arp[hop]; ok {
-		s.sendEth(mac, ethIPv4, p)
+	if n := s.arp.out(hop); n != nil {
+		if conn != nil {
+			conn.near = n
+		}
+		for _, p := range l {
+			s.sendEth(n.mac, ethIPv4, p)
+		}
 		return nil
 	}
 	w := s.arpWait[hop]
@@ -489,8 +528,8 @@ func (s *Stack) ip4Send(p []byte, dst IP, conn *TCPConn, by Way) error {
 		s.arpRequest(hop)
 		w.tries = 1
 	}
-	if len(w.frames) < 16 {
-		w.frames = append(w.frames, p)
+	for _, p := range l {
+		w.wait(p, nil)
 	}
 	if conn != nil {
 		w.conns = append(w.conns, conn)
@@ -513,13 +552,15 @@ func (s *Stack) ipInput(p []byte) {
 		s.Stats.BadChecksum++
 		return
 	}
-	if fo := binary.BigEndian.Uint16(p[6:]); fo&0x3fff != 0 { // MF or offset: fragments are not reassembled
-		s.Stats.RxDropped++
-		return
-	}
 	src, dst := From4(p[12:16]), From4(p[16:20])
 	if !s.local(dst) && dst != bcast4 {
 		return
+	}
+	if fo := binary.BigEndian.Uint16(p[6:]); fo&0x3fff != 0 { // more, or not the first
+		if p = s.frag4(p, ihl, total); p == nil {
+			return
+		}
+		ihl, total = int(p[0]&15)*4, len(p)
 	}
 	body := p[ihl:total]
 	if len(s.raw) > 0 {
@@ -532,6 +573,10 @@ func (s *Stack) ipInput(p []byte) {
 		s.udpInput(src, dst, body, p[:total])
 	case protoTCP:
 		s.tcpInput(src, dst, body)
+	default:
+		if dst != bcast4 && !s.hasRaw(p[9], false) {
+			s.complain(src, dst, p[:total], 3, 2, 0) // protocol unreachable
+		}
 	}
 }
 
@@ -539,9 +584,19 @@ func (s *Stack) icmpInput(src, dst IP, tos byte, b []byte) {
 	if len(b) < 8 || checksum(b, 0) != 0 {
 		return
 	}
-	if b[0] == 3 && b[1] == 3 && len(b) >= 36 && b[8]>>4 == 4 && b[17] == protoUDP { // port unreachable
-		if h := 8 + int(b[8]&15)*4; h >= 28 && len(b) >= h+8 {
-			s.portGone(From4(b[20:24]), From4(b[24:28]), binary.BigEndian.Uint16(b[h:]), binary.BigEndian.Uint16(b[h+2:]))
+	if h := 8 + int(b[min(8, len(b)-1)]&15)*4; b[0] == 3 && len(b) >= 36 && b[8]>>4 == 4 && h >= 28 && len(b) >= h+8 {
+		from, to := From4(b[20:24]), From4(b[24:28])
+		switch {
+		case b[1] == 4: // too long to be sent on (RFC 1191; 0: an old router that does not say how long)
+			s.tooBig(from, to, b[17], b[h:], int(binary.BigEndian.Uint16(b[6:])))
+		case b[17] == protoTCP:
+			e := map[byte]error{0: ErrNetUnreach, 2: ErrNoProto, 3: ErrConnRefused, 6: ErrNetUnreach, 9: ErrNetUnreach, 11: ErrNetUnreach}[b[1]]
+			if e == nil {
+				e = ErrHostUnreach
+			}
+			s.tcpGone(from, to, b[h:], e)
+		case b[1] == 3 && b[17] == protoUDP:
+			s.portGone(from, to, binary.BigEndian.Uint16(b[h:]), binary.BigEndian.Uint16(b[h+2:]))
 		}
 	}
 	if b[0] == 8 && dst != bcast4 { // echo request -> reply (none to a broadcast, as Linux)
@@ -592,6 +647,8 @@ func (s *Stack) timers() {
 			w.tries++
 			s.arpRequest(ip)
 		}
+		s.arp.tick(now, arpRetry, s.arpAsk, func(IP) {})
+		s.oldFrags(now)
 		s.v6.tick(s, now)
 		for _, c := range s.tcp {
 			c.tick(now)

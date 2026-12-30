@@ -612,6 +612,7 @@ func (k *Kernel) fault(t *Thread) {
 		k.forceSignalLocked(t, sigSEGV, segvAccerr, addr, "permission fault")
 	default:
 		if !present {
+			k.swapInAhead(t.p.mm, uintptr(addr))
 			k.prefetchFaultLocked(t.p.mm, uintptr(addr)) // file pages: the disk read without k.mu (pageio.go)
 		}
 		var sig, code int

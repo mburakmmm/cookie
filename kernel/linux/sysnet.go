@@ -2,7 +2,10 @@ package linux
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
+	"strconv"
+	"strings"
 
 	knet "cookie/kernel/net"
 )
@@ -206,8 +209,33 @@ func procNetDev(k *Kernel, p *Process) string {
 
 // sysctlIPv6 is /proc/sys/net/ipv6: conf has a directory for each interface
 // that IPv6 is on, and it is on wherever its packets of 1280 bytes fit.
+// "default" is what TUN interfaces begin with, and its secret the card's
+// while that has none of its own; "all" sets every one.
 func (k *Kernel) sysctlIPv6() *inode {
-	no := func() *inode { return k.dynFile(func(*Kernel, *Process) string { return "0\n" }, 0444) }
+	num := func(n int) *inode {
+		return k.dynFile(func(*Kernel, *Process) string { return fmt.Sprintln(n) }, 0444)
+	}
+	set := func(get func(w *netNS) int, put func(w *netNS, n int) int64) *inode {
+		return k.sysctl(func(k *Kernel, p *Process) string { return fmt.Sprintln(get(p.netw(k))) }, func(k *Kernel, t *Thread, b []byte) int64 {
+			n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+			if err != nil {
+				return -EINVAL
+			}
+			if e := put(t.netw(k), n); e != 0 {
+				return e
+			}
+			return int64(len(b))
+		})
+	}
+	card := func(w *netNS) knet.Conf6 { c, _, _ := w.Conf6(); return c }
+	mode := func(w *netNS, n int) { // eth0's
+		w.SetConf6(func(c *knet.Conf6) {
+			if n == knet.GenRandom && !w.own6 {
+				c.Secret, w.own6 = knet.Any6, true // made by chance
+			}
+			c.GenMode = n
+		})
+	}
 	list := func(k *Kernel, p *Process) []string {
 		w := p.netw(k)
 		l := []string{"all", "default", "lo"}
@@ -226,7 +254,90 @@ func (k *Kernel) sysctlIPv6() *inode {
 		if !slices.Contains(list(k, p), name) {
 			return nil
 		}
-		return k.staticDir(map[string]*inode{"disable_ipv6": no(), "disable_policy": no()}) // (of IPsec, which there is none of)
+		w := p.netw(k)
+		_, hop, mtu := w.Conf6()
+		l := map[string]*inode{"disable_policy": num(0), "forwarding": num(0), "use_tempaddr": num(0), "accept_ra": num(1), "autoconf": num(1), // (the policy is IPsec's, which there is none of)
+			"hop_limit": num(64), "mtu": num(knet.MinMTU6)}
+		for _, d := range w.tuns {
+			if d.name == name {
+				l["mtu"], l["addr_gen_mode"] = num(d.State().MTU), num(knet.GenRandom)
+				l["disable_ipv6"] = set(func(*netNS) int { return b2i(d.off6) }, func(_ *netNS, n int) int64 { d.setOff6(n != 0); return 0 })
+				return k.staticDir(l)
+			}
+		}
+		switch name {
+		case "all":
+			l["disable_ipv6"] = set(func(w *netNS) int { return b2i(w.all6) }, func(w *netNS, n int) int64 {
+				w.all6, w.def6.Off = n != 0, n != 0
+				w.SetConf6(func(c *knet.Conf6) { c.Off, c.LoOff = n != 0, n != 0 })
+				for _, d := range w.tuns {
+					d.setOff6(n != 0)
+				}
+				return 0
+			})
+			return k.staticDir(l)
+		case "lo":
+			l["mtu"] = num(65536)
+			l["disable_ipv6"] = set(func(w *netNS) int { return b2i(card(w).LoOff) }, func(w *netNS, n int) int64 {
+				w.SetConf6(func(c *knet.Conf6) { c.LoOff = n != 0 })
+				return 0
+			})
+			return k.staticDir(l)
+		case "eth0":
+			l["hop_limit"], l["mtu"] = num(hop), num(mtu)
+			l["disable_ipv6"] = set(func(w *netNS) int { return b2i(card(w).Off) }, func(w *netNS, n int) int64 {
+				w.SetConf6(func(c *knet.Conf6) { c.Off = n != 0 })
+				return 0
+			})
+			l["addr_gen_mode"] = set(func(w *netNS) int { return card(w).GenMode }, func(w *netNS, n int) int64 {
+				if n < 0 || n > knet.GenRandom || n == knet.GenStable && !w.own6 && w.def6.Secret.IsZero() {
+					return -EINVAL
+				}
+				mode(w, n)
+				return 0
+			})
+		case "default":
+			l["disable_ipv6"] = set(func(w *netNS) int { return b2i(w.def6.Off) }, func(w *netNS, n int) int64 { w.def6.Off = n != 0; return 0 })
+			l["addr_gen_mode"] = set(func(w *netNS) int { return w.def6.GenMode }, func(w *netNS, n int) int64 {
+				if n < 0 || n > knet.GenRandom {
+					return -EINVAL
+				}
+				w.def6.GenMode = n
+				return 0
+			})
+		}
+		l["stable_secret"] = k.sysctl(func(k *Kernel, p *Process) string {
+			w := p.netw(k)
+			x := w.def6.Secret
+			if name == "eth0" {
+				if x = card(w).Secret; !w.own6 {
+					x = knet.Any6
+				}
+			}
+			if x.IsZero() {
+				return sysIO // none was given
+			}
+			return netip.AddrFrom16(x.As16()).StringExpanded() + "\n"
+		}, func(k *Kernel, t *Thread, b []byte) int64 {
+			a, err := netip.ParseAddr(strings.TrimSpace(string(b)))
+			if err != nil || !a.Is6() || a.Zone() != "" || a.IsUnspecified() {
+				return -EIO // (as Linux says it)
+			}
+			x, w := a.As16(), t.netw(k)
+			if name == "eth0" {
+				w.own6 = true
+			} else {
+				w.def6.Secret = knet.From16(x[:])
+			}
+			w.SetConf6(func(c *knet.Conf6) {
+				if c.GenMode = knet.GenStable; name == "eth0" || !w.own6 {
+					c.Secret = knet.From16(x[:])
+				}
+			})
+			return int64(len(b))
+		})
+		l["stable_secret"].mode = sIFREG | 0600
+		return k.staticDir(l)
 	}}
 	return k.staticDir(map[string]*inode{"conf": conf})
 }

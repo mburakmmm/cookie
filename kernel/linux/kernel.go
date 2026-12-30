@@ -102,6 +102,7 @@ type Kernel struct {
 	scLogged    int
 	reader      *nsSet          // the namespaces of who opened the file that is generated now
 	charge      int             // the group that files read now are charged to
+	sw          swapper         // swap space (swap.go)
 	pc          pageCache       // ext2 page-cache reclaim (pagecache.go)
 	mountAt     map[mkey]*mount // top mount attached at (parent mount, point)
 	blocks      []*blockDev     // disks and their partitions, by registration (gpt.go)
@@ -165,7 +166,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 	k.console = newTTY(k, console)
 	k.net = &netNS{k: k, Stack: knet.New(nil, [6]byte{}), abstract: map[string]*unixSock{}} // loopback only; AddNIC gives it a card
 	k.unixBound = map[*inode]*unixSock{}
-	go k.netEvents(k.net.Stack)
+	go k.netEvents(k.net)
 	go k.dispatch()
 	go k.readInput(k.stdin)
 	k.wbEvery, k.wbSet = defaultWriteback, make(chan int, 1)

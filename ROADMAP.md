@@ -309,9 +309,11 @@ Cookie ID ile kaydedilen cihazlar arasında uçtan uca şifreli ağ. `copkg` ile
 
 Sıra: belleğin tamamı; donma bekçisi ve sıcaklık; disk günlüğü; kamera, dahili mikrofon, HDMI sesi; IPv6 ve swap; Cookie Connect ile dosya paylaşımı; ekran kartı araştırması; saatle uyanan uyku denemesi. Kanıt: [docs/m18.1/REPORT.md](docs/m18.1/REPORT.md).
 
+- **Durum (2026-12-31):** ilk beş madde bitti; HDMI sesi yapılmadı, ekran kartı planına bağlandı. Yapılmayan ve denenmeyenler raporda.
+
 ## M19+ — Seçilebilir ileri kapsam
 
-ext4 journal/crash consistency, swap, IPv6, advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics compatibility, netlink coverage, secure boot, additional drivers. Her biri ayrı ADR, workload, risks ve gate; eklemeleri otomatik tamamlanmış sayma. Linux proprietary kernel modules veya physical Mac support bu planın implicit hedefi değildir.
+advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics compatibility, netlink coverage, secure boot, additional drivers. Her biri ayrı ADR, workload, risks ve gate; eklemeleri otomatik tamamlanmış sayma. Linux proprietary kernel modules veya physical Mac support bu planın implicit hedefi değildir.
 
 ## M20 — Flatpak ve birleşik mağaza (proje sahibi kararı, 2026-12-29)
 

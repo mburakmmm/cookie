@@ -44,6 +44,7 @@ type vma struct {
 	shared     bool    // MAP_SHARED file mapping (page-cache frames)
 	shm        *shmObj // MAP_SHARED|MAP_ANONYMOUS: the shared frames (off: offset in it)
 	mayWrite   bool    // the file was open for writing (mprotect PROT_WRITE)
+	locked     bool    // mlock: its pages stay in memory
 	mnt        *mount  // the mount a shared mapping's file was opened through
 }
 
@@ -79,6 +80,7 @@ type addrSpace struct {
 	lay              layout           // randomized placement (aslr.go)
 	lockFuture       bool             // mlockall(MCL_FUTURE)
 	none             bool             // a range became PROT_NONE after use (userCopy)
+	swap             swapTable        // pages in swap space, or on their way (swap.go)
 	membarrier       uint32           // registered membarrier(2) commands (membarrier.go)
 }
 
@@ -98,6 +100,7 @@ func (m *addrSpace) free() {
 			return // still used by a vfork parent or child
 		}
 		m.mu.Lock()
+		m.forget(0, userLimit)
 		m.freed = true
 		shim.FreeMM(m.id)
 		m.vmas = nil
@@ -131,6 +134,7 @@ func (m *addrSpace) rangeFree(start, end uintptr) bool {
 }
 
 func (m *addrSpace) insert(v vma) {
+	v.locked = v.locked || m.lockFuture
 	i := sort.Search(len(m.vmas), func(i int) bool { return m.vmas[i].start >= v.start })
 	m.vmas = append(m.vmas, vma{})
 	copy(m.vmas[i+1:], m.vmas[i:])
@@ -165,6 +169,7 @@ func (m *addrSpace) carve(start, end uintptr) {
 // unmap drops the pages of a range from the page tables and the count.
 func (m *addrSpace) unmap(start, n uintptr) {
 	m.pagesMapped.Add(-shim.Unmap(m.id, start, n))
+	m.forget(start, n)
 }
 
 // findGap returns a free, page-aligned range of n bytes, top-down below top.
@@ -200,6 +205,9 @@ func (m *addrSpace) faultIn(va uintptr, write, exec bool) (sig int, code int) {
 	if write && v.prot&shim.ProtWrite == 0 || exec && v.prot&shim.ProtExec == 0 ||
 		!write && !exec && v.prot&(shim.ProtRead|shim.ProtWrite|shim.ProtExec) == 0 {
 		return sigSEGV, segvAccerr
+	}
+	if h := m.swap.get(pageDown(va)); h != 0 {
+		return m.giveBack(&v, pageDown(va), h)
 	}
 	if write {
 		switch ok, oom := shim.BreakCOW(m.id, va); {
@@ -311,7 +319,7 @@ func (m *addrSpace) mapCached(v vma, va, pa uintptr) (sig, code int) {
 	size := uint64(inodeSize(v.file))
 	for i := range pas {
 		p := at + uintptr(i)*pageSize
-		if i == want || p < v.start || p >= v.end || room <= 1 {
+		if i == want || p < v.start || p >= v.end || room <= 1 || m.swap.get(p) != 0 {
 			continue
 		}
 		fo := v.off + uint64(p-v.start)
@@ -344,7 +352,7 @@ func (m *addrSpace) faultAround(v vma, va uintptr) {
 	lo, hi := max(va&^(win-1), v.start), min(va&^(win-1)+win, v.end)
 	size := uint64(inodeSize(v.file))
 	for p := lo; p < hi; p += pageSize {
-		if p == va {
+		if p == va || m.swap.get(p) != 0 {
 			continue
 		}
 		if m.maxPages != 0 && m.pagesMapped.Load() >= m.maxPages {
@@ -632,7 +640,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 			return -ENOMEM
 		}
 	}
-	nv := vma{start: at, end: at + n, prot: prot, kind: vmaAnon, file: file, off: off, shared: shared, mayWrite: mayWrite}
+	nv := vma{start: at, end: at + n, prot: prot, kind: vmaAnon, file: file, off: off, shared: shared, mayWrite: mayWrite, locked: flags&mapLocked != 0}
 	if e := t.p.fds.fd[int(fd)]; shared && file != nil && e != nil {
 		nv.mnt = e.f.mnt
 	}
@@ -648,7 +656,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 	if nv.shared && nv.mayWrite && file != nil && file.x != nil {
 		file.x.wshared = true // (after insert: settleShared looks for the mapping)
 	}
-	if m.lockFuture && prot != 0 {
+	if (m.lockFuture || nv.locked) && prot != 0 {
 		k.populate(m, at, at+n) // (what is behind the end of the file cannot be, and is no error)
 	}
 	if flags&mapPopulate != 0 && prot != 0 {

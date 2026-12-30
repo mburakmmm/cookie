@@ -26,6 +26,14 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **New:** the built-in digital microphones of AMD notebooks (Renoir, Lucienne, Cezanne) as the
   sound card's microphone, where the firmware says that there are some: driver amdmic 0.1.0,
   acpi 0.1.1.
+- **New:** swap space (`swapon`, `swapoff`, `/proc/swaps`, `vm.swappiness`, `memory.swap.*`
+  of control groups) on a disk, a partition or a file on ext4. What is written there is encrypted
+  with a key that is made at every `swapon`, and checked when it is read. Shared memory, tmpfs and
+  pages that are shared after a fork stay in memory.
+- **New (IPv6):** fragments, path MTU, neighbour unreachability detection, MLDv2, route
+  preferences, name servers announced by routers (netlink), stable private addresses, and
+  `/proc/sys/net/ipv6/conf`. `disable_ipv6` works.
+- **Changed:** ICMP echo requests are sent without "do not fragment", as by Linux.
 
 ## 0.1.13
 

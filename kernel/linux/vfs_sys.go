@@ -783,8 +783,8 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 	if res.covered {
 		return -EBUSY // a mount point (here, through this mount)
 	}
-	if v.cg != nil && !rmdir && !v.isDir() {
-		return -EPERM
+	if v.cg != nil && !rmdir && !v.isDir() || v.x != nil && v.x.swap {
+		return -EPERM // (or a swap file)
 	}
 	if rmdir {
 		if !v.isDir() {
@@ -1024,6 +1024,9 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 	}
 	if dst != nil && !mayDelete(c, n.parent, dst) {
 		return -EACCES
+	}
+	if src.x != nil && src.x.swap || dst != nil && dst.x != nil && dst.x.swap {
+		return -EPERM
 	}
 	if src == dst {
 		return 0

@@ -744,6 +744,11 @@ func (k *Kernel) writersOn(on func(*mount) bool) bool {
 // files.
 func (k *Kernel) mountBusy(m *mount) bool {
 	last := m.ext != nil && k.lastOfFS(m, []*mount{m})
+	for _, a := range &k.sw.areas {
+		if last && a != nil && a.ino != nil && a.ino.x != nil && a.ino.x.fs == m.ext {
+			return true // a swap file
+		}
+	}
 	for _, p := range k.procs {
 		if p.zombie {
 			continue
@@ -977,9 +982,12 @@ func (k *Kernel) procRoot(ns *pidNS, opts *procOpts) *inode {
 			}
 			return fmt.Sprintf("%d/task/%d", ns.local(p.pid), ns.local(p.reader.tid))
 		}),
-		"meminfo":    k.dynFile(procMeminfo, 0444),
-		"cpuinfo":    k.dynFile(procCpuinfo, 0444),
-		"uptime":     k.dynFile(procUptime, 0444),
+		"meminfo": k.dynFile(procMeminfo, 0444),
+		"cpuinfo": k.dynFile(procCpuinfo, 0444),
+		"uptime":  k.dynFile(procUptime, 0444),
+		"vmstat": k.dynFile(func(k *Kernel, _ *Process) string { // (the few that there are)
+			return fmt.Sprintf("nr_free_pages %d\npswpin %d\npswpout %d\n", shim.FreeFrames(), k.sw.in, k.sw.out)
+		}, 0444),
 		"cmdline":    k.dynFile(func(k *Kernel, _ *Process) string { return k.Cmdline + "\n" }, 0444),
 		"loadavg":    k.dynFile(procLoadavg, 0444),
 		"asound":     k.procSound(),
@@ -994,7 +1002,7 @@ func (k *Kernel) procRoot(ns *pidNS, opts *procOpts) *inode {
 			}
 			return s
 		}, 0444),
-		"swaps": k.dynFile(func(*Kernel, *Process) string { return "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n" }, 0444),
+		"swaps": k.dynFile(procSwaps, 0444),
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
 			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tfuse\nnodev\tmqueue\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n\texfat\n"
 		}, 0444),
@@ -1008,7 +1016,8 @@ func (k *Kernel) procRoot(ns *pidNS, opts *procOpts) *inode {
 			"net": k.staticDir(map[string]*inode{"ipv6": k.sysctlIPv6(), "unix": k.staticDir(map[string]*inode{"max_dgram_qlen": k.numFile(&dgramQueue)}),
 				"core": k.staticDir(map[string]*inode{"somaxconn": k.numFile(&somaxconn)})}),
 			// 1: memory is given out on first use and never refused beforehand.
-			"vm": k.staticDir(map[string]*inode{"overcommit_memory": k.dynFile(func(*Kernel, *Process) string { return "1\n" }, 0444),
+			"vm": k.staticDir(map[string]*inode{"swappiness": k.numUpTo(&swappiness, 200),
+				"overcommit_memory":         k.dynFile(func(*Kernel, *Process) string { return "1\n" }, 0444),
 				"dirty_writeback_centisecs": k.sysctl(func(k *Kernel, p *Process) string { return fmt.Sprintln(k.wbEvery) }, setWriteback)}),
 		}),
 		"net": k.staticDir(map[string]*inode{"dev": k.dynFile(procNetDev, 0444), "route": k.dynFile(procNetRoute, 0444),
@@ -1413,13 +1422,13 @@ func procPidStatus(k *Kernel, ns *pidNS, uns *userNS, o *Process, one *Thread) s
 	}
 	return fmt.Sprintf("Name:\t%s\nUmask:\t%04o\nState:\t%s\nTgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t0\n"+
 		"Uid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nFDSize:\t%d\nGroups:\t%s\nNStgid:%s\nNSpid:%s\nNSpgid:%s\nNSsid:%s\n"+
-		"VmSize:\t%8d kB\nVmRSS:\t%8d kB\nThreads:\t%d\nSigPnd:\t%016x\nShdPnd:\t%016x\nSigBlk:\t%016x\nSigIgn:\t%016x\nSigCgt:\t%016x\n"+
+		"VmSize:\t%8d kB\nVmLck:\t%8d kB\nVmRSS:\t%8d kB\nVmSwap:\t%8d kB\nThreads:\t%d\nSigPnd:\t%016x\nShdPnd:\t%016x\nSigBlk:\t%016x\nSigIgn:\t%016x\nSigCgt:\t%016x\n"+
 		"CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\nNoNewPrivs:\t%d\nSeccomp:\t%d\nSeccomp_filters:\t%d\n"+
 		"Cpus_allowed:\t%x\nCpus_allowed_list:\t%s\n",
 		name, o.umask, state, ns.local(o.pid), ns.local(pid), ns.local(o.ppid),
 		u(c.UID), u(c.EUID), u(c.SUID), u(c.FSUID), g(c.GID), g(c.EGID), g(c.SGID), g(c.FSGID), 64, groups,
 		o.nsPids(ns, o.pid), o.nsPids(ns, pid), o.nsPids(ns, o.pgid), o.nsPids(ns, o.sid),
-		vsz/1024, o.mm.pagesMapped.Load()*4, max(1, len(o.threads)), pend, o.pending, blk, sigIgn, sigCgt,
+		vsz/1024, o.mm.lockedKB(), o.mm.pagesMapped.Load()*4, o.mm.swap.out*4, max(1, len(o.threads)), pend, o.pending, blk, sigIgn, sigCgt,
 		c.inh, c.perm, c.eff, c.bounding(), c.amb, b2i(nnp), mode, filters, cpus, cpuList(cpus))
 }
 
@@ -1476,13 +1485,14 @@ func procMeminfo(k *Kernel, p *Process) string {
 	// MemAvailable: what a process could still get, so the kernel's
 	// reserve (which user allocations never take) is not counted, as Linux
 	// leaves out its watermarks.
+	swTotal, swFree := k.sw.total()
 	avail := uint64(k.pc.reclaimable()) * 4
 	if res := uint64(shim.UserReserveFrames) * 4; free > res {
 		avail += free - res
 	}
 	return fmt.Sprintf("MemTotal:       %8d kB\nMemFree:        %8d kB\nMemAvailable:   %8d kB\nBuffers:               0 kB\n"+
-		"Cached:         %8d kB\nSwapCached:            0 kB\nShmem:          %8d kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n",
-		total, free, avail, cached, shmem)
+		"Cached:         %8d kB\nSwapCached:     %8d kB\nShmem:          %8d kB\nSwapTotal:      %8d kB\nSwapFree:       %8d kB\n",
+		total, free, avail, cached, k.sw.nHeld*4, shmem, swTotal*4, swFree*4)
 }
 
 func procUptime(k *Kernel, p *Process) string {

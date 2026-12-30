@@ -3,7 +3,6 @@ package net
 import (
 	"encoding/binary"
 	"hash/maphash"
-	"time"
 )
 
 // UDP sockets: bind, connect (default peer and source filter), sendto,
@@ -32,6 +31,8 @@ type UDPConn struct {
 	V6Only  bool  // IPV6_V6ONLY
 	Reuse   bool  // SO_REUSEADDR
 	Share   int64 // SO_REUSEPORT: its user's id and 1 (0: not set)
+	Whole   bool  // never in fragments (IP_MTU_DISCOVER, IPV6_DONTFRAG)
+	Probe   bool  // and what routers said of the way counts for nothing
 	Max     int   // SO_RCVBUF: how much may wait (0: udpQueueMax)
 	Way
 }
@@ -132,15 +133,12 @@ func (c *UDPConn) SendTo(b []byte, to *Addr) (int, error) {
 	} else if !c.conn {
 		return 0, ErrNotConn
 	}
-	if len(b) > 65507 || 8+len(b)+20 > 65535 {
-		return 0, ErrMsgSize
-	}
-	hdr := 28
+	hdr, most := 28, 65507
 	if !dst.IP.Is4() {
-		hdr = 48
+		hdr, most = 48, 65527
 	}
-	if len(b)+hdr > mtu6 && len(b)+hdr > s.mtuTo(dst.IP, c.Way) {
-		return 0, ErrMsgSize // no fragmentation
+	if len(b) > most || c.Whole && len(b)+hdr > mtu6 && len(b)+hdr > s.wayMTU(dst.IP, c.Way, !c.Probe) {
+		return 0, ErrMsgSize
 	}
 	if err := c.pending(); err != nil {
 		return 0, err
@@ -257,28 +255,30 @@ func (c *UDPConn) pending() error {
 	return nil
 }
 
+// Set changes the socket's settings.
+func (c *UDPConn) Set(f func(*UDPConn)) { c.s.mu.Lock(); f(c); c.s.mu.Unlock() }
+
+// PathMTU is the longest packet to the peer (IP_MTU).
+func (c *UDPConn) PathMTU() (int, bool) {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return c.s.mtuTo(c.peer.IP, c.Way), c.conn
+}
+
 // Failed: there is such an error.
 func (c *UDPConn) Failed() bool { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.refused }
 
 // unreachable answers the packet p, whose port nobody has: ICMP port
 // unreachable, at most icmpBurst at once and icmpRate in a second.
 func (s *Stack) unreachable(src, dst IP, p []byte) {
-	if src.IsZero() || src.isMulticast6() || src.Is4() && src.As4()[0] >= 224 || dst == bcast4 || dst.isMulticast6() {
+	if dst.isMulticast6() {
 		return
 	}
-	now := time.Now()
-	if s.icmpLeft = min(icmpBurst, s.icmpLeft+now.Sub(s.icmpAt).Seconds()*icmpRate); s.icmpLeft < 1 {
-		return
+	kind, code := byte(3), byte(3)
+	if !src.Is4() {
+		kind, code = 1, 4
 	}
-	s.icmpLeft--
-	s.icmpAt = now
-	if src.Is4() {
-		m := append([]byte{3, 3, 0, 0, 0, 0, 0, 0}, p[:min(len(p), 576-28)]...)
-		binary.BigEndian.PutUint16(m[2:], checksum(m, 0))
-		s.ip4Reply(dst, src, 0, m)
-		return
-	}
-	s.icmp6Send(dst, src, append([]byte{1, 4, 0, 0, 0, 0, 0, 0}, p[:min(len(p), mtu6-48)]...), 0)
+	s.complain(src, dst, p, kind, code, 0)
 }
 
 const icmpBurst, icmpRate = 50, 1000

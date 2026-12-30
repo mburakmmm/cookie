@@ -72,6 +72,9 @@ func (k *Kernel) readAt(i *inode, off, n int64) ([]byte, int64) {
 // writeAt stores b at off, growing the file.
 func (k *Kernel) writeAt(i *inode, off int64, b []byte) int64 {
 	if i.x != nil {
+		if i.x.swap {
+			return -ETXTBSY
+		}
 		return ext2Errno(i.x.fs.writeFile(i.x, off, b))
 	}
 	end := off + int64(len(b))
@@ -91,6 +94,9 @@ func (k *Kernel) setSize(i *inode, size int64) int64 {
 		return 0
 	}
 	if i.x != nil {
+		if i.x.swap {
+			return -ETXTBSY
+		}
 		if size > i.x.size { // extension: a hole, read as zeros
 			if i.x.fs.readOnly {
 				return -EROFS

@@ -28,3 +28,12 @@ Proje sahibinin listesi, sırayla. Her maddede: ne yapıldı, neyle denendi, ne 
 - **Kanıt, QEMU:** Kamera uygulaması ve izin, yapay kameralı deneme çekirdeğiyle (`cookie-os/tests/kernel/camera`): 19 denetim; uygulama platformu: 33 denetim. Birim testleri ve USB tanımlayıcıları için fuzz.
 - **Denenmedi:** Kamera uygulamasının kendisi gerçek kamerayla; görüntü ve ses kalitesi (gözle ve kulakla bakılmalı).
 - **HDMI sesi yapılmadı.** Ses, görüntü ile aynı kablodan ekran motorunun ürettiği akışla gider; Cookie ekran motorunu sürmez, yalnız UEFI'nin bıraktığı görüntüyü kullanır ve dış ekran açmaz. Yalnız ses yongasını sürmek ses çıkarmazdı. İş, ekran kartı planının (madde 7) parçası.
+
+## 5. IPv6 ve takas alanı
+
+- **IPv6:** parçalama, yol MTU'su, komşu denetimi, MLDv2, yönlendiricinin bildirdiği ad sunucuları, donanım adresini belli etmeyen kalıcı adres, `disable_ipv6`. Cookie OS ad sunucularını DHCP'ninkilerle birlikte kullanır.
+- **Takas:** `swapon`/`swapoff`, disk, bölüm ya da ext4 dosyası; şifreli ve değişikliğe karşı denetimli; cgroup sınırları. Cookie OS ilk açılışta `/var/swap` dosyasını ayırır: belleğin yarısı, en çok 4 GB ve boş yerin onda biri; `svc disable swap` ile kapanır.
+- **Kanıt:** Linux 6.12 ile satır satır, iki mimaride fark 0: `ip6` 118 satır, `swap` arm64 62, amd64 41 satır (amd64'te `swap` iki parça hâlinde koşuldu, sonradan kısaltılan iki satır dışında aynı adımlar). Takas denemesi 512 MB bellekte 600 MB'lık süreç, beş süreç birden, `fork`, `mremap`, `mprotect`, `mlock`, dört iş parçacığı ve dolu alandan `swapoff` içerir; bozuk sayfa 0. IPv6 girdisi için fuzz 2,3 milyon koşu. `m03`, `m04` geçti.
+- **Yolda bulunanlar:** birim testi, neredeyse dolu alanda boş yerin görülmediği bir hatayı; Linux ile aynı deneme, alanın ilk yerinden geriye doğru önden okurken hiç dokunulmamış bir sayfanın takasta sanıldığı bir hatayı gösterdi. İkisi de düzeltildi.
+- **Sınırlar:** paylaşılan bellek, tmpfs ve `fork` sonrası paylaşılan sayfalar takasa gitmez; diske uyku yok; DHCPv6 ve programların IPv6 çok noktaya yayın grupları yok.
+- **Denenmedi:** Acer'da takas ve gerçek bir IPv6 ağı.

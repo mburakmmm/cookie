@@ -66,6 +66,7 @@ type tunDev struct {
 	told         bool   // its carrier has changed
 	soft         uint32 // the flags that programs may change, but for IFF_UP
 	file         *tunFile
+	off6         bool // disable_ipv6
 }
 
 // tunFile is an open /dev/net/tun, with or without its interface.
@@ -175,7 +176,7 @@ func (u *tunFile) attach(t *Thread, name string, flags uint16) int64 {
 		return -ENOMEM
 	}
 	d := &tunDev{Tun: w.NewTun(name), w: w, name: name, flags: iffTun | flags&tunFeatures, owner: -1, group: -1,
-		typ: arphrdNone, sndbuf: math.MaxInt32, hdr: vnetHdrLen, soft: iffNoarp | iffMulticast, file: u}
+		typ: arphrdNone, sndbuf: math.MaxInt32, hdr: vnetHdrLen, soft: iffNoarp | iffMulticast, file: u, off6: w.def6.Off}
 	if flags&iffTunNoCarrier != 0 {
 		d.carrier(false)
 	}
@@ -516,6 +517,9 @@ func (d *tunDev) setUp(on bool) {
 }
 
 func (d *tunDev) linkLocal() {
+	if d.off6 {
+		return
+	}
 	b := make([]byte, 16)
 	b[0], b[1] = 0xfe, 0x80
 	rand.Read(b[8:])
@@ -615,6 +619,23 @@ func (d *tunDev) ifIoctl(k *Kernel, t *Thread, cmd uint32, arg uint64, r []byte)
 	return e
 }
 
+// setOff6 is its disable_ipv6.
+func (d *tunDev) setOff6(off bool) {
+	if d.off6 == off {
+		return
+	}
+	d.off6 = off
+	if s := d.State(); off {
+		for _, a := range s.Addrs {
+			if !a.IP.Is4() {
+				d.changeAddr(false, 0, a.IP, a.Peer, a.Plen)
+			}
+		}
+	} else if s.Up && s.MTU >= knet.MinMTU6 {
+		d.linkLocal()
+	}
+}
+
 func (d *tunDev) setMTU(n int) int64 {
 	s := d.State()
 	if s.MTU == n {
@@ -699,6 +720,9 @@ func (d *tunDev) changeAddr(add bool, flags uint16, ip, peer knet.IP, plen int) 
 		a.Peer = ip
 	}
 	typ, l := uint16(rtmNewaddr), []knet.IfAddr{a}
+	if add && d.off6 && !ip.Is4() {
+		return -EACCES
+	}
 	if add {
 		if e := d.AddAddr(a); errors.Is(e, knet.ErrExist) {
 			if flags&nlmFExcl != 0 || flags&nlmFReplace == 0 {

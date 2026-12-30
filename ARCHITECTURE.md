@@ -76,6 +76,8 @@ Kernel placement, GO linker'ın gerçek ELF VA/segment gereksinimleri ve MMU har
 
 Fiziksel adres/off-heap buffer GC root olarak değerlendirilmez. DMA için hareket edebilen/grow eden goroutine stack'i verilmez; Go object'i üzerinde DMA yapılacaksa pinning, yaşam süresi ve coherence açıkça garanti edilmelidir, ilk tercih GC dışı DMA buffer'dır. GC finalizer'ı dosya/sayfa/lock gibi kaynakların tek yaşam döngüsü mekanizması değildir. OOM, kernel reserve, allocation pressure, bounded queues ve resource accounting açık tasarlanır. Unmodified runtime ile per-goroutine heap attribution tam garanti değildir; başlangıçta açık ownership accounting uygulanır.
 
+**Takas alanı (M18.1).** Uzun süredir dokunulmayan özel sayfalar iki adımda gider: önce süreçten alınır ve sıraya girer (çerçevesi durur; dokunulursa diske gitmeden geri verilir), sırası gelince 32'şerli kümelerle yazılır. Sıfır dolu sayfa yazılmaz. Diskteki her sayfa AES-256-GCM ile, `swapon` başına yeni bir anahtarla ve yerine bağlı olarak şifrelenir; değişmiş sayfa `SIGBUS` verir. Boş çerçeve azalınca bir goroutine çalışır; bellek yine de biterse isteyen bekler, takas da dolarsa eski davranış (sürecin sonlandırılması) geçerlidir. Sayfaların yeri `addrSpace.swap` tablosundadır; sayfa tablolarına Linux'taki gibi takas girişi yazılmaz. Kod: `kernel/linux/swap.go`, `shim/swap.go`.
+
 ## 6. Scheduling ve context
 
 Üç farklı kavram:

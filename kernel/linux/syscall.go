@@ -357,6 +357,10 @@ func (k *Kernel) syscallNr(t *Thread, nr uint64, a [6]uint64) {
 		k.reapMapOrphansLocked()
 	case nrMprotect:
 		set(mmLocked(t, func() int64 { return k.sysMprotect(t, a[0], a[1], int(int32(a[2]))) }))
+	case nrSwapon:
+		set(k.sysSwapon(t, a[0], int(int32(a[1]))))
+	case nrSwapoff:
+		set(k.sysSwapoff(t, a[0]))
 	case nrMadvise:
 		set(mmLocked(t, func() int64 { return k.sysMadvise(t, a[0], a[1], int(int32(a[2]))) }))
 	case nrClone:
@@ -564,6 +568,7 @@ func (k *Kernel) syscallNr(t *Thread, nr uint64, a [6]uint64) {
 		set(k.sysMlockall(t, int(int32(a[0]))))
 	case nrMunlockall:
 		t.p.mm.lockFuture = false
+		t.p.mm.lock(0, userLimit, false)
 		set(0)
 	case nrFadvise64:
 		set(k.sysFadvise(t, int(int32(a[0])), int64(a[1]), int64(a[2]), int(int32(a[3])), false))

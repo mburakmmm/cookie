@@ -48,6 +48,7 @@ const (
 	nrSymlinkat, nrLinkat, nrRenameat, nrRenameat2, nrReadlinkat                                  = 36, 37, 38, 276, 78
 	nrFchmod, nrFchmodat, nrFchownat, nrFchown, nrUtimensat, nrFchmodat2                          = 52, 53, 54, 55, 88, 452
 	nrTruncate, nrFtruncate, nrFsync, nrFdatasync, nrSync, nrSyncfs                               = 45, 46, 82, 83, 81, 267
+	nrSwapon, nrSwapoff                                                                           = 224, 225
 	nrChdir, nrFchdir, nrChroot, nrUmask, nrStatfs, nrFstatfs, nrSendfile                         = 49, 50, 51, 166, 43, 44, 71
 	nrPipe2, nrPpoll, nrPselect6, nrSetsid, nrGetsid                                              = 59, 73, 72, 157, 156
 	nrSetresuid, nrSetresgid, nrGetresuid, nrGetresgid                                            = 147, 149, 148, 150

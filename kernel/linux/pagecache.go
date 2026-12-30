@@ -50,7 +50,9 @@ func (k *Kernel) cacheAlloc() (pa, va uintptr) {
 		return pa, va
 	}
 	if free := shim.FreeFrames(); free < k.cacheLow() {
-		k.reclaimLocked(int(k.cacheHigh() - free))
+		if n := int(k.cacheHigh() - free); k.reclaimLocked(n) < n/2 {
+			k.swapOutLocked(n/2, nil, false)
+		}
 		if shim.FreeFrames() <= shim.UserReserveFrames {
 			return 0, 0
 		}
@@ -174,6 +176,10 @@ func (k *Kernel) faultInLocked(m *addrSpace, va uintptr, write, exec bool) (int,
 	if sig == sigKILL && k.reclaimLocked(cacheHighSlack) > 0 {
 		sig, code = m.faultIn(va, write, exec)
 	}
+	for n := 0; sig == sigKILL && n < 8 && k.swapRoom(m); n++ {
+		sig, code = m.faultIn(va, write, exec)
+	}
+	swapWake()
 	return sig, code
 }
 
@@ -188,11 +194,16 @@ func (k *Kernel) writeFaultLocked(m *addrSpace, va uintptr) (sig, code int) {
 	if oom && k.reclaimLocked(cacheHighSlack) > 0 {
 		ok, oom = shim.BreakCOW(m.id, va)
 	}
+	for n := 0; oom && n < 8 && k.swapRoom(m); n++ {
+		ok, oom = shim.BreakCOW(m.id, va)
+	}
 	switch {
 	case ok:
 		return 0, 0
 	case oom:
 		return sigKILL, 0
+	case m.swap.get(pageDown(va)) != 0: // it was taken since (swap.go)
+		return k.faultInLocked(m, va, true, false)
 	}
 	return sigSEGV, segvAccerr
 }
