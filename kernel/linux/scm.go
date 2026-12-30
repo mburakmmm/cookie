@@ -87,7 +87,7 @@ func (k *Kernel) parseControl(t *Thread, va, n uint64) ([]*openFile, int64) {
 			}
 			for i := 0; i+4 <= len(data); i += 4 {
 				e := t.p.fds.fd[int(int32(le32(data[i:])))]
-				if e == nil || e.f.pathOnly {
+				if e == nil {
 					return fail(-EBADF)
 				}
 				e.f.refs++

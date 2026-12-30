@@ -8,7 +8,9 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 ## Unreleased
 
 - **New:** `/dev/fuse`: file systems served by programs, as on Linux 6.12 and compared
-  with it line by line (`scripts/m11.py`, `fuse`). What is not there: LINUX_ABI.md.
+  with it line by line (`scripts/m11.py`, `fuse`). What is not there: LINUX_ABI.md. The unmodified document
+  portal of Flatpak works on it.
+- **Fixed:** a file opened with `O_PATH` can be passed over a unix socket.
 
 ## 0.1.10
 

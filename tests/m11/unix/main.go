@@ -258,6 +258,29 @@ var steps = []struct {
 			say(a, no(e), no(f), s)
 		}
 	}},
+	{"a file that is only a place", func() { // O_PATH goes through too
+		os.WriteFile("/place", []byte("content"), 0644)
+		p, e := syscall.Open("/place", 0x200000, 0)
+		a, b := pair(1)
+		n := make([]byte, 4)
+		n[0] = byte(p)
+		say(no(e), send(a, "x", cmsg(1, n), 0))
+		shut(p)
+		oob := make([]byte, 64)
+		_, on, _, _, e := syscall.Recvmsg(b, make([]byte, 4), oob, 0)
+		m, _ := syscall.ParseSocketControlMessage(oob[:on])
+		say(no(e), len(m))
+		if len(m) == 1 {
+			fds, _ := syscall.ParseUnixRights(&m[0])
+			_, e = syscall.Read(fds[0], n)
+			var st syscall.Stat_t
+			say(len(fds), "read", no(e), "stat", no(syscall.Fstat(fds[0], &st)), st.Size)
+			t, e := os.ReadFile(fmt.Sprint("/proc/self/fd/", fds[0]))
+			say(string(t), no(e))
+			shut(fds...)
+		}
+		shut(a, b)
+	}},
 	{"messages", func() {
 		each(func(typ int) {
 			a, b := pair(typ | nonblock)

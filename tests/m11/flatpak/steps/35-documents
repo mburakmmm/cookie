@@ -1,0 +1,8 @@
+# The document portal, unmodified: a file system of its own through /dev/fuse.
+echo secret > ~/note.txt; echo other > ~/other.txt; A=org.gnome.Calculator
+d=$(flatpak document-export --app=$A -r -w ~/note.txt); [ -n "$d" ] || exit 1; i=$(basename "$(dirname "$d")"); echo "$d" | sed "s/$i/ID/"
+grep -c 'fuse.portal' /proc/mounts; stat -c '%a %s %F' "$d" /run/user/1000/doc; stat -f -c '%T' /run/user/1000/doc
+flatpak run --user --command=sh $A -c "ls ~/note.txt; ls /run/user/1000/doc | wc -l; cat /run/user/1000/doc/$i/note.txt; echo more >> /run/user/1000/doc/$i/note.txt; mv -f /run/user/1000/doc/$i/note.txt /run/user/1000/doc/$i/x; ls /run/user/1000/doc/$i; touch /run/user/1000/doc/$i/new; ls /run/user/1000/doc/$i; ls /run/user/1000/doc/$i/.." 2>&1 < /dev/null | sed "s/$i/ID/g"
+cat ~/note.txt ~/x; flatpak document-unexport ~/x ~/note.txt; ls /run/user/1000/doc | sed "s/$i/ID/"
+head -c 5000000 /dev/urandom > ~/big; d=$(flatpak document-export --app=$A -w ~/big); i=$(basename "$(dirname "$d")")
+flatpak run --user --command=sh $A -c "sha256sum < /run/user/1000/doc/$i/big; dd if=/dev/zero of=/run/user/1000/doc/$i/big bs=1M count=2 conv=notrunc 2>&1 | head -1; sha256sum < /run/user/1000/doc/$i/big" > /tmp/in; (sha256sum < ~/big; cat /tmp/in) | awk '!x[$1]++' | wc -l

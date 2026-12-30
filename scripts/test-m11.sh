@@ -48,7 +48,7 @@ if [ -f "$BUILD/tailscale/version" ]; then
 fi
 settle
 for c in $CPU_PROFILES; do
-  for p in caps:150 ns:495 cgroup:180 seccomp:120 notify:250 unix:320 landlock:460 mount:310 mq:100 tun:465 fuse:215; do good "${p%:*}-$c" "${p%:*} against Linux 6.12, $c vCPUs" "${p#*:}"; done
+  for p in caps:150 ns:495 cgroup:180 seccomp:120 notify:250 unix:325 landlock:460 mount:310 mq:100 tun:465 fuse:215; do good "${p%:*}-$c" "${p%:*} against Linux 6.12, $c vCPUs" "${p#*:}"; done
 done
 if [ $arch = 1 ]; then
   for c in $cpus; do
