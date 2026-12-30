@@ -30,7 +30,6 @@ good() { # NAME WHAT LEAST: at least LEAST lines, the same on both
 if [ ! -f "$BUILD/linux-ref-full/k.deb" ]; then
   record "SKIP all: no reference kernel; scripts/m10abi.py fetches it"; echo "TOTAL pass=0 fail=0 skip=1" | tee -a "$summary"; exit 0
 fi
-for c in $CPU_PROFILES; do for p in $parts; do SMP=$c spawn run "$p-$c" python3 "$ROOT/scripts/m11.py" "$out/$p-$c" "$p"; done; done
 arch=0; cpus="$CPU_PROFILES"; [ "${STRESS_SECS:-600}" = 600 ] || cpus=2
 if [ -f "$BUILD/arch/arch.img" ]; then
   arch=1
@@ -46,6 +45,8 @@ if [ -f "$BUILD/tailscale/version" ]; then
     SMP=2 TIMEOUT=600 spawn run "tailscale-${k/ /-}" python3 "$ROOT/scripts/m115ts.py" "$out/tailscale-${k/ /-}" $k
   done
 fi
+# (the long ones first)
+for c in $CPU_PROFILES; do for p in $parts; do SMP=$c spawn run "$p-$c" python3 "$ROOT/scripts/m11.py" "$out/$p-$c" "$p"; done; done
 settle
 for c in $CPU_PROFILES; do
   for p in caps:150 ns:495 cgroup:180 seccomp:120 notify:250 unix:325 landlock:460 mount:310 mq:100 tun:465 fuse:215; do good "${p%:*}-$c" "${p%:*} against Linux 6.12, $c vCPUs" "${p#*:}"; done

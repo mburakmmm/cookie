@@ -26,6 +26,11 @@
 tier="${1:-quick}"
 quick_env=(CPU_PROFILES=2 RUNS=1 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=30 STRESS_CPUS=2 PAR=${TIER_PAR:-4} BOOTS=2)
 gate_env=("${quick_env[@]}")
+# gate on this Mac: what programs of Debian, Alpine and Arch do is tried on
+# the real CPU, many times faster; emulated (TCG) they run in the x86-64 gate,
+# in quick, deep and full, and the kernel's own suites always.
+hvf_env=("${gate_env[@]}" ACCEL=hvf CPU=host RNG=1)
+hvf=0; [ $ARCH = arm64 ] && [ "$(sysctl -n kern.hv_support 2>/dev/null)" = 1 ] && hvf=1
 deep_env=(CPU_PROFILES="1 2 4" RUNS=2 SERIAL=0 HVF_PROFILE=0 STRESS_SECS=60 PAR=${TIER_PAR:-4} BOOTS=3)
 full_env=()
 dev_env=("${quick_env[@]}" AB_SELF=1 AB_TIMEOUT=60 ACCEL=hvf CPU=host RNG=1)
@@ -52,6 +57,7 @@ run() { # milestone
   local m=$1 d env
   d=$(depth_for "$m")
   case "$d" in dev) env=("${dev_env[@]}") ;; quick) env=("${quick_env[@]}") ;; gate) env=("${gate_env[@]}") ;; deep) env=("${deep_env[@]}") ;; full) env=() ;; esac
+  [ "$d" = gate ] && [ $hvf = 1 ] && case $m in m07|m09|m10|m11) env=("${hvf_env[@]}") ;; esac
   # (one TCG thread for all vCPUs: a few seconds, and otherwise only CI sees it)
   [ "$m" = m02 ] && [ "$d" != full ] && env+=(SERIAL=1)
   local t0=$SECONDS
@@ -65,11 +71,17 @@ run() { # milestone
 }
 
 mkdir -p "$BUILD"
+# The reference Linux is started once for each test and disk (refcache.py).
+[[ $tier = quick || $tier = gate || $tier = dev ]] && export REF_CACHE="${REF_CACHE:-1}"
 t0=$SECONDS
 "$ROOT/scripts/build.sh" > "$BUILD/tier-build.out" 2>&1 || { tail -20 "$BUILD/tier-build.out"; exit 1; }
 ( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
 lanes=1; [[ $tier = quick || $tier = gate || $tier = dev ]] && [ "$(getconf _NPROCESSORS_ONLN)" -ge 8 ] && lanes=3
 if [ "${LANES:-$lanes}" -gt 1 ]; then
+  # All suites share these places (gatelib.sh, slot): more machines than CPUs
+  # make nothing faster, and tests of time and sound fail.
+  SLOTDIR=$(mktemp -d "${TMPDIR:-/tmp}/ckslots.XXXXXX"); export SLOTDIR SLOTS="${SLOTS:-$(( $(getconf _NPROCESSORS_ONLN) / 2 ))}"
+  trap 'rm -rf "${SLOTDIR:?}"' EXIT
   # The two longest suites beside the others: the same suites and depths.
   lane="$BUILD/tier-lane"
   aside="m07 m08 m09 m10 m11 m14"; [ $tier = dev ] && aside="m02 $aside" # (its stress test is 30 s)

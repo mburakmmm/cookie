@@ -46,6 +46,7 @@ jobs=()
 add() { jobs+=("$1|$2|$3"); local n=$1 s=$2; shift 3; spawn scen "$n" "$s" "$@"; }
 if [ "${ACCEL:-tcg}" = hvf ]; then
   add hvf-4 "$base" "HVF, 4 vCPUs, scenarios $base" SMP=4
+  add hvf-go "80" "HVF, native Go toolchain and cgo" SMP=4
 else
   for c in $CPU_PROFILES; do
     if [ "$PAR" -gt 1 ]; then # two boots beside each other

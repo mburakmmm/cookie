@@ -18,14 +18,33 @@ _later=()
 
 trap swept EXIT # (common.sh)
 
-# spawn CMD...: run CMD, in the background when PAR > 1 (at most PAR at once).
+# slot CMD...: run CMD when one of the SLOTS places of all suites together is
+# free (tier.sh makes the directory SLOTDIR; without it, at once). So many
+# suites beside each other do not start more machines than there are CPUs for.
+slot() {
+  [ -n "${SLOTDIR:-}" ] || { "$@"; return; }
+  local i rc=0
+  while :; do
+    for ((i = 1; i <= ${SLOTS:-5}; i++)); do mkdir "$SLOTDIR/$i" 2>/dev/null && break 2; done
+    sleep 0.3
+  done
+  "$@" || rc=$?
+  rmdir "$SLOTDIR/$i"
+  return $rc
+}
+
+# spawn CMD...: run CMD, in the background when PAR > 1 (at most PAR at once;
+# the next one starts when any of them is done).
 spawn() {
   if [ "$PAR" -le 1 ]; then "$@"; return; fi
-  while [ ${#_jobs[@]} -ge "$PAR" ]; do
-    wait "${_jobs[0]}" 2>/dev/null || true
-    _jobs=(${_jobs[@]+"${_jobs[@]:1}"})
+  local p left
+  while [ ${#_jobs[@]} -ge "$PAR" ]; do # (bash 3.2 has no wait -n)
+    left=()
+    for p in "${_jobs[@]}"; do if kill -0 "$p" 2>/dev/null; then left+=("$p"); else wait "$p" 2>/dev/null || true; fi; done
+    _jobs=(${left[@]+"${left[@]}"})
+    [ ${#_jobs[@]} -lt "$PAR" ] || sleep 0.2
   done
-  "$@" &
+  slot "$@" &
   _jobs+=($!)
 }
 
@@ -49,7 +68,7 @@ settle() {
 # files; together: wait for all of them.
 _aside=()
 aside() {
-  if [ "$(getconf _NPROCESSORS_ONLN)" -ge 8 ] && [ "$PAR" -gt 1 ]; then "$@" & _aside+=($!); else "$@"; fi
+  if [ "$(getconf _NPROCESSORS_ONLN)" -ge 8 ] && [ "$PAR" -gt 1 ]; then slot "$@" & _aside+=($!); else "$@"; fi
 }
 together() {
   local p

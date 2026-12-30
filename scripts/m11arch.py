@@ -4,7 +4,7 @@ INIT=systemd the distribution's own init. Compares what they print. Env: ARCH,
 BUILD, EDK2_CODE (x86-64), SMP, MEM, ACCEL, CPU, KINDS, TIMEOUT."""
 import difflib, os, re, subprocess, sys, tempfile, threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import m10abi
+import m10abi, refcache
 
 R, B, AMD64 = m10abi.ROOT, m10abi.BUILD, m10abi.AMD64
 CON = "ttyS0" if AMD64 else "ttyAMA0"
@@ -39,7 +39,15 @@ def disk(path, only):
             sys.exit("m11arch: " + "\n".join(bad))
 
 
+def parts(only):
+    return ["f:" + R + "/tests/m11/arch", "f:" + R + "/scripts/m11arch.py", "f:" + B + "/linux-ref/Image", "s:" + B + "/arch/arch.img", " ".join(only),
+            " ".join(os.environ.get(k, "") for k in ("ACCEL", "CPU", "MEM", "SMP", "INIT", "NET", "KARGS"))] + ["s:%s/arch/more/%s" % (B, f) for f in sorted(os.listdir(B + "/arch/more"))]
+
+
 def boot(kind, out, only, drop=os.unlink):
+    if kind == "linux" and refcache.get("arch", parts(only), f"{out}/linux.log"):
+        print("linux: kept from an earlier run")
+        return
     img = f"{out}/{kind}.img"
     disk(img, only)
     accel = os.environ.get("ACCEL", "tcg" if AMD64 else "hvf")
@@ -98,6 +106,7 @@ def main():
             bad.append(f"ran {ran}, not {want}")
     if bad:
         sys.exit("M11 arch BROKEN: " + "; ".join(bad))
+    refcache.put("arch", parts(only), f"{out}/linux.log")
     print(f"M11 {m10abi.ARCH} arch lines={len(logs['linux'])} differences={len(diff)}")
     sys.exit(bool(diff) or len(logs["linux"]) < 20)
 

@@ -3,14 +3,23 @@
 BUILD, KINDS, TIMEOUT, MEM, KARGS (Cookie's). Exit 1 on a difference."""
 import difflib, os, shutil, subprocess, sys, tempfile, threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import m10abi
+import m10abi, refcache
 
 AMD64 = m10abi.AMD64
 MODS = {"tun": ["net/tun"]}  # what the reference kernel has as modules
 CON = "ttyS0" if AMD64 else "ttyAMA0"
 
 
+def parts(prog, words):
+    R = m10abi.ROOT
+    return ["f:" + prog, "f:" + R + "/scripts/m11.py", "f:" + R + "/scripts/m10abi.py", "f:" + m10abi.reference() + "/Image", " ".join(words),
+            " ".join(os.environ.get(k, "") for k in ("ACCEL", "CPU", "MEM", "SMP"))]
+
+
 def boot(kind, out, prog, words):
+    if kind == "linux" and refcache.get("m11-" + os.path.basename(prog), parts(prog, words), out + "/linux.log"):
+        print("linux: kept from an earlier run")
+        return
     t = tempfile.mkdtemp(prefix="ck", dir="/tmp")
     accel = os.environ.get("ACCEL", "tcg" if AMD64 else "hvf")
     cpu = os.environ.get("CPU", "max" if AMD64 or accel == "tcg" else "host")
@@ -49,7 +58,7 @@ def main():
     out, part = os.path.abspath(sys.argv[1]), sys.argv[2]
     os.makedirs(out, exist_ok=True)
     prog = os.path.join(out, part)
-    subprocess.run(["go", "build", "-trimpath", "-o", prog, "./tests/m11/" + part], cwd=m10abi.ROOT, check=True,
+    subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-o", prog, "./tests/m11/" + part], cwd=m10abi.ROOT, check=True,
                    env=dict(os.environ, GOOS="linux", GOARCH=m10abi.ARCH, CGO_ENABLED="0"))
     ts = [threading.Thread(target=boot, args=(k, out, prog, sys.argv[3:])) for k in os.environ.get("KINDS", "linux cookie").split()]
     [t.start() for t in ts]
@@ -62,6 +71,8 @@ def main():
         sys.exit("M11 %s: the test itself failed on %s" % (part, broken))
     diff = [l for l in difflib.unified_diff(logs["linux"], logs["cookie"], "linux", "cookie", lineterm="", n=0) if not l.startswith(("---", "+++"))]
     print("\n".join(diff))
+    if len(logs["linux"]) >= 20:
+        refcache.put("m11-" + part, parts(prog, sys.argv[3:]), out + "/linux.log")
     print("M11 %s %s lines=%d differences=%d" % (m10abi.ARCH, part, len(logs["linux"]), len(diff)))
     sys.exit(bool(diff) or len(logs["linux"]) < 20)
 
