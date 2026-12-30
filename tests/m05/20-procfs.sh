@@ -18,7 +18,9 @@ echo x > /proc/nope 2>/dev/null; echo "create-in-proc=$?"
 # What runs is counted: for the machine and for the process.
 sh -c 'while :; do :; done' & p=$!
 cpu() { awk '/^cpu /{print $2}' /proc/stat; }; own() { awk '{print $14}' /proc/$p/stat; }
-a=$(cpu) b=$(own); sleep 2
+a=$(cpu) b=$(own)
+# (up to 12 s: on a busy host an emulated machine runs only now and then)
+for i in 1 2 3 4 5 6; do sleep 2; [ $(($(cpu) - a)) -ge 60 ] && [ $(($(own) - b)) -ge 60 ] && break; done
 [ $(($(cpu) - a)) -ge 60 ] && echo "cpu-time-counted"; [ $(($(own) - b)) -ge 60 ] && echo "process-time-counted"
 [ "$(awk '/^procs_running/{print($2 >= 1)}' /proc/stat)" = 1 ] && echo "running-counted"
 kill $p; wait $p 2>/dev/null

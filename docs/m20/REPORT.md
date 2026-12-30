@@ -2,7 +2,7 @@
 
 ## Sonuç
 
-@RESULT@
+**M20'nin kodu ve testleri tamam; canlıya alınması proje sahibini bekliyor.** 16 değiştirilmemiş başvuru uygulaması ve kendi derlediğimiz beş uygulama iki mimaride kurulur ve kullanılır; güncelleme, geri alma, izin engeli ve mağaza denenmiştir.
 
 Hepsi QEMU'dadır (arm64 HVF, x86-64 TCG); gerçek makinede denenmedi. Hiçbir şey imzalanmadı ve yayımlanmadı; canlı sunucu değişmedi. Kararlar: [ADR-0011](../adr/0011-flatpak.md); parçalar: cookie-os `docs/ARCHITECTURE.md`, bölüm 18.
 
@@ -20,7 +20,13 @@ Hepsi QEMU'dadır (arm64 HVF, x86-64 TCG); gerçek makinede denenmedi. Hiçbir �
 
 | Test | arm64 | x86-64 |
 |---|---|---|
-@TESTS@
+| Başvuru uygulamaları (`flatrefs`) | 54/54: 16 uygulama, 8'i güncellendi ve geri alındı | 16'sı kuruldu ve kullanıldı; koşu, disk boyutunu sayan komutun süresi dolunca kesildi. Süre uzatıldı, güncellenen 8 uygulama ayrı koşuda baştan sona 38/38 |
+| Mağaza, izinler, engelleme (`flatstore`) | 28/28 | 28/28 |
+| Ses (Flatpak içinden iki ton) | 5/5 | Yük altında iki kez kaldı (ikinci ton kesildi), tek başına 5/5 |
+| Botun denemesi (ASCII Draw 1.2.0 → 1.3.0 → geri) | 10/10 | 10/10 |
+| Masaüstü | 48/48 | 48/48 |
+| Modern stil, paneller, mağaza, platform, Wayland | 29/29, 76/76, 23/23, 32/32, 20/20 | bu turda koşulmadı |
+| Uygulamalar (`apps`) | 65/66; kalan müzik çalar denetimi yük altındaydı, tek başına 10/10 | bu turda koşulmadı |
 
 Başvuru uygulamaları (Flathub'dan değiştirilmeden, yalnız test girdisi) ve kendi beşimiz tek tek kurulur, menüden açılır, kullanılır (yazı, çizim, tıklama; Loupe, Papers ve Foliate bir dosya açar) ve kapatılır. İki sürümü olanlar güncellenir, açılır, eski sürüme döndürülür ve yine açılır. Testin geçmesi için pencerenin içeriği gerçekten değişmelidir; imleç sayılmaz.
 
