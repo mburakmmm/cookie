@@ -24,7 +24,7 @@ import (
 
 // Version is this driver's own: a change to it needs a new one
 // (scripts/driver-versions.sh, CHANGELOG.md).
-const Version = "0.1.0"
+const Version = "0.1.1"
 
 // board is what the bytecode may reach.
 type board interface {
@@ -269,6 +269,20 @@ func (m *Machine) wanted() bool {
 	return len(m.vm.Find("PNP0C0A", "ACPI0003", "PNP0C0D")) > 0 || len(m.screens()) > 0
 }
 
+// Microphones, if set, is called when the firmware says that microphones hang
+// on the processor's audio device itself.
+var Microphones func()
+
+// listens: that device has a method of AMD's of its own, which says it.
+func (m *Machine) listens() bool {
+	for _, p := range m.vm.Devices() {
+		if m.vm.Has(p+"._WOV") && m.vm.Integer(p+"._WOV", 0) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Start looks into the tables; found is called when there is a device that
 // this package drives.
 func Start(k *linux.Kernel, log io.Writer, found func()) {
@@ -283,6 +297,9 @@ func Start(k *linux.Kernel, log io.Writer, found func()) {
 		}
 		m.start()
 		found()
+		if Microphones != nil && m.listens() {
+			Microphones()
+		}
 		s := m.attach(k)
 		tick := time.Tick(200 * time.Millisecond)
 		for {

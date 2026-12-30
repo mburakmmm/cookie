@@ -113,6 +113,9 @@ func (k *Kernel) AttachSound(d SoundCard) {
 	if k.sound != nil {
 		return
 	}
+	if m := k.soundMic; m != nil && d.Capture == nil {
+		d.Capture, d.Controls = m.Capture, append(d.Controls, m.Controls...)
+	}
 	c := &soundCard{k: k, d: d, ctls: map[*soundCtl]bool{}}
 	for i, e := range c.d.Controls {
 		e.numid = uint32(i + 1)
@@ -121,9 +124,7 @@ func (k *Kernel) AttachSound(d SoundCard) {
 		if hw == nil {
 			continue
 		}
-		s := &soundDir{c: c, hw: hw, stream: i, subs: make([]*pcmFile, []int{playSubs, captureSubs}[i]), wake: make(chan struct{}, 1)}
-		c.dir[i] = s
-		go s.run()
+		c.start(i, hw)
 	}
 	if c.dir[0] != nil {
 		c.dir[2] = &soundDir{c: c, stream: 1, dev: 1, subs: make([]*pcmFile, captureSubs)}
@@ -132,13 +133,52 @@ func (k *Kernel) AttachSound(d SoundCard) {
 	if k.devTm != nil {
 		k.soundNodes(k.devTm.root)
 	}
-	card := append(slices.Clip(d.Path), "sound", "card0")
+	card := c.path()
 	k.sysAdd(&SysDevice{Path: card, Class: "sound", Attrs: map[string]string{"id": d.ID, "number": "0"}, Env: []string{"SOUND_INITIALIZED=1"}})
 	for _, n := range c.nodes() {
-		k.sysAdd(&SysDevice{Path: append(slices.Clip(card), n.name), Class: "sound", Attrs: map[string]string{"dev": fmt.Sprintf("%d:%d", soundMajor, n.minor)},
-			Env: []string{fmt.Sprintf("MAJOR=%d", soundMajor), fmt.Sprintf("MINOR=%d", n.minor), "DEVNAME=snd/" + n.name}})
+		c.show(n)
 	}
 	fmt.Fprintf(k.log, "[linux] sound: %s\n", d.Long)
+}
+
+func (c *soundCard) start(i int, hw SoundRing) {
+	c.dir[i] = &soundDir{c: c, hw: hw, stream: i, subs: make([]*pcmFile, []int{playSubs, captureSubs}[i]), wake: make(chan struct{}, 1)}
+	go c.dir[i].run()
+}
+
+func (c *soundCard) path() []string { return append(slices.Clip(c.d.Path), "sound", "card0") }
+
+func (c *soundCard) show(n soundNode) {
+	c.k.sysAdd(&SysDevice{Path: append(c.path(), n.name), Class: "sound", Attrs: map[string]string{"dev": fmt.Sprintf("%d:%d", soundMajor, n.minor)},
+		Env: []string{fmt.Sprintf("MAJOR=%d", soundMajor), fmt.Sprintf("MINOR=%d", n.minor), "DEVNAME=snd/" + n.name}})
+}
+
+// AddMicrophone gives the card, now or when it comes, a microphone that is
+// not on it. false: it has one.
+func (k *Kernel) AddMicrophone(hw SoundRing, controls []*SoundControl) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	c := k.sound
+	if k.soundMic != nil || c != nil && c.dir[1] != nil {
+		return false
+	}
+	k.soundMic = &SoundCard{Capture: hw, Controls: controls}
+	if c == nil {
+		return true
+	}
+	for _, e := range controls {
+		c.d.Controls = append(c.d.Controls, e)
+		e.numid = uint32(len(c.d.Controls))
+	}
+	c.d.Capture = hw
+	c.start(1, hw)
+	n := soundNode{"pcmC0D0c", 24}
+	if k.devTm != nil {
+		k.soundNode(k.devTm.root, n)
+	}
+	c.show(n)
+	k.anyChangedLocked()
+	return true
 }
 
 // SoundChanged tells the programs that a control has another value.
@@ -167,10 +207,14 @@ func (c *soundCard) nodes() []soundNode {
 
 func (k *Kernel) soundNodes(root *inode) {
 	for _, n := range k.sound.nodes() {
-		i := k.fs.newInode(sIFCHR|0600, 0, 0)
-		i.rdev = soundMajor<<8 | n.minor
-		k.fs.link(k.devDir(root, "snd"), n.name, i)
+		k.soundNode(root, n)
 	}
+}
+
+func (k *Kernel) soundNode(root *inode, n soundNode) {
+	i := k.fs.newInode(sIFCHR|0600, 0, 0)
+	i.rdev = soundMajor<<8 | n.minor
+	k.fs.link(k.devDir(root, "snd"), n.name, i)
 }
 
 func (c *soundCard) open(f *openFile, minor uint32) (chardev, int64) {

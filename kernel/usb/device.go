@@ -53,6 +53,7 @@ type Device struct {
 	ctxPA, inPA, inVA, bufPA, bufVA uintptr
 	eps                             [32]*endpoint // by context index
 	ctl                             sync.Mutex    // one control transfer at a time
+	cfg                             sync.Mutex    // the input context
 	gone                            chan struct{}
 	once                            sync.Once
 	onGone                          []func()
@@ -98,10 +99,15 @@ type endpoint struct {
 	mps  int
 	pend []*transfer // guarded by the host's lock
 	mu   sync.Mutex  // one user at a time
+	iso  *isoStream  // instead of pend
 }
 
 // event: the host's lock is held.
 func (ep *endpoint) event(e trb) {
+	if ep.iso != nil {
+		ep.iso.event(e)
+		return
+	}
 	i, ok := ep.r.index(e.ptr)
 	if !ok {
 		return
@@ -495,33 +501,43 @@ func (d *Device) epContext(ep *endpoint, e Endpoint) {
 	if e.Address&dirIn != 0 || e.Kind == epControl {
 		typ += 4
 	}
-	if d.speed == speedHigh && e.Kind == epInt {
+	if d.speed == speedHigh && e.Kind&1 != 0 { // (interrupt and isochronous)
 		burst = uint32(e.MaxPacket >> 11 & 3)
 	}
 	mps := uint32(ep.mps)
 	interval, average := uint32(0), uint32(3072)
-	if e.Kind == epInt {
-		if d.speed >= speedHigh {
+	tries := uint32(3)
+	switch {
+	case e.Kind&1 != 0:
+		if d.speed >= speedHigh || e.Kind == epIso {
 			interval = uint32(min(max(int(e.Interval), 1), 16) - 1)
+			if d.speed < speedHigh { // in milliseconds
+				interval += 3
+			}
 		} else {
 			interval = uint32(min(max(bits.Len(uint(max(e.Interval, 1)))+2, 3), 10))
 		}
 		average = mps
-	} else if e.Kind == epControl {
+		if e.Kind == epIso { // what gets lost is not asked for again
+			tries, average = 0, uint32(e.payload(d.speed))
+		}
+	case e.Kind == epControl:
 		average = 8
 	}
 	put32(c, interval<<16)
-	put32(c+4, 3<<1|typ<<3|burst<<8|mps<<16)
+	put32(c+4, tries<<1|typ<<3|burst<<8|mps<<16)
 	put64(c+8, ep.r.next())
 	esit := uint32(0)
-	if e.Kind == epInt {
+	if e.Kind&1 != 0 {
 		esit = mps * (burst + 1)
 	}
 	put32(c+16, average|esit<<16)
 }
 
-func (d *Device) inputCommand(cmd uint32, add uint32) error {
-	put32(d.inVA, 0)
+func (d *Device) inputCommand(cmd uint32, add uint32) error { return d.input(cmd, 0, add) }
+
+func (d *Device) input(cmd, drop, add uint32) error {
+	put32(d.inVA, drop)
 	put32(d.inVA+4, add)
 	shim.Barrier()
 	_, err := d.h.command(cmd, uint64(d.inPA), uint32(d.slot)<<24)

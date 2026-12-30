@@ -74,6 +74,8 @@ type Kernel struct {
 	watchdog      *watchdogDev // /dev/watchdog; nil until it is first opened
 	drm           *drmDev      // /dev/dri/card0 (drm.go)
 	sound         *soundCard   // /dev/snd (sound.go)
+	soundMic      *SoundCard   // a microphone that is not on the card
+	videos        []*videoDev  // /dev/videoN (video.go)
 	inputs        []*inputDev  // /dev/input/eventN (evdev.go)
 	enosys        map[uint64]bool
 

@@ -22,6 +22,9 @@ type shmObj struct {
 	inodeRef bool // a tmpfs inode's reference is still held
 }
 
+// (the host tests have their own)
+var userFrame, userFrameBack = shim.UserFrameAlloc, shim.UserFrameFree
+
 func newShm(size uint64) *shmObj { return &shmObj{size: size, pages: map[int64]uintptr{}} }
 
 // frame returns the frame of page pg, allocating a zero page on first use
@@ -30,7 +33,7 @@ func (o *shmObj) frame(pg int64) (pa uintptr, fresh bool) {
 	if pa := o.pages[pg]; pa != 0 {
 		return pa, false
 	}
-	pa = shim.UserFrameAlloc()
+	pa = userFrame()
 	if pa == 0 {
 		return 0, false
 	}
@@ -46,7 +49,7 @@ func (o *shmObj) release() {
 		if o.k != nil {
 			o.k.cgShared(pa, -1)
 		}
-		shim.UserFrameFree(pa)
+		userFrameBack(pa)
 		delete(o.pages, pg)
 	}
 }

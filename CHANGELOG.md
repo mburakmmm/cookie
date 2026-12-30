@@ -5,6 +5,28 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
+## Unreleased
+
+- **Fixed:** a machine whose memory is in several pieces (every PC with more than about 3 GiB)
+  had only the largest of them. Under UEFI all pieces of 2 MiB and more are used now, as long as
+  they are within the same 512 GiB.
+- **Fixed:** a read or write of a file with a very large buffer made the kernel hold a second
+  copy of all of it. It goes in parts of 4 MiB.
+- **Fixed (ext4):** after a power cut a file that had just been removed or cut short could be
+  back with the contents of another, if the volume was full; a sync that changed more metadata than a quarter of
+  the journal holds was not one step; on volumes without metadata checksums a torn journal could
+  be replayed. A superblock of which only one sector was written no longer keeps a volume from being
+  mounted: it is checked against its copy.
+- **New:** the watchdog in AMD's chipsets (Zen), as `/dev/watchdog`: driver amdfch 0.1.0.
+- **New:** the temperature of AMD's processors (Zen), as `/sys/class/hwmon/hwmon0` (`k10temp`,
+  `Tctl`): driver amdtemp 0.1.0.
+- **New:** USB cameras (UVC, isochronous, YUYV, NV12 and Motion JPEG) as `/dev/videoN` with the
+  capture interface of V4L2 (mapped buffers, formats, sizes, frame times, controls): usb 0.3.0.
+  Not there: bulk cameras, `VIDIOC_EXPBUF`, user pointers, events.
+- **New:** the built-in digital microphones of AMD notebooks (Renoir, Lucienne, Cezanne) as the
+  sound card's microphone, where the firmware says that there are some: driver amdmic 0.1.0,
+  acpi 0.1.1.
+
 ## 0.1.13
 
 - **New:** what a kernel says when it stops is kept in the firmware's variables (up to 8 pieces

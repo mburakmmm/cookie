@@ -914,6 +914,11 @@ func (k *Kernel) populateDev(d *inode) {
 	if k.sound != nil {
 		k.soundNodes(d)
 	}
+	for _, v := range k.videos {
+		if v != nil {
+			k.videoNode(d, v)
+		}
+	}
 	for _, in := range k.inputs {
 		if in != nil {
 			k.inputNode(d, in)

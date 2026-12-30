@@ -92,7 +92,7 @@ IRQ top-half bounded/nonallocating, normal Go runtime'a reentrant girmez. Preall
 
 ## 7. VFS, device, network
 
-Linux fd table, file descriptions/refcounts, inode/dentry ve mount namespace'e uygun internal modeller. Initramfs/tmpfs, devfs/procfs/sysfs önce; kalıcı disk için ext2 (başlangıç, journaling yok), uzun vadede ext4 ve crash consistency. ext2 desteği üretim dayanıklılığı sayılmaz. Block I/O, page cache ve writeback ayrı sözleşmelere sahip.
+Linux fd table, file descriptions/refcounts, inode/dentry ve mount namespace'e uygun internal modeller. Initramfs/tmpfs, devfs/procfs/sysfs önce; kalıcı disk için ext2 (journaling yok; üretim dayanıklılığı sayılmaz) ve ext4 (jbd2 günlüğü, data=ordered). ext4, önbelleğinden rastgele yazma kaybeden bir diskle her yazmada güç kesilerek sınanır (`TestExt4PowerCut`); sonuç her seferinde gerçek `e2fsck` ile denetlenir. Block I/O, page cache ve writeback ayrı sözleşmelere sahip.
 
 VirtIO transport ve device core; block/net/rng ilk, GPU sonra. MMIO/PCI ve device features doğru negotiation, bounded descriptor validation, memory ordering, timeout/reset. Ağ: Ethernet/ARP, IPv4, ICMP, UDP, TCP; DNS userspace, IPv6 ve gelişmiş netlink/socket özellikleri uyumlulukla artırılır. TLS kullanıcı alanında, crypto/rng kaynakları güvenli seed gerektirir.
 

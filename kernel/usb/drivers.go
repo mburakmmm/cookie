@@ -22,6 +22,10 @@ func Attach(k *linux.Kernel, log io.Writer) []*Host {
 			err = startBluetooth(k, d, f)
 		case isStorage(f):
 			err = startStorage(k, d, f)
+		case f.Class == classVideo:
+			if f.Sub == videoControl {
+				err = startCamera(k, d, f)
+			}
 		case f.Class == classComm || f.Class == classData:
 			ctl, data := findNet(d.Interfaces)
 			if ctl == nil || f != ctl && f.Number != data.Number {

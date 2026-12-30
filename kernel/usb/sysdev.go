@@ -21,6 +21,8 @@ func linuxDriver(d *Device, f *Interface) string {
 		return "usbhid"
 	case isStorage(f):
 		return "usb-storage"
+	case f.Class == classVideo:
+		return "uvcvideo"
 	}
 	if ctl, data := findNet(d.Interfaces); ctl != nil && (f.Number == ctl.Number || f.Number == data.Number) {
 		if ctl.Sub == 0x0d {

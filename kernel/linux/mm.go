@@ -520,7 +520,9 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 			return -EBADF
 		}
 		df, drm := e.f.dev.(*drmFile)
-		if pf, sound := e.f.dev.(*pcmFile); (drm || sound) && e.f.kind == fileDevice {
+		if pf, ring := e.f.dev.(interface {
+			mapFor(off, n uint64) (*shmObj, uint64, int64)
+		}); (drm || ring) && e.f.kind == fileDevice {
 			if !e.f.readable() || !e.f.writable() && prot&shim.ProtWrite != 0 {
 				return -EACCES
 			}
@@ -528,7 +530,7 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 				return -EINVAL
 			}
 			var r int64
-			if sound {
+			if ring {
 				devMem, off, r = pf.mapFor(off, uint64(n))
 			} else if devMem, r = df.mapFor(off, uint64(n)); r == 0 {
 				off = 0

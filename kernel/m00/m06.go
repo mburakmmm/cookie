@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cookie/kernel/acpi"
+	"cookie/kernel/amdmic"
 	"cookie/kernel/amdtemp"
 	"cookie/kernel/backlight"
 	"cookie/kernel/disks"
@@ -219,6 +220,7 @@ func attachDesktop(k *linux.Kernel) {
 	if os.Getenv("cookie.acpi") != "off" {
 		lit := backlight.Attach(k, log)
 		acpi.Native = func() bool { return lit }
+		acpi.Microphones = func() { amdmic.Attach(k, log) }
 		acpi.Start(k, log, func() { k.UseDriver("acpi", acpi.Version) })
 	}
 	for n, d := range shim.Devices() {

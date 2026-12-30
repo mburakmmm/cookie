@@ -305,6 +305,10 @@ Cookie ID ile kaydedilen cihazlar arasında uçtan uca şifreli ağ. `copkg` ile
 - Ses, dokunmatik yüzey, pil, parlaklık, uyku, Wi-Fi, Bluetooth. Wi-Fi üretici başına sürücü ve firmware ister; desteklenecek yongalar faz başında seçilir, firmware lisansı denetlenir.
 - **Exit:** Seçilen gerçek dizüstünde her madde denenir; çalışmayanlar açıkça yazılır.
 
+## M18.1 — Acer turu 2 (proje sahibi kararı, 2026-12-31)
+
+Sıra: belleğin tamamı; donma bekçisi ve sıcaklık; disk günlüğü; kamera, dahili mikrofon, HDMI sesi; IPv6 ve swap; Cookie Connect ile dosya paylaşımı; ekran kartı araştırması; saatle uyanan uyku denemesi. Kanıt: [docs/m18.1/REPORT.md](docs/m18.1/REPORT.md).
+
 ## M19+ — Seçilebilir ileri kapsam
 
 ext4 journal/crash consistency, swap, IPv6, advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics compatibility, netlink coverage, secure boot, additional drivers. Her biri ayrı ADR, workload, risks ve gate; eklemeleri otomatik tamamlanmış sayma. Linux proprietary kernel modules veya physical Mac support bu planın implicit hedefi değildir.

@@ -35,6 +35,7 @@ virtio kernel/virtio
 i6300esb platform/i6300esb
 amdfch platform/amdfch
 amdtemp kernel/amdtemp
+amdmic kernel/amdmic
 hda kernel/hda
 acpi kernel/acpi kernel/aml
 backlight kernel/backlight

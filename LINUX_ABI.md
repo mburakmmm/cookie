@@ -14,6 +14,7 @@ Cookie'nin public application ABI'si Linux/arm64'tür; ikinci port Linux/amd64. 
 - **Network/IPC:** Linux socket ABI, Unix sockets, TCP/UDP/IP, select/poll/epoll, options, ancillary data, nonblocking, timeouts, signal interruptions; gerekli netlink ve `ioctl` subset'leri. Eventfd/timerfd/signalfd gibi fd primitives.
 - **Timing/signals:** clock_gettime, timers, sleep, monotonic time, signal action/mask/altstack, tgkill/kill, rt_sigreturn, EINTR/restart semantics; exact frame ve return context.
 - **System interfaces:** /proc, /sys, /dev, uname, sysinfo, getrandom, getauxval through auxv, identity and capabilities. Uname compatibility mode belgeli olacak; Linux release string feature desteğinin kanıtı değildir. Hostname, kernel identity ve Cookie version ayrı diagnostics ile görünür tutulur.
+- **Kamera (M18.1):** `/dev/videoN`, V4L2'nin tek düzlemli yakalama arayüzü: `QUERYCAP`, biçim/boyut/kare süresi sayımı ve seçimi, `REQBUFS`/`QBUF`/`DQBUF`/`STREAMON` (yalnız `V4L2_MEMORY_MMAP`), denetimler (`G/S_CTRL`, `EXT_CTRLS`), poll. Yok: `EXPBUF`, `USERPTR`, `DMABUF`, `CREATE_BUFS`, olaylar, `read()`. Linux ile satır satır karşılaştırılmadı; birim testi ve gerçek kamera ile denendi.
 - **Display/input (M10):** `/dev/dri/card0` DRM/KMS'in eski (atomic olmayan) arayüzü ve dumb buffer; `/dev/input/eventN` evdev. Karşılaştırma: `tests/m10/abi`, 6.12 ile satır satır ve piksel piksel. Eksikler: [docs/m10/REPORT.md](docs/m10/REPORT.md), bölüm 6.
 
 ## 3. Uygulama stratejisi
