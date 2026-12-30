@@ -1,6 +1,6 @@
 # ADR-0011 — Flatpak: çalışma ortamı, güven ve mağaza
 
-- **Durum:** Yazılıyor (M20). Kapsam ve sıra proje sahibinin kararıdır (2026-12-29); buradaki teknik seçimler o kapsamın içindedir.
+- **Durum:** Uygulandı (M20), yalnız QEMU'da sınandı; yayınlanmadı. Kapsam ve sıra proje sahibinin kararıdır (2026-12-29); buradaki teknik seçimler o kapsamın içindedir.
 - **Tarih:** 2026-12-30
 - **Bağlam:** M11.5, değiştirilmemiş Flatpak'ın Cookie'de çalıştığını gösterdi. Eksikler: FUSE, oturum D-Bus'ı ve portallar, ses arayüzü, mağaza kaydı.
 

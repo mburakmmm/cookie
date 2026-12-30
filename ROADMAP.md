@@ -309,6 +309,8 @@ ext4 journal/crash consistency, swap, IPv6, advanced namespaces/cgroups, seccomp
 
 ## M20 — Flatpak ve birleşik mağaza (proje sahibi kararı, 2026-12-29)
 
+**Durum (2026-12-30):** beş madde yazıldı ve yalnız QEMU'da sınandı. Sonuçlar, sınırlar ve indirilenler: `docs/m20/REPORT.md`; kararlar: ADR-0011. Hiçbir şey imzalanmadı ve yayımlanmadı: canlı sunucunun güncellenmesi, imza ve GNOME çalışma ortamının yayını proje sahibini bekliyor.
+
 `copkg` ana sistem paket yöneticisi kalır; Flatpak yeniden yazılmaz, uygulamaları sistem paketlerinden ayrı tutulur. Sıra:
 
 1. Çalışma ortamı: M11.5'te ölçülen eksikler, D-Bus, portallar, ses; değiştirilmemiş gerçek uygulamalarla sınanır. Sandbox'ı kapatan çözüm kabul edilmez.
