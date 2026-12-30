@@ -110,6 +110,7 @@ type Thread struct {
 	into       *cgroup         // clone3: CLONE_INTO_CGROUP
 	inSys      int64           // syscall being served (-1: none), for DumpProcs
 	exited     bool
+	ended      bool    // set by the dispatcher before the last ev: serve returns
 	savedMask  *uint64 // mask to restore after a temporary one (none in M03 syscalls)
 }
 
@@ -242,6 +243,9 @@ func (p *Process) PID() int { return p.pid }
 // resumes the task.
 func (k *Kernel) serve(t *Thread) {
 	for range t.ev {
+		if t.ended {
+			return
+		}
 		if s := t.sentAt.Swap(0); s != 0 {
 			k.perf.handNs.Add(time.Now().UnixNano() - s)
 			k.perf.hands.Add(1)
@@ -357,8 +361,14 @@ func (k *Kernel) serveNow(t *Thread) bool {
 			return false
 		}
 		t.fz.prompt = true
-		ok := k.serviceLocked(t, time.Now()) // (never the thread's end)
-		if t.fz.prompt = false; !ok {
+		ok := k.serviceLocked(t, time.Now())
+		t.fz.prompt = false
+		if !ok && t.exited { // seccomp killed it: its task may be another thread's by now
+			t.ended = true
+			t.ev <- struct{}{} // (empty: checked above, and only the dispatcher sends)
+			return true
+		}
+		if !ok {
 			return false // it has to wait for a program (fuse.go); nothing has changed
 		}
 	default:

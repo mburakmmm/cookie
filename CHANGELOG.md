@@ -13,6 +13,9 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **Fixed:** a file opened with `O_PATH` can be passed over a unix socket.
 - **Fixed:** futexes with priority inheritance and robust lists know a thread by its number in
   its PID namespace.
+- **Fixed:** a thread that a seccomp filter kills in a system call served by the dispatcher left
+  a goroutine of the kernel behind (since 0.1.10), and with `/dev/fuse` an event for a task that
+  was gone.
 
 ## 0.1.10
 

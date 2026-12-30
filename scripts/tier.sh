@@ -85,11 +85,13 @@ if [ "${LANES:-$lanes}" -gt 1 ]; then
   # The two longest suites beside the others: the same suites and depths.
   lane="$BUILD/tier-lane"
   aside="m07 m08 m09 m10 m11 m14"; [ $tier = dev ] && aside="m02 $aside" # (its stress test is 30 s)
+  [ $ARCH = arm64 ] && aside=${aside/ m14/} # (there it is the sound, which wants a quiet machine: last)
   for m in $aside; do rm -f "$lane-$m"; done
   for m in $aside; do ( run $m; printf '%s\n' "${summary[@]}" > "$lane-$m"; exit $status ) & lanepids="${lanepids:-} $!"; done
   for m in m00 m01 m02 m03 m04 m05 m06; do [[ " $aside " = *" $m "* ]] || run $m; done
   for p in $lanepids; do wait $p || status=1; done
   for m in $aside; do summary+=("$(cat "$lane-$m" 2>/dev/null || echo "$m  did not finish")"); [ -f "$lane-$m" ] || status=1; done
+  [[ " $aside " = *" m14 "* ]] || run m14
   # Sound, quotas of CPU time and limits of time fail on a busy machine. Once
   # more, alone; what failed first stays in the summary and in its own file.
   if [ $tier = gate ] && [ $status != 0 ]; then
