@@ -5,7 +5,7 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
-## 0.1.11 (unreleased)
+## 0.1.11
 
 - **New:** `/dev/fuse`: file systems served by programs, as on Linux 6.12 and compared
   with it line by line (`scripts/m11.py`, `fuse`). What is not there: LINUX_ABI.md. The unmodified document
