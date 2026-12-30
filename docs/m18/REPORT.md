@@ -22,7 +22,7 @@ Masaüstü denemeleri (cookie-os `tests/kernel/desktop.sh`), iki stil ve iki dil
 | Takım | arm64 | x86-64 |
 |---|---|---|
 | Masaüstü, panel, stil, düzeyler, Wi-Fi, mağaza | 229, hatasız | 241, hatasız |
-| Uygulamalar | 66, hatasız (takvim ve müzik ilk koşuda birer hata verdi; tek başına yeniden koşuldu) | koşu sürüyor |
+| Uygulamalar | 66, hatasız (takvim ve müzik ilk koşuda birer hata verdi; tek başına yeniden koşuldu) | 66; ilk koşuda ikisi hata verdi (müzikte duyulan ses, videoda tam ekran): makine yüklüydü, ikisi tek başına yeniden koşulup geçti |
 | Bluetooth | 47/47 | 47/47 |
 
 ## Olmayanlar
