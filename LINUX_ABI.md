@@ -71,6 +71,14 @@ Unsupported syscall → `-ENOSYS` (raw ABI). Unsupported flags/features için re
 - **Paket süzme:** nftables ve iptables yoktur. Tailscale bu yüzden `--netfilter-mode=off` ile çalıştırılır; Cookie paketleri arayüzler arasında iletmez (yönlendirici değildir).
 - **IPv6:** kapatılamaz; `disable_ipv6` hep 0 okunur ve yazılamaz.
 
+**Programların dosya sistemleri (M20, 2026-12-30).** `/dev/fuse` (sürüm 7.41) 6.12 ile satır satır karşılaştırılır (`scripts/m11.py`, `fuse` bölümü): bağlama, adlar, okuma ve yazma, izinler, bildirimler, kesilen istekler, biten sunucu, oradan çalıştırılan program. Olmayanlar ve sapmalar:
+
+- **Önbellek:** okunan içerik saklanmaz, her `read` programa gider (`FUSE_WRITEBACK_CACHE`, `FUSE_CACHE_SYMLINKS` önerilmez). Eşlenen ya da çalıştırılan dosya bütün olarak okunur; en çok 256 MB.
+- **`mmap`:** yazmaya açık bir dosyanın paylaşılan eşlemesi `ENODEV`.
+- **Olmayanlar:** `ioctl`, `poll`, xattr, kilitleri programa sorma (`flock` ve POSIX kilitleri çekirdektedir), `splice` ile taşıma, passthrough, DAX, `fuseblk`, `cuse`, virtiofs. `copy_file_range` `EXDEV` döner; `cp` o zaman okuyup yazar.
+- **Sıra:** aynı dizinde aynı anda birden çok ad aranabilir; Linux'ta bunu program ister (`FUSE_PARALLEL_DIROPS`).
+- **`umount -l`:** açık dosyalar çalışmayı sürdürür; çalışma dizini orada olan programa `ENOTCONN` döner.
+
 **Bilinen sapma (vfat, 2026-12-29):** vfat'ta dosyayı büyüten bir `truncate` yer bitince başarısız olursa Cookie o çağrının aldığı kümeleri geri verir ve dosya eski boyunda kalır; Linux 6.12 dosyayı yarım büyümüş bırakır. İkisi de `ENOSPC` döner. Karşılaştırma testi (`tests/m08/fsdiff`) bu adımı bu yüzden yalnız exFAT'ta koşar.
 
 Tiers strict öncelik rehberidir; bir sonraki tier için gerekli syscall önceden eklenebilir ancak tier tamamlandı diye etiketlenmez. Linux 6.12 referansındaki her syscall uygulanana kadar 100% sayı kullanılmaz; tam uygulama davranışı bile Linux iç kernel modules ABI'si anlamına gelmez.

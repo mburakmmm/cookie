@@ -273,6 +273,9 @@ func (k *Kernel) sysFsync(t *Thread, fd int) int64 {
 		}
 		return 0
 	}
+	if e.f.fz != nil {
+		return k.fuseSync(t, e.f, false)
+	}
 	if x := e.f.ino.x; x != nil {
 		return ext2Errno(x.fs.fsync(e.f.ino))
 	}

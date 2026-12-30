@@ -560,6 +560,15 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 			return -ENODEV // generated procfs/sysfs content
 		}
 		e := t.p.fds.fd[int(fd)]
+		if file.fz != nil {
+			if e.f.writable() {
+				return -ENODEV // (what is written there would not reach the program)
+			}
+			if prot&shim.ProtWrite != 0 {
+				return -EACCES
+			}
+			break
+		}
 		mayWrite = e.f.writable() && !roAt(nil, file)
 		if prot&shim.ProtExec != 0 && e.f.mnt != nil && e.f.mnt.flags&msNoexec != 0 {
 			return -EPERM // path_noexec

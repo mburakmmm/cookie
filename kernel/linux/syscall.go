@@ -36,6 +36,16 @@ func (k *Kernel) syscall(t *Thread) {
 	if (t.sc != nil || t.scStrict) && !k.seccompLocked(t, nr, a) {
 		return
 	}
+	if v, done := k.replayed(t, func() { k.syscallNr(t, nr, a) }); !done {
+		if v == -ERESTARTSYS {
+			t.regs.Restart()
+		} else {
+			t.regs.SetResult(uint64(v))
+		}
+	}
+}
+
+func (k *Kernel) syscallNr(t *Thread, nr uint64, a [6]uint64) {
 	v, done := k.syscallArch(t, &nr, &a)
 	if k.nrCount != nil {
 		k.nrCount[nr]++
@@ -226,6 +236,10 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrOpenat:
 		set(k.sysOpenat(t, int(int32(a[0])), a[1], int(int32(a[2])), uint32(a[3])))
 	case nrClose:
+		if e := t.p.fds.fd[int(int32(a[0]))]; e != nil && e.f.fz != nil {
+			set(k.fuseClose(t, int(int32(a[0]))))
+			break
+		}
 		set(t.p.fds.close(int(int32(a[0]))))
 	case nrSyslog:
 		set(k.sysSyslog(t, int(int32(a[0])), a[1], int(int32(a[2]))))
@@ -326,6 +340,14 @@ func (k *Kernel) syscall(t *Thread) {
 	case nrBrk:
 		set(mmLocked(t, func() int64 { return k.sysBrk(t, a[0]) }))
 	case nrMmap:
+		if a[3]&mapAnonymous == 0 && k.fuses > 0 { // the content is there before the lock is taken, which the program may need too
+			if e := t.p.fds.fd[int(int32(a[4]))]; e != nil && e.f.fz != nil && e.f.ino.isReg() && e.f.readable() {
+				if r := k.fuseFill(t, e.f.ino, e.f); r != 0 {
+					set(r)
+					break
+				}
+			}
+		}
 		set(mmLocked(t, func() int64 {
 			return k.sysMmap(t, a[0], a[1], int(int32(a[2])), int(int32(a[3])), int64(int32(a[4])), a[5])
 		}))

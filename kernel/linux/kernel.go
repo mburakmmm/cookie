@@ -48,6 +48,8 @@ type Kernel struct {
 	rtTimers    map[*ktimer]bool      // armed on CLOCK_REALTIME (ktimer.go)
 	cancelOnSet map[*openFile]bool    // timerfds with TFD_TIMER_CANCEL_ON_SET
 	sigfds      map[*openFile]bool    // open signalfds (sigfd.go)
+	fuses       int                   // mounted file systems of programs (fuse.go)
+	fuseT       *Thread               // who looks up a name
 	fdChange    chan struct{}         // closed (and replaced) on every file readiness change
 	out         io.Writer             // raw serial output
 	console     *tty                  // the console TTY

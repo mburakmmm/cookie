@@ -120,6 +120,11 @@ func (k *Kernel) execAt(t *Thread, rq lookupReq, argv, envp []string, depth int)
 		return -ETXTBSY, false
 	}
 	k.prefetchPinnedLocked(ino, 1<<20) // read from the disk without k.mu (pageio.go)
+	if ino.fz != nil {
+		if e := k.fuseFill(t, ino, nil); e != 0 {
+			return e, false
+		}
+	}
 	image := elfSrc{k: k, ino: ino}
 	data, de := image.head(256)
 	if de != 0 {
@@ -167,6 +172,11 @@ func (k *Kernel) execAt(t *Thread, rq lookupReq, argv, envp []string, depth int)
 			return -EACCES, false
 		}
 		k.prefetchPinnedLocked(ir.ino, 1<<20)
+		if ir.ino.fz != nil {
+			if e := k.fuseFill(t, ir.ino, nil); e != 0 {
+				return e, false
+			}
+		}
 		if ii, err := (elfSrc{k: k, ino: ir.ino}).parse(); err != nil || !ii.dyn || ii.interp != "" {
 			return -ELIBBAD, false
 		}
@@ -178,6 +188,7 @@ func (k *Kernel) execAt(t *Thread, rq lookupReq, argv, envp []string, depth int)
 	}
 
 	// Point of no return.
+	t.fz.sent = true     // (nor is the call begun anew for a program's file system, fuse.go)
 	k.futexExitLocked(t) // before its TID may change
 	k.deThreadLocked(t)
 	if t.clearTID != 0 {

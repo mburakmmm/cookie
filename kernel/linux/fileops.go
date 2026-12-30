@@ -97,7 +97,7 @@ func (k *Kernel) sysCopyFileRange(t *Thread, infd int, inOff uint64, outfd int, 
 	if !a.readable() || !b.writable() || b.flags&oAppend != 0 {
 		return -EBADF
 	}
-	if fsKey(a.ino) != fsKey(b.ino) {
+	if fsKey(a.ino) != fsKey(b.ino) || a.fz != nil { // (a program's: not taken over; cp then reads and writes)
 		return -EXDEV
 	}
 	pos := func(f *openFile, va uint64) (int64, int64) {
@@ -182,10 +182,13 @@ func (k *Kernel) sysFallocate(t *Thread, fd, mode int, off, n int64) int64 {
 	if off < 0 || n <= 0 {
 		return -EINVAL
 	}
+	f := e.f
+	if f.fz != nil && f.ino.isReg() {
+		return k.fuseFallocate(t, f, mode, off, n)
+	}
 	if mode&^(keepSize|zeroRange) != 0 {
 		return -EOPNOTSUPP
 	}
-	f := e.f
 	switch {
 	case f.kind == filePipe:
 		return -ESPIPE

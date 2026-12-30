@@ -16,6 +16,9 @@ import (
 func (k *Kernel) isize(i *inode) int64 { return inodeSize(i) }
 
 func inodeSize(i *inode) int64 {
+	if i.fz != nil {
+		return i.fz.size
+	}
 	if i.x != nil {
 		return i.x.size
 	}
@@ -129,6 +132,9 @@ func roAt(m *mount, i *inode) bool {
 
 // fsKey identifies the file system of i (EXDEV checks, st_dev).
 func fsKey(i *inode) uint32 {
+	if i.fz != nil {
+		return i.fz.c.dev
+	}
 	if i.x != nil {
 		return i.x.fs.devID
 	}

@@ -58,6 +58,7 @@ type openFile struct {
 	pidfd      *Process
 	in         *inotify
 	dent       *dent // where it was opened
+	fz         *fuseFile
 }
 
 func (f *openFile) readable() bool { return !f.pathOnly && f.flags&oAccmode != oWRONLY }
@@ -164,6 +165,9 @@ func (f *openFile) release() {
 		f.k.ofdRelease(f) // flock and OFD locks belong to the description
 	}
 	f.closeInode()
+	if f.fz != nil {
+		f.fuseReleased()
+	}
 	if f.loose != nil {
 		f.k.dropLoose(f.loose)
 	}
@@ -414,7 +418,9 @@ func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 		f.refs++ // a close by another thread meanwhile must not end the description (pageio.go)
 		defer f.release()
 		var r int64
-		if f.blk != nil {
+		if f.fz != nil {
+			r = k.fuseFileRead(t, f, f.off, buf, n)
+		} else if f.blk != nil {
 			r = k.blkReadLocked(t, f.blk, f.off, buf, n)
 		} else {
 			k.prefetchLocked(f.ino, f.off, int64(n)) // the disk read without k.mu (pageio.go)
@@ -464,6 +470,13 @@ func (k *Kernel) sysWrite(t *Thread, fd int, buf, n uint64) int64 {
 		}
 		return r
 	case fileInode:
+		if f.fz != nil {
+			r := k.fuseWriteUser(t, f, f.off, buf, n, true)
+			if r > 0 {
+				k.fileEvent(f, inModify)
+			}
+			return r
+		}
 		if f.blk != nil {
 			f.refs++
 			r := k.blkWriteLocked(t, f.blk, f.off, buf, n)
@@ -538,7 +551,7 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 // read-only volume, RLIMIT_FSIZE, the largest file of the file system).
 // fill supplies the bytes; it may be asked for fewer than n.
 func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fill func(b []byte) bool) int64 {
-	if off < 0 || n > ioMax || off+int64(n) < off || ino.mq != nil {
+	if off < 0 || n > ioMax || off+int64(n) < off || ino.mq != nil || ino.fz != nil {
 		return -EINVAL
 	}
 	if n == 0 {
@@ -750,6 +763,12 @@ func (k *Kernel) prw(t *Thread, e *fdEntry, buf, n uint64, off int64, write bool
 		return -EINVAL
 	}
 	f := e.f
+	if f.fz != nil {
+		if write {
+			return k.fuseWriteUser(t, f, off, buf, n, false)
+		}
+		return k.fuseFileRead(t, f, off, buf, min(n, ioMax))
+	}
 	if write && f.blk == nil {
 		return k.writeInodeLocked(t, f.ino, off, buf, n)
 	}
@@ -783,6 +802,11 @@ func (k *Kernel) sysLseek(t *Thread, fd int, off int64, whence int) int64 {
 			return 0
 		}
 		return -ESPIPE
+	}
+	if whence >= 2 {
+		if e := k.fuseFresh(t, f.ino); e != 0 {
+			return e
+		}
 	}
 	size := k.isize(f.ino)
 	if f.blk != nil {
@@ -864,6 +888,8 @@ func (d memDev) seekable() bool { return true }
 func (k *Kernel) openDevice(t *Thread, f *openFile, ino *inode) (chardev, int64) {
 	major, minor := ino.rdev>>8, ino.rdev&0xff
 	switch {
+	case major == miscMajor && minor == fuseMinor:
+		return &fuseDev{k: k, f: f}, 0
 	case major == 1 && (minor == 3 || minor == 5 || minor == 7 || minor == 8 || minor == 9):
 		return memDev{int(minor)}, 0
 	case major == 5 && minor == 1, ino.rdev == serialRdev && shim.SerialPort(): // /dev/console, and the line behind it

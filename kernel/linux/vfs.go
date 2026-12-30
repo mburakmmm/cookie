@@ -86,12 +86,17 @@ type inode struct {
 	mq        *msgQueue      // of the mqueue file system
 	sealable  bool           // memfd (fileops.go)
 	seals     uint32
+	fz        *fuseNode // of a program's file system (fuse.go)
 }
 
 // linkTarget is the target of symlink l as seen by p.
 func (k *Kernel) linkTarget(p *Process, l *inode) string {
 	if l.genLink != nil {
 		return l.genLink(k, p)
+	}
+	if l.fz != nil {
+		s, _ := k.fuseReadlink(l)
+		return s
 	}
 	return l.target
 }
@@ -200,6 +205,14 @@ func (v *vfs) unlink(dir *inode, name string) *inode {
 // permitted implements generic_permission for credentials c (fsuid = euid,
 // unless real is set: faccessat without AT_EACCESS uses the real ids).
 func permitted(c Cred, i *inode, mask int, real bool) bool {
+	if i.fz != nil {
+		if !i.fz.c.may(c, real) {
+			return false
+		}
+		if i.lax() {
+			return mask&mayExec == 0 || !i.isReg() || i.mode&0111 != 0
+		}
+	}
 	uid, gid := c.FSUID, c.FSGID
 	if real {
 		uid, gid = c.UID, c.GID
@@ -270,7 +283,7 @@ type lookupRes struct {
 
 func (k *Kernel) lookupLocked(t *Thread, rq lookupReq) (lookupRes, int64) {
 	p := t.p
-	p.reader = t
+	p.reader, k.fuseT = t, t
 	if len(rq.path) >= pathMax {
 		return lookupRes{}, -ENAMETOOLONG
 	}
@@ -334,12 +347,17 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 	var at *inode
 	var name string
 	for i, c := range comps {
-		if len(c) > nameMax {
+		if len(c) > nameMax && (cur.fz == nil || len(c) > 1024) { // FUSE_NAME_MAX
 			return lookupRes{}, -ENAMETOOLONG
 		}
 		last := i == len(comps)-1
 		if !cur.isDir() {
 			return lookupRes{}, -ENOTDIR
+		}
+		if cur.fz != nil && !cur.lax() {
+			if e := k.fuseFresh(t, cur); e != 0 {
+				return lookupRes{}, e
+			}
 		}
 		if !permitted(t.cred, cur, mayExec, false) {
 			return lookupRes{}, -EACCES
@@ -360,6 +378,8 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 			default:
 				if ch := k.child(p, cur, c); ch != nil {
 					res.mnt, res.ino, res.covered = k.cross(cm, ch)
+				} else if cur.fz != nil && t.fz.err != -ENOENT {
+					return lookupRes{}, t.fz.err
 				}
 				if rq.resolve&resolveNoXdev != 0 && res.ino != nil && res.mnt != cm {
 					return lookupRes{}, -EXDEV
@@ -393,6 +413,8 @@ func (k *Kernel) walkLocked(t *Thread, cm *mount, cur *inode, path string, rq lo
 		default:
 			if ch := k.child(p, cur, c); ch != nil {
 				nm, next, _ = k.cross(cm, ch)
+			} else if cur.fz != nil {
+				return lookupRes{}, t.fz.err
 			}
 		}
 		if next == nil {
@@ -554,6 +576,9 @@ func (k *Kernel) newChildLocked(t *Thread, dm *mount, dir *inode, name string, m
 	}
 	if dm != nil && dm.by != nil && !(dm.by.knows(c.FSUID, false) && dm.by.knows(c.FSGID, true)) {
 		return nil, -EOVERFLOW // the file system could not say whose it is
+	}
+	if dir.fz != nil {
+		return k.fuseCreateNode(t, dir, name, mode, 0)
 	}
 	if e := k.dirLoad(dir); e != 0 {
 		return nil, e

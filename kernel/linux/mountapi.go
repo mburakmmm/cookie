@@ -529,6 +529,12 @@ func (k *Kernel) sysFsconfig(t *Thread, fd int, cmd uint32, keyVA, va uint64, au
 // optionOK: does the file system know these?
 func (k *Kernel) optionOK(t *Thread, fstype string, opts []string) int64 {
 	s, ok := strings.Join(opts, ","), true
+	if fuseType(fstype) {
+		if _, ok = parseFuse(s); !ok {
+			return -EINVAL
+		}
+		return 0
+	}
 	switch fstype {
 	case "tmpfs", "devtmpfs":
 		_, ok = parseTmpfsOptions(s, ramPages())

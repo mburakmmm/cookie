@@ -539,6 +539,9 @@ func (k *Kernel) takeOff(all []*mount, lazy bool) int64 {
 		last := x.ext != nil && k.lastOfFS(x, all[:i+1])
 		k.detach(x)
 		k.propagation(x, msPrivate)
+		if x.root.fz != nil {
+			k.fuseUnmounted(x.root)
+		}
 		if last {
 			if err := x.ext.unmount(); err != nil {
 				fmt.Fprintf(k.log, "[linux] umount %s: %v\n", x.fstype, err)
@@ -636,6 +639,9 @@ func (k *Kernel) dropMntNS(n *mntNS) {
 		fmt.Fprintf(k.log, "[linux] a mount namespace could not be taken down: %d\n", e)
 	}
 	k.mounts = slices.DeleteFunc(k.mounts, func(m *mount) bool { return m == n.root })
+	if n.root != nil && n.root.root.fz != nil {
+		k.fuseUnmounted(n.root.root)
+	}
 }
 
 // covered from a namespace of other users: a new proc or sysfs would show

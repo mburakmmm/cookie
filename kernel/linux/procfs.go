@@ -123,6 +123,9 @@ func (k *Kernel) child(p *Process, d *inode, name string) *inode {
 		}
 		return nil
 	}
+	if d.fz != nil {
+		return k.fuseChild(d, name)
+	}
 	k.dirLoad(d)
 	if d.x != nil && d.x.fs.fat != nil {
 		name = d.x.fs.fat.entryName(d, name)
@@ -226,12 +229,18 @@ func (k *Kernel) sysMount(t *Thread, srcVA, dirVA, typeVA uint64, flags uint64, 
 	if off {
 		return -ENOENT
 	}
+	if m.root.fz != nil && target == m.root {
+		return -EBUSY // it is what is there
+	}
 	k.graft(&tree{m: m}, tm, target)
 	return 0
 }
 
 // mountable: may t make a file system of this type?
 func (k *Kernel) mountable(t *Thread, fstype string) int64 {
+	if fuseType(fstype) {
+		return 0
+	}
 	switch fstype {
 	case "tmpfs", "devpts", "proc", "sysfs", "cgroup2", "mqueue": // (FS_USERNS_MOUNT)
 	case "devtmpfs", "ext2", "ext3", "ext4", "vfat", "exfat", "efivarfs":
@@ -261,6 +270,13 @@ func (k *Kernel) newFS(t *Thread, fstype, src string, flags uint64, opts string)
 	var root *inode
 	var mExt *volume
 	var mTm *tmpfs
+	if fuseType(fstype) {
+		r, e := k.mountFuse(t, fstype, opts)
+		if e != 0 {
+			return nil, e
+		}
+		return &mount{fstype: fstype, source: src, flags: mountFlags(flags &^ msRec), root: r, by: t.cred.ns, sb: &super{readOnly: flags&msRdonly != 0}}, 0
+	}
 	switch fstype {
 	case "proc":
 		o, ok := parseProcOptions(opts, procOpts{})
@@ -801,6 +817,9 @@ func superOpts(m *mount) (o string) {
 	if m.ext != nil && m.ext.fat != nil {
 		o += m.ext.fat.opts.text()
 	}
+	if m.root.fz != nil {
+		o += m.root.fz.c.text()
+	}
 	if m.root.cg != nil {
 		o += m.root.cg.k.cgOpts
 	}
@@ -866,7 +885,7 @@ func (k *Kernel) populateDev(d *inode) {
 		major, minor uint32
 		mode         uint32
 	}{{"console", 5, 1, 0600}, {"tty", 5, 0, 0666}, {"ptmx", 5, 2, 0666}, {"null", 1, 3, 0666}, {"zero", 1, 5, 0666},
-		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}, {"rtc0", rtcMajor, 0, 0600}, {"vhci", miscMajor, vhciMinor, 0600}, {"uhid", miscMajor, uhidMinor, 0600}, {"net/tun", miscMajor, tunMinor, 0600}} {
+		{"full", 1, 7, 0666}, {"random", 1, 8, 0666}, {"urandom", 1, 9, 0666}, {"rtc0", rtcMajor, 0, 0600}, {"vhci", miscMajor, vhciMinor, 0600}, {"uhid", miscMajor, uhidMinor, 0600}, {"net/tun", miscMajor, tunMinor, 0600}, {"fuse", miscMajor, fuseMinor, 0666}} {
 		i := k.fs.newInode(sIFCHR|n.mode, 0, 0)
 		i.rdev = n.major<<8 | n.minor
 		if dir, base, ok := strings.Cut(n.name, "/"); ok {
@@ -972,7 +991,7 @@ func (k *Kernel) procRoot(ns *pidNS, opts *procOpts) *inode {
 		}, 0444),
 		"swaps": k.dynFile(func(*Kernel, *Process) string { return "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n" }, 0444),
 		"filesystems": k.dynFile(func(*Kernel, *Process) string {
-			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tmqueue\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n\texfat\n"
+			return "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tfuse\nnodev\tmqueue\nnodev\tefivarfs\n\text3\n\text2\n\text4\n\tvfat\n\texfat\n"
 		}, 0444),
 		"sys": k.staticDir(map[string]*inode{"kernel": k.staticDir(sys), "user": k.sysctlUser(),
 			"fs": k.staticDir(map[string]*inode{"file-nr": k.dynFile(procFileNr, 0444),

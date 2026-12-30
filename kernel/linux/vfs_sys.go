@@ -59,6 +59,7 @@ func (k *Kernel) openFound(t *Thread, dirfd int, path string, flags int, mode ui
 		return -EMFILE
 	}
 	created := false
+	var fz *fuseFile
 	var e int64
 	var ino, from *inode // (from: the directory where it is)
 	var im *mount
@@ -106,7 +107,13 @@ func (k *Kernel) openFound(t *Thread, dirfd int, path string, flags int, mode ui
 				}
 			}
 			var e int64
-			if ino, e = k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFREG|(mode&07777&^uint32(t.fsys().umask))); e != 0 {
+			perm := sIFREG | mode&07777&^uint32(t.fsys().umask)
+			if res.parent.fz != nil {
+				ino, fz, e = k.fuseCreateOpen(t, res.parent, res.last, perm, flags)
+			} else {
+				ino, e = k.newChildLocked(t, res.pmnt, res.parent, res.last, perm)
+			}
+			if e != 0 {
 				if q != nil {
 					k.queueGone(q)
 				}
@@ -201,7 +208,12 @@ func (k *Kernel) openFound(t *Thread, dirfd int, path string, flags int, mode ui
 	if ino.barred {
 		return -EPERM
 	}
-	if !permitted(t.cred, ino, mask, false) {
+	if ino.fz != nil && !ino.lax() && !created {
+		if e := k.fuseFresh(t, ino); e != 0 {
+			return e
+		}
+	}
+	if !permitted(t.cred, ino, mask, false) && !(created && ino.fz != nil) {
 		return -EACCES
 	}
 	if mask&mayWrite != 0 && ino.isReg() && roAt(im, ino) {
@@ -252,7 +264,22 @@ func (k *Kernel) openFound(t *Thread, dirfd int, path string, flags int, mode ui
 	case sIFSOCK:
 		return -ENXIO // a bound AF_UNIX name cannot be open()ed
 	}
-	if flags&oTrunc != 0 && ino.isReg() {
+	if ino.fz != nil && (ino.isReg() || ino.isDir()) {
+		if f.fz = fz; fz == nil {
+			if e := k.fuseOpenFile(t, f, flags&^oCloexec); e != 0 {
+				return e
+			}
+		}
+		if flags&oTrunc != 0 && ino.fz.c.flags&fuseAtomicTrunc == 0 {
+			if e := k.fuseSetSize(t, ino, 0); e != 0 {
+				f.fuseReleased()
+				return e
+			}
+		} else if flags&oTrunc != 0 {
+			ino.fz.size, ino.fz.fresh = 0, time.Time{}
+			ino.fuseStale()
+		}
+	} else if flags&oTrunc != 0 && ino.isReg() {
 		if e := k.setSize(ino, 0); e != 0 {
 			return e
 		}
@@ -268,6 +295,8 @@ func (k *Kernel) openFound(t *Thread, dirfd int, path string, flags int, mode ui
 		}
 	} else if f.blk != nil {
 		f.blk.closed(acc != oRDONLY, f.blkExcl)
+	} else if f.fz != nil {
+		f.fuseReleased()
 	}
 	return fd
 }
@@ -298,13 +327,14 @@ func (k *Kernel) statPlace(t *Thread, dirfd int, pathVA uint64, flags int) (*mou
 		if f == nil {
 			return nil, nil, -EBADF
 		}
-		return f.f.mnt, k.fileInode(f.f), 0
+		i := k.fileInode(f.f)
+		return f.f.mnt, i, k.fuseFresh(t, i)
 	}
 	res, e := k.lookupLocked(t, lookupReq{dirfd: dirfd, path: path, follow: flags&atSymlinkNofollow == 0, emptyOK: flags&atEmptyPath != 0})
 	if e != 0 {
 		return nil, nil, e
 	}
-	return res.mnt, res.ino, 0
+	return res.mnt, res.ino, k.fuseFresh(t, res.ino)
 }
 
 // fileInode returns the inode behind an open file, synthesising one for
@@ -345,10 +375,10 @@ func statBytes(ns *userNS, i *inode) []byte {
 	b := make([]byte, statSize)
 	putStatHead(b, uint64(fsKey(i)), i.ino, uint64(newEncodeDev(i.rdev)), i.mode, i.nlink, ns.show(i.uid, false), ns.show(i.gid, true))
 	size := inodeSize(i)
-	if i.isLink() {
+	if i.isLink() && i.fz == nil {
 		size = int64(len(i.target))
 	}
-	if i.isDir() && i.x == nil {
+	if i.isDir() && i.x == nil && i.fz == nil {
 		size = int64(40 + 20*len(i.ents)) // tmpfs reports a small directory size
 	}
 	put64(b[48:], uint64(size))
@@ -356,6 +386,12 @@ func statBytes(ns *userNS, i *inode) []byte {
 	put64(b[64:], uint64((inodeSize(i)+511)/512))
 	if i.x != nil {
 		put64(b[64:], uint64(i.x.blocks512))
+	}
+	if i.fz != nil {
+		put64(b[64:], i.fz.blocks)
+		if i.fz.blksize != 0 {
+			put32(b[56:], i.fz.blksize)
+		}
 	}
 	at, mt, ct := i.atime, i.mtime, i.ctime
 	if i.x != nil && i.x.fs.fat != nil {
@@ -392,6 +428,9 @@ func (k *Kernel) sysFstat(t *Thread, fd int, buf uint64) int64 {
 	e := t.p.fds.fd[fd]
 	if e == nil {
 		return -EBADF
+	}
+	if r := k.fuseFresh(t, k.fileInode(e.f)); r != 0 {
+		return r
 	}
 	if k.copyOutLocked(t.p, buf, statBytes(t.cred.ns, k.fileInode(e.f))) != nil {
 		return -EFAULT
@@ -462,8 +501,16 @@ func (k *Kernel) sysFaccessat(t *Thread, dirfd int, pathVA uint64, mode, flags i
 	if mode != 0 && res.ino.barred {
 		return -EPERM
 	}
-	if mode != 0 && !permitted(t.cred, res.ino, mode, flags&atEaccess == 0) {
+	if res.ino.fz != nil {
+		if e := k.fuseFresh(t, res.ino); e != 0 {
+			return e
+		}
+	}
+	if mode != 0 && !res.ino.lax() && !permitted(t.cred, res.ino, mode, flags&atEaccess == 0) {
 		return -EACCES
+	}
+	if res.ino.fz != nil {
+		return k.fuseAccessOK(t, res.ino, mode)
 	}
 	return 0
 }
@@ -488,6 +535,9 @@ func (k *Kernel) getdents(t *Thread, fd int, buf, n uint64, old bool) int64 {
 		return -ENOTDIR
 	}
 	d := f.ino
+	if f.fz != nil {
+		return k.fuseList(t, f, buf, n, old)
+	}
 	// Positions are stable cookies ("." 1, ".." 2, entries their creation
 	// sequence), so entries removed or added during a listing do not make
 	// it skip others (rm -r of a large directory).
@@ -659,6 +709,13 @@ func (k *Kernel) sysMknodat(t *Thread, dirfd int, pathVA uint64, mode uint32, de
 		}
 		return r
 	}
+	if res.parent.fz != nil && (typ == sIFCHR || typ == sIFBLK) {
+		i, e := k.fuseCreateNode(t, res.parent, res.last, typ|(perm&^uint32(t.fsys().umask)), uint32(dev>>8)&0xfff<<8|uint32(dev&0xff))
+		if e == 0 {
+			k.dirEvent(res.parent, i, res.last, inCreate)
+		}
+		return e
+	}
 	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, typ|(perm&^uint32(t.fsys().umask)))
 	if e != 0 {
 		return e
@@ -743,7 +800,7 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 		if e := k.dirLoad(v); e != 0 {
 			return e
 		}
-		if len(v.ents) > 0 {
+		if len(v.ents) > 0 && v.fz == nil {
 			return -ENOTEMPTY
 		}
 		if v == t.fsys().root {
@@ -751,6 +808,9 @@ func (k *Kernel) unlinkLocked(t *Thread, dirfd int, path string, flags int) int6
 		}
 	} else if v.isDir() {
 		return -EISDIR
+	}
+	if v.fz != nil {
+		return k.fuseUnlink(t, res.parent, res.last, v, rmdir)
 	}
 	if v.efv != nil && !rmdir { // last: the firmware variable goes now
 		if e := k.efiUnlink(v); e != 0 {
@@ -792,6 +852,13 @@ func (k *Kernel) sysSymlinkat(t *Thread, targetVA uint64, dirfd int, pathVA uint
 	}
 	if res.parent.cg != nil {
 		return -EPERM
+	}
+	if d := res.parent; d.fz != nil {
+		i, r := k.fuseMake(t, d, res.last, fuseSymlink, append(fuseName(res.last), fuseName(target)...))
+		if r.err == 0 {
+			k.dirEvent(d, i, res.last, inCreate)
+		}
+		return r.err
 	}
 	i, e := k.newChildLocked(t, res.pmnt, res.parent, res.last, sIFLNK|0777)
 	if e != 0 {
@@ -836,7 +903,7 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 		return -EACCES
 	}
 	// protected_hardlinks (Linux default 1): the owner, or read+write access.
-	if c := t.cred; !c.owns(src.ino) &&
+	if c := t.cred; !src.ino.lax() && !c.owns(src.ino) &&
 		(!src.ino.isReg() || src.ino.mode&sISUID != 0 || !permitted(c, src.ino, mayRead|mayWrite, false)) {
 		return -EPERM
 	}
@@ -850,6 +917,15 @@ func (k *Kernel) sysLinkat(t *Thread, olddir int, oldVA uint64, newdir int, newV
 	}
 	if src.ino.isDir() {
 		return -EPERM
+	}
+	if d := res.parent; d.fz != nil {
+		b := make([]byte, 8)
+		put64(b, src.ino.fz.id)
+		i, r := k.fuseMake(t, d, res.last, fuseLink, append(b, fuseName(res.last)...))
+		if r.err == 0 {
+			k.dirEvent(d, i, res.last, inCreate)
+		}
+		return r.err
 	}
 	if e := k.dirLoad(res.parent); e != 0 {
 		return e
@@ -956,6 +1032,9 @@ func (k *Kernel) renameLocked(t *Thread, olddir int, op string, newdir int, np s
 		(src.isDir() && !permitted(c, src, mayWrite, false) || exchange && dst.isDir() && !permitted(c, dst, mayWrite, false)) {
 		return -EACCES
 	}
+	if src.fz != nil {
+		return k.fuseRename(t, o.parent, o.last, n.parent, n.last, src, dst, flags)
+	}
 	if exchange {
 		for _, d := range []*inode{o.parent, n.parent, src, dst} {
 			dirChanged(d) // the lists, and ".." of a moved directory
@@ -1056,6 +1135,11 @@ func (k *Kernel) sysReadlinkat(t *Thread, dirfd int, pathVA, buf, size uint64) i
 		return -EACCES
 	}
 	tg := k.linkTarget(t.p, res.ino)
+	if res.ino.fz != nil {
+		if _, e := k.fuseReadlink(res.ino); e != 0 {
+			return e
+		}
+	}
 	if uint64(len(tg)) > size {
 		tg = tg[:size]
 	}
@@ -1088,10 +1172,15 @@ func (k *Kernel) chmodLocked(t *Thread, m *mount, i *inode, mode uint32) int64 {
 		return -EOPNOTSUPP
 	}
 	c := t.cred
-	if !c.owns(i) {
+	if !c.owns(i) && !i.lax() {
 		return -EPERM
 	}
 	mode &= 07777
+	if i.fz != nil {
+		b := make([]byte, 88)
+		put32(b[68:], i.mode&sIFMT|mode)
+		return k.fuseSetattr(t, i, fattrMode, b)
+	}
 	if i.x != nil && i.x.fs.fat != nil {
 		var e int64
 		if mode, e = i.x.fs.fat.chmod(i, mode); e != 0 {
@@ -1116,7 +1205,7 @@ func (k *Kernel) chownLocked(t *Thread, m *mount, i *inode, uid, gid uint32) int
 		return -EINVAL // nobody here is called so
 	}
 	uid, gid = u, g
-	if !c.canOn(i, capChown) {
+	if !c.canOn(i, capChown) && !i.lax() {
 		if uid != ^uint32(0) && (c.FSUID != i.uid || uid != i.uid) {
 			return -EPERM
 		}
@@ -1126,6 +1215,18 @@ func (k *Kernel) chownLocked(t *Thread, m *mount, i *inode, uid, gid uint32) int
 	}
 	if i.x != nil && i.x.fs.fat != nil && (uid != ^uint32(0) && uid != i.uid || gid != ^uint32(0) && gid != i.gid) {
 		return -EPERM // vfat stores no owner
+	}
+	if i.fz != nil {
+		b, v := make([]byte, 88), uint32(0)
+		if uid != ^uint32(0) {
+			put32(b[76:], i.fz.c.ns.show(uid, false))
+			v |= fattrUID
+		}
+		if gid != ^uint32(0) {
+			put32(b[80:], i.fz.c.ns.show(gid, true))
+			v |= fattrGID
+		}
+		return k.fuseSetattr(t, i, v, b)
 	}
 	oldGID := i.gid
 	if uid != ^uint32(0) {
@@ -1274,7 +1375,7 @@ func (k *Kernel) setTimes(t *Thread, dirfd int, pathVA uint64, b []byte, flags i
 		}
 	}
 	c := t.cred
-	if !c.owns(i) {
+	if !c.owns(i) && !i.lax() {
 		if explicit {
 			return -EPERM
 		}
@@ -1282,8 +1383,14 @@ func (k *Kernel) setTimes(t *Thread, dirfd int, pathVA uint64, b []byte, flags i
 			return -EACCES
 		}
 	}
-	i.atime, i.mtime, i.ctime = at, mt, now
 	omit := func(o int) bool { return b != nil && int64(le64(b[o+8:])) == utimeOmit }
+	if i.fz != nil {
+		if e := k.fuseSetTimes(t, i, at, mt, b, omit); e != 0 {
+			return e
+		}
+	} else {
+		i.atime, i.mtime, i.ctime = at, mt, now
+	}
 	switch {
 	case !omit(0) && !omit(16):
 		k.event(i, res.at, res.name, inAttrib)
@@ -1308,6 +1415,9 @@ func (k *Kernel) truncateLocked(t *Thread, i *inode, size int64) int64 {
 	}
 	if !i.isReg() {
 		return -EINVAL
+	}
+	if i.fz != nil {
+		return k.fuseSetSize(t, i, size)
 	}
 	if size > tmpfsLimit && i.x == nil {
 		return -EFBIG
@@ -1381,6 +1491,11 @@ func (k *Kernel) chdirTo(t *Thread, m *mount, i *inode) int64 {
 	}
 	if !permitted(t.cred, i, mayExec, false) {
 		return -EACCES
+	}
+	if i.fz != nil {
+		if e := k.fuseAccessOK(t, i, mayExec); e != 0 {
+			return e
+		}
 	}
 	t.fsys().cwdM, t.fsys().cwd = m, i
 	return 0
@@ -1501,7 +1616,12 @@ func simpleStatfs(magic uint64) []byte {
 // ST_RDONLY / ST_NOSUID / ST_NODEV / ST_NOEXEC.
 func (k *Kernel) statfsOut(t *Thread, m *mount, i *inode, buf uint64) int64 {
 	b := k.statfsBytes()
-	if i.x != nil {
+	if i.fz != nil {
+		var e int64
+		if b, e = k.fuseStatfs(t, i); e != 0 {
+			return e
+		}
+	} else if i.x != nil {
 		b = i.x.fs.statfs()
 	} else if i.tm != nil {
 		i.tm.statfs(b)
@@ -1575,6 +1695,11 @@ func (k *Kernel) sysSendfile(t *Thread, outfd, infd int, offp, count uint64) int
 	if int64(count) < 0 || off+int64(count) < off {
 		return -EINVAL
 	}
+	if in.f.fz != nil {
+		if e := k.fuseFill(t, in.f.ino, in.f); e != 0 {
+			return e
+		}
+	}
 	chunk, e := k.readAt(in.f.ino, off, int64(min(count, ioMax)))
 	if e != 0 {
 		return e
@@ -1609,6 +1734,13 @@ func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
 	case fileInode:
 		if !f.ino.isReg() || f.ino.mq != nil {
 			return -EINVAL
+		}
+		if f.fz != nil {
+			n := k.fuseFileWrite(t, f, f.off, uint64(len(b)), func(at uint64, d []byte) bool { copy(d, b[at:]); return true })
+			if n > 0 {
+				f.off += n
+			}
+			return n
 		}
 		if f.ino.efv != nil {
 			return -EINVAL // efivarfs has no write_iter: no splice (busybox falls back to write)

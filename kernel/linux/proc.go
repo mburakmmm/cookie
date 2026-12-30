@@ -93,8 +93,9 @@ type Thread struct {
 	clearTID   uint64
 	robust     uint64 // set_robust_list head
 	nice       int
-	ioprio     int      // ioprio_set: class<<13 | level
-	affinity   uint64   // CPUs allowed (0: all), sched.go
+	ioprio     int    // ioprio_set: class<<13 | level
+	affinity   uint64 // CPUs allowed (0: all), sched.go
+	fz         fuseState
 	fs         *fsState // its own (unshare), else the process's
 	ns         *nsSet
 	noNewPrivs bool      // PR_SET_NO_NEW_PRIVS
@@ -276,6 +277,11 @@ func (k *Kernel) serviceLocked(t *Thread, t1 time.Time) bool {
 		t.p.syscalls++
 		nr, _ := t.regs.Syscall()
 		k.syscall(t)
+		if t.fz.redo {
+			t.fz.redo = false
+			k.mu.Unlock()
+			return false
+		}
 		if k.perf.nr == nil {
 			k.perf.nr = map[uint64]*perfCount{}
 		}
@@ -350,7 +356,11 @@ func (k *Kernel) serveNow(t *Thread) bool {
 			k.mu.Unlock()
 			return false
 		}
-		k.serviceLocked(t, time.Now()) // (never the thread's end)
+		t.fz.prompt = true
+		ok := k.serviceLocked(t, time.Now()) // (never the thread's end)
+		if t.fz.prompt = false; !ok {
+			return false // it has to wait for a program (fuse.go); nothing has changed
+		}
 	default:
 		return false
 	}
