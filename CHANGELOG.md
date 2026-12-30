@@ -15,6 +15,7 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   with `KD_GRAPHICS` its text stays away also between two programs that show pictures.
 - **Changed:** the names of the kernel's own tests are not printed any more when it starts a
   system.
+- Driver: screen 0.1.1.
 
 ## 0.1.12
 
