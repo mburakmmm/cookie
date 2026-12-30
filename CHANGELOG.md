@@ -5,12 +5,14 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
-## Unreleased
+## 0.1.11 (unreleased)
 
 - **New:** `/dev/fuse`: file systems served by programs, as on Linux 6.12 and compared
   with it line by line (`scripts/m11.py`, `fuse`). What is not there: LINUX_ABI.md. The unmodified document
   portal of Flatpak works on it.
 - **Fixed:** a file opened with `O_PATH` can be passed over a unix socket.
+- **Fixed:** futexes with priority inheritance and robust lists know a thread by its number in
+  its PID namespace.
 
 ## 0.1.10
 

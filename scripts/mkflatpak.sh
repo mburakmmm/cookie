@@ -38,4 +38,5 @@ grep -q '^== PREPARED' "$d/prepare.log" && ! grep -q 'FLATPAK FAILED' "$d/prepar
 [ -n "$say" ] || { "$E2/debugfs" -w -R "rm /prepare" "$img" > /dev/null 2>&1; rm -f "$d/pk.img"; mv "$img" "$d/flatpak.img"; }
 rm -f "$d/prepare.cpio" "$d/run.img"
 "$E2/e2fsck" -fy "$disk" > "$d/fsck.log" 2>&1 || [ $? = 1 ] # (what a program held open to the end)
+[ "$say" != other=run ] || exit 0
 tr -d '\r' < "$d/prepare.log" | grep -E '^(org|io|com|app|runtime)[./]' | tee "$d/flathub.txt"
