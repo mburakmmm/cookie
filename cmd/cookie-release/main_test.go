@@ -47,7 +47,7 @@ const (
 	nrUnused = 999
 )
 type Kernel struct{}
-func (k *Kernel) syscall(nr uint64) {
+func (k *Kernel) syscallNr(nr uint64) {
 	switch nr {
 	case nrRead:
 	case nrWrite:
@@ -453,6 +453,17 @@ func TestPackNeedsLicences(t *testing.T) {
 		}
 		if _, _, err := pack(build, root, "0.1.0", "nightly", testCommit, false, 1); err == nil {
 			t.Fatalf("packed without %s", n)
+		}
+	}
+}
+
+// The dispatcher of the kernel beside this program is found: a release
+// cannot be packed otherwise, and that would only be seen when one is made.
+func TestSyscallTableOfThisTree(t *testing.T) {
+	for _, arch := range []string{"arm64", "amd64"} {
+		l, err := syscallTable("../../kernel/linux/syscall.go", arch)
+		if err != nil || len(l) < 200 {
+			t.Errorf("%s: %d system calls, %v", arch, len(l), err)
 		}
 	}
 }

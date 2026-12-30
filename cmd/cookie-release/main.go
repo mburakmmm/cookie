@@ -123,7 +123,7 @@ func insideTree(path string) (bool, error) {
 // ---------------------------------------------------------------- pack
 
 // syscallTable lists the syscall numbers the dispatcher handles (the case
-// labels of Kernel.syscall in kernel/linux/syscall.go and of syscallArch,
+// labels of Kernel.syscallNr in kernel/linux/syscall.go and of syscallArch,
 // the older calls that only one architecture has; valued from the
 // package's integer constants). Being dispatched
 // is not being fully implemented: LINUX_ABI.md and the milestone ABI
@@ -171,7 +171,7 @@ func syscallTable(src, arch string) ([]map[string]any, error) {
 	seen := map[string]bool{}
 	for _, d := range decls {
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Recv == nil || fn.Name.Name != "syscall" && fn.Name.Name != "syscallArch" {
+		if !ok || fn.Recv == nil || fn.Name.Name != "syscallNr" && fn.Name.Name != "syscallArch" {
 			continue
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {

@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tier:
-        description: "quick | gate | full"
+        description: "quick | gate | deep | full"
         default: full
 jobs:
   m00:

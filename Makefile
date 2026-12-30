@@ -28,6 +28,9 @@ release: kernel # dist/cookie-kernel-<VERSION>-arm64 (CHANNEL, KEY: scripts/rele
 gate:
 	./scripts/tier.sh gate
 
+deep:
+	./scripts/tier.sh deep
+
 full:
 	./scripts/tier.sh full
 

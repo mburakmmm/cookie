@@ -55,20 +55,21 @@ Every script takes `ARCH=amd64` for x86-64 (built into `build/amd64`, emulated o
 
 ## Testing
 
-Three tiers (`scripts/tier.sh`); each builds first and runs the host tests.
+Five tiers (`scripts/tier.sh`); each builds first and runs the host tests.
 
 | Tier | When | What | Time (M4 Mac) |
 |---|---|---|---|
 | `make dev` | every edit | the suites of `quick` on the Mac's own CPU (HVF); the A/B test updates from this source under another version, not from the last release. For feedback, not evidence: emulation (TCG) is the reference | ~90 s |
 | `make quick` | before a commit | host tests, each milestone suite once on 2 vCPUs, Linux 6.12 differentials (M03 to M10), 30 s stress; with 8 or more CPUs the long suites run beside each other | ~6 min |
-| `make gate` | before a push | 1/2/4 vCPUs × 2 runs, 60 s stress, parallel; full depth only for what changed since `origin/main` (shim/arch/boot changes deepen every milestone, kernel/userland changes deepen M03/M04) | ~2–5 min |
-| `make full` | milestone close | the milestone gates as reported: 5 runs per profile, serialised TCG, HVF secondary, 3 × 600 s stress, sequential boots | ~1 h |
+| `make gate` | before a push and a release | what `quick` runs; a suite that fails beside the others is run once more alone, and the result says so | @GT@ |
+| `make deep` | when asked for: after large changes to what CI has no inputs for (M09, M10, M11) | 1/2/4 vCPUs × 2 runs, one suite after the other; the deep set only for what changed since `origin/main` | ~35 min |
+| `make full` | on CI, every night and for tags | the milestone gates as reported: 5 runs per profile, serialised TCG, HVF secondary, 3 × 600 s stress, sequential boots | ~1 h |
 
 `ARCH=amd64 make quick` and `ARCH=amd64 make full` run the same suites on x86-64; `dev` is for arm64 only, since it needs the Mac's own CPU.
 
 Suites write to `artifacts/logs/`. When one passes, `scripts/sweep.sh` removes the disk images and programs it made and leaves the logs; a failed run is kept until the suite runs again (`KEEP=1` keeps everything).
 
-CI runs `quick` for both architectures on every push and `full` nightly, on `m*-pass` tags and on manual dispatch (`gh workflow run m00.yml -f tier=full`). A milestone is closed only on a green `full` run. Single gates stay available as `make test-m00` … `make test-m04`; their knobs are in `scripts/gatelib.sh`.
+CI runs `quick` for both architectures on every push and `full` nightly, on `m*-pass` tags and on manual dispatch (`gh workflow run m00.yml -f tier=full`). A milestone is closed, and a release goes to `stable`, only on a green `full` run; `testing` needs a green `gate` on both architectures and no unexplained failure of the last `full`. CI has no inputs for M09, M10 and M11 and skips them: they run on the Mac. Single gates stay available as `make test-m00` … `make test-m04`; their knobs are in `scripts/gatelib.sh`.
 
 ## Repository layout
 

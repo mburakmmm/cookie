@@ -38,6 +38,8 @@
 | M19+ | Seçilebilir ileri kapsam | Sadece ayrı onaylanan kapsam |
 | M20 | Flatpak: çalışma ortamı, lisans denetimi, Cookie deposu, birleşik mağaza, bot (proje sahibi kararı, 2026-12-29) | M11.5, M16, M17, M17.2 |
 
+**Test kararı (2026-12-30, proje sahibi):** yayın öncesi `gate` hafif takımdır (her takım bir kez, iki mimaride); derin koşu (`full`) CI'da her gece yapılır. `testing` için yeşil gate ve son `full`'da açıklanmamış hata olmaması, `stable` için yeşil `full` gerekir. CI'da girdisi olmayan M09–M11'in uzun koşusu (`make deep`) yerelde, büyük değişikliklerden sonradır.
+
 **Sıra kararı (2026-12-29, proje sahibi):** M11 → 0.1.10 → M11.5 → M16 → M17 → M17.1 → M17.2 → M20. Dosya paylaşımı, uzak masaüstü ve büyük Linux uygulamaları bunlardan sonradır.
 
 M12 sonrasındaki sıra proje sahibinin kararıdır (2026-12-27): M13 → M14 → M11 → M15 → M16 → M17 → M18. 2026-12-29 kararıyla M15 öne alındı ve M18'in bir bölümü ona katıldı: masaüstü turu → 0.1.10 yayını ve gerçek dizüstünde toplu deneme → ses ve pil → yeni uygulamalar → parlaklık, Bluetooth, uyku; sonra M11, M16, M17.
