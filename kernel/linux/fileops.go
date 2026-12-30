@@ -135,7 +135,7 @@ func (k *Kernel) sysCopyFileRange(t *Thread, infd int, inOff uint64, outfd int, 
 		c, e := k.readAt(a.ino, from+done, min(int64(n)-done, 1<<20))
 		if e == 0 && len(c) > 0 {
 			c = append([]byte(nil), c...)
-			e = k.writeDataLocked(t, b.ino, to+done, uint64(len(c)), func(d []byte) bool { copy(d, c); return true })
+			e = k.writeDataLocked(t, b.ino, to+done, uint64(len(c)), func(at uint64, d []byte) bool { copy(d, c[at:]); return true })
 		}
 		if e < 0 && done == 0 {
 			return e
@@ -233,7 +233,7 @@ func (k *Kernel) sysFallocate(t *Thread, fd, mode int, off, n int64) int64 {
 			}
 			copy(b, old)
 		}
-		r := k.writeDataLocked(t, i, off, uint64(c), func(d []byte) bool { copy(d, b); return true })
+		r := k.writeDataLocked(t, i, off, uint64(c), func(at uint64, d []byte) bool { copy(d, b[at:]); return true })
 		if r <= 0 {
 			return min(r, -1)
 		}

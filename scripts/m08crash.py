@@ -28,9 +28,10 @@ CACHE = os.environ.get("CACHE") or os.path.join(m10abi.BUILD, "alpine")
 MINI = [os.path.join(CACHE, n) for n in os.listdir(CACHE) if n.startswith("alpine-minirootfs")][0]
 ARCH = os.environ.get("ARCH", "arm64")
 OUT = sys.argv[1]
+MACHINE = (["-M", "q35"] if ARCH == "amd64" else ["-M", "virt,gic-version=3,acpi=off"]) + ["-cpu", "max", "-m", "1G"]
 
 
-def disk():
+def disk(programs=()):
     d = os.path.join(OUT, "root")
     shutil.rmtree(d, ignore_errors=True)
     with tarfile.open(MINI, "r:gz") as t:
@@ -38,6 +39,8 @@ def disk():
     with open(d + "/sbin/first", "w") as f:
         f.write(INIT)
     os.chmod(d + "/sbin/first", 0o755)
+    for f in programs:
+        shutil.copy(f, d + "/sbin/")
     subprocess.run([m10abi.E2 + "/mke2fs", "-q", "-F", "-t", "ext4", "-E", "root_owner=0:0", "-d", d, OUT + "/root.img", "96M"], check=True)
     shutil.rmtree(d)
 
@@ -47,8 +50,7 @@ def boot(m, n, args):
     fd, log = "%s/%s.fd" % (OUT, m), "%s/%s-%d.log" % (OUT, m, n)
     if not os.path.exists(fd):
         shutil.copy(os.environ["EDK2_VARS"], fd)
-    base = [m10abi.QEMU, "-M", "q35", "-cpu", "max"] if ARCH == "amd64" else [m10abi.QEMU, "-M", "virt,gic-version=3,acpi=off", "-cpu", "max"]
-    cmd = base + ["-accel", "tcg", "-m", "1G", "-smp", "2", "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
+    cmd = [m10abi.QEMU] + MACHINE + ["-accel", os.environ.get("ACCEL", "tcg"), "-smp", "2", "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
                   "-kernel", m10abi.BUILD + "/cookie-m00.img", "-append", args,
                   "-drive", "file=%s/root.img,if=none,format=raw,id=d0,snapshot=on" % OUT, "-device", "virtio-blk-pci,drive=d0", "-device", "virtio-rng-pci",
                   "-drive", "if=pflash,format=raw,readonly=on,file=" + os.environ["EDK2_CODE"], "-drive", "if=pflash,format=raw,file=" + fd]

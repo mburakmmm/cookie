@@ -369,6 +369,10 @@ func (t *fdTable) fcntl(fd, cmd int, arg uint64) int64 {
 
 const ioMax = 0x7ffff000 // MAX_RW_COUNT
 
+// ioPart: a larger read or write of a file goes in parts of this size, or
+// the kernel would hold a second copy of all of it.
+const ioPart = 4 << 20
+
 func (k *Kernel) sysRead(t *Thread, fd int, buf, n uint64) int64 {
 	e := t.p.fds.fd[fd]
 	if e == nil || !e.f.readable() && e.f.kind != fileEventfd {
@@ -511,17 +515,25 @@ func (k *Kernel) readInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64
 	if ino.mq != nil {
 		ino.data = []byte(ino.mq.text(t))
 	}
-	b, e := k.readAt(ino, off, int64(n))
-	if e != 0 {
-		return e
+	done := int64(0)
+	for done < int64(n) {
+		part := min(int64(n)-done, ioPart)
+		b, e := k.readAt(ino, off+done, part)
+		if e == 0 && len(b) > 0 && k.copyOutLocked(t.p, buf+uint64(done), b) != nil {
+			e = -EFAULT
+		}
+		if e != 0 {
+			if done > 0 {
+				break
+			}
+			return e
+		}
+		done += int64(len(b))
+		if int64(len(b)) < part {
+			break
+		}
 	}
-	if len(b) == 0 {
-		return 0
-	}
-	if k.copyOutLocked(t.p, buf, b) != nil {
-		return -EFAULT
-	}
-	return int64(len(b))
+	return done
 }
 
 func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64) int64 {
@@ -543,14 +555,14 @@ func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint6
 		}
 		return ino.set(k, t, b)
 	}
-	return k.writeDataLocked(t, ino, off, n, func(b []byte) bool { return k.copyInLocked(t.p, buf, b) == nil })
+	return k.writeDataLocked(t, ino, off, n, func(at uint64, b []byte) bool { return k.copyInLocked(t.p, buf+at, b) == nil })
 }
 
 // writeDataLocked is the one way file data enters a regular file: write,
 // pwrite, writev and sendfile all pass its checks (offset overflow,
 // read-only volume, RLIMIT_FSIZE, the largest file of the file system).
-// fill supplies the bytes; it may be asked for fewer than n.
-func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fill func(b []byte) bool) int64 {
+// fill supplies the bytes from at on; it may be asked for fewer than n.
+func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fill func(at uint64, b []byte) bool) int64 {
 	if off < 0 || n > ioMax || off+int64(n) < off || ino.mq != nil || ino.fz != nil {
 		return -EINVAL
 	}
@@ -582,12 +594,19 @@ func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fil
 		}
 		n = min(n, uint64(room-off))
 	}
-	b := make([]byte, n)
-	if !fill(b) {
-		return -EFAULT
-	}
-	if e := k.writeAt(ino, off, b); e != 0 {
-		return e
+	done := uint64(0)
+	for b := make([]byte, min(n, ioPart)); done < n; done += uint64(len(b)) {
+		b = b[:min(n-done, ioPart)]
+		e := int64(-EFAULT)
+		if fill(done, b) {
+			e = k.writeAt(ino, off+int64(done), b)
+		}
+		if e != 0 {
+			if done > 0 {
+				break
+			}
+			return e
+		}
 	}
 	ino.mtime, ino.ctime = wallNow(), wallNow()
 	if !t.cred.can(capFsetid) && ino.mode&(sISUID|sISGID) != 0 {
@@ -596,7 +615,7 @@ func (k *Kernel) writeDataLocked(t *Thread, ino *inode, off int64, n uint64, fil
 			ino.mode &^= sISGID
 		}
 	}
-	return int64(n)
+	return int64(done)
 }
 
 // resizeLocked sets the size of a regular file, accounting tmpfs space.

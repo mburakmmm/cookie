@@ -843,7 +843,7 @@ func MapFrame(id int, va, pa uintptr, prot int) int {
 	if va&(arch.PageSize-1) != 0 || pa&(arch.PageSize-1) != 0 || va >= userVATop || va < arch.PageSize || id <= 0 || id >= maxMMs {
 		return 1
 	}
-	if pa < memBase || pa >= memEnd {
+	if !isRAM(pa) {
 		return 1
 	}
 	d := apiLock()

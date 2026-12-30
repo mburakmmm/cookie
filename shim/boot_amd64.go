@@ -37,7 +37,7 @@ func acpiTable(pa uint64) uintptr {
 //
 //go:nosplit
 func physMap(pa, n uintptr) (uintptr, bool) {
-	if pa >= memBase && pa+n <= memEnd {
+	if ramHolds(pa, pa+n) {
 		return p2v(pa), true
 	}
 	return mapDevice(pa, n)
@@ -109,6 +109,7 @@ func bootInitPlatform() uintptr {
 	rtRoot = uintptr(bi(biTTBR0))
 	kRoot = rtRoot
 	framesTotal = uint64(memEnd-bumpNext) >> arch.PageShift
+	ramInit()
 	screenBoot()
 	logDec("free frames at handoff=", framesTotal)
 	if !cpuFeatures() {

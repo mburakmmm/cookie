@@ -58,8 +58,14 @@
  *   [120] amd64: PA of the firmware's linear framebuffer (0: none)
  *   [128] its size  [136] u32 width, u32 height
  *   [144] u32 pixels per line, u32 format (UEFI: 0 RGBx, 1 BGRx bytes)
- *   [EFI_HO_DESC ...] runtime descriptors, then the table copy. */
-#define EFI_HANDOFF_SIZE 16384
+ *   [152] number of pieces of memory at EFI_HO_RAM
+ *   [EFI_HO_DESC ...] runtime descriptors, then the table copy
+ *   [EFI_HO_RAM ...] all memory that is free after the firmware, in the
+ *        map's order and pieces: start, end (shim/ram.go). */
+#define EFI_HANDOFF_SIZE 20480
+#define EFI_HO_RAM       16384
+#define EFI_RAM_MAX      256
+#define EFI_HO_NRAM      152
 #define EFI_HO_DESC      192
 #define EFI_HO_TRAMP     96
 #define EFI_HO_RSDP      104

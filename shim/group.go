@@ -68,7 +68,7 @@ var (
 	nGroups    int     // in use, without group 0
 	nQuotas    int     // of them with a quota
 	groupRound uint64  // of the choice
-	frameGroup uintptr // VA of a uint16 for each frame from memBase on
+	frameGroup uintptr // VA of a uint16 for each frame from spanBase on
 )
 
 //go:nosplit
@@ -78,7 +78,7 @@ func grpAt(i int) *cpuGroup { return &groups[i&(maxGroups-1)] }
 //
 //go:nosplit
 func groupInit() bool {
-	n := ((memEnd-memBase)>>arch.PageShift*2 + arch.PageSize - 1) &^ (arch.PageSize - 1)
+	n := ((spanEnd-spanBase)>>arch.PageShift*2 + arch.PageSize - 1) &^ (arch.PageSize - 1)
 	if n > memEnd-bumpNext {
 		return false
 	}
@@ -95,7 +95,7 @@ func groupInit() bool {
 
 //go:nosplit
 func groupOfFrame(pa uintptr) *uint16 {
-	return (*uint16)(unsafe.Pointer(frameGroup + (pa-memBase)>>arch.PageShift*2))
+	return (*uint16)(unsafe.Pointer(frameGroup + (pa-spanBase)>>arch.PageShift*2))
 }
 
 // groupFull reports whether a page more would exceed the limit of g or of a
@@ -511,7 +511,7 @@ func GroupFull(id int) int {
 // until it is freed.
 func ChargeFrame(pa uintptr, id int) {
 	d := apiLock()
-	if pa >= memBase && pa < memEnd && id > 0 && id < maxGroups && grpAt(id).used && *groupOfFrame(pa) == 0 {
+	if isRAM(pa) && id > 0 && id < maxGroups && grpAt(id).used && *groupOfFrame(pa) == 0 {
 		chargeFrame(pa, id)
 	}
 	apiUnlock(d)
@@ -521,7 +521,7 @@ func ChargeFrame(pa uintptr, id int) {
 func FrameGroup(pa uintptr) int {
 	d := apiLock()
 	g := 0
-	if pa >= memBase && pa < memEnd && frameGroup != 0 {
+	if isRAM(pa) && frameGroup != 0 {
 		g = int(*groupOfFrame(pa))
 	}
 	apiUnlock(d)

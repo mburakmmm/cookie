@@ -55,3 +55,9 @@ func PTEWritable(d uint64) bool { return d&PTEAPRO == 0 }
 func PTEUserWritable(d uint64) bool {
 	return d&(PTEValid|PTEAPUser|PTEAPRO) == PTEValid|PTEAPUser
 }
+
+// BlockPTE maps the 2 MiB at pa for the kernel's own use, from the level
+// above the last.
+//
+//go:nosplit
+func BlockPTE(pa uintptr) uint64 { return uint64(pa) | PTERuntimeRW&^PTETable }

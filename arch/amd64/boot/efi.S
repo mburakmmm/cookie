@@ -482,9 +482,37 @@ efi_entry:
 	jae	7f
 	mov	[rsi + EFI_HO_ARENA], rbp       /* (the last partial 2 MiB) */
 7:
+	/* All memory that is free now and can be cached. */
+	lea	rdx, [rsi + EFI_HO_RAM]
+	xor	r14d, r14d
+	mov	rcx, r10
+1:	cmp	rcx, r11
+	jae	4f
+	mov	eax, [rcx + MD_TYPE]
+	cmp	eax, 7
+	je	2f
+	dec	eax
+	cmp	eax, 3                  /* types 1..4, as above */
+	ja	3f
+2:	bt	qword ptr [rcx + MD_ATTR], 3    /* EFI_MEMORY_WB */
+	jnc	3f
+	cmp	r14d, EFI_RAM_MAX
+	jae	4f
+	mov	rax, [rcx + MD_START]
+	mov	[rdx], rax
+	mov	r8, [rcx + MD_PAGES]
+	shl	r8, 12
+	add	rax, r8
+	mov	[rdx + 8], rax
+	add	rdx, 16
+	inc	r14
+3:	add	rcx, r9
+	jmp	1b
+4:	mov	[rsi + EFI_HO_NRAM], r14
+
 	/* Runtime descriptors (EFI_MEMORY_RUNTIME). */
 	lea	rdx, [rsi + EFI_HO_DESC]
-	lea	r8, [rsi + EFI_HANDOFF_SIZE]
+	lea	r8, [rsi + EFI_HO_RAM]
 	xor	r14d, r14d
 	mov	rcx, r10
 1:	cmp	rcx, r11

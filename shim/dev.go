@@ -177,12 +177,12 @@ func DMAAlloc() (pa, va uintptr) {
 // has run for long: a driver takes them once and keeps them.
 func DMARun(n uintptr) (pa, va uintptr) {
 	d := apiLock()
-	if n > 0 && n <= (memEnd-bumpNext)>>arch.PageShift && framesTotal-framesUsed >= userReserveFrames+uint64(n) {
-		pa = bumpNext
-		bumpNext += n << arch.PageShift
-		framesUsed += uint64(n)
-		framesPeak = max(framesPeak, framesUsed)
-		dmaPages += uint64(n)
+	if n > 0 && framesTotal-framesUsed >= userReserveFrames+uint64(n) {
+		if pa = bumpRun(n); pa != 0 {
+			framesUsed += uint64(n)
+			framesPeak = max(framesPeak, framesUsed)
+			dmaPages += uint64(n)
+		}
 	}
 	apiUnlock(d)
 	if pa == 0 {

@@ -405,9 +405,34 @@ efi_entry:
 	cmp	x9, x16
 	b.hi	efi_dead
 
+	/* All memory that is free now and can be cached. */
+	add	x10, x24, #EFI_HO_RAM
+	mov	x17, #0
+	mov	x9, x13
+15:	cmp	x9, x14
+	b.hs	18f
+	ldr	w0, [x9, #MD_TYPE]
+	cmp	w0, #7
+	b.eq	16f
+	sub	w0, w0, #1
+	cmp	w0, #3                  /* types 1..4, as above */
+	b.hi	17f
+16:	ldr	x0, [x9, #MD_ATTR]
+	tbz	x0, #3, 17f             /* EFI_MEMORY_WB */
+	cmp	x17, #EFI_RAM_MAX
+	b.hs	18f
+	ldr	x0, [x9, #MD_START]
+	ldr	x1, [x9, #MD_PAGES]
+	add	x1, x0, x1, lsl #12
+	stp	x0, x1, [x10], #16
+	add	x17, x17, #1
+17:	add	x9, x9, x12
+	b	15b
+18:	str	x17, [x24, #EFI_HO_NRAM]
+
 	/* Runtime descriptors (EFI_MEMORY_RUNTIME) for later runtime calls. */
 	add	x10, x24, #EFI_HO_DESC  /* descriptors start */
-	add	x11, x24, #HANDOFF_SIZE
+	add	x11, x24, #EFI_HO_RAM
 	mov	x17, #0
 	mov	x9, x13
 15:	cmp	x9, x14

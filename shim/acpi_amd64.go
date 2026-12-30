@@ -76,7 +76,7 @@ func FirmwareUnlocked() {
 // MapRegisters maps the registers at pa, not cached. For normal Go code
 // before the first process starts, as PCIDev.Map. Memory is refused.
 func MapRegisters(pa, size uintptr) (va uintptr, ok bool) {
-	if size == 0 || pa+size < pa || pa < memEnd && pa+size > memBase {
+	if size == 0 || pa+size < pa || ramOverlaps(pa, pa+size) {
 		return 0, false
 	}
 	l := apiLock()

@@ -25,7 +25,7 @@ import (
 const pteCOW = 1 << 56
 
 var (
-	frameRefs                       uintptr // VA of a uint32 for each frame from memBase on
+	frameRefs                       uintptr // VA of a uint32 for each frame from spanBase on
 	cowShared, cowCopies, cowReuses uint64  // pages shared by fork; writes that copied, and that did not have to
 	cachedMaps                      uint64  // page-cache frames mapped by MapCached
 )
@@ -42,7 +42,7 @@ const (
 //
 //go:nosplit
 func cowInit() bool {
-	n := ((memEnd-memBase)>>arch.PageShift*4 + arch.PageSize - 1) &^ (arch.PageSize - 1)
+	n := ((spanEnd-spanBase)>>arch.PageShift*4 + arch.PageSize - 1) &^ (arch.PageSize - 1)
 	if n > memEnd-bumpNext {
 		return false
 	}
@@ -61,7 +61,7 @@ func cowInit() bool {
 //
 //go:nosplit
 func frameRef(pa uintptr) *uint32 {
-	return (*uint32)(unsafe.Pointer(frameRefs + (pa-memBase)>>arch.PageShift*4))
+	return (*uint32)(unsafe.Pointer(frameRefs + (pa-spanBase)>>arch.PageShift*4))
 }
 
 // FrameMapped reports whether a frame from DMAAlloc has other owners: some
@@ -69,7 +69,7 @@ func frameRef(pa uintptr) *uint32 {
 //
 //go:nosplit
 func FrameMapped(pa uintptr) bool {
-	return pa >= memBase && pa < memEnd && atomic.LoadUint32(frameRef(pa)) != 0
+	return isRAM(pa) && atomic.LoadUint32(frameRef(pa)) != 0
 }
 
 // userPTE is the descriptor of a private page of a process: read-only for
@@ -270,7 +270,7 @@ func MapCached(id int, at uintptr, pas *[MaxMapCached]uintptr, want, prot int) (
 //go:nosplit
 func mapCachedPage(id int, va, pa uintptr, prot int) int {
 	m := mmAt(id)
-	if !m.used || pa < memBase || pa >= memEnd || pa&(arch.PageSize-1) != 0 {
+	if !m.used || !isRAM(pa) || pa&(arch.PageSize-1) != 0 {
 		return 1
 	}
 	if framesTotal-framesUsed < userReserveFrames {

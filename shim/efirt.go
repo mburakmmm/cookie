@@ -55,6 +55,9 @@ const (
 	efiHoFBSize   = 128
 	efiHoFBGeo    = 136
 	efiHoFBFmt    = 144
+	efiHoNRAM     = 152
+	efiHoRAM      = 16384
+	efiRAMMax     = 256
 
 	efiMDType  = 0
 	efiMDStart = 8
@@ -200,7 +203,7 @@ func efiInit() {
 		start := uintptr(efiRead64(d + efiMDStart))
 		pages := uintptr(efiRead64(d + efiMDPages))
 		if start&(arch.PageSize-1) != 0 || pages == 0 || start+pages<<arch.PageShift > userVATop ||
-			(start < memEnd && start+pages<<arch.PageShift > memBase) {
+			ramOverlaps(start, start+pages<<arch.PageShift) {
 			logHex("EFI: unusable runtime region at ", uint64(start))
 			efi.why, efi.at = efiBadRegion, uint64(start)
 			return

@@ -1754,7 +1754,7 @@ func (k *Kernel) writeKernelBytes(t *Thread, f *openFile, b []byte) int64 {
 			}
 			return f.ino.set(k, t, b)
 		}
-		n := k.writeDataLocked(t, f.ino, f.off, uint64(len(b)), func(d []byte) bool { copy(d, b); return true })
+		n := k.writeDataLocked(t, f.ino, f.off, uint64(len(b)), func(at uint64, d []byte) bool { copy(d, b[at:]); return true })
 		if n > 0 {
 			f.off += n
 		}

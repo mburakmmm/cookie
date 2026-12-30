@@ -43,6 +43,7 @@ func bootInitPlatform() uintptr {
 	rtRoot = uintptr(bi(biTTBR0))
 	kRoot = uintptr(bi(biTTBR1))
 	framesTotal = uint64(memEnd-bumpNext) >> arch.PageShift
+	ramInit()
 	logDec("free frames at handoff=", framesTotal)
 	if rc := checkReserved(blob); rc != 0 {
 		return rc

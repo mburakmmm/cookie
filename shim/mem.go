@@ -48,10 +48,7 @@ func allocFrameRaw() uintptr {
 		pa = freeHead
 		freeHead = *(*uintptr)(unsafe.Pointer(p2v(pa)))
 		freeCount--
-	} else if bumpNext+arch.PageSize <= memEnd {
-		pa = bumpNext
-		bumpNext += arch.PageSize
-	} else {
+	} else if pa = bumpRun(1); pa == 0 {
 		return 0
 	}
 	framesUsed++
@@ -63,7 +60,7 @@ func allocFrameRaw() uintptr {
 
 //go:nosplit
 func freeFrame(pa uintptr) {
-	if pa < memBase || pa >= memEnd || pa&(arch.PageSize-1) != 0 {
+	if !isRAM(pa) || pa&(arch.PageSize-1) != 0 {
 		fatalMsg("freeFrame: bad PA", uint64(pa))
 	}
 	if frameRefs != 0 {
