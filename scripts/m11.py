@@ -21,7 +21,7 @@ def boot(kind, out, prog, words):
         ref, have = m10abi.modules(MODS.get(os.path.basename(prog), []))
         subprocess.run([sys.executable, "-I", m10abi.ROOT + "/scripts/mkcpio.py", t + "/cpio", "/init=" + prog] +
                        ["/mods/%s.ko=%s" % (os.path.basename(m), p) for m, p in have.items()], check=True)
-        args += ["-kernel", ref + "/Image", "-initrd", t + "/cpio", "-append", "console=%s rdinit=/init quiet -- %s" % (CON, " ".join(words))]
+        args += ["-kernel", ref + "/Image", "-initrd", t + "/cpio", "-append", "console=%s rdinit=/init loglevel=1 -- %s" % (CON, " ".join(words))]
     else:
         os.makedirs(t + "/r/sbin")
         for d in "dev", "proc", "sys":
