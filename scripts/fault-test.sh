@@ -18,7 +18,7 @@ boot() { # name, -drive value of vda, arguments...
     "$ROOT/scripts/run.sh" boot root=vdb rootfstype=ext4 rw init=/cookie/fault "$@" >/dev/null 2>&1 || true
   t=$(tr -d '\r' < "$out/$name.log"); rm -f "${out:?}/$name.root"
 }
-one() { # fs, kind (flush|write), writes before the fault
+one() { # fs, kind (flush|write), writes before the fault (for ext4 the next one is of a file)
   local fs=$1 kind=$2 after=$3 n="$1-$2" why="" s img="$out/$1-$2.img"
   python3 -I -c 'import sys; open(sys.argv[1], "wb").truncate(64 << 20)' "$img"
   if [ $fs = ext4 ]; then E2FSPROGS_FAKE_TIME=1797000000 "$E2/mke2fs" -q -t ext4 -b 4096 "$img"
@@ -39,6 +39,6 @@ one() { # fs, kind (flush|write), writes before the fault
   if [ -z "$why" ]; then echo "PASS fault-$n ($seen)"; else echo "FAIL fault-$n: $why"; fi
   rm -f "${img:?}"
 }
-one ext4 flush 24 & one ext4 write 23 & one vfat flush 24 & one vfat write 31 &
+one ext4 flush 24 & one ext4 write "${DATA_WRITE:-24}" & one vfat flush 24 & one vfat write 31 &
 wait
 rm -f "${out:?}/root.img"
