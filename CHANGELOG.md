@@ -5,7 +5,7 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
-## 0.1.13 (unreleased)
+## 0.1.13
 
 - **New:** what a kernel says when it stops is kept in the firmware's variables (up to 8 pieces
   of 1000 bytes, in the names of Linux's efi-pstore, `dump-type0-*`) and can be read and
