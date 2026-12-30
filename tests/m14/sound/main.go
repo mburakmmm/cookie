@@ -148,7 +148,10 @@ func (p *pcm) poll(events int16, ms int) (int16, error) {
 		ev, rev int16
 	}{int32(p.fd), events, 0}
 	ts := syscall.NsecToTimespec(int64(ms) * 1e6)
-	_, _, e := syscall.Syscall6(syscall.SYS_PPOLL, uintptr(unsafe.Pointer(&x)), 1, uintptr(unsafe.Pointer(&ts)), 0, 0, 0)
+	e := syscall.EINTR // (a signal of Go's runtime: with the time that is left)
+	for e == syscall.EINTR {
+		_, _, e = syscall.Syscall6(syscall.SYS_PPOLL, uintptr(unsafe.Pointer(&x)), 1, uintptr(unsafe.Pointer(&ts)), 0, 0, 0)
+	}
 	if e != 0 {
 		return 0, e
 	}

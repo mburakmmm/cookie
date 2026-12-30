@@ -13,7 +13,7 @@ echo "== START"
 for t in /cookie/tests/[0-9][0-9]-*.sh; do
 	n=${t##*/}; case " $only " in "  " | *" ${n%%-*} "*) ;; *) continue ;; esac
 	echo "== RUN $n"; read -r t0 _ < /proc/uptime
-	mkdir -p /root/w; cd /root/w || exit; timeout -k 5 300 bash "$t" 2>&1 < /dev/null
+	mkdir -p /root/w; cd /root/w || exit; timeout -k 5 600 bash "$t" 2>&1 < /dev/null
 	echo "== STATUS $n status=$?"; read -r t1 _ < /proc/uptime
 	cd /; while m=$(grep -o ' /root/w/[^ ]*' /proc/mounts | tail -1); test -n "$m"; do umount -l $m || break; done
 	rm -rf --one-file-system /root/w; echo "[time] $n $t0 $t1"

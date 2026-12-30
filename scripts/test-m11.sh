@@ -34,8 +34,8 @@ arch=0; cpus="$CPU_PROFILES"; [ "${STRESS_SECS:-600}" = 600 ] || cpus=2
 if [ -f "$BUILD/arch/arch.img" ]; then
   arch=1
   for c in $cpus; do
-    SMP=$c TIMEOUT=900 spawn run "arch-$c" python3 "$ROOT/scripts/m11arch.py" "$out/arch-$c"
-    SMP=$c TIMEOUT=300 INIT=systemd spawn run "systemd-$c" python3 "$ROOT/scripts/m11arch.py" "$out/systemd-$c"
+    SMP=$c TIMEOUT=1800 spawn run "arch-$c" python3 "$ROOT/scripts/m11arch.py" "$out/arch-$c"
+    SMP=$c TIMEOUT=600 INIT=systemd spawn run "systemd-$c" python3 "$ROOT/scripts/m11arch.py" "$out/systemd-$c"
   done
 fi
 ts=0

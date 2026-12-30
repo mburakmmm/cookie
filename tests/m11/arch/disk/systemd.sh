@@ -50,7 +50,7 @@ cat > /run/systemd/system/seen.service <<'U'
 Type=oneshot
 ExecStart=/bin/bash -c 'rm /run/look; echo seen > /run/seen'
 U
-systemctl daemon-reload; systemctl start seen.path; touch /run/look; sleep 0.5; cat /run/seen; ls /run/look
+systemctl daemon-reload; systemctl start seen.path; touch /run/look; for i in {1..100}; do [ -s /run/seen ] && break; sleep 0.2; done; cat /run/seen; ls /run/look
 echo "-- others"
 echo "a line" | systemd-cat -t mine; logger -t mine "another"; journalctl --sync; journalctl -t mine -o cat --no-pager
 hostnamectl hostname; timedatectl show -p Timezone -p CanNTP; loginctl list-sessions --no-legend | wc -l

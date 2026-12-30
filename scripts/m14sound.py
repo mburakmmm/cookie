@@ -129,11 +129,9 @@ if __name__ == "__main__":
     os.makedirs(os.environ["CACHE"], exist_ok=True)
     prog = os.path.join(out, "abi")
     subprocess.run(["go", "build", "-trimpath", "-o", prog, "./tests/m14/sound"], cwd=m10abi.ROOT, env=dict(os.environ, GOOS="linux", GOARCH=ARCH, CGO_ENABLED="0"), check=True)
-    runs = [threading.Thread(target=boot, args=(k, out, prog, c)) for k in kinds for c in (False, True)]
-    for r in runs:
-        r.start()
-    for r in runs:
-        r.join()
+    for k in kinds:  # one after the other: beside another machine the sound has gaps
+        for c in False, True:
+            boot(k, out, prog, c)
     bad = 0
     # what Linux said, now or when tests/m14/sound/linux.txt was written. The
     # volume at the start is Cookie's own.

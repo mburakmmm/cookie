@@ -91,7 +91,7 @@ sound() { for c in $CPU_PROFILES; do EDK2_CODE="$fw" SMP=$c TIMEOUT=300 spawn ot
 check_sound() { for c in $CPU_PROFILES; do expect sound-$c "sound: Alpine's ALSA tools, two programs at once, recording, /dev/snd as on Linux 6.12, $c vCPUs" "cookie: 121 results, heard [((440,), "; done; }
 total() { echo "TOTAL pass=$pass fail=$fail skip=$skip logs=$out" | tee -a "$summary"; [ "$fail" = 0 ]; }
 if [ $ARCH != amd64 ]; then
-  sound; settle; check_bridges; check_sound; skip=1; record "SKIP the screen, MSI: x86-64 only"; total; exit
+  settle; sound; settle; check_bridges; check_sound; skip=1; record "SKIP the screen, MSI: x86-64 only"; total; exit
 fi
 for c in $CPU_PROFILES; do spawn edu $c; done
 for c in $CPU_PROFILES; do SMP=$c spawn screen "smoke-$c" VGA smoke; done
@@ -120,8 +120,7 @@ if [ "${STRESS_SECS:-600}" = 600 ] && [ -x "$OS/tests/kernel/desktop.sh" ] && [ 
   for c in "nvme e1000e" "sata usb-net" "nvme igb"; do KERNEL="$BUILD/cookie-m00.img" COOKIE="$ROOT" spawn other "pc-${c/ /-}" "$OS/tests/kernel/pc.sh" "$out/pc-${c/ /-}" ${c% *} ${c#* }; done
 fi
 for c in $CPU_PROFILES; do EDK2_CODE="$fw" SMP=$c spawn other usbroot-$c python3 "$ROOT/scripts/m14usbroot.py" "$out/usbroot-$c"; done
-sound
-settle
+settle; sound; settle # (the sound alone)
 check_bridges; check_sound
 for c in $CPU_PROFILES; do
   expect usbroot-$c "root on a memory stick; another one pulled out while written to and put back, $c vCPUs" "USBROOT write <nil> read the device <nil>" "USBROOT pulled true" "USBROOT node gone true" \
