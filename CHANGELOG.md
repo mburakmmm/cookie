@@ -5,7 +5,7 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
-## 0.1.12 (unreleased)
+## 0.1.12
 
 - **Fixed:** x86-64 PCs stopped at a random moment ("exception while this CPU holds the shim
   lock") while they read the battery or whatever else needs the lock shared with the firmware
