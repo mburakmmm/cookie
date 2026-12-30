@@ -267,6 +267,7 @@ M16'dan önce gelir: uygulama izinlerimiz Flatpak'ın izinleri ve portallarıyla
 - İzinler paket bildiriminde yazar, kullanıcı onaylar, sistem zorlar (M11'deki yalıtımla). Üçüncü taraf uygulama root yetkisi almaz.
 - Kurallar: adlandırma, lisans, gizlilik, güvenlik, iki mimari, kullanımdan kaldırma ve geri çekme.
 - `copkg` macOS, Linux ve Windows'ta geliştirici aracıdır; başka Linux dağıtımlarında ayrıca kendi klasörüne paket kurar, sistemin dosyalarına dokunmaz.
+- **Durum (2026-12-30):** yazıldı ve QEMU'da denendi: API düzeyi 1, izinler, kum havuzu (Linux 6.12 ile 286 satır farksız, iki mimari), portal, SDK, `cookie` aracı, kurallar, başka Linux'ta `copkg`. Kanıt ve eksikler: [docs/m16/REPORT.md](docs/m16/REPORT.md). **Denenmeyen:** gerçek makine.
 - **Exit:** Depo dışında, yalnızca SDK ve belgelerle yazılmış örnek uygulama kurulur; izin vermediğimiz erişimleri gerçekten engellenir.
 
 ## M17 — Cookie ID, site ve geliştirici portalı (proje sahibi kararı, 2026-12-27)
@@ -276,6 +277,7 @@ M16'dan önce gelir: uygulama izinlerimiz Flatpak'ın izinleri ve portallarıyla
 - Yol: geliştirici imzasıyla yükleme → otomatik denetim → inceleme kuyruğu → onay → indeksin proje sahibinin donanım anahtarıyla imzalanması → yayın; gerekirse askıya alma. Sunucuda imza anahtarı bulunmaz. Topluluk uygulamaları sistem paketlerinden ayrı depodadır.
 - **Başlamadan önce kararlar:** kalıcı alan adı (passkey ona bağlıdır), hesapların nerede barınacağı ve ayrı diskte yedeği, KVKK/GDPR metinleri, e-posta servisi.
 - **Exit:** Dışarıdan bir geliştirici hesabı başvurudan yayına kadar bütün yolu geçer; ret, askıya alma, hesap silme ve yetkisiz erişim denemeleri test edilir.
+- **Durum (2026-12-30):** yazıldı ve yalnız yerelde denendi: geçiş anahtarıyla hesap, site, portal, inceleme ve yönetici onayı, sahibin bilgisayarında imza, mağazada başka geliştiricilerin uygulamaları ve geri çekme. Kanıt: [docs/m17/REPORT.md](docs/m17/REPORT.md). Yayına almadan önceki kararlar (alan adı, hesapların yeri ve yedeği, metinler, e-posta) proje sahibini bekliyor.
 
 ## M17.1 — Cookie Connect: güvenli ağ (proje sahibi kararı, 2026-12-29)
 
@@ -285,11 +287,13 @@ Cookie ID ile kaydedilen cihazlar arasında uçtan uca şifreli ağ. `copkg` ile
 - Her cihazın kendi anahtarı vardır ve cihazdan çıkmaz. Yeni cihaz onay ister, kayıp cihaz iptal edilir. GitHub yalnız giriş yoludur; belirteci ağ anahtarı olmaz. Yerel oturum sunucusuz da çalışır.
 - **Karar (proje sahibi, 2026-12-30): önce yalnız doğrudan bağlantı (P2P).** İlk sürümde relay yoktur; sonra ayrıca düşünülür ve tasarımda yeri boş bırakılır. Anahtar ve adres değiş tokuşu mevcut tünelin arkasındaki küçük bir HTTPS servisindedir; dış adres için ücretsiz, herkese açık bir STUN sunucusu kullanılır (adresi ayarlanabilir; kullanım koşulları işe başlarken doğrulanır). İki uç da kısıtlayan bir NAT'ın arkasındaysa bağlantı kurulamayabilir: bu açıkça söylenir, başarı gibi gösterilmez. Ek ücretli hizmet kullanılmaz.
 - **Exit:** Aynı ağdaki ve iki ayrı (kısıtlamayan) NAT arkasındaki cihazlar doğrudan konuşur; doğrudan yol yoksa nedeni söylenir; iptal edilen ve onaylanmamış cihaz bağlanamaz.
+- **Durum (2026-12-30):** yazıldı ([ADR-0010](docs/adr/0010-cookie-connect.md)); iki Cookie, benzetilmiş iki yönlendiricinin arkasından doğrudan konuşuyor. Kanıt: [docs/m17.1/REPORT.md](docs/m17.1/REPORT.md). Gerçek iki ağ arasında denenmedi.
 
 ## M17.2 — Cookie Connect: uzaktan geliştirme (proje sahibi kararı, 2026-12-29)
 
 - `cookie deploy`, `logs`, `shell`, `debug --device`. Cihazda varsayılan olarak kapalıdır; açılınca görünür, sınırlı ve kayıtlıdır.
 - **Exit:** SDK ile derlenen uygulama başka bir bilgisayardan cihaza kurulur ve günlüğü okunur; kapalıyken her erişim reddedilir.
+- **Durum (2026-12-30):** yazıldı; Mac'teki araçlar QEMU'daki Cookie'ye uygulama kurdu, çalıştırdı, günlüğünü okudu. Kanıt aynı raporda. `ptrace` olmadığından adım adım hata ayıklama yoktur.
 
 ## M18 — Gerçek donanım B (proje sahibi kararı, 2026-12-27)
 

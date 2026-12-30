@@ -65,3 +65,13 @@ Her satırın yanına oldu, olmadı ya da yok yazmak yeter. Ağ adı ve parola y
 8. **Saat ve takvim:** saat doğru mu, saate tıklayınca takvim ve bildirimler açılıyor mu?
 9. **Dosyalar:** ızgara görünüm, çift tık.
 10. **Kapatma:** yeniden başlatma, kapatma ve güç düğmesi.
+11. **Ses:** Müzik'te bir dosya çal: hoparlör, kulaklık, ses tuşları. Kulaklığı takıp çıkarınca ses yer değiştiriyor mu? Ayarlar'da mikrofon düzeyi oynuyor mu?
+12. **Pil:** kontrol merkezindeki yüzde doğru mu; şarj kablosunu takıp çıkarınca değişiyor mu?
+13. **Parlaklık:** tuşlar ve kontrol merkezindeki sürgü. En düşükte ekran tümüyle kararmamalı.
+14. **Uyku:** açık bir belgeyi kaydet, menüden uyut; bir tuşla uyanıyor mu? Kapağı kapatıp aç. Uyanınca Wi-Fi yeniden bağlanıyor mu?
+15. **Bluetooth:** App Store'dan `firmware-intel-bluetooth` kurulu mu? Klavye ya da fare, sonra kulaklık eşleştir; yeniden başlatınca kendiliğinden bağlanıyor mu?
+16. **Yeni uygulamalar (App Store'dan):** Sistem İzleyici, Takvim, Arşiv, PDF, Müzik, Video. Her birini aç, bir dosyayla dene.
+17. **exFAT bellek:** 32 GB'tan büyük bir bellek varsa bir dosya kopyala, çıkar, başka bilgisayarda aç. Biçimlendirme belleğin içindekileri siler; yalnız boş bir bellekle dene.
+18. **Uzun açık kalma:** bilgisayarı en az iki saat açık bırak. 0.1.8 55 dakikada duruyordu; 0.1.10 durmamalı.
+
+11–17 gerçek makinede ilk kez denenecek. Bir şey takılırsa numarasını ve ekranda ne kaldığını yazman yeter.

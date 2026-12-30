@@ -5,8 +5,12 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
-## Unreleased
+## 0.1.10
 
+- **Fixed:** a running system stopped by itself 55 minutes after it was
+  started, with "init-poweroff FAIL timeout" on the screen: a time limit that
+  was meant for the tests also counted in the release. **All releases before
+  this one have it.**
 - **New:** isolation as on Linux 6.12: capabilities, namespaces (mount, uts,
   ipc, user, pid, net, cgroup), control groups v2 (cpu, memory, pids), seccomp,
   Landlock (ABI 6), the mount API (`openat2`, `fsopen`, `move_mount`...),
@@ -32,7 +36,6 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
 - **Changed:** RLIMIT_MSGQUEUE is 819200 at the start, as on Linux.
 - **Tests:** a suite that passes removes the disk images, archives and programs it
   made (`scripts/sweep.sh`); one that fails keeps them until it runs again. `KEEP=1` keeps all.
-
 - **Fixed:** a gap of a few ms in the sound when the mixer came less than 5 ms
   late: the card had fetched that part already. It counts as late now, and the
   mixer goes further ahead.
@@ -108,18 +111,10 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   general purpose events (state is asked for every 5 s, the lid every second,
   besides what the embedded controller reports by itself), setting a charge
   limit or alarm. The boot argument `cookie.acpi=off` leaves all of it out.
-
-## 0.1.10
-
-- **Fixed:** a running system stopped by itself 55 minutes after it was
-  started, with "init-poweroff FAIL timeout" on the screen: a time limit that
-  was meant for the tests also counted in the release. **All releases before
-  this one have it.**
 - **New (x86-64):** touchpads of the kind that an Acer Swift 3 SF314-42 has
   (ELAN0504: HID over I2C, on AMD's I2C and GPIO controllers), as an evdev
   device like Linux's: up to five fingers, palms, the click of the pad. Where
-  it is, is read from the plain data in the machine's ACPI description; its
-  bytecode still is not run, so only touchpads whose name the driver knows
+  it is, is read from the plain data in the machine's ACPI description, so only touchpads whose name the driver knows
   are found (ELAN0504; SYNA7DB5 is in the same machines' description and was
   not tried). The driver was run on the real hardware as a program on Linux
   (it answers, tells what it is and takes its settings), and then in Cookie OS
@@ -144,11 +139,9 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   on the real card with Cookie OS, to a computer in the same Wi-Fi network:
   1733 Mbit/s on the air; 550 to 640 Mbit/s of data came in and 225 to 360
   went out (Ubuntu on the same computer: about 640 and 580 to 630). At
-  2.4 GHz about 100 both ways with one connection. Not there yet: 802.11ax
-  (Wi-Fi 6), several messages in one (A-MSDU: refused, as nothing
-  proves that they are that), searching for a name or on some channels only,
-  station information (`iw link` ends with an error after it showed the
-  network). The card needs Intel's firmware file,
+  2.4 GHz about 100 both ways with one connection. Not there: receiving several
+  messages in one (A-MSDU: refused, as nothing proves that they are that),
+  searching for a name or on some channels only. The card needs Intel's firmware file,
   `/lib/firmware/iwlwifi-cc-a0-77.ucode`; Cookie OS has it as the package
   firmware-intel-wifi.
 - **WPA3:** SAE with P-256, in both ways of making the point of the password
