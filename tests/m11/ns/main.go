@@ -570,6 +570,15 @@ var steps = []step{
 	{"pid", func() {
 		x, err := flags(newPID|newNS, "pids", "newproc", "pids", "kill1", "child")
 		say("ended", no(err), x.ProcessState)
+		// Locks whose word has the owner's number, as this name space counts.
+		w := uintptr(unsafe.Pointer(&results[8000]))
+		past := &[2]int64{0, 1}
+		pi := func(name string, what int, t uintptr) op { return sys(name, syscall.SYS_FUTEX, w, what, 0, t, 0, 0) }
+		results[8000] = 0
+		do("pi", fork("", newPID, pi("lock", 6, 0), fork("other", 0, pi("try", 8, 0), pi("late", 13, uintptr(unsafe.Pointer(past))), pi("waited", 6, 0), pi("give", 7, 0)),
+			nap(100), pi("unlock", 7, 0), wait("", "$other")), sys("", syscall.SYS_WAIT4, -1, 0, 0, 0))
+		runtime.KeepAlive(past)
+		say("the word", results[8000])
 		x, err = flags(newPID, "pids", "child")
 		say("ended", no(err), x.ProcessState)
 		do("unshare", unshare("u", newPID), sys("getpid", syscall.SYS_GETPID), unshare("again", newPID),

@@ -1,7 +1,7 @@
 #!/bin/bash
 # PID 1 of the machine that prepares the Flatpak trial (Linux 6.12, scripts/
 # mkflatpak.sh): installs the distribution's flatpak from /dev/vdb, and for a
-# user the application and its runtime from Flathub. With other=ARCH on the
+# user the application and its runtime from Flathub. With other=run it runs a script of /dev/vdb; with other=ARCH on the
 # command line it does the second for the disk /dev/vdb of that architecture.
 export PATH=/usr/bin LC_ALL=C.UTF-8 HOME=/root
 mount -t proc p /proc; mount -t sysfs s /sys; mkdir -p /dev/pts /dev/shm; mount -t devpts x /dev/pts; mount -t tmpfs t /dev/shm; mount -t tmpfs t /run; mount -t tmpfs t /tmp; chmod 1777 /tmp /dev/shm
@@ -32,7 +32,10 @@ du -sm \$FLATPAK_USER_DIR
 G
   runuser -u user -- dbus-run-session -- bash /tmp/go || fail apps
 }
-if [ -z "$other" ]; then
+if [ "$other" = run ]; then # a script of the disk, as the user (scripts/mkflatpak.sh run)
+  mkdir -p /mnt/o; mount /dev/vdb /mnt/o; chown user /mnt/o; mkdir -p /run/user/1000; chown user /run/user/1000
+  runuser -u user -- env HOME=/home/user XDG_RUNTIME_DIR=/run/user/1000 bash /mnt/o/run.sh > /mnt/o/log 2>&1 || fail run; umount /mnt/o
+elif [ -z "$other" ]; then
   case $(uname -m) in aarch64) apps aarch64 /home/user ;; *) [ -z "$(sed -n 's/.* apps=\([^ ]*\).*/\1/p' /proc/cmdline)" ] || apps x86_64 /home/user ;; esac
 else
   mkdir -p /mnt/o; mount /dev/vdb /mnt/o; apps "$other" /mnt/o/home/user; umount /mnt/o

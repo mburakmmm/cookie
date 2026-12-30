@@ -222,7 +222,7 @@ func (k *Kernel) futexLockPI(t *Thread, uaddr uint64, shared, try bool, deadline
 		if owner == 0 {
 			return 0
 		}
-		o := k.threadByTID(int(owner))
+		o := k.threadByTID(t.pidArg(int(owner)))
 		if o == nil {
 			return -ESRCH
 		}
