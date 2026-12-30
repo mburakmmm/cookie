@@ -33,6 +33,8 @@ intelnet kernel/intelnet
 iwx kernel/iwx kernel/wlan
 virtio kernel/virtio
 i6300esb platform/i6300esb
+amdfch platform/amdfch
+amdtemp kernel/amdtemp
 hda kernel/hda
 acpi kernel/acpi kernel/aml
 backlight kernel/backlight

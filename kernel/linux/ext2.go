@@ -547,9 +547,12 @@ func (fs *ext2FS) allocBlockGoal(no, goal uint32, zero bool) (uint32, error) {
 		return 0, errReadOnly
 	}
 	blk, ok := fs.findBlock(no, goal)
-	if !ok && len(fs.freed) > 0 {
-		// Space freed in the running transaction is all that is left: use
-		// it now rather than fail (the reuse guard is lost for these).
+	if !ok && len(fs.freed) > 0 && fs.syncing {
+		// Space freed in the transaction that is being written is all that
+		// is left. What asks for it now is metadata nearly always, which
+		// goes to its place after the commit, when nothing needs the old
+		// contents any more; a write of data waited for the commit instead
+		// (makeRoom).
 		fs.applyFreed()
 		blk, ok = fs.findBlock(no, goal)
 	}
@@ -562,6 +565,12 @@ func (fs *ext2FS) allocBlockGoal(no, goal uint32, zero bool) (uint32, error) {
 		}
 	}
 	return blk, nil
+}
+
+// makeRoom commits, if that frees blocks: until then a crash can bring back
+// the files that they were freed from, and their contents must be there.
+func (fs *ext2FS) makeRoom() bool {
+	return len(fs.freed) > 0 && !fs.syncing && fs.commit() == nil
 }
 
 func (fs *ext2FS) findBlock(no, goal uint32) (uint32, bool) {

@@ -1380,3 +1380,5 @@ func (fs *fatFS) statfs() []byte {
 	put64(b[72:], uint64(fs.clusterSize()))
 	return b
 }
+
+func (fs *fatFS) makeRoom() bool { return false } // what is freed is free at once

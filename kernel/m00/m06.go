@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cookie/kernel/acpi"
+	"cookie/kernel/amdtemp"
 	"cookie/kernel/backlight"
 	"cookie/kernel/disks"
 	"cookie/kernel/hda"
@@ -23,6 +24,7 @@ import (
 	"cookie/kernel/touchpad"
 	"cookie/kernel/usb"
 	"cookie/kernel/virtio"
+	"cookie/platform/amdfch"
 	"cookie/platform/i6300esb"
 	"cookie/shim"
 )
@@ -298,8 +300,11 @@ func runVirtioWith(tag string, cpio []byte, initPath string, after func(*linux.K
 		}
 		attachDesktop(k)
 		attachPowerButton(k)
-		if _, ok := shim.WatchdogInfo(); ok {
-			k.UseDriver("i6300esb", i6300esb.Version)
+		if w, ok := shim.WatchdogInfo(); ok {
+			k.UseDriver(w.Driver, map[string]string{"i6300esb": i6300esb.Version, "amdfch": amdfch.Version}[w.Driver])
+		}
+		if amdtemp.Attach(k, log) {
+			k.UseDriver("amdtemp", amdtemp.Version)
 		}
 		listIdle(log)
 		tellPCI(k)

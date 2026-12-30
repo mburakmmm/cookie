@@ -3,6 +3,7 @@ package shim
 import (
 	"strconv"
 
+	"cookie/arch"
 	"cookie/platform/pci"
 )
 
@@ -157,6 +158,17 @@ func (d PCIDev) SetConfig(off uintptr, n int, v uint32) {
 		d.fn().Write8(off+i, uint8(v>>(8*i)))
 	}
 	apiUnlock(l)
+}
+
+// Window32 reads a register behind a pair in the configuration space: its
+// address is written at one place, its value then read at the other.
+func (d PCIDev) Window32(at uintptr, reg uint32, data uintptr) uint32 {
+	l := apiLock()
+	f := d.fn()
+	arch.MMIOWrite32(f.Cfg+at&0xffc, reg)
+	v := f.Read32(data)
+	apiUnlock(l)
+	return v
 }
 
 // Function finds what is at a place: the bus of the root, and the number

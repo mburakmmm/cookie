@@ -28,8 +28,8 @@ import (
 // checksums (CRC32C), which are checked. Fast commits (jbd2 FAST_COMMIT)
 // and the v1 CRC32 commit checksum are not: such a journal makes the volume
 // read-only. Checkpointing is synchronous, so the log never holds more than
-// the transaction being committed; one larger than a quarter of the
-// journal is split into several (each atomic on its own: report).
+// the transaction being committed, and that may fill it; only one larger
+// than the whole journal is split into several, each atomic on its own.
 
 const (
 	jbdMagic                          = 0xC03B3998
@@ -54,6 +54,7 @@ type journal struct {
 	csumV2, v3  bool
 	is64        bool
 	seed        uint32
+	head, last  uint32 // behind the last transaction written since the mount, and its length; 0: none
 	unsupported string // why the journal cannot be written (read-only mount)
 
 	crashAfterCommit bool // host tests: stop after the commit record (a crash before the checkpoint)
@@ -387,7 +388,7 @@ func (j *journal) commit(blocks map[uint32][]byte) error {
 		keys = append(keys, b)
 	}
 	sort.Slice(keys, func(a, b int) bool { return keys[a] < keys[b] })
-	limit := int(j.maxlen-j.first) / 4
+	limit := int(j.maxlen - j.first)
 	for len(keys) > 0 {
 		n := 0
 		for n < len(keys) && j.logBlocks(n+1) <= limit {
@@ -474,14 +475,25 @@ func (j *journal) commit1(keys []uint32, blocks map[uint32][]byte) error {
 		log = append(log, d)
 		log = append(log, datas...)
 	}
-	// The log restarts at s_first: this superblock write retires the
-	// previous transaction (checkpointed when it committed).
+	// This superblock write retires the previous transaction (checkpointed
+	// when it committed). It may reach the disk after what follows, and then
+	// a recovery still begins at the previous one: so the new one goes behind
+	// it, not over it, or waits.
+	pos, need := j.head, uint32(len(log)+1)
+	over := need > j.maxlen-j.first-j.last
+	if pos == 0 || over {
+		pos = j.first
+	}
 	pbe32(j.sb[0x18:], seq)
-	pbe32(j.sb[0x1C:], j.first)
+	pbe32(j.sb[0x1C:], pos)
 	if err := j.writeSB(); err != nil {
 		return err
 	}
-	pos := j.first
+	if over {
+		if err := fs.dev.Flush(); err != nil {
+			return err
+		}
+	}
 	if err := j.writeLog(pos, log); err != nil {
 		return err
 	}
@@ -508,6 +520,7 @@ func (j *journal) commit1(keys []uint32, blocks map[uint32][]byte) error {
 		return err
 	}
 	fs.io.jW += uint64(len(log) + 1)
+	j.head, j.last = j.next(pos), need
 	if j.crashAfterCommit {
 		return errCrashTest
 	}
@@ -544,6 +557,7 @@ func (j *journal) retire() error {
 	if err := j.writeSB(); err != nil {
 		return err
 	}
+	j.head, j.last = 0, 0
 	return j.fs.dev.Flush()
 }
 

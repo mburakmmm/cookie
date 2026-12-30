@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"errors"
 	"fmt"
 	"unsafe"
 )
@@ -54,6 +55,8 @@ type volumeOps interface {
 	unmount() error
 	setClean(ro bool) error
 	statfs() []byte
+	// makeRoom: blocks are free now that were not before.
+	makeRoom() bool
 }
 
 func newVolume(k *Kernel, dev BlockDevice, devID uint32, ro bool) volume {
@@ -299,6 +302,8 @@ func (fs *volume) writeFile(x *extInode, off int64, b []byte) error {
 		}
 	}
 	x.dgen++
+	tried := false
+part:
 	for len(b) > 0 {
 		c, err := fs.page(x, off/pageSize)
 		if err != nil {
@@ -313,8 +318,13 @@ func (fs *volume) writeFile(x *extInode, off int64, b []byte) error {
 				if off > x.size {
 					x.size = off
 				}
-				if fs.noHoles { // no blocks past the end
-					fs.freeFrom(x, (x.size+fs.bs-1)/fs.bs)
+				fs.freeFrom(x, (x.size+fs.bs-1)/fs.bs) // no blocks past the end
+				if off < x.size && !fs.noHoles {       // new blocks within it: zeros
+					c.dirty, x.dirtyPg = true, true
+				}
+				if errors.Is(err, errNoSpace) && !tried && fs.makeRoom() {
+					tried = true
+					continue part
 				}
 				return err
 			}

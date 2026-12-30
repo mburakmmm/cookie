@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"sort"
@@ -105,7 +106,10 @@ func (fs *ext2FS) features(fstype string) error {
 	}
 	if f.csum {
 		if c := le32(sb[0x3FC:]); c != crc32cRaw(^uint32(0), sb[:0x3FC]) {
-			return fmt.Errorf("%w: superblock checksum", errExt2)
+			if f.is64 && le32(sb[0x150:]) != 0 || !fs.superTorn() {
+				return fmt.Errorf("%w: superblock checksum", errExt2)
+			}
+			fmt.Fprintf(fs.k.log, "[ext4] the superblock was written only in part (the power went?); its copy confirms the layout\n")
 		}
 		if sb[0x175] != 1 { // s_checksum_type: crc32c
 			return fmt.Errorf("%w: checksum type %d", errExt2, sb[0x175])
@@ -786,4 +790,30 @@ func (fs *ext2FS) orphanBlockCsum(ino, gen, pb uint32, b []byte) uint32 {
 	binary.LittleEndian.PutUint64(w[:], uint64(pb))
 	c = crc32cRaw(c, w[:])
 	return crc32cRaw(c, b[:len(b)-8])
+}
+
+// superTorn: the superblock fails its checksum only because the power went
+// while it was written. It takes two sectors, and a disk need not write both.
+// Then every sector is still that of some valid superblock of this volume,
+// and those differ in what is counted, dated or marked, not in the layout:
+// the first copy (which is written by mke2fs and tune2fs only) must have the
+// same. The counts are taken from the group descriptors at each mount, and
+// the replay of the journal, or the mount, writes the superblock anew.
+func (fs *ext2FS) superTorn() bool {
+	b := make([]byte, 1024)
+	at := int64(fs.firstData+fs.bpg) * fs.bs
+	if at+1024 > int64(fs.nblocks)*fs.bs || fs.dev.ReadAt(b, at) != nil ||
+		le16(b[56:]) != ext2Magic || le32(b[0x3FC:]) != crc32cRaw(^uint32(0), b[:0x3FC]) {
+		return false
+	}
+	for _, f := range [][2]int{
+		{0, 8}, {20, 44}, {76, 80}, {84, 90}, {92, 96}, // sizes, revision, inodes, compatible features
+		{0x68, 0x78}, {0xD0, 0xE8}, {0xFE, 0x100}, {0x150, 0x154}, // identity, journal, descriptors, 64 bits
+		{0x174, 0x176}, {0x270, 0x274}, {0x280, 0x284}, // flex_bg, checksums, orphan file
+	} {
+		if !bytes.Equal(fs.sb[f[0]:f[1]], b[f[0]:f[1]]) {
+			return false
+		}
+	}
+	return (le32(fs.sb[96:])^le32(b[96:]))&^incompatRecover == 0 && (le32(fs.sb[100:])^le32(b[100:]))&^roCompatOrphanPresent == 0
 }
