@@ -21,6 +21,7 @@
 #   anything else (docs...)           -> quick
 # On a machine with 8 or more CPUs quick and gate run M07, M08 and the other suites
 # beside each other (LANES=1: one after the other, as deep and full do).
+# After a small correction only what it touches: scripts/tier.sh gate m02 m11.
 # ARCH=amd64: the same suites on x86-64 (q35, TCG; there is no HVF for it).
 . "$(dirname "$0")/common.sh"
 tier="${1:-quick}"
@@ -76,6 +77,11 @@ mkdir -p "$BUILD"
 t0=$SECONDS
 "$ROOT/scripts/build.sh" > "$BUILD/tier-build.out" 2>&1 || { tail -20 "$BUILD/tier-build.out"; exit 1; }
 ( cd "$ROOT" && make -s host-tests ) > "$BUILD/tier-host.out" 2>&1 || { echo "host tests FAILED (tier-host.out)"; tail -20 "$BUILD/tier-host.out"; exit 1; }
+if [ $# -gt 1 ]; then # just these suites, one after the other
+  shift
+  for m; do run "$m"; done
+  echo "tier=$tier arch=$ARCH only: $*  ($((SECONDS - t0)) s total)"; printf '%s\n' "${summary[@]}"; exit $status
+fi
 lanes=1; [[ $tier = quick || $tier = gate || $tier = dev ]] && [ "$(getconf _NPROCESSORS_ONLN)" -ge 8 ] && lanes=3
 if [ "${LANES:-$lanes}" -gt 1 ]; then
   # All suites share these places (gatelib.sh, slot): more machines than CPUs
