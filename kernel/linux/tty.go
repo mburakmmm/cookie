@@ -30,6 +30,8 @@ const (
 	tcsbrk, tcxonc, tcflsh               = 0x5409, 0x540a, 0x540b
 	tiocsctty, tiocgpgrp, tiocspgrp      = 0x540e, 0x540f, 0x5410
 	tiocgwinsz, tiocswinsz               = 0x5413, 0x5414
+	kdsetmode, kdgetmode                 = 0x4b3a, 0x4b3b // of the console on a screen
+	kdText, kdGraphics                   = 0, 1
 	fionread, tiocnotty, tiocgsid        = 0x541b, 0x5422, 0x5429
 	tiocoutq                             = 0x5411 // (SIOCOUTQ)
 )
@@ -399,6 +401,30 @@ func (t *tty) ioctl(k *Kernel, th *Thread, f *openFile, cmd uint32, arg uint64) 
 		}
 		t.modeChanged(wasCanon)
 		k.anyChangedLocked()
+		return 0
+	case kdgetmode:
+		if t != k.console || k.consoleScreen == nil {
+			return -ENOTTY
+		}
+		var b [4]byte
+		if k.consoleHidden {
+			b[0] = kdGraphics
+		}
+		if k.copyOutLocked(p, arg, b[:]) != nil {
+			return -EFAULT
+		}
+		return 0
+	case kdsetmode:
+		switch {
+		case t != k.console || k.consoleScreen == nil:
+			return -ENOTTY
+		case p.ctty != t && !p.cred.can(capSysTTYConfig):
+			return -EPERM
+		case arg != kdText && arg != kdGraphics:
+			return -EINVAL
+		}
+		k.consoleHidden = arg == kdGraphics
+		k.consoleScreen(!k.consoleHidden)
 		return 0
 	case tiocgwinsz:
 		var b [8]byte

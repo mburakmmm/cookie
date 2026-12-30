@@ -34,6 +34,7 @@ package shim
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"cookie/arch"
@@ -316,14 +317,24 @@ func efiMapped(descs, dsz uintptr, nd int, pa, n uintptr) bool {
 //
 //go:nosplit
 func efiCall(off uintptr, a0, a1, a2, a3, a4 uint64) uint64 {
+	if !efi.ok || !atomic.CompareAndSwapUint32(&efiBusy, 0, 1) { // ended by a fault while this call waited for efiMu; or the kernel ends (crashSave)
+		return EFIUnsupported
+	}
+	efiShare()
+	st := arch.EFICall(uint64(efi.root), uint64(efi.stack), uint64(efi.rt+off), a0, a1, a2, a3, a4)
+	atomic.StoreUint32(&efiBusy, 0)
+	return st
+}
+
+// efiShare gives the EFI root the kernel's half of the runtime root as it is
+// now.
+//
+//go:nosplit
+func efiShare() {
 	for k := uintptr(256); k < 512; k++ {
 		*pteAt(efi.root, k) = *pteAt(rtRoot, k)
 	}
 	arch.PTEStoreBarrier()
-	if !efi.ok { // ended by a fault while this call waited for efiMu
-		return EFIUnsupported
-	}
-	return arch.EFICall(uint64(efi.root), uint64(efi.stack), uint64(efi.rt+off), a0, a1, a2, a3, a4)
 }
 
 // efiInCall reports whether an exception context is inside a runtime

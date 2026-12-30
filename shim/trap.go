@@ -122,7 +122,7 @@ func setWhy(s string) {
 func fatalMsg(msg string, v uint64) {
 	inFatal++
 	if inFatal > 1 {
-		arch.Halt()
+		crashAgain()
 	}
 	finalIsFatal, finalHasVal, finalValue, finalCtx, finalCode = true, true, v, 0, 255
 	setWhy(msg)
@@ -133,7 +133,7 @@ func fatalMsg(msg string, v uint64) {
 func fatalCtx(msg string, ctx uintptr) {
 	inFatal++
 	if inFatal > 1 {
-		arch.Halt()
+		crashAgain()
 	}
 	finalIsFatal, finalHasVal, finalCtx, finalCode = true, false, ctx, 255
 	setWhy(msg)
@@ -188,6 +188,12 @@ func panicReset() {
 //
 //go:nosplit
 func finalMain() {
+	if crashDone { // the firmware faulted in crashSave
+		arch.SetRoot(uint64(rtRoot))
+		logs("EFI: the firmware faulted, these last words are not kept")
+		finalEnd()
+	}
+	mark := crashPos
 	if finalCode != 0 {
 		screenLast()
 	}
@@ -220,6 +226,14 @@ func finalMain() {
 		putWhy()
 		putc('\n')
 	}
+	if finalCode != 0 {
+		crashSave(mark)
+	}
+	finalEnd()
+}
+
+//go:nosplit
+func finalEnd() {
 	// The statistics would push what happened off a small screen.
 	va := screenVA
 	if finalCode != 0 {

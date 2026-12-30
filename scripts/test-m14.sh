@@ -133,7 +133,7 @@ done
 expect fhd "the same at 1920x1080" "COOKIE-M00 RESULT: PASS" "SCREEN 1920x1080, power shutdown" "!$bad"
 expect panic "a kernel panic stays on the screen, with everything since the start" "[shim] screen: console on the firmware's framebuffer" "panic: cookie m00 deliberate panic" "main.main()" "[shim] EXIT code=2 reason=exit_group" "power running" "![shim] POWEROFF" "!STATS" "!$bad"
 expect reset "a kernel panic with panic= resets the machine" "panic: cookie m00 deliberate panic" "[shim] RESET" "!can be switched off"
-expect picture "a kernel that ends under a picture brings its text back" "COOKIE-M00 RESULT" "[shim] EXIT code=1" "power running" "!$bad"
+expect picture "a kernel that ends under a picture brings its text back" "Kernel panic - not syncing" "[shim] EXIT code=1" "power running" "!$bad"
 if [ $abi = 1 ]; then expect abi "card0 on the firmware's screen against Linux 6.12" "screens=3 differences=0"
   for c in $CPU_PROFILES; do expect keyboard-$c "the PC's own keyboard (PS/2) against Linux 6.12: keys, lights, rate, $c vCPUs" "KEYBOARD events=470" " differences=0"; done
   for c in $CPU_PROFILES; do expect usb-$c "USB against Linux 6.12: keyboard, mouse, tablet, memory stick behind hubs, unplugged and back, $c vCPUs" "USB events=" " differences=0"; done

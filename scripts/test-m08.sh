@@ -60,6 +60,8 @@ beside watchdog "$ROOT/scripts/watchdog-test.sh" "$out/watchdog"
 # A/B update from the previous release to this one (scripts/ab-test.sh).
 # Runs beside the release boots (its own disk; results merged at the end).
 beside ab-summary "$ROOT/scripts/ab-test.sh" "$out/ab"
+# The last words of a kernel, kept in UEFI variables (scripts/m08crash.py).
+EDK2_CODE=$(edk2_code) EDK2_VARS=$(edk2_vars) CACHE="${CACHE:-$BUILD/alpine}" BUILD="$BUILD" ARCH=$ARCH python3 "$ROOT/scripts/m08crash.py" "$out/crash" > "$out/crash.txt" 2>&1 && ok "crash (the last words of a kernel are there at the next start)" || bad "crash: $(tail -1 "$out/crash.txt" | cut -c1-300)"
 if [ $ARCH = amd64 ]; then # firmware that is not as good as EDK2 (scripts/m08efi.py)
   EDK2_CODE=$(edk2_code) EDK2_VARS=$(edk2_vars) CACHE="${CACHE:-$BUILD/alpine}" BUILD="$BUILD" ARCH=$ARCH python3 "$ROOT/scripts/m08efi.py" "$out/efi" > "$out/efi.txt" 2>&1 && ok "efi (without a memory attributes table; a fault in the firmware)" || bad "efi: $(tail -1 "$out/efi.txt" | cut -c1-300)"
 fi

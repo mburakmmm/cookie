@@ -30,6 +30,7 @@ type Screen struct {
 	bufs map[uint32][]uintptr // the frames of each buffer
 	cur  uint32               // the one shown (0: none), from (x, y) of it on
 	x, y int
+	hide bool // the console does not get the screen back (KD_GRAPHICS)
 }
 
 // Open returns the firmware's screen, false if there is none.
@@ -65,7 +66,7 @@ func (s *Screen) Destroy(id uint32) error {
 	delete(s.bufs, id)
 	if s.cur == id {
 		s.cur = 0
-		s.take(false)
+		s.take(s.hide)
 	}
 	return nil
 }
@@ -78,10 +79,19 @@ func (s *Screen) Scanout(_ int, id uint32, x, y, w, h int) error {
 		return errors.New("screen: no such buffer or size")
 	}
 	if (id != 0) != (s.cur != 0) {
-		s.take(id != 0)
+		s.take(id != 0 || s.hide)
 	}
 	s.cur, s.x, s.y = id, x, y
 	return nil
+}
+
+// Console lets the console draw while there is no picture, or not: the last
+// picture stays then.
+func (s *Screen) Console(text bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hide = !text
+	s.take(s.cur != 0 || s.hide)
 }
 
 // Post: a copy takes as long now as later.

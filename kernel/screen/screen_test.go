@@ -73,8 +73,12 @@ func TestScreen(t *testing.T) {
 		expect(10, 5, 40, 25)
 		ok(s.Update(7, 0, 0, w+9, h+9, pitch))
 		expect(0, 0, w, h)
+		s.Console(false)
 		ok(s.Destroy(7))
-		if taken {
+		if !taken {
+			t.Fatal("the console draws though it is hidden")
+		}
+		if s.Console(true); taken {
 			t.Fatal("the console did not get the screen back")
 		}
 		ok(s.Update(7, 0, 0, w, h, pitch))

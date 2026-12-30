@@ -273,9 +273,10 @@ func testThreads() {
 	check("os-threads", s == 3 && st.Clones >= 2, fmt.Sprintf("clones=%d peak_threads=%d", st.Clones, st.PeakThreads))
 }
 
+var mode = "smoke" // the first boot argument: a test, or "boot"
+
 func main() {
 	anchors = shim.Anchors()
-	mode := "smoke"
 	if shim.EFIBooted() && shim.Bootargs() == "" {
 		mode = "boot" // started by the firmware on its own
 	}
@@ -284,10 +285,12 @@ func main() {
 	}
 	st := shim.Snapshot()
 	fmt.Printf("Cookie Kernel %s (commit %.12s)\n", linux.Version, linux.Commit)
-	fmt.Printf("COOKIE-M00 kernel main: go=%s GOOS=%s GOARCH=%s GOMAXPROCS=%d NumCPU=%d mode=%s\n",
-		runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), runtime.NumCPU(), mode)
-	fmt.Printf("COOKIE-M00 shim: syscalls=%d clones=%d frames_used=%d/%d hwcap=%#x cntfrq=%d\n",
-		st.Syscalls, st.Clones, st.FramesUsed, st.FramesTotal, st.HWCAP, st.CNTFreq)
+	if mode != "boot" { // the test programs' own; a system's console needs none of it
+		fmt.Printf("COOKIE-M00 kernel main: go=%s GOOS=%s GOARCH=%s GOMAXPROCS=%d NumCPU=%d mode=%s\n",
+			runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), runtime.NumCPU(), mode)
+		fmt.Printf("COOKIE-M00 shim: syscalls=%d clones=%d frames_used=%d/%d hwcap=%#x cntfrq=%d\n",
+			st.Syscalls, st.Clones, st.FramesUsed, st.FramesTotal, st.HWCAP, st.CNTFreq)
+	}
 
 	switch mode {
 	case "m03", "m04", "m05", "m06", "m07":
@@ -366,6 +369,9 @@ func main() {
 }
 
 func finish() {
+	if mode == "boot" {
+		os.Exit(min(failures, 1))
+	}
 	st := shim.Snapshot()
 	fmt.Printf("COOKIE-M00 shim after tests: syscalls=%d ctxsw=%d clones=%d faults=%d frames_peak=%d signals_requested=%d irqs=%d preemptions=%d\n",
 		st.Syscalls, st.ContextSwitches, st.Clones, st.Faults, st.FramesPeak, st.SignalsSent, st.IRQs, st.Preemptions)

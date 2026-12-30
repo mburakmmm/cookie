@@ -201,6 +201,7 @@ func attachDesktop(k *linux.Kernel) {
 			fmt.Fprintf(log, "[screen] %v\n", err)
 		} else {
 			k.UseDriver("screen", screen.Version)
+			k.SetConsoleScreen(s.Console)
 		}
 	}
 	if ok, err := ps2.Start(k, log); ok && err != nil {

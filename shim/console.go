@@ -7,7 +7,10 @@ package shim
 var uartVA uintptr
 
 //go:nosplit
-func putc(c byte) { uartPutc(c) }
+func putc(c byte) {
+	crashPutc(c)
+	uartPutc(c)
+}
 
 //go:nosplit
 //go:noinline

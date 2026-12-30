@@ -8,7 +8,8 @@
 //   - compiled Go code never dereferences the g register (R28; R14 on amd64,
 //     where the ABI0 wrappers load it) — g belongs to the interrupted goroutine
 //     and is only saved/restored by the entry asm;
-//   - indirect calls exist only at the documented finalSwitch stack reset;
+//   - indirect calls exist only at the documented finalSwitch stack reset, and
+//     into the firmware (EFICall), which a kernel that ends does (crash.go);
 //   - a function that takes bigLock or masks interrupts enters nothing that
 //     may call into the runtime before it gives them back (held.go).
 //
@@ -31,7 +32,10 @@ import (
 var (
 	roots = []string{"cookie/shim.vectors.abi0", "cookie/shim.bootEntry.abi0", "cookie/shim.secondaryEntry.abi0"}
 	// Indirect edges allowed: caller -> callee (resolved by symbol).
-	indirectAllow = map[string]string{"cookie/shim.finalSwitch.abi0": "cookie/shim.finalMain.abi0"}
+	indirectAllow = map[string]string{
+		"cookie/shim.finalSwitch.abi0": "cookie/shim.finalMain.abi0",
+		"cookie/arch.EFICall.abi0":     "", // the firmware
+	}
 	// Asm functions allowed to name g (they save/restore/zero it).
 	gAllow = map[string]bool{
 		"cookie/shim.commonEntry.abi0":    true,
@@ -42,6 +46,8 @@ var (
 		"cookie/shim.nestedEntry.abi0":    true,
 		"cookie/shim.nestedEntry":         true, // (its name on amd64)
 		"cookie/shim.syscallEntry.abi0":   true,
+		"cookie/arch.EFICall.abi0":        true,
+		"cookie/arch.efiReturn":           true,
 	}
 	// Runtime leaf assembly with no g/stack dependence (NOSPLIT|NOFRAME).
 	runtimeLeaf = map[string]bool{
@@ -153,7 +159,9 @@ func main() {
 			}
 			if indirRE.MatchString(l) || amd64 && indirX86RE.MatchString(instr(l)) && !tableX86RE.MatchString(instr(l)) {
 				if tgt, ok := indirectAllow[name]; ok {
-					queue = append(queue, tgt)
+					if tgt != "" {
+						queue = append(queue, tgt)
+					}
 				} else {
 					problems = append(problems, name+": indirect call/jump: "+strings.TrimSpace(l))
 				}

@@ -62,6 +62,8 @@ Assembly bootstrap exception level, stack, MMU, interrupt state, CPU özellikler
 
 Kernel placement, GO linker'ın gerçek ELF VA/segment gereksinimleri ve MMU haritası birlikte doğrulanmalı. İlk prototipte geçici privileged mappings kullanılabilir; EL0 açılmadan supervisor-only mappings, W^X, guard pages ve user izolasyon testi şarttır. ELF layout'a ilişkin kanıt olmadan stock linker high-half uyumluluğu varsayılmaz.
 
+**Son sözler (0.1.13):** çekirdek olağan dışı durunca konsolun son metni UEFI değişkenlerine yazılır (`shim/crash.go`; kilit, ayırma ve Go runtime'ı kullanılmaz; yazılım arızası makinenin kapanmasını engellemez). Sonraki açılışta Cookie OS bunları `/var/log/crash` altına taşır ve değişkenleri siler.
+
 ## 5. Memory model
 
 | Katman | Sahiplik ve kurallar |

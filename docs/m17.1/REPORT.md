@@ -39,9 +39,13 @@ proxy.golang.org'dan, `vendor/` içinde (15 MB): `golang.zx2c4.com/wireguard` v0
 
 ## Yapılmayan ve denenmeyen
 
-- Gerçek iki ev ağı, gerçek yönlendiriciler ve gerçek STUN sunucusu denenmedi: yönlendiriciler benzetimdir. Gerçek Cookie dizüstünde de denenmedi.
+- 2026-12-30'da gerçek Cookie dizüstü (0.1.12) ile bir Mac, herkese açık site ve gerçek STUN ile aynı ev ağında denendi: katılma, izin ve kabuk çalıştı, yol doğrudandı, gecikme 5,3 ms. İki ayrı ev ağı hâlâ denenmedi.
 - Windows ve Linux'ta `cookie-connect` yalnız derlendi; macOS'ta denendi.
 - Relay yok: iki taraf da sıkı bir yönlendiricinin arkasındaysa (bazı mobil ağlar) bağlantı kurulmaz.
 - IPv6 yok. Yeni cihazı eski cihazların imzalaması yok (ADR'de anlatıldı).
 - Hata ayıklama, çıktıyı izlemek ve bütün goroutine yığınlarını almaktır; çekirdekte `ptrace` olmadığından adım adım hata ayıklayıcı yoktur.
 - Çekirdek tek ağ kartı kullanır; denemeler buna göre kuruldu.
+
+## Ek: uzaktan deneme çekirdeği (2026-12-31)
+
+`cookie kernel [-restart] CİHAZ IMAGE` bir çekirdeği cihazda yalnız bir kez açtırır; sonraki açılış şimdiki çekirdektir ve iki sürüm yuvası değişmez. Açılmayan ya da donan çekirdekten watchdog ile dönülür. `cookie crashes CİHAZ` duran çekirdeklerin son sözlerini okur. İkisi de cihazda ayrıca, parolayla verilen bir izin ister; bu izin bilgisayarın tamamını vermek demektir ve pencerede öyle yazar. UEFI değişkeni olmayan makinede yoktur.

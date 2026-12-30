@@ -18,6 +18,7 @@ const (
 	capKill, capSetgid, capSetuid, capSetpcap, capLinuxImmutable     = 5, 6, 7, 8, 9
 	capNetBindService, capNetAdmin, capNetRaw                        = 10, 12, 13
 	capSysChroot, capSysPtrace, capSysAdmin, capSysBoot              = 18, 19, 21, 22
+	capSysTTYConfig                                                  = 26
 	capSysNice, capSysResource, capSysTime, capMknod                 = 23, 24, 25, 27
 	capSetfcap, capMacAdmin, capSyslog                               = 31, 33, 34
 	capLast                                                          = 40 // CAP_CHECKPOINT_RESTORE, Linux 6.12

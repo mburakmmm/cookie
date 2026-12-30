@@ -35,7 +35,7 @@ result() { # NAME "SCENARIOS" LABEL
   for k in cookie linux; do
     [ "$(cat "$d/$k.log" 2>/dev/null | tr -d '\r' | grep -ac '^== STATUS .* status=0$')" = "$want" ] || why+="$k: not every scenario ended with status 0; "
   done
-  grep -aq 'COOKIE-M00 RESULT: PASS' "$d/cookie.log" 2>/dev/null || why+="kernel result not PASS; "
+  grep -aqF '[shim] EXIT code=0' "$d/cookie.log" 2>/dev/null || why+="kernel result not PASS; "
   grep -q "^DIFF-LINUX programs=$want .* differences=0$" "$d/diff.txt" 2>/dev/null || why+="$(tail -1 "$d/diff.txt" 2>/dev/null || true); "
   [ "$(cat "$d.rc" 2>/dev/null)" = 0 ] || why+="$(tail -1 "$d.txt" || true)"
   grep -q e2fsck "$d.txt" && why+="; $(grep e2fsck "$d.txt")"

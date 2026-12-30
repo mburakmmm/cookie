@@ -2,8 +2,6 @@ package shim
 
 import (
 	"unsafe"
-
-	"cookie/arch"
 )
 
 // ---------------------------------------------------------------------------
@@ -305,7 +303,7 @@ func killBySignal(sig int64, why string, ctx uintptr) {
 	killSignal = uint64(sig)
 	inFatal++
 	if inFatal > 1 {
-		arch.Halt()
+		crashAgain()
 	}
 	finalIsFatal, finalHasVal, finalValue, finalCtx, finalCode = true, true, uint64(sig), ctx, 128+sig
 	setWhy(why)

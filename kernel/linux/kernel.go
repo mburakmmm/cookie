@@ -53,24 +53,29 @@ type Kernel struct {
 	fdChange    chan struct{}         // closed (and replaced) on every file readiness change
 	out         io.Writer             // raw serial output
 	console     *tty                  // the console TTY
-	fs          *vfs
-	OnReboot    func(cmd uint32)
-	Cmdline     string // the boot command line (/proc/cmdline)
-	rebootCmd   uint32
-	stdin       io.Reader
-	log         io.Writer // k.klog: the console log, recorded for syslog(2)
-	klog        *klog
-	nl          nlNet                     // netlink sockets and the link/address state the stack lacks
-	ptys        []*pty                    // by index (pty.go)
-	async       map[*openFile]*asyncState // O_ASYNC files (async.go)
-	mapOrphans  map[*inode]bool           // unlinked, closed ext2 inodes still mapped (fsio.go)
-	inAsync     bool
-	devpts      []*devpts    // mounted devpts instances
-	watchdog    *watchdogDev // /dev/watchdog; nil until it is first opened
-	drm         *drmDev      // /dev/dri/card0 (drm.go)
-	sound       *soundCard   // /dev/snd (sound.go)
-	inputs      []*inputDev  // /dev/input/eventN (evdev.go)
-	enosys      map[uint64]bool
+	// Of a console that is drawn on the screen (SetConsoleScreen), as Linux's
+	// virtual terminals: KD_GRAPHICS keeps its text away also while no program
+	// shows a picture, KD_TEXT does not.
+	consoleScreen func(text bool)
+	consoleHidden bool
+	fs            *vfs
+	OnReboot      func(cmd uint32)
+	Cmdline       string // the boot command line (/proc/cmdline)
+	rebootCmd     uint32
+	stdin         io.Reader
+	log           io.Writer // k.klog: the console log, recorded for syslog(2)
+	klog          *klog
+	nl            nlNet                     // netlink sockets and the link/address state the stack lacks
+	ptys          []*pty                    // by index (pty.go)
+	async         map[*openFile]*asyncState // O_ASYNC files (async.go)
+	mapOrphans    map[*inode]bool           // unlinked, closed ext2 inodes still mapped (fsio.go)
+	inAsync       bool
+	devpts        []*devpts    // mounted devpts instances
+	watchdog      *watchdogDev // /dev/watchdog; nil until it is first opened
+	drm           *drmDev      // /dev/dri/card0 (drm.go)
+	sound         *soundCard   // /dev/snd (sound.go)
+	inputs        []*inputDev  // /dev/input/eventN (evdev.go)
+	enosys        map[uint64]bool
 
 	rtQueued int // queued real-time signal instances (all processes)
 

@@ -86,7 +86,7 @@ func bootInit(info uintptr) uintptr {
 	}
 	physOff = uintptr(bi(biPhysOff))
 	uartVA = physOff + uintptr(bi(biUARTPA))
-	logs("Cookie Shim M00 (stock Go linux/" + runtime.GOARCH + " runtime host)")
+	logs("Cookie Shim (stock Go linux/" + runtime.GOARCH + " runtime host)")
 	if rc := bootInitPlatform(); rc != 0 {
 		fatalMsg("shim boot initialisation failed, code", uint64(rc))
 	}

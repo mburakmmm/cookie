@@ -137,6 +137,13 @@ func (k *Kernel) AttachDisplay(d Display) error {
 	return nil
 }
 
+// SetConsoleScreen: the console is drawn on a screen; draw lets it, or not.
+func (k *Kernel) SetConsoleScreen(draw func(text bool)) {
+	k.mu.Lock()
+	k.consoleScreen = draw
+	k.mu.Unlock()
+}
+
 // HasDisplay: there is a card0.
 func (k *Kernel) HasDisplay() bool {
 	k.mu.Lock()

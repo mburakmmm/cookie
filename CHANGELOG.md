@@ -5,6 +5,17 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
+## 0.1.13 (unreleased)
+
+- **New:** what a kernel says when it stops is kept in the firmware's variables (up to 8 pieces
+  of 1000 bytes, in the names of Linux's efi-pstore, `dump-type0-*`) and can be read and
+  deleted through efivarfs at the next start. Nothing is written when 16 pieces are there
+  already or the firmware has less than 16 KiB left. There is no pstore file system.
+- **New:** `KDSETMODE` and `KDGETMODE` on the console, where it is drawn on the screen:
+  with `KD_GRAPHICS` its text stays away also between two programs that show pictures.
+- **Changed:** the names of the kernel's own tests are not printed any more when it starts a
+  system.
+
 ## 0.1.12
 
 - **Fixed:** x86-64 PCs stopped at a random moment ("exception while this CPU holds the shim
