@@ -8,7 +8,9 @@
 //   - compiled Go code never dereferences the g register (R28; R14 on amd64,
 //     where the ABI0 wrappers load it) — g belongs to the interrupted goroutine
 //     and is only saved/restored by the entry asm;
-//   - indirect calls exist only at the documented finalSwitch stack reset.
+//   - indirect calls exist only at the documented finalSwitch stack reset;
+//   - a function that takes bigLock or masks interrupts enters nothing that
+//     may call into the runtime before it gives them back (held.go).
 //
 // It disassembles with the pinned toolchain's `go tool objdump`.
 package main
@@ -38,6 +40,7 @@ var (
 		"cookie/shim.secondaryEntry.abi0": true,
 		"cookie/shim.enterShim.abi0":      true,
 		"cookie/shim.nestedEntry.abi0":    true,
+		"cookie/shim.nestedEntry":         true, // (its name on amd64)
 		"cookie/shim.syscallEntry.abi0":   true,
 	}
 	// Runtime leaf assembly with no g/stack dependence (NOSPLIT|NOFRAME).
@@ -53,7 +56,8 @@ var (
 	directRE = regexp.MustCompile(`\b(CALL|JMP|B|BL)\s+([A-Za-z0-9_./∕·*()\[\]{}-]+?)(\+\d+)?\(SB\)`)
 	indirRE  = regexp.MustCompile(`\b(CALL|JMP|BLR|BR)\s+\(R\d+\)`)
 	// amd64
-	indirX86RE = regexp.MustCompile(`\b(CALL|JMP)\s+(\S*\([A-Z]|[A-Z]+\d*\s*$|\*)`)
+	indirX86RE = regexp.MustCompile(`\b(CALL|JMP)\s+(\S*\((?:[A-RT-Z]|S[IP])|[A-Z]+\d*\s*$|\*)`)
+	tableX86RE = regexp.MustCompile(`^JMP \S*\([A-Z0-9]+\)\([A-Z0-9]+\*8\)\s*$`) // a switch, inside the function
 	gUseX86RE  = regexp.MustCompile(`\bR14\b`)
 	gLoadX86RE = regexp.MustCompile(`^MOVQ FS:0xfffffff8, R14\s*$`)
 	gUseRE     = regexp.MustCompile(`\(g\)|,\s*g\b|\bg\s*,|\(g,|, g\)`)
@@ -147,7 +151,7 @@ func main() {
 				}
 				queue = append(queue, t)
 			}
-			if indirRE.MatchString(l) || amd64 && indirX86RE.MatchString(instr(l)) {
+			if indirRE.MatchString(l) || amd64 && indirX86RE.MatchString(instr(l)) && !tableX86RE.MatchString(instr(l)) {
 				if tgt, ok := indirectAllow[name]; ok {
 					queue = append(queue, tgt)
 				} else {
@@ -163,6 +167,24 @@ func main() {
 			}
 		}
 	}
+	// The other way into the shim: its functions that normal Go code calls.
+	unsafe, sections := unsafeCalls(funcs), 0
+	for name, f := range funcs {
+		if name == "cookie/shim.apiLock" || !strings.HasPrefix(name, "cookie/") {
+			continue
+		}
+		for _, l := range f.lines {
+			if takeRE.MatchString(l) {
+				sections++
+				problems = append(problems, heldProblems(f, unsafe)...)
+				break
+			}
+		}
+	}
+	if sections == 0 {
+		problems = append(problems, "no function takes bigLock: this check does not see them")
+	}
+	sort.Strings(problems)
 	names := make([]string, 0, len(seen))
 	for n := range seen {
 		names = append(names, n)
@@ -180,14 +202,16 @@ func main() {
 		fmt.Printf("shimcheck: FAIL (%d problems, %d reachable functions)\n", len(problems), len(names))
 		os.Exit(1)
 	}
-	fmt.Printf("shimcheck: PASS (%d reachable trap/boot-context functions; no runtime entry, morestack, write barrier, or g use)\n", len(names))
+	fmt.Printf("shimcheck: PASS (%d reachable trap/boot-context functions; no runtime entry, morestack, write barrier, or g use; %d functions keep out of the runtime while they hold the lock)\n", len(names), sections)
 }
 
 // instr returns the disassembled instruction text of an objdump line.
 func instr(l string) string {
 	f := strings.Split(l, "\t")
-	if len(f) >= 4 {
-		return f[3]
+	for i := 3; i < len(f); i++ { // (more than one tab after short machine code)
+		if f[i] != "" {
+			return f[i]
+		}
 	}
 	return l
 }

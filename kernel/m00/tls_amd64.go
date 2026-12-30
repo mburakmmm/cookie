@@ -5,12 +5,13 @@ import (
 	"unsafe"
 
 	"cookie/arch"
+	"cookie/shim"
 )
 
 const (
 	sigPrivileged = 11 // SIGSEGV: what a privileged instruction earns a program
-	regSpinLast  = 12 // regSpin loads seed+2 to seed+this
-	sysGetrandom = 318
+	regSpinLast   = 12 // regSpin loads seed+2 to seed+this
+	sysGetrandom  = 318
 )
 
 // hasAVX has fpSpin keep values in the upper halves of the registers too.
@@ -26,3 +27,6 @@ func testArchFault(catch func(func()) (uintptr, error)) {
 	addr, err := catch(func() { _ = *(*uint64)(unsafe.Pointer(uintptr(0x1234_5678_9abc_def0))) })
 	check("sigsegv-noncanonical", addr == 0, fmt.Sprintf("read of 0x123456789abcdef0: %v", err))
 }
+
+// lockedCalls take the shim's lock (testAsyncPreempt).
+var lockedCalls = []func(){func() { shim.FirmwareLock() }, func() { shim.Snapshot() }}

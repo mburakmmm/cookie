@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cookie/shim"
 	"fmt"
 	"runtime"
 	"sync/atomic"
@@ -8,9 +9,9 @@ import (
 )
 
 const (
-	sigPrivileged = 4 // SIGILL: what a privileged instruction earns a program
-	regSpinLast  = 26 // regSpin loads seed+2 to seed+this (without 18)
-	sysGetrandom = 278
+	sigPrivileged = 4  // SIGILL: what a privileged instruction earns a program
+	regSpinLast   = 26 // regSpin loads seed+2 to seed+this (without 18)
+	sysGetrandom  = 278
 )
 
 // testArchFault: an atomic access crossing a 16-byte boundary: alignment
@@ -22,3 +23,6 @@ func testArchFault(catch func(func()) (uintptr, error)) {
 	check("sigbus-align-addr", addr == mis, fmt.Sprintf("misaligned atomic: %v", err))
 	runtime.KeepAlive(buf)
 }
+
+// lockedCalls take the shim's lock (testAsyncPreempt).
+var lockedCalls = []func(){func() { shim.Snapshot() }}

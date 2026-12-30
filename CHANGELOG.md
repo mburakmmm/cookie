@@ -5,6 +5,14 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
+## 0.1.12 (unreleased)
+
+- **Fixed:** x86-64 PCs stopped at a random moment ("exception while this CPU holds the shim
+  lock") while they read the battery or whatever else needs the lock shared with the firmware
+  (since 0.1.10): the scheduler could come in while the shim's lock was held. The build now
+  refuses a kernel in which that is possible, and its check of the trap code on x86-64 sees all
+  instructions.
+
 ## 0.1.11
 
 - **New:** `/dev/fuse`: file systems served by programs, as on Linux 6.12 and compared

@@ -53,16 +53,15 @@ func FirmwareMemory(pa, size uintptr) (va uintptr, ok bool) {
 // 1: taken, bit 0: somebody waits), nil: there is none. FirmwareUnlocked tells
 // the firmware that it may have it.
 func FirmwareLock() *uint32 {
-	l := apiLock()
-	defer apiUnlock(l)
-	if fadt.FACS == 0 || uintptr(fadt.FACS)>>39 != memBase>>39 {
-		return nil
+	var word *uint32
+	l := apiLock() // (no defer: its closure is not nosplit, cmd/shimcheck)
+	if fadt.FACS != 0 && uintptr(fadt.FACS)>>39 == memBase>>39 {
+		if va, ok := physMap(uintptr(fadt.FACS), 64); ok && acpi.R32(va) == acpi.Sig("FACS") {
+			word = (*uint32)(unsafe.Pointer(va + 16))
+		}
 	}
-	va, ok := physMap(uintptr(fadt.FACS), 64)
-	if !ok || acpi.R32(va) != acpi.Sig("FACS") {
-		return nil
-	}
-	return (*uint32)(unsafe.Pointer(va + 16))
+	apiUnlock(l)
+	return word
 }
 
 func FirmwareUnlocked() {

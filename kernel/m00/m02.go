@@ -224,6 +224,37 @@ func testAsyncPreempt() {
 		fmt.Sprintf("procs=%d 20x1ms_sleeps=%v preempt_signals=%d", n, wake.Round(time.Millisecond), s1.SignalsDelivered-s0.SignalsDelivered))
 	check("gc-stw-preempts-loops", gcd < 10*time.Second, fmt.Sprintf("runtime.GC with %d call-free loops took %v (measurement)", n, gcd.Round(time.Microsecond)))
 
+	// The shim's functions take its lock with interrupts masked: nothing in
+	// them may let the scheduler in, however often it asks.
+	calls, ended := make([]atomic.Int64, n), make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range calls {
+		wg.Go(func() {
+			for {
+				select {
+				case <-ended:
+					return
+				default:
+				}
+				for _, f := range lockedCalls {
+					f()
+				}
+				calls[i].Add(1)
+			}
+		})
+	}
+	l0, gcs := time.Now(), 0
+	for ; time.Since(l0) < 400*time.Millisecond; gcs++ {
+		runtime.GC() // asks every goroutine that runs to stop
+	}
+	close(ended)
+	wg.Wait()
+	total := int64(0)
+	for i := range calls {
+		total += calls[i].Load()
+	}
+	check("lock-under-preemption", total > 0 && gcs > 0, fmt.Sprintf("%d rounds of %d functions during %d collections", total, len(lockedCalls), gcs))
+
 	// Fairness among goroutines: 4 per P, all call-free. Without async
 	// preemption the goroutines queued behind the first n never run; with it
 	// every one progresses. Liveness bound 30 s (serialised vCPUs on a loaded
