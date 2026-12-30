@@ -38,6 +38,15 @@ func no(err error) int {
 	return -1
 }
 
+// gone: Linux says ENODEV when the read starts after the end, and ECONNABORTED
+// when it already had the last request in its hands: which one is chance.
+func gone(e any) any {
+	if s := fmt.Sprint(e); s == "19" || s == "103" {
+		return "ENODEV or ECONNABORTED"
+	}
+	return e
+}
+
 func say(v ...any) { fmt.Println(append([]any{" "}, v...)...) }
 
 const m = "/tmp/m"
@@ -71,7 +80,7 @@ func (s *server) stop() {
 	say("umount", no(syscall.Unmount(m, 0)))
 	select {
 	case e := <-s.ended:
-		say("the server's read then gives", e)
+		say("the server's read then gives", gone(e))
 	case <-time.After(5 * time.Second):
 		say("BROKEN: the server never hears of it")
 		panic("so")
@@ -479,7 +488,7 @@ func ending() {
 	f.Close()
 	select {
 	case e := <-s.ended:
-		say("the server's read then gives", e)
+		say("the server's read then gives", gone(e))
 	case <-time.After(5 * time.Second):
 		say("the server never hears of it")
 	}

@@ -71,7 +71,7 @@ def main():
         sys.exit("M11 %s: the test itself failed on %s" % (part, broken))
     diff = [l for l in difflib.unified_diff(logs["linux"], logs["cookie"], "linux", "cookie", lineterm="", n=0) if not l.startswith(("---", "+++"))]
     print("\n".join(diff))
-    if len(logs["linux"]) >= 20:
+    if len(logs["linux"]) >= 20 and not diff:  # (never a run in which chance spoke)
         refcache.put("m11-" + part, parts(prog, sys.argv[3:]), out + "/linux.log")
     print("M11 %s %s lines=%d differences=%d" % (m10abi.ARCH, part, len(logs["linux"]), len(diff)))
     sys.exit(bool(diff) or len(logs["linux"]) < 20)

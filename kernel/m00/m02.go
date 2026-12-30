@@ -170,7 +170,9 @@ func testWaitGivesUpP() {
 		metrics.Read(m)
 		return int(m[0].Value.Uint64())
 	}
-	count := func(wait func(word *uint32)) int {
+	// (looked at until it is as wanted: a slow host may not have started the
+	// waits yet; one that keeps its P does so for the whole second)
+	count := func(wait func(word *uint32), good func(c int) bool) int {
 		words := make([]uint32, n)
 		before := inSyscall()
 		var wg sync.WaitGroup
@@ -180,22 +182,25 @@ func testWaitGivesUpP() {
 		}
 		time.Sleep(50 * time.Millisecond)
 		c := inSyscall() - before
+		for at := time.Now(); !good(c) && time.Since(at) < 700*time.Millisecond; c = inSyscall() - before {
+			time.Sleep(20 * time.Millisecond)
+		}
 		wg.Wait()
 		return c
 	}
 	var res [2]atomic.Int32
 	parked := count(func(w *uint32) {
-		if event.New(w).Wait(0, 500*time.Millisecond) == event.TimedOut {
+		if event.New(w).Wait(0, time.Second) == event.TimedOut {
 			res[0].Add(1)
 		}
 		if event.New(w).Wait(1, 0) == event.Moved { // (a word that is not what was seen)
 			res[1].Add(1)
 		}
-	})
+	}, func(c int) bool { return c <= 0 })
 	futex := count(func(w *uint32) {
-		ts := syscall.NsecToTimespec(int64(500 * time.Millisecond))
+		ts := syscall.NsecToTimespec(int64(time.Second))
 		syscall.Syscall6(syscall.SYS_FUTEX, uintptr(unsafe.Pointer(w)), 0|128, 0, uintptr(unsafe.Pointer(&ts)), 0, 0)
-	})
+	}, func(c int) bool { return c >= n })
 	check("wait-gives-up-p", parked <= 0 && futex >= n && int(res[0].Load()) == n && int(res[1].Load()) == n,
 		fmt.Sprintf("%d waits: %d in a system call (futex waits: %d), timed out %d, moved %d", n, parked, futex, res[0].Load(), res[1].Load()))
 }

@@ -6,7 +6,7 @@ tier.sh). full, deep and a suite called by itself start it always.
 
 A PART is f:PATH (a file, or all files below a directory, by content), s:PATH
 (a large image, by size and time of change) or any text. The file exists only
-if such a run was complete and good; whoever runs Linux puts it there with
+if such a run was complete and Cookie said the same; whoever runs Linux puts it there with
 put(). Change a test, a script or the kernel package and the name changes."""
 import hashlib, os, shutil, subprocess, sys
 

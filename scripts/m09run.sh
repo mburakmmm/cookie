@@ -18,13 +18,14 @@ one() {
   if [ "$k" = linux ]; then l=$(DISK="$out/$k.img" "$ROOT/scripts/linux-ref.sh" m07 2>"$out/linux.err") && cp "$l" "$out/linux.log" || cat "$out/linux.err"
   else DISK="$out/$k.img" RNG=1 TIMEOUT="${TIMEOUT:-1800}" LOG="$out/cookie.log" "$ROOT/scripts/run.sh" m07 ${KARGS:-} > /dev/null 2>&1 || echo "cookie: exit $?"; fi
   LC_ALL=C "$E2/e2fsck" -fn "$out/$k.img" > "$out/$k.fsck" 2>&1 || echo "$k: e2fsck reports errors"
-  if [ -n "$kept" ] && grep -q '^== END' "$out/linux.log" && ! tr -d '\r' < "$out/linux.log" | grep '^== STATUS ' | grep -qv 'status=0$'; then
-    mkdir -p "${kept%/*}"; cp "$out/linux.log" "$kept.$$"; mv "$kept.$$" "$kept"
-  fi
+  if [ -n "$kept" ]; then echo "$kept" > "$out/kept"; fi
   rm -f "${out:?}/$k.img"
 }
 for k; do one "$k" & done; wait
 [ -f "$out/cookie.log" ] && [ -f "$out/linux.log" ] || exit 1
 grep -q '^== END' "$out/cookie.log" || echo "cookie: did not finish"
 python3 -I "$ROOT/scripts/diff-linux.py" "$out/cookie.log" "$out/linux.log" > "$out/diff.txt" || rc=1
+if [ -z "${rc:-}" ] && [ -f "$out/kept" ] && ! tr -d '\r' < "$out/linux.log" | grep '^== STATUS ' | grep -qv 'status=0$'; then
+  kept=$(cat "$out/kept"); mkdir -p "${kept%/*}"; cp "$out/linux.log" "$kept.$$"; mv "$kept.$$" "$kept"
+fi
 tail -1 "$out/diff.txt"; exit ${rc:-0}

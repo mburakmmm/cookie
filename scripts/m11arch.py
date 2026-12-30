@@ -106,7 +106,8 @@ def main():
             bad.append(f"ran {ran}, not {want}")
     if bad:
         sys.exit("M11 arch BROKEN: " + "; ".join(bad))
-    refcache.put("arch", parts(only), f"{out}/linux.log")
+    if not diff:
+        refcache.put("arch", parts(only), f"{out}/linux.log")
     print(f"M11 {m10abi.ARCH} arch lines={len(logs['linux'])} differences={len(diff)}")
     sys.exit(bool(diff) or len(logs["linux"]) < 20)
 
