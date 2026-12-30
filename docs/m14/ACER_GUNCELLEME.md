@@ -1,6 +1,11 @@
 # Acer'ı USB bellekten güncelleme
 
-> **Bu tarif çalışmıyor (2026-12-30'da Acer'da görüldü):** kurulu sistemde `su`, sıradan bir kullanıcıda doğru parolayı da reddediyor; BusyBox setuid değil ve `/etc/shadow` dosyasını okuyamıyor. Ayrıca Acer'da çekirdek UEFI açılış değişkenlerine ulaşamıyor, bu yüzden çekirdek güncellemesi yapılamıyor. Programlar App Store'dan ağ üzerinden güncellenir. İkisi de düzeltilene kadar aşağıdaki adımları kullanma.
+> **0.1.9 ya da 0.1.10 çekirdekli Acer'da aşağıdaki adımlar çalışmaz** (2026-12-30'da görüldü): `su` doğru parolayı da reddediyor ve çekirdek UEFI açılış değişkenlerine ulaşamıyor. 0.1.11 ağ üzerinden, App Store'dan kurulur:
+>
+> 1. App Store → Updates → **Update all**. Bitince yeniden başlat.
+> 2. App Store → Updates → **Cookie Kernel** satırında **Update**. Uyarıyı oku, parolanı yaz, yeniden başlat.
+>
+> Bu ilk geçişte deneme açılışı yoktur: yeni çekirdek açılmazsa eskisi, başka bir sistemin olduğu bellekle geri konur (EFI bölümünde `EFI/BOOT/BEFORE.EFI`, adı `BOOTX64.EFI` yapılır). QEMU'da 0.1.9'dan 0.1.11'e denendi, Acer'da denenmedi.
 
 Yeniden kurulum gerekmez: hesabın, dosyaların ve ayarların yerinde kalır. Paketler ağdan gelenlerle aynı imzayı taşır, copkg her zamanki gibi denetler.
 

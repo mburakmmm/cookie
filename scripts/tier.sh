@@ -72,6 +72,8 @@ run() { # milestone
 }
 
 mkdir -p "$BUILD"
+# Disks of runs that failed or were stopped are kept for half a day, to look at; the logs stay.
+[ ! -d "$ROOT/artifacts/logs" ] || find "$ROOT/artifacts/logs" -type f \( -name '*.img' -o -name 'vars-*.fd' \) -size +1M -mmin +720 -delete
 # The reference Linux is started once for each test and disk (refcache.py).
 [[ $tier = quick || $tier = gate || $tier = dev ]] && export REF_CACHE="${REF_CACHE:-1}"
 t0=$SECONDS
