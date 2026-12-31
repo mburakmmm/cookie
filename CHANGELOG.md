@@ -5,7 +5,7 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
-## Unreleased
+## 0.1.14
 
 - **Fixed:** a machine whose memory is in several pieces (every PC with more than about 3 GiB)
   had only the largest of them. Under UEFI all pieces of 2 MiB and more are used now, as long as
