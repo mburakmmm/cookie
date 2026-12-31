@@ -17,6 +17,9 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   the journal holds was not one step; on volumes without metadata checksums a torn journal could
   be replayed. A superblock of which only one sector was written no longer keeps a volume from being
   mounted: it is checked against its copy.
+- **Fixed (FUSE):** a signal made the kernel take back a request that the program behind the file
+  system had not read yet: `close` could fail with `EINTR`, and the program did not hear of it. As on
+  Linux only a signal that ends the process does that now; of others the program is told.
 - **New:** the watchdog in AMD's chipsets (Zen), as `/dev/watchdog`: driver amdfch 0.1.0.
 - **New:** the temperature of AMD's processors (Zen), as `/sys/class/hwmon/hwmon0` (`k10temp`,
   `Tctl`): driver amdtemp 0.1.0.

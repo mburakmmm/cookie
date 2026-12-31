@@ -94,6 +94,7 @@ type fuseReq struct {
 	want   bool      // somebody waits
 	taken  bool      // the program has it
 	told   bool      // that nobody is interested any more
+	hurt   bool      // a signal came before the program had it: told when it has
 	ans    []byte
 	err    int64 // 0 or -errno
 	done   chan struct{}
@@ -145,6 +146,14 @@ func (c *fuseConn) post(op uint32, node uint64, body []byte) {
 		return
 	}
 	c.send(&fuseReq{c: c, op: op, node: node, body: body, quiet: op == fuseForget || op == fuseInterrupt, done: make(chan struct{})})
+}
+
+// tell says to the program that a signal came to who waits for r.
+func (r *fuseReq) tell() {
+	r.told = true
+	b := make([]byte, 8)
+	put64(b, r.unique)
+	r.c.post(fuseInterrupt, 0, b)
 }
 
 func (r *fuseReq) finish(err int64, ans []byte) {
@@ -201,9 +210,10 @@ func (k *Kernel) call(t *Thread, c *fuseConn, op uint32, node uint64, body []byt
 	return r
 }
 
-// fuseWait waits for the answer to r. A request that the program has not
-// taken yet is given up at a signal; about one that it has it is told
-// (FUSE_INTERRUPT), and only the end of the process does not wait for it.
+// fuseWait waits for the answer to r. At a signal the program is told
+// (FUSE_INTERRUPT), as soon as it has the request; what it answers counts. A
+// request that it has not taken yet is given up at a signal that ends the
+// process; for one that it has only the end itself does not wait.
 func (k *Kernel) fuseWait(t *Thread, r *fuseReq) {
 	r.want = true
 	t.asleep = true
@@ -214,7 +224,7 @@ func (k *Kernel) fuseWait(t *Thread, r *fuseReq) {
 			return
 		default:
 		}
-		if t.p.exiting || t.exit || !r.taken && k.signalPendingLocked(t) {
+		if t.p.exiting || t.exit || !r.taken && k.deadlyPendingLocked(t) {
 			if !r.taken {
 				same := func(q *fuseReq) bool { return q == r }
 				r.c.queue = slices.DeleteFunc(r.c.queue, same)
@@ -223,11 +233,10 @@ func (k *Kernel) fuseWait(t *Thread, r *fuseReq) {
 			r.err, r.want = -EINTR, false
 			return
 		}
-		if r.taken && !r.told && k.signalPendingLocked(t) {
-			r.told = true
-			b := make([]byte, 8)
-			put64(b, r.unique)
-			r.c.post(fuseInterrupt, 0, b)
+		if !r.told && k.signalPendingLocked(t) {
+			if r.hurt = true; r.taken {
+				r.tell()
+			}
 		}
 		intr := t.intr
 		k.mu.Unlock()
@@ -359,7 +368,9 @@ func (d *fuseDev) get(k *Kernel, t *Thread, f *openFile, n int) ([]byte, int64) 
 			continue
 		}
 		if r.taken = true; !r.quiet {
-			c.sent[r.unique] = r
+			if c.sent[r.unique] = r; r.hurt && !r.told {
+				r.tell()
+			}
 		}
 		return b, 0
 	}

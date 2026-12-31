@@ -449,6 +449,42 @@ func waiting() {
 	p.Process.Kill()
 	p.Wait()
 	say("killed", p.ProcessState, time.Since(t) < 2500*time.Millisecond)
+	// signals before the server has the request: one that ends the process
+	// gives it up, others do not
+	stuck := func() {
+		s.Lock()
+		go syscall.Statfs(m, new(syscall.Statfs_t)) // the server stops at this one
+		time.Sleep(300 * time.Millisecond)
+	}
+	stuck()
+	p = exec.Command("/proc/self/exe", "stat", m+"/slow3")
+	p.Start()
+	time.Sleep(500 * time.Millisecond)
+	t = time.Now()
+	p.Process.Kill()
+	p.Wait()
+	say("ended before", p.ProcessState, time.Since(t) < 2*time.Second)
+	s.Unlock()
+	write(m+"/w", "abc")
+	fd, _ := syscall.Open(m+"/w", syscall.O_RDONLY, 0)
+	stuck()
+	told, flushed := s.ops[36], s.ops[25]
+	go func() {
+		runtime.LockOSThread()
+		tid <- syscall.Gettid()
+		_, _, e := syscall.Syscall(syscall.SYS_CLOSE, uintptr(fd), 0, 0)
+		res <- fmt.Sprint("errno ", int(e))
+	}()
+	id = <-tid
+	time.Sleep(300 * time.Millisecond)
+	syscall.Tgkill(syscall.Getpid(), id, syscall.SIGUSR1)
+	time.Sleep(300 * time.Millisecond)
+	s.Unlock()
+	say("a signal before", <-res)
+	time.Sleep(100 * time.Millisecond)
+	s.Lock()
+	say("flushed", s.ops[25]-flushed, "told", s.ops[36] > told)
+	s.Unlock()
 	signal.Reset(syscall.SIGUSR1)
 	s.stop()
 }

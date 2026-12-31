@@ -692,6 +692,22 @@ func (k *Kernel) signalPendingLocked(t *Thread) bool {
 	return false
 }
 
+// deadlyPendingLocked reports whether a signal waits for t that ends its
+// process (fatal_signal_pending): one that nobody handles.
+func (k *Kernel) deadlyPendingLocked(t *Thread) bool {
+	if t.p.exiting {
+		return true
+	}
+	avail := (t.pending | t.p.pending) &^ t.mask
+	for sig := 1; avail != 0; sig++ {
+		if avail&1 != 0 && t.p.sig.act[sig].handler == sigDFL && !sigDefaultIgnore(sig) && !sigStop(sig) {
+			return true
+		}
+		avail >>= 1
+	}
+	return false
+}
+
 // restartOrEINTR is the result of a syscall a signal interrupted: with an
 // SA_RESTART handler -ERESTARTSYS, for which syscall has the instruction
 // executed again, else -EINTR.
