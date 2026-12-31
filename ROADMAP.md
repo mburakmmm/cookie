@@ -327,6 +327,7 @@ advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics c
 4. App Store'da ortak kaynak arayüzü (copkg, Cookie Flatpak; ileride Flathub). Aynı uygulama başka kaynaktan onaysız değiştirilmez.
 5. En son paket botu: sürümü izler, derler, sınar, testing'e **hazırlar**. İmza proje sahibinindir; sunucuda ve derleme makinesinde imza anahtarı bulunmaz. Yabancı kod canlı sitelerin bulunduğu Mac mini'de derlenmez.
 
+- **Karar (proje sahibi, 2026-12-31): video ve ses biçimleri Fedora'daki gibi.** AV1, VP9 ve Opus doğrudan dağıtılır. H.264 için Cisco'nun derlediği OpenH264, kullanıcının onayıyla Cisco'nun sunucusundan iner; biz dağıtmayız ve kendimiz derlemeyiz. AAC'nin yalnız AAC-LC türü eklenir. H.265 yoktur. Eklemeden önce güncel koşullar resmi kaynaklardan doğrulanır.
 - Flathub'ı mağazada sunmak ayrı karardır. Grafik hızlandırma olmadan ağır 3B uygulamalar hedef değildir.
 - **Exit:** 10–20 başvuru uygulaması iki mimaride kurulur, işlevleri sınanır, güncellenir ve geri alınır; izin verilmeyen erişim gerçekten engellenir; bozuk ya da lisansı değişmiş paket stable'a ulaşmaz.
 
