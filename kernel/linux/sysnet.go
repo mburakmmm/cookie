@@ -338,6 +338,6 @@ func (k *Kernel) sysctlIPv6() *inode {
 		})
 		l["stable_secret"].mode = sIFREG | 0600
 		return k.staticDir(l)
-	}}
+	}, nil}
 	return k.staticDir(map[string]*inode{"conf": conf})
 }

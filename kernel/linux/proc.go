@@ -42,9 +42,7 @@ type Process struct {
 	oomAdj, oomAdjMin int     // oom_score_adj, and the least that is had without a privilege
 	undumpable        bool    // credentials changed (or set-id exec): /proc entries owned by root
 	persona           uint32  // personality(2) (aslr.go)
-	argv              []string
-	auxv              []byte // as it lies on the first stack
-	envp              []string
+	auxv              []byte  // as it lies on the first stack
 	exePath           string
 	exeMnt            *mount        // that exe was found through
 	exeDent           *dent         // and as what
@@ -123,7 +121,7 @@ func (k *Kernel) Spawn(name string, image []byte, argv, envp []string, cred Cred
 	cred.fsSyncUID() // a new credential set: the fs ids are the effective ids
 	cred.fsSyncGID()
 	p := k.newProcessLocked(name, cred, nil)
-	p.argv, p.envp, p.exePath = argv, envp, "/"+name
+	p.exePath = "/" + name
 	mm, err := newAddrSpace()
 	if err != nil {
 		k.dropProcessLocked(p)

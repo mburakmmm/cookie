@@ -95,7 +95,7 @@ Ayrıntılar `ABI_STATUS.md`'de.
 - **Bellek:**
   - fork eager kopya, COW yok.
   - MAP_SHARED anonim → ENODEV.
-  - W+X eşleme ve PT_LOAD reddediliyor (EACCES/ENOEXEC), çünkü SCTLR.WXN açık. Linux W+X'e izin verir; bu bilinçli bir sapma.
+  - W+X eşleme ve PT_LOAD reddediliyor (EACCES/ENOEXEC), çünkü SCTLR.WXN açık. Linux W+X'e izin verir; bu bilinçli bir sapma. (M20'de kaldırıldı: ADR-0012.)
 - **futex:** yalnız WAIT/WAKE. BITSET/REQUEUE/WAKE_OP/PI ENOSYS; glibc programları için M04+.
 - **Muhasebe ve süreç grupları:** wait4 rusage sıfır; setpgid/setsid ENOSYS; prlimit ile ayarlama EPERM.
 - **vDSO yok:** saatler syscall ile okunur. Sigreturn trampolini çekirdeğin sabit sayfasında.

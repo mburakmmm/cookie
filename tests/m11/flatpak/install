@@ -17,6 +17,8 @@ if ! command -v flatpak > /dev/null; then
   shopt -s nullglob; pacman --noconfirm --noprogressbar -U /mnt/pk/*.pkg.tar.xz /mnt/pk/*.pkg.tar.zst 2>&1 | grep -v '^installing\|^(' | tail -15
   command -v flatpak || fail pacman
   id user > /dev/null 2>&1 || useradd -m -u 1000 user
+  # What Flatpak does not need here is a third of the disk.
+  rm -rf /usr/share/{man,doc,gtk-doc,info,help,locale,gir-1.0} /usr/include /usr/lib/lib{LLVM,gallium,PyImath}* /var/cache/pacman/pkg/*
   umount /mnt/pk
 fi
 apps() { # ARCH HOME
@@ -26,7 +28,7 @@ apps() { # ARCH HOME
 export HOME=$2 XDG_RUNTIME_DIR=/run/user/1000 FLATPAK_USER_DIR=$2/.local/share/flatpak
 cd /tmp
 flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
-for i in 1 2 3; do flatpak --user install -y --noninteractive --arch=$1 flathub $APP && break; done || exit 1
+for i in 1 2 3; do flatpak --user install -y --noninteractive --arch=$1 flathub ${APP//,/ } && break; done || exit 1
 flatpak --user list --columns=ref,active,installation,size | cat
 du -sm \$FLATPAK_USER_DIR
 G
@@ -35,9 +37,10 @@ G
 if [ "$other" = run ]; then # a script of the disk, as the user (scripts/mkflatpak.sh run)
   mkdir -p /mnt/o; mount /dev/vdb /mnt/o; chown user /mnt/o; mkdir -p /run/user/1000; chown user /run/user/1000
   runuser -u user -- env HOME=/home/user XDG_RUNTIME_DIR=/run/user/1000 bash /mnt/o/run.sh > /mnt/o/log 2>&1 || fail run; umount /mnt/o
+elif [ "$APP" = none ]; then : # the distribution's flatpak alone
 elif [ -z "$other" ]; then
   case $(uname -m) in aarch64) apps aarch64 /home/user ;; *) [ -z "$(sed -n 's/.* apps=\([^ ]*\).*/\1/p' /proc/cmdline)" ] || apps x86_64 /home/user ;; esac
 else
-  mkdir -p /mnt/o; mount /dev/vdb /mnt/o; apps "$other" /mnt/o/home/user; umount /mnt/o
+  mkdir -p /mnt/o; mount /dev/vdb /mnt/o; chown user /mnt/o/home/user; apps "$other" /mnt/o/home/user; umount /mnt/o
 fi
 sync; mount -o remount,ro /; echo "== PREPARED"; echo o > /proc/sysrq-trigger; sleep 20

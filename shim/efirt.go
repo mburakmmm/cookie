@@ -10,7 +10,7 @@ package shim
 // the handoff block (bootinfo.h). efiInit builds a dedicated root
 // whose lower half identity-maps only
 //   - the runtime regions: code with the attributes table's permissions
-//     (RO -> read/execute, XP -> read/write, never both: SCTLR.WXN is set),
+//     (RO -> read/execute, XP -> read/write, never both: wx.go),
 //     data read/write never-execute, MMIO as Device memory;
 //   - an argument buffer and a stack (frames from the boot allocator);
 // and whose upper half is copied from the runtime root before each call
@@ -21,7 +21,7 @@ package shim
 // Firmware without the memory attributes table, or that gives no permissions
 // for a code page in it, does not say which of these pages it writes: on
 // x86-64 they are mapped read/write/execute then, in this root alone, which is
-// used only during a call. arm64 cannot do that (WXN): runtime services are
+// used only during a call. arm64 does not do that: runtime services are
 // reported unavailable there.
 //
 // A fault in the firmware ends the call with EFI_ABORTED on x86-64 (PCs' own
@@ -292,7 +292,7 @@ func efiCodeAttr(ents uintptr, n int, sz uintptr, pa uintptr) uint64 {
 		case a&efiAttrXP == 0 && arch.PTEFirmwareRWX != 0:
 			return arch.PTEFirmwareRWX // no permissions given
 		default:
-			return arch.PTELocalRW // XP, or neither (no RWX under WXN)
+			return arch.PTELocalRW // XP, or neither (no RWX on arm64)
 		}
 	}
 	return arch.PTELocalRW // not described: data, never executed

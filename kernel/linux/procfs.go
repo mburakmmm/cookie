@@ -55,6 +55,15 @@ const (
 type dynDir struct {
 	list   func(k *Kernel, p *Process) []string
 	lookup func(k *Kernel, p *Process, name string) *inode
+	dirs   func() int // how many directories are in it, for its link count; nil: that does not change
+}
+
+// links is an inode's link count.
+func (i *inode) links() uint32 {
+	if i.dyn != nil && i.dyn.dirs != nil {
+		return uint32(2 + i.dyn.dirs())
+	}
+	return i.nlink
 }
 
 func (k *Kernel) dynFile(gen func(k *Kernel, p *Process) string, mode uint32) *inode {
@@ -1110,8 +1119,8 @@ func (k *Kernel) pidFiles(ns *pidNS, o *Process, t *Thread) map[string]*inode {
 		"stat":      k.dynFile(func(k *Kernel, c *Process) string { return procPidStat(k, ns, o, t) }, 0444),
 		"status":    k.dynFile(func(k *Kernel, p *Process) string { return procPidStatus(k, ns, p.cred.ns, o, t) }, 0444),
 		"auxv":      k.dynFile(priv(func(k *Kernel, o *Process) string { return string(o.auxv) }), 0400),
-		"cmdline":   k.dynFile(priv(func(k *Kernel, o *Process) string { return nulJoin(o.argv) }), 0444),
-		"environ":   k.dynFile(priv(func(k *Kernel, o *Process) string { return nulJoin(o.envp) }), 0400),
+		"cmdline":   k.dynFile(priv(procCmdline), 0444),
+		"environ":   k.dynFile(priv(func(k *Kernel, o *Process) string { return k.ownText(o, o.mm.lay.env) }), 0400),
 		"maps":      k.dynFile(priv(procMaps), 0444),
 		"mounts":    k.mountTable(o.nss().mnt, func(k *Kernel, p *Process) string { return k.mountsText(o) }),
 		"mountinfo": k.mountTable(o.nss().mnt, func(k *Kernel, p *Process) string { return k.mountInfoText(o, t) }),
@@ -1234,11 +1243,34 @@ func (k *Kernel) mountTable(n *mntNS, gen func(k *Kernel, p *Process) string) *i
 	return i
 }
 
-func nulJoin(v []string) string {
-	if len(v) == 0 {
+// ownText reads a part of a program's stack that exec wrote; the program may
+// have written there since (and does, to say what it is about). What it has
+// put in that place of another kind, such as a file, is not read.
+func (k *Kernel) ownText(o *Process, at [2]uint64) string {
+	i := o.mm.find(uintptr(at[0]))
+	if i < 0 || o.mm.vmas[i].kind != vmaStack || at[1] <= at[0] || uint64(o.mm.vmas[i].end) < at[1] {
 		return ""
 	}
-	return strings.Join(v, "\x00") + "\x00"
+	b := make([]byte, at[1]-at[0])
+	if k.copyInLocked(o, at[0], b) != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// procCmdline: a program that has written over the end of its arguments goes
+// on in its environment, up to the next NUL (get_mm_proctitle).
+func procCmdline(k *Kernel, o *Process) string {
+	lay := &o.mm.lay
+	s := k.ownText(o, lay.args)
+	if s == "" || s[len(s)-1] == 0 {
+		return s
+	}
+	s = k.ownText(o, [2]uint64{lay.args[0], min(lay.env[1], lay.args[0]+pageSize)})
+	if i := strings.IndexByte(s, 0); i >= 0 {
+		s = s[:i+1]
+	}
+	return s
 }
 
 func comm(o *Process) string {

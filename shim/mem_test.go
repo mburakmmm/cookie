@@ -1,8 +1,11 @@
 package shim
 
 import (
+	"runtime"
 	"testing"
 	"unsafe"
+
+	"cookie/arch"
 )
 
 // Host tests for the VMA manager and mmap/munmap/madvise argument semantics.
@@ -136,5 +139,21 @@ func TestMmapSemantics(t *testing.T) {
 	}
 	if r := call(sysMadviseImpl, hint, 4096, 9999); r != neg(EINVAL) {
 		t.Fatalf("unknown advice: %d", r)
+	}
+}
+
+// TestKernelWX: the kernel never gets memory that is writable and executable.
+func TestKernelWX(t *testing.T) {
+	for i, a := range []uint64{arch.PTERuntimeRW, arch.PTERuntimeRO, arch.PTERuntimeRX, arch.PTEDevice, arch.PTELocalRW, arch.PTEFirmwareRX, arch.PTENone, arch.PTEUser(true, true)} {
+		if arch.PTEKernelWX(a) {
+			t.Errorf("%d: %#x", i, a)
+		}
+	}
+	bad := uint64(arch.PTERuntimeRX | (arch.PTERuntimeRW &^ arch.PTERuntimeRO))
+	if runtime.GOARCH == "arm64" { // (a cleared bit makes it writable)
+		bad = arch.PTERuntimeRX &^ (arch.PTERuntimeRO &^ arch.PTERuntimeRW)
+	}
+	if !arch.PTEKernelWX(bad) || mapPage(1<<40, 0, 0, bad) {
+		t.Errorf("%#x is taken", bad)
 	}
 }

@@ -211,6 +211,7 @@ var children = map[string]func(a []string) string{
 		fill(m, 2)
 		return fmt.Sprint("in swap ", s, ", wrong pages ", bad, " ", wrong(m, 2))
 	},
+	"words": func([]string) string { cmdline(); return "" },
 	// what system calls do with pages that are not there
 	"calls": func([]string) string {
 		m := space(32 * mb)
@@ -392,6 +393,11 @@ func main() {
 			say(run("big", "600"))
 		}
 	})
+	step("rwx", func() { fmt.Println("== writable and executable"); rwx() })
+	step("threads", func() { fmt.Println("== threads by a link count"); threads() })
+	step("nameless", func() { fmt.Println("== open files without a name"); nameless() })
+	step("keepalive", func() { fmt.Println("== a connection that says nothing"); keepalive() })
+	step("cmdline", func() { fmt.Println("== a program's own words"); fmt.Println(run("words", "one", "two")) })
 	step("load", load)
 	step("groups", groups)
 	step("leave", leave)

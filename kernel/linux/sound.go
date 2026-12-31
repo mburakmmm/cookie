@@ -299,14 +299,15 @@ func (d *soundDir) run() {
 			total += step
 			n := total - done
 			if d.stream == 0 {
-				if late := n + soundFetch; late > 0 { // the card is past what was mixed, or has fetched it already: further ahead from now on
-					if ahead < soundMost {
-						ahead = min(ahead*3/2, soundMost)
-						fmt.Fprintf(d.c.k.log, "[linux] sound: %d ms late, now %d ms ahead\n", late*1000/soundRate, ahead*1000/soundRate)
-					}
-					if n > 0 {
-						done, n = total, 0
-					}
+				// Little was left, or the card has fetched silence already: further
+				// ahead from now on. (Before it is heard, if it goes well: a busy
+				// machine lets us wait a little longer each time.)
+				if left := -(n + soundFetch); left < ahead/4 && ahead < soundMost {
+					ahead = min(ahead*3/2, soundMost)
+					fmt.Fprintf(d.c.k.log, "[linux] sound: %d ms were left, now %d ms ahead\n", left*1000/soundRate, ahead*1000/soundRate)
+				}
+				if n > 0 { // the card is past what was mixed
+					done, n = total, 0
 				}
 				n += ahead
 			}

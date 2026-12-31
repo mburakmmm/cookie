@@ -151,7 +151,7 @@ if __name__ == "__main__":
         rows = heard(os.path.join(out, k + ".wav"))
         with open(os.path.join(out, k + ".tones"), "w") as f:
             f.writelines(json.dumps(r) + "\n" for r in rows)
-        late = re.findall(r"sound: (\d+) ms late", text)
+        late = re.findall(r"sound: -(\d+) ms were left", text)
         found, wrong = tones(rows, 2 * bool(late))
         if late:  # (a busy machine: said, and not a failure of the sound path; each time costs a piece)
             print("%s: the mixer was late %d times: %s ms" % (k, len(late), " ".join(late)))

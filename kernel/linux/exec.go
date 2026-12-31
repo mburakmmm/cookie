@@ -267,7 +267,6 @@ func (k *Kernel) execAt(t *Thread, rq lookupReq, argv, envp []string, depth int)
 	t.name = [16]byte{} // comm is the new program's
 	p.exitSig = sigCHLD
 	k.stopPtimersLocked(p)
-	p.argv, p.envp = argv, envp
 	if abs, ok := k.realpathLocked(t, path); ok {
 		p.exePath = abs
 	}

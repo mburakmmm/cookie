@@ -14,7 +14,7 @@ const (
 	PTELocalRO     = PTERuntimeRO | PTENG
 	PTELocalDevice = PTEDevice | PTENG
 	PTEFirmwareRX  = PTERuntimeRX | PTENG
-	PTEFirmwareRWX = 0 // SCTLR_EL1.WXN forbids it
+	PTEFirmwareRWX = 0 // no page of EL1 is writable and executable (shim/wx.go)
 
 	pteUserRO = PTERuntimeRO | PTENG | PTEAPUser // PXN and UXN
 
@@ -48,6 +48,13 @@ func PTEBlock(d uint64) bool { return d&PTETable == 0 }
 
 //go:nosplit
 func PTEWritable(d uint64) bool { return d&PTEAPRO == 0 }
+
+// PTEKernelWX: writable, and the kernel could execute it. EL0's writable
+// pages count too: the CPU never executes those at EL1, but they have to be
+// PXN all the same.
+//
+//go:nosplit
+func PTEKernelWX(d uint64) bool { return d&(PTEAPRO|PTEPXN) == 0 }
 
 // PTEUserWritable: present, for user mode, and writable.
 //

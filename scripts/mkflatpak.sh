@@ -4,6 +4,7 @@
 # and one application with its runtime from Flathub, for a user. All of it test
 # input only. Prepared under the reference Linux 6.12. What came from Flathub
 # is written into $BUILD/flatpak/flathub.txt with its commit.
+# APP: one, or more with commas; APP=none: without an application; its other uses need no more.
 # mkflatpak.sh run - DISK: runs /run.sh of DISK as the user of that machine, with /mnt/o as DISK; its output is /log there.
 # mkflatpak.sh [other ARCH DISK]: Flathub's part for a disk of ARCH (aarch64, x86_64).
 . "$(dirname "$0")/common.sh"
@@ -39,4 +40,4 @@ grep -q '^== PREPARED' "$d/prepare.log" && ! grep -q 'FLATPAK FAILED' "$d/prepar
 rm -f "$d/prepare.cpio" "$d/run.img"
 "$E2/e2fsck" -fy "$disk" > "$d/fsck.log" 2>&1 || [ $? = 1 ] # (what a program held open to the end)
 [ "$say" != other=run ] || exit 0
-tr -d '\r' < "$d/prepare.log" | grep -E '^(org|io|com|app|runtime)[./]' | tee "$d/flathub.txt"
+tr -d '\r' < "$d/prepare.log" | grep -E '^(org|io|com|app|runtime)[./]' | tee "$d/flathub.txt" || [ "$APP" = none ]

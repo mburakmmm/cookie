@@ -606,11 +606,6 @@ func (k *Kernel) sysMmap(t *Thread, addr, length uint64, prot, flags int, fd int
 	if flags&mapSharedValidate == mapSharedValidate && flags&^mapKnown != 0 {
 		return -EOPNOTSUPP
 	}
-	if prot&shim.ProtWrite != 0 && prot&shim.ProtExec != 0 {
-		// SCTLR_EL1.WXN: a writable page is never executable. Refused
-		// openly instead of silently mapping it non-executable.
-		return -EACCES
-	}
 	if t.p.vmOver(uint64(n), file == nil && !shared && prot&shim.ProtWrite != 0) {
 		return -ENOMEM // RLIMIT_AS, RLIMIT_DATA
 	}
@@ -694,9 +689,6 @@ func (k *Kernel) sysMprotect(t *Thread, addr, length uint64, prot int) int64 {
 	}
 	if n == 0 {
 		return 0
-	}
-	if prot&shim.ProtWrite != 0 && prot&shim.ProtExec != 0 {
-		return -EACCES // WXN, see sysMmap
 	}
 	// Every page must be mapped (Linux: ENOMEM otherwise).
 	for p := a; p < a+n; {

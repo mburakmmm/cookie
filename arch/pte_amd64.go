@@ -74,6 +74,12 @@ func PTEBlock(d uint64) bool { return d&pteLarge != 0 }
 //go:nosplit
 func PTEWritable(d uint64) bool { return d&pteWrite != 0 }
 
+// PTEKernelWX: writable, and the kernel could execute it. A user page is
+// SMEP's matter.
+//
+//go:nosplit
+func PTEKernelWX(d uint64) bool { return d&(pteWrite|pteNX|pteUser) == pteWrite }
+
 // PTEUserWritable: present, for user mode, and writable.
 //
 //go:nosplit

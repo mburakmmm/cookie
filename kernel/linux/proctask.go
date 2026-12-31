@@ -115,6 +115,7 @@ func (k *Kernel) taskDir(ns *pidNS, o *Process) *inode {
 	d := k.fs.newInode(sIFDIR|0555, o.cred.EUID, o.cred.EGID)
 	d.synth = true
 	d.dyn = &dynDir{
+		dirs: func() int { return len(o.threads) }, // (Chromium counts its threads by it)
 		list: func(k *Kernel, p *Process) []string {
 			tids := make([]int, 0, len(o.threads))
 			for tid := range o.threads {

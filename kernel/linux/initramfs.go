@@ -198,7 +198,7 @@ func (k *Kernel) spawnInitLocked(path string, argv, envp []string, depth int) (*
 	p := k.newProcessLocked(baseName(path), Cred{}, nil)
 	k.nextPID = max(saved, 2)
 	p.ppid = 0
-	p.argv, p.envp, p.exePath = argv, envp, path
+	p.exePath = path
 	mm, err := newAddrSpace()
 	if err != nil {
 		k.dropProcessLocked(p)

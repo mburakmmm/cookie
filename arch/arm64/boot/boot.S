@@ -33,7 +33,7 @@
 #define ATTR_DEVICE        0x0060000000000400   /* AttrIdx0 (nGnRnE), AF, PXN|UXN            */
 
 #define MAIR_VALUE     0x000000000044ff00       /* 0: Device-nGnRnE, 1: Normal WB, 2: Normal NC */
-#define SCTLR_VALUE    0x30dd181d               /* RES1|M|C|SA|SA0|I|nTWI|nTWE|WXN */
+#define SCTLR_VALUE    0x30d5181d               /* RES1|M|C|SA|SA0|I|nTWI|nTWE; not WXN: processes may have RWX (shim/wx.go) */
 
 #define PF_X 1
 #define PF_W 2

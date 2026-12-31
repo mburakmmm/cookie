@@ -50,7 +50,6 @@ func TestParseELF(t *testing.T) {
 		"interp-no-nul":  withBytes(mkELF(emNative, 2, []phdr{{ptInterp, pfR, 0x100, 0, 7, 7}, text}, 0x2000), 0x100, "/lib/ld"),
 		"interp-twice":   withBytes(mkELF(emNative, 2, []phdr{{ptInterp, pfR, 0x100, 0, 8, 8}, {ptInterp, pfR, 0x100, 0, 8, 8}, text}, 0x2000), 0x100, "/lib/ld\x00"),
 		"interp-outside": mkELF(emNative, 2, []phdr{{ptInterp, pfR, 0x1ffc, 0, 8, 8}, text}, 0x2000),
-		"wx":             mkELF(emNative, 2, []phdr{{ptLoad, pfR | pfW | pfX, 0, 0x400000, 0x100, 0x100}}, 0x2000),
 		"filesz>mem":     mkELF(emNative, 2, []phdr{{ptLoad, pfR, 0, 0x400000, 0x200, 0x100}}, 0x2000),
 		"outside":        mkELF(emNative, 2, []phdr{{ptLoad, pfR, 0x1800, 0x401800, 0x1000, 0x1000}}, 0x2000),
 		"congruence":     mkELF(emNative, 2, []phdr{{ptLoad, pfR, 0x10, 0x400000, 0x100, 0x100}}, 0x2000),
@@ -65,6 +64,9 @@ func TestParseELF(t *testing.T) {
 		if _, err := parseELF(b); !errors.Is(err, ErrNoExec) {
 			t.Errorf("%s: want ENOEXEC, got %v", name, err)
 		}
+	}
+	if _, err := parseELF(mkELF(emNative, 2, []phdr{{ptLoad, pfR | pfW | pfX, 0, 0x400000, 0x100, 0x100}}, 0x2000)); err != nil {
+		t.Errorf("writable and executable: %v", err) // as Linux
 	}
 	if im, err := parseELF(mkELF(emNative, 3, []phdr{text}, 0x2000)); err != nil || !im.dyn {
 		t.Errorf("static-pie ET_DYN: %v", err)

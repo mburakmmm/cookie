@@ -117,9 +117,6 @@ func parseELFHead(b []byte, size uint64) (*elfImage, error) {
 			if s.vaddr+s.memsz < s.vaddr || s.vaddr+s.memsz > userLimit {
 				return bad("PT_LOAD beyond the process address space")
 			}
-			if flags&pfW != 0 && flags&pfX != 0 {
-				return bad("writable and executable PT_LOAD (refused: WXN)")
-			}
 			im.segs = append(im.segs, s)
 		}
 	}
@@ -338,18 +335,22 @@ func (k *Kernel) buildStack(p *Process, argv, envp []string, im *elfImage, bias,
 	var rnd [16]byte
 	rand.Read(rnd[:])
 	rndVA, _ := push(rnd[:])
-	av := make([]uint64, len(argv))
-	for i := len(argv) - 1; i >= 0; i-- {
-		if av[i], err = str(argv[i]); err != nil {
-			return 0, err
-		}
-	}
+	lay := &p.mm.lay
+	lay.env[1] = sp
 	ev := make([]uint64, len(envp))
 	for i := len(envp) - 1; i >= 0; i-- {
 		if ev[i], err = str(envp[i]); err != nil {
 			return 0, err
 		}
 	}
+	lay.env[0], lay.args[1] = sp, sp
+	av := make([]uint64, len(argv))
+	for i := len(argv) - 1; i >= 0; i-- {
+		if av[i], err = str(argv[i]); err != nil {
+			return 0, err
+		}
+	}
+	lay.args[0] = sp
 	hw := shim.Snapshot().HWCAP & hwcapMask
 	c := p.cred
 	secure := uint64(0)

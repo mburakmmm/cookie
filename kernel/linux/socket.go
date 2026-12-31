@@ -36,6 +36,8 @@ const (
 	soMark, soSndbufF, soRcvbufF       = 36, 32, 33
 	rmemMax                            = 212992 // net.core.rmem_max
 	tcpNodelay, tcpCork                = 1, 3
+	tcpKeepidle, tcpKeepintvl          = 4, 5
+	tcpKeepcnt                         = 6
 	fileSocket                         = 30
 )
 
@@ -1033,7 +1035,10 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 				s.tcp.SetShare(id)
 			}
 		case soKeepalive:
-			s.keepalive = v != 0 // accepted; keepalive probes are not sent (report)
+			s.keepalive = v != 0
+			if s.tcp != nil {
+				s.tcp.SetKeep(func(x *knet.Keep) { x.On = v != 0 })
+			}
 		case soBroadcast:
 			s.broadcast = v != 0
 		}
@@ -1107,6 +1112,24 @@ func (k *Kernel) sysSetsockopt(t *Thread, fd, level, name int, va, n uint64) int
 			return e
 		}
 		s.tcp.SetCork(v != 0)
+	case level == ipprotoTCP && name >= tcpKeepidle && name <= tcpKeepcnt && s.tcp != nil:
+		v, e := ival()
+		if e != 0 {
+			return e
+		}
+		if v < 1 || v > 32767 || name == tcpKeepcnt && v > 127 {
+			return -EINVAL
+		}
+		s.tcp.SetKeep(func(x *knet.Keep) {
+			switch name {
+			case tcpKeepidle:
+				x.Idle = time.Duration(v) * time.Second
+			case tcpKeepintvl:
+				x.Every = time.Duration(v) * time.Second
+			case tcpKeepcnt:
+				x.Count = v
+			}
+		})
 	case level == ipprotoTCP && name == tcpNodelay && s.tcp != nil:
 		v, e := ival()
 		if e != 0 {
@@ -1274,7 +1297,14 @@ func (k *Kernel) sysGetsockopt(t *Thread, fd, level, name int, va, lenVA uint64)
 			out = i32(s.rcvbuf)
 		}
 	case level == solSocket && name == soKeepalive:
-		out = i32(b2i(s.keepalive))
+		on := s.keepalive
+		if s.tcp != nil {
+			on = s.tcp.KeepNow().On // (a connection has it from the socket that listened)
+		}
+		out = i32(b2i(on))
+	case level == ipprotoTCP && name >= tcpKeepidle && name <= tcpKeepcnt && s.tcp != nil:
+		x := s.tcp.KeepNow()
+		out = i32(map[int]int{tcpKeepidle: int(x.Idle / time.Second), tcpKeepintvl: int(x.Every / time.Second), tcpKeepcnt: x.Count}[name])
 	case level == solSocket && name == soAcceptconn:
 		out = i32(b2i(s.tcp != nil && s.tcp.Listening() || s.ux != nil && s.ux.listening))
 	case level == solSocket && (name == soRcvbuf || name == soSndbuf):

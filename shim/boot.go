@@ -108,6 +108,10 @@ func bootInit(info uintptr) uintptr {
 //
 //go:nosplit
 func bootInitRuntime() uintptr {
+	wxCheck(rtRoot)
+	if kRoot != rtRoot {
+		wxCheck(kRoot)
+	}
 	userInit(true) // user access control and copy fixup PCs (M03)
 	// Drop the stub's identity mapping from TTBR0 (2 MiB blocks).
 	if !unmapIdentity(uintptr(bi(biIdentStart)), uintptr(bi(biIdentEnd))) {

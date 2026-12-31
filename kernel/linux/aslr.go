@@ -30,12 +30,14 @@ const (
 // layout is an address space's randomized placement (fixed for its life,
 // inherited by fork, chosen again by exec).
 type layout struct {
-	stackTop uintptr // top of the main thread's stack
-	sigTramp uintptr // the signal-return trampoline page ([vdso]) above it
-	mmapTop  uintptr // top-down mmap allocations start below this
-	dynBase  uintptr // ET_DYN executable base
-	brkOff   uintptr // brk start = end of image + brkOff
-	spOff    uint64  // initial sp below stackTop (sub-page, 16-byte aligned)
+	stackTop uintptr   // top of the main thread's stack
+	sigTramp uintptr   // the signal-return trampoline page ([vdso]) above it
+	mmapTop  uintptr   // top-down mmap allocations start below this
+	dynBase  uintptr   // ET_DYN executable base
+	brkOff   uintptr   // brk start = end of image + brkOff
+	spOff    uint64    // initial sp below stackTop (sub-page, 16-byte aligned)
+	args     [2]uint64 // where the program's arguments are,
+	env      [2]uint64 // and its environment, right behind them
 }
 
 func fixedLayout() layout {

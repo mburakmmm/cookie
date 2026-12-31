@@ -35,7 +35,7 @@ Durumlar:
 | 163 / 261 | getrlimit / prlimit64 | partial (prlimit STACK tested) | Okuma: STACK 8 MiB, NOFILE 1024, diğerleri sınırsız. Ayarlama EPERM. |
 | 167 | prctl | partial (Go runtime PR_SET_VMA yolu) | PR_SET/GET_NAME. PR_SET_VMA EINVAL (CONFIG_ANON_VMA_NAME=n gibi). Diğer seçenekler EINVAL. |
 | 214 | brk | tested (diff) | |
-| 215 / 222 / 226 / 233 | munmap / mmap / mprotect / madvise | tested (diff) | Anonim private eşleme, ipucu, MAP_FIXED/FIXED_NOREPLACE, POPULATE, demand-zero, DONTNEED. **Refused:** MAP_SHARED anonim → ENODEV (fork sayfa paylaşımı yok); dosya eşleme → EBADF/ENODEV (M04); W+X → EACCES (SCTLR.WXN). |
+| 215 / 222 / 226 / 233 | munmap / mmap / mprotect / madvise | tested (diff) | Anonim private eşleme, ipucu, MAP_FIXED/FIXED_NOREPLACE, POPULATE, demand-zero, DONTNEED. **Refused:** MAP_SHARED anonim → ENODEV (fork sayfa paylaşımı yok); dosya eşleme → EBADF/ENODEV (M04). (W+X M20'ye kadar EACCES idi: ADR-0012.) |
 | 220 | clone | tested (diff) | CLONE_THREAD kümesi (SETTLS, PARENT_SETTID, CHILD_SETTID, CHILD_CLEARTID), fork, vfork. **Kısıt:** fork adres alanını hemen kopyalar, COW yok (M04+). Namespace, pidfd ve ptrace EINVAL. |
 | 260 | wait4 | tested (diff) | pid / -1 / grup, WNOHANG, ECHILD, EINVAL. **Kısıt:** rusage sıfırlarla döner, kaynak kullanımı muhasebesi yok. Core dosyası yazılmadığı için WCOREDUMP hiç set edilmez. |
 | 278 | getrandom | tested (diff) | Çekirdeğin entropi kaynağı. |

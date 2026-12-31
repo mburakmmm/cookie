@@ -230,6 +230,6 @@ func (k *Kernel) sysctlUser() *inode {
 			i.uid = noID
 		}
 		return i
-	}}
+	}, nil}
 	return d
 }

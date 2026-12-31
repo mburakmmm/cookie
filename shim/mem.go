@@ -126,6 +126,9 @@ func walk(root, va uintptr, alloc bool) (slot *uint64, ok bool, block bool) {
 //
 //go:nosplit
 func mapPage(root, va, pa uintptr, attr uint64) bool {
+	if arch.PTEKernelWX(attr) && root != efi.root {
+		return false // wx.go
+	}
 	slot, ok, _ := walk(root, va, true)
 	if !ok || *slot&arch.PTEValid != 0 {
 		return false

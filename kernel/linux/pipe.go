@@ -21,8 +21,8 @@ type pipe struct {
 
 // magicTarget is what following /proc/<pid>/fd/N reaches (proc_fd_link):
 // the open file's inode, even when unlinked; for a pipe its pipefs inode,
-// which opens as a FIFO on the same pipe (bash's /dev/fd/63). Other kinds
-// have no inode here: the textual target is used (sockets, anon inodes).
+// which opens as a FIFO on the same pipe (bash's /dev/fd/63). nil: the
+// textual target is used.
 func (k *Kernel) magicTarget(f *openFile) *inode {
 	switch f.kind {
 	case fileInode, fileDevice: // (nil: the console that init starts with)
@@ -40,7 +40,7 @@ func (k *Kernel) magicTarget(f *openFile) *inode {
 		}
 		return p.node
 	}
-	return nil
+	return k.fileInode(f) // a socket and the like: it can be looked at, not opened
 }
 
 var pipeIDs uint64

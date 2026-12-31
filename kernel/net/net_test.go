@@ -465,3 +465,39 @@ func TestWouldBlockIsQuiet(t *testing.T) {
 		t.Fatalf("%d of 1000 blocked writes announced a change", n)
 	}
 }
+
+func readyOf(l *TCPConn) []*TCPConn { l.s.mu.Lock(); defer l.s.mu.Unlock(); return l.ready }
+
+// TestKeepAlive: a connection that says nothing asks whether the peer is
+// there; it ends when the peer is not, and lives on when it is.
+func TestKeepAlive(t *testing.T) {
+	a, b := pair(t, 0)
+	l := b.NewTCP()
+	l.SetKeep(func(k *Keep) { k.Count = 7 })
+	if err := l.Bind(Addr{Port: 7}, false); err != nil {
+		t.Fatal(err)
+	}
+	l.Listen(4)
+	c := a.NewTCP()
+	c.Connect(Addr{IP: V4(10, 0, 2, 2), Port: 7})
+	wait(t, "a connection", func() bool { return c.st() == stEstablished && len(readyOf(l)) == 1 })
+	if p := readyOf(l)[0]; p.KeepNow().Count != 7 {
+		t.Error("it is not set as the socket that listened")
+	}
+	c.SetKeep(func(k *Keep) { *k = Keep{true, 200 * time.Millisecond, 100 * time.Millisecond, 3} })
+	time.Sleep(1200 * time.Millisecond)
+	if c.st() != stEstablished {
+		t.Fatalf("ended though the peer answers: %v", c.Pending())
+	}
+	if c.s.mu.Lock(); c.probed > 1 || time.Since(c.heard) > 400*time.Millisecond {
+		t.Errorf("%d probes, heard %v ago", c.probed, time.Since(c.heard))
+	}
+	c.s.mu.Unlock()
+	b.mu.Lock() // the peer is gone without a word
+	b.link.(*wire).drop = 1
+	b.mu.Unlock()
+	wait(t, "the end", func() bool { return c.st() == stClosed })
+	if err := c.Pending(); !errors.Is(err, ErrTimedOut) {
+		t.Errorf("want ETIMEDOUT, got %v", err)
+	}
+}

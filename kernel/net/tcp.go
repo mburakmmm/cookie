@@ -106,6 +106,11 @@ type TCPConn struct {
 	corked    bool      // TCP_CORK: hold a partial segment...
 	corkUntil time.Time // ...for at most 200 ms, as Linux
 
+	Keep   Keep
+	heard  time.Time // when the peer last sent something, or the probes were turned on
+	probed int       // probes since
+	probe  time.Time // the last of them
+
 	V6     bool // an AF_INET6 socket (IPv4 peers appear IPv4-mapped)
 	V6Only bool // IPV6_V6ONLY: no IPv4 traffic (set before bind)
 	Way
@@ -192,7 +197,9 @@ type oooSeg struct {
 }
 
 // NewTCP creates an unbound TCP socket.
-func (s *Stack) NewTCP() *TCPConn { return &TCPConn{s: s, state: stClosed, mss: 536, rto: rtoInit} }
+func (s *Stack) NewTCP() *TCPConn {
+	return &TCPConn{s: s, state: stClosed, mss: 536, rto: rtoInit, Keep: KeepDefault}
+}
 
 // NewTCP6 creates an unbound AF_INET6 TCP socket.
 func (s *Stack) NewTCP6() *TCPConn { c := s.NewTCP(); c.V6 = true; return c }
@@ -694,6 +701,51 @@ func (c *TCPConn) SetCork(on bool) {
 // Corked reports TCP_CORK.
 func (c *TCPConn) Corked() bool { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.corked }
 
+// Keep is how a connection that says nothing is asked whether the peer is
+// still there: after Idle, then Every, and at most Count times (RFC 9293
+// §3.8.4; the times are Linux's).
+type Keep struct {
+	On          bool
+	Idle, Every time.Duration
+	Count       int
+}
+
+// KeepDefault is what a new socket has.
+var KeepDefault = Keep{Idle: 2 * time.Hour, Every: 75 * time.Second, Count: 9}
+
+// SetKeep changes that.
+func (c *TCPConn) SetKeep(f func(*Keep)) {
+	c.s.mu.Lock()
+	defer c.s.unlock()
+	was := c.Keep.On
+	if f(&c.Keep); c.Keep.On && !was {
+		c.heard, c.probed = time.Now(), 0
+	}
+}
+
+// KeepNow is how it is set.
+func (c *TCPConn) KeepNow() Keep { c.s.mu.Lock(); defer c.s.mu.Unlock(); return c.Keep }
+
+// keep sends a probe if it is time to; one without an answer to any is over.
+// What is sent and not acknowledged is a question already.
+func (c *TCPConn) keep(now time.Time) (over bool) {
+	if !c.Keep.On || c.state < stEstablished || c.state == stTimeWait || c.sndUna != c.sndNxt || c.sbuf.len() > 0 || now.Sub(c.heard) < c.Keep.Idle {
+		return false
+	}
+	if c.probed > 0 && now.Sub(c.probe) < c.Keep.Every {
+		return false
+	}
+	if c.probed >= c.Keep.Count {
+		c.send(c.sndNxt, tcpRST|tcpACK, nil, false)
+		c.fail(ErrTimedOut)
+		return true
+	}
+	c.probed++
+	c.probe = now
+	c.send(c.sndUna-1, tcpACK, nil, false) // a number that it has had: it has to answer
+	return false
+}
+
 // tick runs the timers of c (s.mu held).
 func (c *TCPConn) tick(now time.Time) {
 	c.sbuf.idle()
@@ -723,7 +775,7 @@ func (c *TCPConn) tick(now time.Time) {
 			c.persistAt = time.Time{}
 		}
 	}
-	if c.sndUna == c.sndNxt || now.Before(c.rtoAt) {
+	if c.keep(now) || c.sndUna == c.sndNxt || now.Before(c.rtoAt) {
 		return
 	}
 	c.retries++
@@ -858,7 +910,7 @@ func (s *Stack) tcpInput(src, dst IP, b []byte) {
 				return // backlog full: the peer retries
 			}
 			n := &TCPConn{s: s, state: stSynRcvd, local: Addr{IP: dst, Port: dp}, remote: Addr{IP: src, Port: sp}, bound: true, reuse: l.reuse,
-				parent: l, rto: rtoInit, irs: seq, rcvNxt: seq + 1, sndWnd: wnd, V6: l.V6, V6Only: l.V6Only, Way: l.Way, Share: l.Share}
+				parent: l, Keep: l.Keep, rto: rtoInit, irs: seq, rcvNxt: seq + 1, sndWnd: wnd, V6: l.V6, V6Only: l.V6Only, Way: l.Way, Share: l.Share}
 			n.mss = min(max(mss, 64), n.maxMSS())
 			n.setScale(scale)
 			n.sack = sack
@@ -905,6 +957,9 @@ func (c *TCPConn) setScale(scale int) {
 }
 
 func (c *TCPConn) segment(seq, ack uint32, flags byte, wnd uint32, mss int, data []byte) {
+	if c.probed = 0; c.Keep.On {
+		c.heard = time.Now()
+	}
 	if c.state == stSynSent {
 		if flags&tcpACK != 0 && ack != c.iss+1 {
 			if flags&tcpRST == 0 {

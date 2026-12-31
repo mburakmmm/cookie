@@ -5,6 +5,18 @@ and copkg. Before 1.0.0 a minor version may change behaviour; every such
 change is listed here. The Linux application ABI profile is linux-6.12, for arm64 and
 (from 0.1.7) x86-64.
 
+## 0.1.15
+
+- **Changed:** a program may have memory that is writable and executable at once, as on Linux
+  (`mmap`, `mprotect`, ELF segments): the JavaScript of Firefox and Chromium needs it. The kernel's
+  own pages may not, which is checked when they are mapped and at boot (ADR-0012).
+- **Fixed:** the link count of `/proc/PID/task` tells the number of threads; `/proc/PID/fd/N` of
+  sockets, epoll and the like can be looked at (`stat`) instead of being absent.
+- **Fixed:** `/proc/PID/cmdline` and `environ` show what is in the program's memory, so also what it
+  wrote there about itself (`setproctitle`).
+- **New:** TCP keepalive (`SO_KEEPALIVE`, `TCP_KEEPIDLE`, `TCP_KEEPINTVL`, `TCP_KEEPCNT`) asks the
+  peer; it was accepted before and did nothing.
+
 ## 0.1.14
 
 - **Fixed:** a machine whose memory is in several pieces (every PC with more than about 3 GiB)

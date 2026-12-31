@@ -261,8 +261,8 @@ func (k *Kernel) openFound(t *Thread, dirfd int, path string, flags int, mode ui
 			return e
 		}
 		f.blk, f.blkExcl = b, flags&oExcl != 0
-	case sIFSOCK:
-		return -ENXIO // a bound AF_UNIX name cannot be open()ed
+	case sIFSOCK, 0:
+		return -ENXIO // a bound AF_UNIX name cannot be open()ed, nor can an anon inode by its /proc/<pid>/fd/N
 	}
 	if ino.fz != nil && (ino.isReg() || ino.isDir()) {
 		if f.fz = fz; fz == nil {
@@ -373,7 +373,7 @@ func ts(b []byte, tm time.Time) {
 
 func statBytes(ns *userNS, i *inode) []byte {
 	b := make([]byte, statSize)
-	putStatHead(b, uint64(fsKey(i)), i.ino, uint64(newEncodeDev(i.rdev)), i.mode, i.nlink, ns.show(i.uid, false), ns.show(i.gid, true))
+	putStatHead(b, uint64(fsKey(i)), i.ino, uint64(newEncodeDev(i.rdev)), i.mode, i.links(), ns.show(i.uid, false), ns.show(i.gid, true))
 	size := inodeSize(i)
 	if i.isLink() && i.fz == nil {
 		size = int64(len(i.target))
@@ -450,7 +450,7 @@ func (k *Kernel) sysStatx(t *Thread, dirfd int, pathVA uint64, flags int, mask u
 	b := make([]byte, 256)
 	put32(b[0:], 0x7ff)         // STATX_BASIC_STATS (no btime)
 	put32(b[4:], le32(st[56:])) // blksize
-	put32(b[16:], ino.nlink)
+	put32(b[16:], ino.links())
 	put32(b[20:], t.cred.ns.show(ino.uid, false))
 	put32(b[24:], t.cred.ns.show(ino.gid, true))
 	b[28], b[29] = byte(ino.mode), byte(ino.mode>>8)
