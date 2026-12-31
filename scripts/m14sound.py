@@ -54,6 +54,11 @@ def boot(kind, out, prog, capture=False):
     args = [m10abi.QEMU] + machine + ["-accel", os.environ.get("ACCEL", "tcg"), "-m", "1G", "-smp", os.environ.get("SMP", "2"), "-nic", "none", "-display", "none", "-monitor", "none",
             "-serial", "stdio", "-no-reboot", "-audiodev", "none,id=a" if capture else "wav,id=a,path=%s.wav,out.frequency=48000" % base,
             "-device", "ich9-intel-hda", "-device", os.environ.get("CODEC", "hda-micro") + ",audiodev=a"]
+    if os.environ.get("ACCEL", "tcg") == "tcg" and os.environ.get("ICOUNT", "1") != "":
+        # The machine's time follows its instructions, not the host's clock:
+        # otherwise QEMU's codec loses 2048 frames, also of what Linux plays,
+        # each time that the host does not run QEMU for some 40 ms.
+        args += ["-icount", "shift=%s,sleep=off" % os.environ.get("ICOUNT", "1")]
     with tempfile.TemporaryDirectory() as d:
         tree(d, kind, prog)
         if kind == "linux":

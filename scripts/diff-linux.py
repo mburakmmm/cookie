@@ -14,6 +14,9 @@ def runs(path):
             wd, pending = True, line[:i]
             continue
         if wd:
+            # (a program may write meanwhile. The dump has no escape sequences
+            # of its own: those are the program's, readline's before a prompt)
+            pending += "".join(re.findall(r"\x1b\[[?0-9;]*[A-Za-z]", line))
             wd = not line.startswith("[watchdog] end")
             continue
         if pending:
