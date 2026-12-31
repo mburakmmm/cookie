@@ -309,7 +309,7 @@ Cookie ID ile kaydedilen cihazlar arasında uçtan uca şifreli ağ. `copkg` ile
 
 Sıra: belleğin tamamı; donma bekçisi ve sıcaklık; disk günlüğü; kamera, dahili mikrofon, HDMI sesi; IPv6 ve swap; Cookie Connect ile dosya paylaşımı; ekran kartı araştırması; saatle uyanan uyku denemesi. Kanıt: [docs/m18.1/REPORT.md](docs/m18.1/REPORT.md).
 
-- **Durum (2026-12-31):** ilk beş madde bitti; HDMI sesi yapılmadı, ekran kartı planına bağlandı. Yapılmayan ve denenmeyenler raporda.
+- **Durum (2026-12-31):** sekiz madde bitti. HDMI sesi yapılmadı; [ekran kartı planına](docs/gpu/PLAN.md) bağlandı, o planın uygulanması proje sahibinin kararıdır. Acer saatle üç kez uyuyup uyandı. Yapılmayan ve denenmeyenler raporda.
 
 ## M19+ — Seçilebilir ileri kapsam
 

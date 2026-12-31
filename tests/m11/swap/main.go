@@ -144,6 +144,20 @@ func fillRaw(m []byte, seed uint64) {
 	}
 }
 
+// forked is what the child of a plain fork does: it has this one thread, so
+// nothing here may enter the scheduler of Go (it waited for ever once: a call
+// of an ordinary function is where a goroutine is asked to give way).
+//
+//go:nosplit
+func forked(m []byte, fd uintptr) {
+	bad := wrongRaw(m, 5)
+	fillRaw(m, 6)
+	bad += wrongRaw(m, 6)
+	b := [1]byte{byte(min(bad, 255))}
+	syscall.RawSyscall(syscall.SYS_WRITE, fd, uintptr(unsafe.Pointer(&b[0])), 1)
+	syscall.RawSyscall(syscall.SYS_EXIT_GROUP, 0, 0, 0)
+}
+
 //go:nosplit
 func wrongRaw(m []byte, seed uint64) (n int) {
 	for i := 0; i < len(m); i += page {
@@ -247,15 +261,10 @@ var children = map[string]func(a []string) string{
 		s := swapped()
 		r, w, _ := os.Pipe()
 		runtime.LockOSThread()
-		// (a plain fork: the child is this program's thread and uses only system calls and m)
+		fd := w.Fd()
 		pid := fork()
 		if pid == 0 {
-			bad := wrongRaw(m, 5)
-			fillRaw(m, 6)
-			bad += wrongRaw(m, 6)
-			b := [1]byte{byte(min(bad, 255))}
-			syscall.RawSyscall(syscall.SYS_WRITE, w.Fd(), uintptr(unsafe.Pointer(&b[0])), 1)
-			syscall.RawSyscall(syscall.SYS_EXIT_GROUP, 0, 0, 0)
+			forked(m, fd)
 		}
 		w.Close()
 		b := make([]byte, 1)
