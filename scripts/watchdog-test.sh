@@ -60,7 +60,7 @@ hang() { # the second boot shows the reset; it is not frozen again. Init lives f
   [ "$(grep -c '^frozen: ' "$out/hang.log.freeze")" = 2 ] || echo "FAIL watchdog-hang: not frozen: $(tail -1 "$out/hang.log.freeze")"
 }
 control() {
-  boot control TIMEOUT=25 REBOOT=1 FREEZE="Cookie Kernel" QEMU_ARGS="$dev" -- init=/cookie/wd
+  boot control TIMEOUT=25 REBOOT=1 FREEZE="Cookie Kernel" QEMU_ARGS="$dev" -- init=/bin/sleep -- 8
   check "control (the same hang without cookie.watchdog=: the machine stays hung)" "Cookie Kernel" "[run.sh] TIMEOUT"
   if [ "$(grep -c '^frozen: ' "$out/control.log.freeze")" != 2 ] || [ "$(grep -c '^Cookie Kernel' <<<"$t")" != 1 ] || grep -q '== WD' <<<"$t"; then echo "FAIL watchdog-control: not hung"; fi
 }
