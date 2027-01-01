@@ -54,7 +54,7 @@ def boot(kind, out, prog, images):
         open(t + "/order", "w").write("\n".join(os.path.basename(m) + ".ko" for m in MODS))
         subprocess.run([sys.executable, "-I", m10abi.ROOT + "/scripts/mkcpio.py", t + "/cpio", "/init=" + prog, "/mods/order=" + t + "/order"] +
                        ["/mods/%s.ko=%s" % (os.path.basename(m), p) for m, p in have.items()], check=True)
-        args += ["-kernel", ref + "/Image", "-initrd", t + "/cpio", "-append", "console=ttyS0 rdinit=/init quiet"]
+        args += ["-kernel", ref + "/Image", "-initrd", t + "/cpio", "-append", "console=ttyS0 rdinit=/init quiet loglevel=1"]
     else:
         os.makedirs(t + "/r/sbin")
         for d in "dev", "proc":

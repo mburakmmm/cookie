@@ -454,14 +454,15 @@ func events() {
 		return int(ws >> 8)
 	})
 	must(pt(cont, pid, 0, 0))
+	early := map[int]string{}
 	for range 30 {
 		s, who, ws := wait(-1, all)
 		if who <= 0 {
 			break
 		}
-		if name(who) == "pid?" { // a child may say it before its parent does
-			names[who] = "grandchild"
-			s = "grandchild" + strings.TrimPrefix(s, "pid?")
+		if name(who) == "pid?" { // a child may stop before its parent tells of it: it waits for that
+			early[who] = "grandchild" + strings.TrimPrefix(s, "pid?")
+			continue
 		}
 		if ws&0xff != 0x7f {
 			if who == pid {
@@ -476,7 +477,10 @@ func events() {
 			pt(getmsg, who, 0, uintptr(unsafe.Pointer(&v)))
 			if e := ws >> 16; e < 4 {
 				names[int(v)] = "grandchild"
-				s2, n, _ := wait(int(v), all)
+				s2, n := early[int(v)], int(v)
+				if s2 == "" {
+					s2, n, _ = wait(int(v), all)
+				}
 				say(s, "and", s2)
 				say(finish(n), msg(n)) // its end, before the parent's news
 				say(finish(n))
@@ -768,10 +772,10 @@ func ends() {
 		say("its tracer has gone", o, w(pid))
 	}
 	// Its parent hears of its end after its tracer.
-	pid := fork(func() int { nap(100); return 11 })
+	pid := fork(func() int { nap(1500); return 11 }) // (the tracer is a program that starts first, which takes long on a busy host)
 	c := command("keeps", fmt.Sprint(pid))
 	c.Start()
-	sleep(250)
+	sleep(2000)
 	s, _, _ := wait(pid, all|1)
 	say("its parent first hears", s)
 	c.Wait()
@@ -899,7 +903,7 @@ func main() {
 			pid := num(os.Args[2])
 			names[pid] = "child"
 			must(pt(seize, pid, 0, 0))
-			sleep(400)
+			sleep(3000)
 			say("the tracer hears", w(pid))
 		case "user":
 			say("init", pt(attach, 1, 0, 0), pt(seize, 1, 0, 0))

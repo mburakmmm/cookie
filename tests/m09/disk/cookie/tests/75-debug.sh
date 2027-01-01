@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
 }
 C
 gcc -g -O0 -pthread -o d d.c
-clean() { sed -E 's/0x[0-9a-f]+/0xX/g; s/([Pp]rocess|LWP|Thread) [0-9]+/\1 N/g; s/si_pid=[0-9]+/si_pid=N/; s/^\[pid +/[pid /; s/\(LWP N\)//; s/[0-9]+ (pid|\[)/N \1/g; /^(warning|Using host|\[Thread debugging|Download failed)/d; /libthread_db/d; s/ \[PAC\]//; s/ +$//'; }
+clean() { sed -E 's/0x[0-9a-f]+/0xX/g; s/([Pp]rocess|LWP|Thread) [0-9]+/\1 N/g; s/si_pid=[0-9]+/si_pid=N/; s/^\[pid +/[pid /; s/\(LWP N\)//; s/[0-9]+ (pid|\[)/N \1/g; /^(warning|Using host|\[Thread debugging|Download failed)/d; /libthread_db/d; s/ \[PAC\]//; s/(Target Id) +Frame/\1 Frame/; s/ +$//'; }
 echo "-- strace"
 strace -f -e trace=write,exit_group,clone,clone3,wait4 -e signal=all ./d signal 2>&1 | grep -v '^strace' | clean
 strace -c -f ./d threads 2>&1 | grep -cE '(mmap|clone3)$'
