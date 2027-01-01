@@ -197,6 +197,7 @@ func efiInit() {
 		return
 	}
 	ptFrames++
+	efi.root = root // from here on: mapPage gives this root alone pages that are writable and executable
 	for i := 0; i < nd; i++ {
 		d := descs + uintptr(i)*dsz
 		typ := uint32(efiRead64(d + efiMDType))
@@ -249,7 +250,6 @@ func efiInit() {
 			return
 		}
 	}
-	efi.root = root
 	efi.buf = first
 	efi.stack = first + (efiBufPages+efiStkPages)<<arch.PageShift
 	// The services table must be runtime memory (EFICall reads it under
