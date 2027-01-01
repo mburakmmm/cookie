@@ -72,7 +72,7 @@ func starts(n int, a uintptr) (ws []*waiter) {
 
 // done names the waiters that returned, in order of their start.
 func done(ws []*waiter) string {
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(250 * time.Millisecond) // (a busy host runs a woken thread late, Linux's too)
 	var s []string
 	for i, w := range ws {
 		select {

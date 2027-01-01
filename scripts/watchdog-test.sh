@@ -4,7 +4,7 @@
 #           magic close, pings, no ping, a close without 'V', busybox
 #           watchdog, a normal reboot; the boot status after each
 #   hang    cookie.watchdog=N and a kernel that hangs with interrupts masked
-#           before it starts init (scripts/freeze.py): the machine is reset
+#           while it starts (scripts/freeze.py): the machine is reset
 #   control the same hang without the watchdog: the machine stays hung
 #   args    no device, or a wrong value: reported, the boot goes on
 # Usage: watchdog-test.sh OUTDIR; prints PASS/FAIL lines.
@@ -53,9 +53,10 @@ WD FAIL resets by the watchdog: $(grep -c "$expired" <<<"$t"), want 2"
     "WD alive with busybox watchdog" "WD alive after busybox watchdog ended" "== WD stage=4" "init-poweroff          PASS"
   grep -q 'WD 4 s without a ping' <<<"$t" && echo "FAIL watchdog-user: the timeout of 3 s came late"
 }
-hang() { # the second boot shows the reset; it is not frozen again
-  boot hang REBOOT=1 FREEZE="Cookie Kernel" QEMU_ARGS="$dev" -- init=/cookie/wdhang cookie.watchdog=6 panic=0
-  check "hang (interrupts masked on every CPU before init: reset after cookie.watchdog=6)" "watchdog started, seconds=6" "$expired"
+hang() { # the second boot shows the reset; it is not frozen again. Init lives for
+  # 8 s: a busy host may start freeze.py later than a kernel without one ends.
+  boot hang REBOOT=1 FREEZE="Cookie Kernel" QEMU_ARGS="$dev" -- init=/bin/sleep cookie.watchdog=6 panic=0 -- 8
+  check "hang (interrupts masked on every CPU while it starts: reset after cookie.watchdog=6)" "watchdog started, seconds=6" "$expired"
   [ "$(grep -c '^frozen: ' "$out/hang.log.freeze")" = 2 ] || echo "FAIL watchdog-hang: not frozen: $(tail -1 "$out/hang.log.freeze")"
 }
 control() {

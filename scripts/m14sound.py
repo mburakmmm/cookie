@@ -49,6 +49,7 @@ def tree(d, kind, prog):
 
 
 def boot(kind, out, prog, capture=False, icount=True):
+    """One run; whether the machine's time followed its instructions, or may."""
     base = os.path.join(out, kind + "-capture" * capture)
     machine = ["-M", "q35", "-vga", "none", "-cpu", os.environ.get("CPU", "max")] if AMD64 else ["-M", "virt,gic-version=3", "-cpu", os.environ.get("CPU", "cortex-a72"), "-global", "virtio-mmio.force-legacy=false"]
     args = [m10abi.QEMU] + machine + ["-accel", os.environ.get("ACCEL", "tcg"), "-m", "1G", "-smp", os.environ.get("SMP", "2"), "-nic", "none", "-display", "none", "-monitor", "none",
@@ -82,13 +83,14 @@ def boot(kind, out, prog, capture=False, icount=True):
         p.wait()
         timer.cancel()
     if icount and "qemu-system-x86_64: Bad icount read" in open(base + ".log", errors="replace").read():
-        # Older QEMU gives up where the firmware or a kernel reads the time
-        # in the middle of a block (seen with Ubuntu's): without it, then.
+        # QEMU 11.1 gives up where the firmware or a kernel reads the time
+        # in the middle of a block (11.2 does not): without it, then.
         print("%s: this QEMU cannot count instructions here; its sound follows the host's clock" % kind)
         return boot(kind, out, prog, capture, False)
     for e in (".img", ".cpio"):
         if os.path.exists(base + e):
             os.unlink(base + e)
+    return os.environ.get("ACCEL", "tcg") != "tcg" or os.environ.get("ICOUNT", "1") != "" and icount
 
 
 def heard(path):
@@ -128,6 +130,22 @@ def tones(rows, gap):
     return [(o[0], o[1]) for o in out], bad
 
 
+def joined(found, expect):
+    """For a machine whose time was the host's: QEMU's codec drops pieces then,
+    of what any system plays, so gaps and exact lengths say nothing. Left are
+    which tones sound, in which order, and at least half of each."""
+    def one(l):
+        out = []
+        for on, n in l:
+            if out and out[-1][0] == on:
+                out[-1][1] += n
+            else:
+                out.append([on, n])
+        return out
+    f, e = one(found), one(expect)
+    return [x[0] for x in f] == [x[0] for x in e] and all(2 * x[1] >= y[1] for x, y in zip(f, e))
+
+
 def lines(out, kind):
     return [l for n in (kind, kind + "-capture") for l in open(os.path.join(out, n + ".log")) if l.startswith("S ")]
 
@@ -139,15 +157,20 @@ if __name__ == "__main__":
     os.makedirs(os.environ["CACHE"], exist_ok=True)
     prog = os.path.join(out, "abi")
     subprocess.run(["go", "build", "-trimpath", "-o", prog, "./tests/m14/sound"], cwd=m10abi.ROOT, env=dict(os.environ, GOOS="linux", GOARCH=ARCH, CGO_ENABLED="0"), check=True)
+    counted = {}
     for k in kinds:  # one after the other: beside another machine the sound has gaps
-        for c in False, True:
-            boot(k, out, prog, c)
+        counted[k] = all([boot(k, out, prog, c) for c in (False, True)])
     bad = 0
     # what Linux said, now or when tests/m14/sound/linux.txt was written. The
     # volume at the start is Cookie's own.
     want = open(HERE + "/linux.txt").readlines()
     for k in kinds:
         got = lines(out, k)
+        if not counted[k]:  # (how long something took is the host's affair, the rest of the line is not)
+            for l in got:
+                if "WRONG: " in l:
+                    print("%s: a time not judged, the host's clock: %s" % (k, l.rstrip()))
+            got = [re.sub(r"WRONG: \d+, not \d+", "about right", l) for l in got]
         for l in difflib.unified_diff(want, got, "linux.txt", k, n=0, lineterm=""):
             if l[:1] in "+-" and l[:3] not in ("+++", "---") and "amixer sget Capture" not in l:
                 print(k + ": " + l.rstrip())
@@ -162,7 +185,11 @@ if __name__ == "__main__":
             print("%s: the mixer was late %d times: %s ms" % (k, len(late), " ".join(late)))
         a, b, c, ab = (440,), (1000,), (3000,), (440, 1000)
         expect = [(a, 18), (c, 18), (a, 18)] if k == "linux" else [(a, 18), (c, 18), (a, 3), (ab, 13), (b, 3), (b, 18), (a, 18)]
-        if [f[0] for f in found] != [e[0] for e in expect] or any(f[1] < e[1] - len(late) for f, e in zip(found, expect)):
+        if not counted[k]:
+            print("%s: gaps and lengths not judged, the host's clock: heard %s" % (k, found))
+            if not joined(found, expect):
+                wrong.append("heard %s, not %s" % (found, expect))
+        elif [f[0] for f in found] != [e[0] for e in expect] or any(f[1] < e[1] - len(late) for f, e in zip(found, expect)):
             wrong.append("heard %s, not %s" % (found, expect))
         if re.findall(r"^exit (\d+)", text, re.M) != ["0"] * (4 if k == "linux" else 6):
             wrong.append("a program failed")
