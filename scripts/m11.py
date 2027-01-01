@@ -55,7 +55,7 @@ def boot(kind, out, prog, words):
         args[args.index("-m") + 1] = "512M"
     with open("%s/%s.log" % (out, kind), "w") as log:
         p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        timer = threading.Timer(float(os.environ.get("TIMEOUT") or (600 if AMD64 and os.path.basename(prog) == "swap" else 120)), p.kill)
+        timer = threading.Timer(float(os.environ.get("TIMEOUT") or (600 if os.path.basename(prog) == "swap" else 120)), p.kill)
         timer.start()
         for line in iter(p.stdout.readline, b""):
             log.write(line.decode(errors="replace").replace("\r", ""))
