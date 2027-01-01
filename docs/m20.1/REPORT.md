@@ -32,7 +32,15 @@ x86-64'teki Firefox koşularında "sayfanın sakladığı veri kayboluyor" gibi 
 
 ## 3. Video ve ses biçimleri
 
-Koşullar 2026-12-31'de resmi kaynaklardan doğrulandı: OpenH264 ikili dosya lisansı (openh264.org) ve AAC havuzunun güncel lisans sayfası (AAC-LC hâlâ listededir).
+Koşullar resmi sayfalardan doğrulandı (2026-12-31; 2027-01-02'de yeniden okundu):
+
+| Biçim | Resmi kaynak | Ne diyor |
+|---|---|---|
+| AV1 | [AOMedia patent lisansı 1.0](https://aomedia.org/license/patent-license/) | Her uygulama için ücretsiz patent lisansı |
+| VP9, VP8 | [WebM belirtim lisansı](https://www.webmproject.org/license/bitstream/) | Google'ın patentleri için ücretsiz; belirtimi uygulayan başka kodu, yani bizim çözücüyü de kapsar |
+| Opus | [Opus lisansı](https://opus-codec.org/license/) | Gereken patentler için ücretsiz lisans |
+| H.264 | [OpenH264 ikili dosya lisansı](https://www.openh264.org/BINARY_LICENSE.txt) | Cisco'nun kendi dosyası kullanıcının bilgisayarına ayrıca inmeli, kullanıcı açıp kapatabilmeli. Depodaki kopya bugünküyle aynı |
+| AAC-LC | [Via LA AAC programı](https://via-la.com/licensing-programs/aac/) | **Havuz AAC-LC'yi hâlâ lisansladığı teknolojiler arasında sayar** ve ürün başına ücret ister |
 
 | Biçim | Nasıl | Kanıt |
 |---|---|---|
@@ -43,7 +51,7 @@ Koşullar 2026-12-31'de resmi kaynaklardan doğrulandı: OpenH264 ikili dosya li
 | H.265 | Yok; oynatıcı bunu söyler | — |
 
 - Çözücü ayrı, yetkisiz bir süreçtir (seccomp; dosya ve ağ yok). Bozuk film yalnız onu düşürür.
-- **Açık risk:** AAC-LC'nin patent durumu için hukukçuya sorulmadı.
+- **Açık risk:** AAC-LC, proje sahibinin kararıyla (Fedora'nın yaptığı gibi) vardır; ama yukarıdaki sayfa onu ücretsiz saymaz. Hukukçuya sorulmadı.
 
 ## 4. Kamera, ekran paylaşımı, yazdırma, uyanık tutma
 
@@ -86,9 +94,19 @@ Son çalıştırmada (`fbba834`, tam takım) iki mimari de kırmızıydı. Üç 
 |---|---|---|
 | ARM64 M08, bellek | **Çekirdek hatası.** Firmware'in kapanırken geri verdiği, çekirdeğin altında kalan bellek hiç kullanılmıyordu | Düzeltildi. Aynı firmware ile (QEMU 9.2.0'ınki) yeniden üretildi: 581 MiB yerine 709 MiB |
 | ARM64 M14, ses (1 CPU) | **Çekirdek hatası.** Çalan sesin içinde 9 ms'lik boşluk; 6. maddedeki karıştırıcı | Düzeltme o çalıştırmadan sonra yazıldı, gönderilmemişti |
-| x86-64 M14, ses | **Sınama ortamı.** Oradaki eski QEMU `-icount` ile "Bad icount read" deyip kapanıyor | O QEMU'da bu seçenek olmadan yeniden başlatılır ve bu yazılır |
+| x86-64 M14, ses | **Sınama ortamı.** Oradaki QEMU 11.1.4 (burada 11.2.0) `-icount` ile "Bad icount read" deyip kapanıyor | O QEMU'da bu seçenek olmadan yeniden başlatılır ve bu yazılır |
 
-Düzeltmelerin GitHub'daki sonucu bu belge yazılırken bilinmiyordu.
+Düzeltmelerle koşan çalıştırma (`e56bfc8`, `quick`) ARM64'teki iki çekirdek hatasının gittiğini gösterdi, ama iki mimari yine kırmızıydı. Kalan üçü çekirdekte değil, sınamaların yavaş makineyle ilgili varsayımlarındaydı:
+
+| Düşen | Neden | Ne yapıldı |
+|---|---|---|
+| ARM64 M08, `watchdog-hang` | Makineyi donduran program, çekirdek kendiliğinden kapandıktan sonra başlıyordu; kayıtta `frozen` satırı yok | Açılan ilk program 8 saniye yaşar. Program 3 saniye geciktirilerek aynı hata burada üretildi; yeni sınama aynı gecikmeyle geçer. `control` adımı da aynı biçimde düzeltildi |
+| x86-64 M08, `futex` | Uyanan iş parçacığına 60 ms tanınıyordu; farklı olan yalnız görülme anıydı (Linux'ta 1., Cookie'de 2. ölçüm) | 250 ms |
+| x86-64 M14, ses | QEMU 11.1.4 talimat sayamayınca ses bilgisayarın saatine bağlanır ve QEMU'nun ses kartı parça düşürür | O durumda yalnız hangi tonların hangi sırayla ve en az yarısı kadar duyulduğu, sağ/sol ve sonuçlar denetlenir. **Boşluklar orada sınanmaz**; bu ARM64'te ve yerelde sınanır |
+
+Değişikliklerden sonra M08 ve M14 burada iki mimaride de geçti (ARM64 29/29 ve 2/2, x86-64 30/30 ve 24/24).
+
+Bu düzeltmelerin GitHub sonucu: bekleniyor.
 
 ## 8. Gate ve 0.1.15
 
