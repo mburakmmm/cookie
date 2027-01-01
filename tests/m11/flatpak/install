@@ -43,4 +43,5 @@ elif [ -z "$other" ]; then
 else
   mkdir -p /mnt/o; mount /dev/vdb /mnt/o; chown user /mnt/o/home/user; apps "$other" /mnt/o/home/user; umount /mnt/o
 fi
+echo "== RECEIVED $(cat /sys/class/net/eth0/statistics/rx_bytes)"
 sync; mount -o remount,ro /; echo "== PREPARED"; echo o > /proc/sysrq-trigger; sleep 20

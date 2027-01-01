@@ -328,7 +328,7 @@ advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics c
 5. En son paket botu: sürümü izler, derler, sınar, testing'e **hazırlar**. İmza proje sahibinindir; sunucuda ve derleme makinesinde imza anahtarı bulunmaz. Yabancı kod canlı sitelerin bulunduğu Mac mini'de derlenmez.
 
 - **Karar (proje sahibi, 2026-12-31): video ve ses biçimleri Fedora'daki gibi.** AV1, VP9 ve Opus doğrudan dağıtılır. H.264 için Cisco'nun derlediği OpenH264, kullanıcının onayıyla Cisco'nun sunucusundan iner; biz dağıtmayız ve kendimiz derlemeyiz. AAC'nin yalnız AAC-LC türü eklenir. H.265 yoktur. Eklemeden önce güncel koşullar resmi kaynaklardan doğrulanır.
-- Flathub'ı mağazada sunmak ayrı karardır. Grafik hızlandırma olmadan ağır 3B uygulamalar hedef değildir.
+- Flathub'ı mağazada sunmak ayrı karardır. Proje sahibi 2027-01-02'de Flathub'dan izin gelene kadar bekletti (site koşullarının 2. maddesi yazılı izin ister). Tarayıcı olarak önce GNOME Web (Epiphany, WebKitGTK) kaynaktan paketlenecek; Chromium tabanlı kendi tarayıcımız sonraki iştir. Grafik hızlandırma olmadan ağır 3B uygulamalar hedef değildir.
 - **Exit:** 10–20 başvuru uygulaması iki mimaride kurulur, işlevleri sınanır, güncellenir ve geri alınır; izin verilmeyen erişim gerçekten engellenir; bozuk ya da lisansı değişmiş paket stable'a ulaşmaz.
 
 ## M20.1 — Büyük uygulamalar (proje sahibi kararı, 2026-12-31)
@@ -338,7 +338,7 @@ Sıra: LibreOffice, GIMP, Firefox; Chromium ve Blender; video ve ses biçimleri;
 - Sonraya kalan: ekran okuyucu arayüzü (AT-SPI), UPower, GlobalShortcuts/PowerProfileMonitor/Secret portalları, yazıcı sürücüsü, WebGL ve 3B (grafik sürücüsü kararına bağlı), `rseq` ve `mincore`.
 - Sonraya kalan: çekirdekte bir olayda yalnız ilgili bekleyeni uyandırmak (ölçüm raporda).
 - **Exit:** Her uygulama iki mimaride açılır ve asıl işini yapar; yapamadığı yazılır. Güvenlik kutusu kapatılarak geçen deneme sayılmaz.
-- **Durum (2027-01-01):** sekiz madde bitti, yalnız QEMU'da sınandı. LibreOffice, GIMP ve Firefox iki mimaride, Chromium iki mimaride güvenlik kutusu açık çalışır. Blender (yalnız x86-64) pencere açar ama içi 48 saniyede çizilmedi; penceresiz çalışır. Kamera, ekran paylaşımı, yazdırma ve uyanık tutma yalnız ARM64'te sınandı. `cookie-desktop`'ın bir kez görülen SIGTRAP çökmesinin nedeni bulunmadı. 0.1.15 2027-01-01'de proje sahibince imzalandı; paketler `testing` kanalında yayında, GitHub sürümü henüz yok.
+- **Durum (2027-01-01):** sekiz madde bitti, yalnız QEMU'da sınandı. LibreOffice, GIMP ve Firefox iki mimaride, Chromium iki mimaride güvenlik kutusu açık çalışır. Blender (yalnız x86-64) pencere açar ama içi 48 saniyede çizilmedi; penceresiz çalışır. Kamera, ekran paylaşımı, yazdırma ve uyanık tutma iki mimaride geçti. `cookie-desktop`'ın bir kez görülen SIGTRAP çökmesinin nedeni bulunmadı. 0.1.15 2027-01-01'de proje sahibince imzalandı; paketler `testing` kanalında yayında, GitHub sürümü henüz yok.
 
 ## Her milestone için kanıt şablonu
 

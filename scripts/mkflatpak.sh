@@ -35,6 +35,8 @@ if [ $ARCH = amd64 ]; then set -- d0 d2; else set -- d2 d0; fi
   -kernel "$BUILD/linux-ref/Image" -initrd "$d/prepare.cpio" -append "console=$CONSOLE rdinit=/init quiet panic=-1 go=/prepare app=$APP $say " ${bus[@]+"${bus[@]}"} \
   "${more[@]}" -drive "file=$img,if=none,format=raw,id=d0,cache=writeback" -device virtio-blk-$dev,drive=$1 -device virtio-blk-$dev,drive=$2 \
   -device virtio-rng-$dev -netdev user,id=n0 -device virtio-net-$dev,netdev=n0 < /dev/null > "$d/prepare.log" 2>&1 || true
+# What came over the network, also of a run that failed: one line for each.
+echo "$(date -u +%Y-%m-%dT%H:%MZ) $(tr -d '\r' < "$d/prepare.log" | sed -n 's/^== RECEIVED //p' | tail -1) $APP ${say:-own}" >> "$d/received.txt"
 grep -q '^== PREPARED' "$d/prepare.log" && ! grep -q 'FLATPAK FAILED' "$d/prepare.log" || { tail -25 "$d/prepare.log" >&2; exit 1; }
 [ -n "$say" ] || { "$E2/debugfs" -w -R "rm /prepare" "$img" > /dev/null 2>&1; rm -f "$d/pk.img"; mv "$img" "$d/flatpak.img"; }
 rm -f "$d/prepare.cpio" "$d/run.img"

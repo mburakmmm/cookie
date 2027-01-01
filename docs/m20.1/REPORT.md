@@ -57,7 +57,7 @@ Koşullar resmi sayfalardan doğrulandı (2026-12-31; 2027-01-02'de yeniden okun
 
 Denemede GNOME 51 çalışma ortamının değiştirilmemiş PipeWire kitaplığı ve GStreamer'ı kullanıldı. İki stilde, Türkçe ve İngilizce.
 
-**Yalnız ARM64'te sınandı (17/17). x86-64'te bu sınama hiç koşmadı:** GNOME çalışma ortamının x86-64 sürümünü ister (Flathub'ın bildirdiği boyutlarla 0,6–0,75 GB) ve indirme sınırı dolmuştu. Kod iki mimaride aynıdır, ama bu x86-64 için kanıt sayılmaz.
+ARM64 17/17, x86-64 17/17. x86-64 sınaması proje sahibinin ek indirme izniyle 2027-01-02'de, 0.1.15'in kaynağı ve yapay kamerayla koştu; inen miktar bu kez ölçüldü: 783 MB (`scripts/mkflatpak.sh` artık her indirmeyi `received.txt`'ye yazar).
 
 | İş | Sonuç |
 |---|---|
