@@ -121,7 +121,7 @@ Buraya ilk denemede gelinmedi. Önceki x86-64 koşusunda M08, M09, M11 ve M14 d�
 
 **Gate'in yakaladığı çekirdek hatası.** Çekirdeğin yazılır ve çalıştırılır bellek eşlememesi denetimi (ADR-0012), bellek izin tablosu olmayan PC'lerde firmware'in kendi sayfalarını da reddediyordu: UEFI değişkenleri ve onlarla çekirdek güncellemesi çalışmazdı. Düzeltildi (`shim/efirt.go`); yayımlanmış hiçbir sürümde yoktur.
 
-Paketler iki mimaride derlendi (60'ar paket), imzalanmadı ve yayımlanmadı. QEMU'da 0.1.14'ten 0.1.15'e yükseltme, program kurma, geri alma ve çekirdek değişimi: 16/16, iki mimaride. Sunucudaki eski sürüm kodu yeni paketlerin ve tariflerin hepsini okudu.
+Paketler iki mimaride derlendi (60'ar paket). Proje sahibi 2027-01-01'de imzalayıp `testing` kanalında yayımladı (sıra no 14). Yayından sonra denetlendi: iki dizinin imzası geçerli, 120 paketin hepsi dizinlerde, sunucudan indirilen altı paket sınananlarla aynı; iki çekirdek arşivinin imzası geçerli ve içindeki çekirdek sınananın aynısı. QEMU'da 0.1.14'ten 0.1.15'e yükseltme, program kurma, geri alma ve çekirdek değişimi: 16/16, iki mimaride. Sunucudaki eski sürüm kodu yeni paketlerin ve tariflerin hepsini okudu.
 
 ## Yolda ölçülen ama yapılmayan
 
@@ -129,7 +129,7 @@ Paketler iki mimaride derlendi (60'ar paket), imzalanmadı ve yayımlanmadı. QE
 
 ## Proje sahibini bekleyenler
 
-- 0.1.15'in imzası ve yayını.
+- 0.1.15'in GitHub sürümleri.
 - Acer'da elle denenecekler: kapak, tuşla uyanma, Bluetooth, WPA3, USB bellekler, uygulama izinleri, Flatpak, `su`, Kamera, bekçi, takas, evde IPv6, iki gerçek bilgisayar arasında paylaşılan klasör.
 - Gerçek kamera ile görüntülü görüşme ve gerçek bir yazıcı (şimdilik yalnız PDF'e yazdırılıyor).
 - Firefox ve Chromium'un gerçek bir x86-64 işlemcide denenmesi.
