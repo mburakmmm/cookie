@@ -113,6 +113,15 @@ func ramInit() {
 		}
 		ramAdd(max(at[0], ramLow), at[1])
 	}
+	// The stub took the largest range that was free while the firmware still
+	// ran. What the firmware then gave back below it belongs to the first
+	// piece, and is mapped, but the boot allocator began behind our image.
+	if end := uintptr(bi(biImageStart)) &^ (ramBlock - 1); end > memBase && end <= memEnd && nRAM < ramPieces {
+		ramMore[nRAM&(ramPieces-1)] = ramPiece{memBase, memBase, end}
+		nRAM++
+		framesTotal += uint64(end-memBase) >> arch.PageShift
+		logDec("memory: MiB before our image=", uint64(end-memBase)>>20)
+	}
 	if nRAM > 0 {
 		logDec("memory: pieces beside the first=", uint64(nRAM))
 	}

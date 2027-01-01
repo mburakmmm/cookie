@@ -20,7 +20,7 @@ cp "$BUILD/cookie-m00.manifest.json" "$out/"
 export QEMU ACCEL="${ACCEL:-$QEMU_ACCEL}" CPU="${CPU:-$QEMU_CPU}"
 [ $ARCH != amd64 ] || { EDK2_CODE="$(edk2_code)"; export EDK2_CODE; }
 unset INIT KARGS KINDS TIMEOUT
-parts="caps ns cgroup seccomp notify unix landlock mount mq tun ip6 swap fuse"
+parts="caps ns cgroup seccomp notify unix landlock mount mq tun ip6 swap fuse ptrace"
 run() { local n=$1 rc=0; shift; "$@" > "$out/$n.txt" 2>&1 || rc=$?; echo $rc > "$out/$n.rc"; }
 good() { # NAME WHAT LEAST: at least LEAST lines, the same on both
   local l; l=$(grep -aoE 'lines=[0-9]+ differences=0$' "$out/$1.txt" 2>/dev/null | tail -1 | grep -oE '[0-9]+' | head -1) || true
@@ -49,7 +49,7 @@ fi
 for c in $CPU_PROFILES; do for p in $parts; do SMP=$c spawn run "$p-$c" python3 "$ROOT/scripts/m11.py" "$out/$p-$c" "$p"; done; done
 settle
 for c in $CPU_PROFILES; do
-  for p in caps:150 ns:495 cgroup:180 seccomp:120 notify:250 unix:325 landlock:460 mount:310 mq:100 tun:465 ip6:115 swap:80 fuse:220; do good "${p%:*}-$c" "${p%:*} against Linux 6.12, $c vCPUs" "${p#*:}"; done
+  for p in caps:150 ns:495 cgroup:180 seccomp:120 notify:250 unix:325 landlock:460 mount:310 mq:100 tun:465 ip6:115 swap:80 fuse:220 ptrace:170; do good "${p%:*}-$c" "${p%:*} against Linux 6.12, $c vCPUs" "${p#*:}"; done
 done
 if [ $arch = 1 ]; then
   for c in $cpus; do

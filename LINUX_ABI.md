@@ -51,7 +51,8 @@ Unsupported syscall → `-ENOSYS` (raw ABI). Unsupported flags/features için re
 
 **Yalıtım (M11, 2026-12-29).** Ad alanları, cgroup v2, seccomp, Landlock, bağlama arayüzü ve `mqueue` 6.12 ile satır satır karşılaştırılır ([docs/m11/REPORT.md](docs/m11/REPORT.md)). Olmayanlar ve sapmalar:
 
-- **Çağrılar (`ENOSYS`):** `ptrace`, `bpf`, `io_uring`, `keyctl`, `rseq`, `statmount`, `listmount`, System V IPC, `fanotify`.
+- **Çağrılar (`ENOSYS`):** `bpf`, `io_uring`, `keyctl`, `rseq`, `statmount`, `listmount`, System V IPC, `fanotify`.
+- **`ptrace` (2027-01-01):** 6.12 ile satır satır karşılaştırılır (`tests/m11/ptrace`), Debian'ın `strace` ve `gdb`'si de (`tests/m09/disk/cookie/tests/75-debug.sh`). Donanım kesme ve izleme noktası yoktur (yuva sayısı 0, yazma `ENOSPC`; `gdb` yazılımla izler). Yok: `PTRACE_PEEKSIGINFO`, `SECCOMP_GET_FILTER`, `GET_RSEQ_CONFIGURATION`, `SINGLEBLOCK`, x86 `SYSEMU`, arm64 `PAC`/`MTE`/`SVE` yazmaç kümeleri. Çekirdek dökümü (core dump) dosyası yazılmaz.
 - **cgroup v2:** yalnız `cpu`, `memory`, `pids`. `io`, `cpuset`, PSI yoktur; takas `memory.swap.{current,max,high,events}` ile sayılır ve sınırlanır (`high` yavaşlatmaz, yalnız saklanır), `zswap` dosyaları yoktur; iş parçacığı düzeyinde gruplar `EOPNOTSUPP`. `memory.stat` yalnız anon, file, shmem sayar.
 - **Ad alanları:** zaman ad alanı yoktur. `veth`, köprü ve ağ kartını başka ad alanına taşıma yoktur. Çok iş parçacıklı süreçte `unshare(CLONE_FILES)` `EINVAL`. Ad alanı sayısının sınırları (`/proc/sys/user/max_*_namespaces`) her kullanıcı ad alanında ve kullanıcı başına sayılır; inotify sınırları kullanıcı ad alanı başına değildir. İlk sürecin grup ve oturum numarası 1'dir (Linux'ta 0).
 - **Yetkiler:** dosya yetkileri yoktur (xattr yok).

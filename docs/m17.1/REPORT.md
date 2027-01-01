@@ -43,7 +43,7 @@ proxy.golang.org'dan, `vendor/` içinde (15 MB): `golang.zx2c4.com/wireguard` v0
 - Windows ve Linux'ta `cookie-connect` yalnız derlendi; macOS'ta denendi.
 - Relay yok: iki taraf da sıkı bir yönlendiricinin arkasındaysa (bazı mobil ağlar) bağlantı kurulmaz.
 - IPv6 yok. Yeni cihazı eski cihazların imzalaması yok (ADR'de anlatıldı).
-- Hata ayıklama, çıktıyı izlemek ve bütün goroutine yığınlarını almaktır; çekirdekte `ptrace` olmadığından adım adım hata ayıklayıcı yoktur.
+- Hata ayıklama, çıktıyı izlemek ve bütün goroutine yığınlarını almaktı. Adım adım hata ayıklama 0.1.15 ile geldi (`cookie debug -step`, [M20.1](../m20.1/REPORT.md)).
 - Çekirdek tek ağ kartı kullanır; denemeler buna göre kuruldu.
 
 ## Ek: uzaktan deneme çekirdeği (2026-12-31)

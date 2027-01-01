@@ -33,11 +33,18 @@ const (
 // release it while they wait.
 func (k *Kernel) syscall(t *Thread) {
 	nr, a := t.regs.Syscall()
-	if (t.sc != nil || t.scStrict) && !k.seccompLocked(t, nr, a) {
+	t.redo = redo{again: t.redo.again, until: t.redo.until}
+	if t.pt.tr != nil && !k.callEnter(t, &nr, &a) {
+		return
+	}
+	t.redo.arg = a[0]
+	if (t.sc != nil || t.scStrict) && !k.seccompLocked(t, &nr, &a) {
 		return
 	}
 	if v, done := k.replayed(t, func() { k.syscallNr(t, nr, a) }); !done {
-		if v == -ERESTARTSYS {
+		if (v == -ERESTARTSYS || v == -EINTR) && t.pt.tr != nil {
+			k.interrupted(t, v)
+		} else if v == -ERESTARTSYS {
 			t.regs.Restart()
 		} else {
 			t.regs.SetResult(uint64(v))
@@ -51,6 +58,10 @@ func (k *Kernel) syscallNr(t *Thread, nr uint64, a [6]uint64) {
 		k.nrCount[nr]++
 	}
 	set := func(v int64) {
+		if (v == -ERESTARTSYS || v == -EINTR) && t.pt.tr != nil {
+			k.interrupted(t, v)
+			return
+		}
 		if v == -ERESTARTSYS {
 			t.regs.Restart()
 			return
@@ -278,8 +289,12 @@ func (k *Kernel) syscallNr(t *Thread, nr uint64, a [6]uint64) {
 		set(k.sysIoctl(t, int(int32(a[0])), uint32(a[1]), a[2]))
 	case nrGetcwd:
 		set(k.sysGetcwd(t, a[0], a[1]))
+	case nrPtrace:
+		set(k.sysPtrace(t, int64(a[0]), int(int32(a[1])), a[2], a[3]))
+	case nrProcessVMReadv, nrProcessVMWritev:
+		set(k.sysProcessVM(t, int(int32(a[0])), a[1], a[2], a[3], a[4], a[5], nr == nrProcessVMWritev))
 	case nrExit:
-		t.exit = true
+		t.exit, t.endWS = true, int32(a[0]&0xff)<<8
 		if len(t.p.threads) == 1 {
 			t.p.exiting = true
 			t.p.status = Status{Exited: true, Code: int(a[0] & 0xff)}
@@ -641,6 +656,10 @@ func (k *Kernel) awake(t *Thread) {
 // blockLocked releases k.mu until wake fires, the timeout passes or a
 // deliverable signal arrives for t. It returns false when interrupted.
 func (k *Kernel) blockLocked(t *Thread, wake <-chan struct{}, timeout time.Duration) (woken, timedOut bool) {
+	timeout = t.redo.deadline(timeout)
+	if t.pt.tr != nil && timeout >= 0 {
+		t.redo.until = time.Now().Add(timeout)
+	}
 	if k.signalPendingLocked(t) {
 		return false, false
 	}
@@ -680,6 +699,9 @@ func (k *Kernel) signalPendingLocked(t *Thread) bool {
 		return true
 	}
 	avail := (t.pending | t.p.pending) &^ t.mask
+	if pt := &t.pt; pt.tr != nil {
+		return avail != 0 || pt.trap || t.p.stopped && pt.group != t.p.stopGen || (t.pending|t.p.pending)&bit(sigKILL) != 0
+	}
 	for sig := 1; avail != 0; sig++ {
 		if avail&1 != 0 {
 			h := t.p.sig.act[sig].handler
@@ -712,6 +734,9 @@ func (k *Kernel) deadlyPendingLocked(t *Thread) bool {
 // SA_RESTART handler -ERESTARTSYS, for which syscall has the instruction
 // executed again, else -EINTR.
 func (k *Kernel) restartOrEINTR(t *Thread, restartable bool) int64 {
+	if restartable && t.pt.tr != nil {
+		return -ERESTARTSYS // (redo)
+	}
 	if restartable {
 		avail := (t.pending | t.p.pending) &^ t.mask
 		sig := 1
@@ -746,6 +771,7 @@ func (k *Kernel) sysNanosleep(t *Thread, req, rem uint64) int64 {
 	if e != 0 {
 		return e
 	}
+	d = t.redo.deadline(d)
 	start := time.Now()
 	if _, timedOut := k.blockLocked(t, nil, d); timedOut {
 		return 0
@@ -854,8 +880,8 @@ func (k *Kernel) sysPrctl(t *Thread, op int, arg, a3, a4, a5 uint64) int64 {
 		}
 		return 1
 	case prSetDumpable:
-		// The flag decides who owns /proc/<pid> (procfs.go); it would also
-		// guard core dumps and ptrace attach, which this kernel lacks.
+		// The flag decides who owns /proc/<pid> (procfs.go) and who may look
+		// into the process (mayTrace); there are no core dumps.
 		if arg > 1 {
 			return -EINVAL // SUID_DUMP_ROOT (2) cannot be set, as Linux
 		}

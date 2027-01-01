@@ -48,13 +48,13 @@ def tree(d, kind, prog):
                     subprocess.run(["xz", "-dc", os.path.join(x, p)], stdout=f, check=True)
 
 
-def boot(kind, out, prog, capture=False):
+def boot(kind, out, prog, capture=False, icount=True):
     base = os.path.join(out, kind + "-capture" * capture)
     machine = ["-M", "q35", "-vga", "none", "-cpu", os.environ.get("CPU", "max")] if AMD64 else ["-M", "virt,gic-version=3", "-cpu", os.environ.get("CPU", "cortex-a72"), "-global", "virtio-mmio.force-legacy=false"]
     args = [m10abi.QEMU] + machine + ["-accel", os.environ.get("ACCEL", "tcg"), "-m", "1G", "-smp", os.environ.get("SMP", "2"), "-nic", "none", "-display", "none", "-monitor", "none",
             "-serial", "stdio", "-no-reboot", "-audiodev", "none,id=a" if capture else "wav,id=a,path=%s.wav,out.frequency=48000" % base,
             "-device", "ich9-intel-hda", "-device", os.environ.get("CODEC", "hda-micro") + ",audiodev=a"]
-    if os.environ.get("ACCEL", "tcg") == "tcg" and os.environ.get("ICOUNT", "1") != "":
+    if os.environ.get("ACCEL", "tcg") == "tcg" and os.environ.get("ICOUNT", "1") != "" and icount:
         # The machine's time follows its instructions, not the host's clock:
         # otherwise QEMU's codec loses 2048 frames, also of what Linux plays,
         # each time that the host does not run QEMU for some 40 ms.
@@ -81,6 +81,11 @@ def boot(kind, out, prog, capture=False):
             log.flush()
         p.wait()
         timer.cancel()
+    if icount and "qemu-system-x86_64: Bad icount read" in open(base + ".log", errors="replace").read():
+        # Older QEMU gives up where the firmware or a kernel reads the time
+        # in the middle of a block (seen with Ubuntu's): without it, then.
+        print("%s: this QEMU cannot count instructions here; its sound follows the host's clock" % kind)
+        return boot(kind, out, prog, capture, False)
     for e in (".img", ".cpio"):
         if os.path.exists(base + e):
             os.unlink(base + e)

@@ -156,6 +156,8 @@ func (k *Kernel) trap(t *Thread) {
 		k.forceSignalLocked(t, sigBUS, busAdraln, r.SP, "SP alignment fault")
 	case 0x3c:
 		k.forceSignalLocked(t, sigTRAP, trapBrkpt, r.PC, "BRK")
+	case 0x32:
+		k.forceSignalLocked(t, sigTRAP, trapTrace, r.PC, "single step")
 	case 0x18: // trapped MSR/MRS/system instruction
 		k.forceSignalLocked(t, sigILL, illPrvopc, r.PC, "privileged system register access")
 	default: // 0x00: undefined instruction (incl. HVC/SMC/privileged ops at EL0)

@@ -1,4 +1,4 @@
-# Debian 13.8 arm64 (list of Sat, 21 Nov 2026 09:15:44 UTC); scripts/debian.py lock CACHE bash git curl ca-certificates python3 sqlite3 gcc libc6-dev make golang-go openssl procps netbase iproute2 strace xz-utils file
+# Debian 13.8 arm64 (list of Sat, 21 Nov 2026 09:15:44 UTC); scripts/debian.py lock CACHE bash git curl ca-certificates python3 sqlite3 gcc libc6-dev make golang-go openssl procps netbase iproute2 strace gdb xz-utils file
 required apt 3.0.4 pool/main/a/apt/apt_3.0.4_arm64.deb 9a3ee57117d1d8e086e2d8917cd3e85e8f76da25dd18a898085759668dc5c71f
 essential base-files 13.8+deb13u8 pool/main/b/base-files/base-files_13.8+deb13u8_arm64.deb 893616b7ce203a05a0528652f7d754cc5e3de7e8eff3b396f95383a5b8b1c668
 essential base-passwd 3.6.7 pool/main/b/base-passwd/base-passwd_3.6.7_arm64.deb c5755fd2cbf76961a1230e708b6bfc12c5400b57f3cd8a255675e9aa11d85848
@@ -29,6 +29,7 @@ extra gcc-14 14.2.0-19 pool/main/g/gcc-14/gcc-14_14.2.0-19_arm64.deb f4ba77903d7
 extra gcc-14-aarch64-linux-gnu 14.2.0-19 pool/main/g/gcc-14/gcc-14-aarch64-linux-gnu_14.2.0-19_arm64.deb 5ff736a332ba5d60ad463355ed25c8c39da1281acf9155cc2f8a55fc1d478be8
 extra gcc-14-base 14.2.0-19 pool/main/g/gcc-14/gcc-14-base_14.2.0-19_arm64.deb 34ee90679b018c0e64234747a4c4c0ae6b7f63541115037465a8627c2dfbc594
 extra gcc-aarch64-linux-gnu 4:14.2.0-1 pool/main/g/gcc-defaults/gcc-aarch64-linux-gnu_14.2.0-1_arm64.deb c8390408ed90cc96d4fead68e313ed5ce147f1654807c23235818d535d2d7d7e
+extra gdb 16.3-1 pool/main/g/gdb/gdb_16.3-1_arm64.deb bcebc0f6453202b7eb96673cac53d2469e9a6b4097f0a0bef36a88ba4591020a
 extra git 1:2.47.3-0+deb13u1 pool/main/g/git/git_2.47.3-0+deb13u1_arm64.deb 8c6b1e96b226211260d7814472215a8a1ed38ee37400c421d454391c1807cb5a
 extra git-man 1:2.47.3-0+deb13u1 pool/main/g/git/git-man_2.47.3-0+deb13u1_all.deb b58306b60e1dff920e1e18bc7e1e499f2ef75184190ab3d98657b165969bf7c9
 extra golang-1.24-go 1.24.4-1 pool/main/g/golang-1.24/golang-1.24-go_1.24.4-1_arm64.deb 9e32c37ae41e78fe976eaa4a406dfba929d5020b9e3006ee3f0e0ff2638a5ac6
@@ -47,6 +48,7 @@ extra libatomic1 14.2.0-19 pool/main/g/gcc-14/libatomic1_14.2.0-19_arm64.deb 7cc
 extra libattr1 1:2.5.2-3 pool/main/a/attr/libattr1_2.5.2-3_arm64.deb 25057d7bfba969a76cdf18ae88ce7ff6e664520726ddf02cdde97c03d5e9a43c
 extra libaudit-common 1:4.0.2-2+deb13u1 pool/main/a/audit/libaudit-common_4.0.2-2+deb13u1_all.deb b9d32e5ff04fd747aacb7d6b3ebbbbf734ddefb2f1695f0b1b2a4b5e51b1052e
 extra libaudit1 1:4.0.2-2+deb13u1 pool/main/a/audit/libaudit1_4.0.2-2+deb13u1_arm64.deb 3472a1d77e36832ea0bb6509153c721ffc46a96aa0bc25073e7b95571df16196
+extra libbabeltrace1 1.5.11-4+b2 pool/main/b/babeltrace/libbabeltrace1_1.5.11-4+b2_arm64.deb 464ce803819f55c3368fac02eee326c07b95d3b7686af4c2cf52dbba6860fb02
 extra libbinutils 2.44-3 pool/main/b/binutils/libbinutils_2.44-3_arm64.deb c51c0cc0272202d00fc3e6da8b96bfed2a428c239b689363abddd3bac6bd7a02
 extra libblkid1 2.41.5-0+deb13u1 pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_arm64.deb d7d122b4c7a0a8ae6135a1687c9c4ce80a88f9e498c01998f634dd32caab9016
 extra libbpf1 1:1.5.0-3 pool/main/libb/libbpf/libbpf1_1.5.0-3_arm64.deb 1ca7f600fb8e723a41d6b8220370a6e441f91a1ac513cd59cfeaf4eb2f5136ec
@@ -70,6 +72,9 @@ extra libcurl3t64-gnutls 8.14.1-2+deb13u7 pool/main/c/curl/libcurl3t64-gnutls_8.
 extra libcurl4t64 8.14.1-2+deb13u7 pool/main/c/curl/libcurl4t64_8.14.1-2+deb13u7_arm64.deb 264718feb6d2466fff82da4dd783a1f221ae73031fbda7a9e398cc5861fd2303
 extra libdb5.3t64 5.3.28+dfsg2-9 pool/main/d/db5.3/libdb5.3t64_5.3.28+dfsg2-9_arm64.deb bfef56508d69fd3f940668f6abd0a466a362cabf63c4cc1c787cc58d28f6e92f
 extra libdebconfclient0 0.280 pool/main/c/cdebconf/libdebconfclient0_0.280_arm64.deb 8c2976dc62d0f5133018ea62636105335f9b17da77adce7fed1ffb24e2533dba
+extra libdebuginfod-common 0.192-4 pool/main/e/elfutils/libdebuginfod-common_0.192-4_all.deb 3c775d164b26fc5e8fb1a3606b3de99875cf8ee6e2d9a90018c4d82de2d47f7b
+extra libdebuginfod1t64 0.192-4 pool/main/e/elfutils/libdebuginfod1t64_0.192-4_arm64.deb f7259adcf1bd66808dde3d36eb47958542ad0e4b2074cf9ca97f7ba82be243c2
+extra libdw1t64 0.192-4 pool/main/e/elfutils/libdw1t64_0.192-4_arm64.deb 67efcbd99255a3468f6612a7719083ea1bed967d0bfae39863b5f0e190e0c5ec
 extra libelf1t64 0.192-4 pool/main/e/elfutils/libelf1t64_0.192-4_arm64.deb 815b4265c7d6c89c5bbad456bdeed7af893da6912c9d16cf4c581001927c0e37
 extra liberror-perl 0.17030-1 pool/main/libe/liberror-perl/liberror-perl_0.17030-1_all.deb 06110a972bdc52f6c6d6615dddbe97f836c61d0e36c685ef4107c2eaa81f871f
 extra libexpat1 2.9.0-1~deb13u1 pool/main/e/expat/libexpat1_2.9.0-1~deb13u1_arm64.deb d9e1c50fcdad079fe16d77f1578adcc763be1bf7f2da7fa8adca7010b0c84c83
@@ -78,6 +83,7 @@ extra libgcc-14-dev 14.2.0-19 pool/main/g/gcc-14/libgcc-14-dev_14.2.0-19_arm64.d
 extra libgcc-s1 14.2.0-19 pool/main/g/gcc-14/libgcc-s1_14.2.0-19_arm64.deb 1108bc87879833d6d9a145f22a4a15cddb34e065b4b5f4b97bee586adbac2851
 extra libgdbm-compat4t64 1.24-2 pool/main/g/gdbm/libgdbm-compat4t64_1.24-2_arm64.deb 266b9a9e8d1ecc4393ebd29bec7e7c0fe1505b1d8755033af9e15df161316627
 extra libgdbm6t64 1.24-2 pool/main/g/gdbm/libgdbm6t64_1.24-2_arm64.deb 329efe726e24a413b9933e298ce24d255973ec111eea0ca721157968fd24156a
+extra libglib2.0-0t64 2.84.4-3~deb13u5 pool/main/g/glib2.0/libglib2.0-0t64_2.84.4-3~deb13u5_arm64.deb d446f0ea85fb9dc411219ce861e59e5eabe1981c796918771a7d2aa97cc72481
 extra libgmp10 2:6.3.0+dfsg-3 pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_arm64.deb a27bbc27f119161ea9702c8dd66f54131cdf0d2ca73000f50ea91ef2fdfef0fb
 extra libgnutls30t64 3.8.9-3+deb13u4 pool/main/g/gnutls28/libgnutls30t64_3.8.9-3+deb13u4_arm64.deb 337ef41ab360015d051d6a07f85f8aa6706b35712e3dea23157eba9c902196e2
 extra libgomp1 14.2.0-19 pool/main/g/gcc-14/libgomp1_14.2.0-19_arm64.deb 43e84cb7971d8a4d8870cab6204e998ea4f23ee1339bb0ff556dd881bac82d25
@@ -89,6 +95,7 @@ extra libidn2-0 2.3.8-2 pool/main/libi/libidn2/libidn2-0_2.3.8-2_arm64.deb d2e5c
 extra libisl23 0.27-1 pool/main/i/isl/libisl23_0.27-1_arm64.deb 21c490db3fa5f0a517c55090a199334da6164589772ebd922dff1e569c78515d
 extra libitm1 14.2.0-19 pool/main/g/gcc-14/libitm1_14.2.0-19_arm64.deb d6f0255b498af876ab7bf4420672e43cbe58dcd577f0711131cbfbcbee283cdb
 extra libjansson4 2.14-2+b3 pool/main/j/jansson/libjansson4_2.14-2+b3_arm64.deb 7938472b1ddfa8b0c8f58d5f44406ae7a77a342dbb502a02f6bf292b4f853ab0
+extra libjson-c5 0.18+ds-1 pool/main/j/json-c/libjson-c5_0.18+ds-1_arm64.deb f631829107005b15c2ca5c48ac74bc2df437c7eb608756eb865b147985f7bb45
 extra libk5crypto3 1.21.3-5+deb13u1 pool/main/k/krb5/libk5crypto3_1.21.3-5+deb13u1_arm64.deb 2453e8d4fa3b91b868d5bc10e84a15ad9c7bc4e4cb49379cb1f560bdce50db4a
 extra libkeyutils1 1.6.3-6 pool/main/k/keyutils/libkeyutils1_1.6.3-6_arm64.deb 5e680f317a6613161986417fb3ed63007c9228343f5ac2348551b103cc7fd7b4
 extra libkrb5-3 1.21.3-5+deb13u1 pool/main/k/krb5/libkrb5-3_1.21.3-5+deb13u1_arm64.deb 1f5c46480abf894f662d894696c8a6c6510c2b20616cd453e88b27b11d3be25d
@@ -121,6 +128,7 @@ extra libperl5.40 5.40.1-6+deb13u1 pool/main/p/perl/libperl5.40_5.40.1-6+deb13u1
 extra libproc2-0 2:4.0.4-9 pool/main/p/procps/libproc2-0_4.0.4-9_arm64.deb e81069b58fe82223c71fcd74c760cb0fd3b0e61792fbaf2e5675fd948dc16dba
 extra libpsl5t64 0.21.2-1.1+b1 pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1+b1_arm64.deb 7ea03d8a7d16edce7b1b1e94980c058c0f1fb3c595eb9154b0e8590d0e7f75af
 extra libpython3-stdlib 3.13.5-1 pool/main/p/python3-defaults/libpython3-stdlib_3.13.5-1_arm64.deb 0e5b09b3c90f34399a357c32e1be08a3f31b39d3c615464f00354b309f82e732
+extra libpython3.13 3.13.5-2+deb13u5 pool/main/p/python3.13/libpython3.13_3.13.5-2+deb13u5_arm64.deb d79db845c37478273d6d9097daafc568199e1475742e18678c5d0781a7293074
 extra libpython3.13-minimal 3.13.5-2+deb13u5 pool/main/p/python3.13/libpython3.13-minimal_3.13.5-2+deb13u5_arm64.deb 3655ef258b19142cf6fe38ef89731d5c630b2cf3309632494a720b28c1cfcd85
 extra libpython3.13-stdlib 3.13.5-2+deb13u5 pool/main/p/python3.13/libpython3.13-stdlib_3.13.5-2+deb13u5_arm64.deb d1178d24e4d143cc6c577d9dc0f26dd982efccc2e600d25ce86361f168a22be0
 extra libreadline8t64 8.2-6 pool/main/r/readline/libreadline8t64_8.2-6_arm64.deb f78ff432b2a627bc04f7eef0e6e2696501c9e06feca748a5b741d5e594429033
@@ -134,12 +142,16 @@ extra libsemanage2 3.8.1-1 pool/main/libs/libsemanage/libsemanage2_3.8.1-1_arm64
 extra libsepol2 3.8.1-1 pool/main/libs/libsepol/libsepol2_3.8.1-1_arm64.deb 0119cbb4d12a6b5093430a00714019bac87a446f34f21d834453742f1af35b8b
 extra libsframe1 2.44-3 pool/main/b/binutils/libsframe1_2.44-3_arm64.deb d4a90764fa79858347aaa3197bc4489404f005d9cdbea9b2ec75a607ea5ff518
 extra libsmartcols1 2.41.5-0+deb13u1 pool/main/u/util-linux/libsmartcols1_2.41.5-0+deb13u1_arm64.deb 1881ac0bc2a58a52ecbf6e7690b17552233b71e94129db79e2302656b0d22f24
+extra libsource-highlight-common 3.1.9-4.3 pool/main/s/source-highlight/libsource-highlight-common_3.1.9-4.3_all.deb 4914dbff96bc9558e467239719fd64f27faaf0c26e5b8cc63cbb460484781e2d
+extra libsource-highlight4t64 3.1.9-4.3+b1 pool/main/s/source-highlight/libsource-highlight4t64_3.1.9-4.3+b1_arm64.deb bac0141f19cd66546afd4d262d97f2192572793076ad6444f0f7d2a894ce48d4
 extra libsqlite3-0 3.46.1-7+deb13u2 pool/main/s/sqlite3/libsqlite3-0_3.46.1-7+deb13u2_arm64.deb 5b09efca71cb7a16d67f5453af3989ae1a84fe6b68c6dd3913de527cb0ca23aa
 extra libssh2-1t64 1.11.1-1+deb13u2 pool/main/libs/libssh2/libssh2-1t64_1.11.1-1+deb13u2_arm64.deb 245565f4ce5493d67a3c54e26bc3d9cf28b1b70eeb912de7cda61af52268017d
 extra libssl3t64 3.5.9-1~deb13u1 pool/main/o/openssl/libssl3t64_3.5.9-1~deb13u1_arm64.deb 18edc2b123e8e81efcc14ea5502454b4505285aa9d3325c22315e9304acb25ca
 extra libstdc++6 14.2.0-19 pool/main/g/gcc-14/libstdc++6_14.2.0-19_arm64.deb 6669b0c52a2e7c6af9adfdabce3ff6e286065cdfbc7b85280862b5f799daebee
 extra libsystemd0 257.13-1~deb13u1 pool/main/s/systemd/libsystemd0_257.13-1~deb13u1_arm64.deb d2f63c408549c29eaefb6f4c948393edce99f45ee8e43c991391bef63fb7d54b
 extra libtasn1-6 4.20.0-2+deb13u1 pool/main/libt/libtasn1-6/libtasn1-6_4.20.0-2+deb13u1_arm64.deb e421da949cd26245f24c594265d6a01900b5e060e80793f68b977f7bfaa009ef
+extra libtext-charwidth-perl 0.04-11+b4 pool/main/libt/libtext-charwidth-perl/libtext-charwidth-perl_0.04-11+b4_arm64.deb 72a9c2131b8dc3a124b778d1e7a606201388bf20203f12b571f4ea58ee362880
+extra libtext-wrapi18n-perl 0.06-10 pool/main/libt/libtext-wrapi18n-perl/libtext-wrapi18n-perl_0.06-10_all.deb 17f98c7c09af8ac3bdbfd5a5dad32f3f51c71b02cdfc411366f49092a395de85
 extra libtinfo6 6.5+20250216-2 pool/main/n/ncurses/libtinfo6_6.5+20250216-2_arm64.deb 2a747f7fff3c2347c357387a7133df997410f07ba1b1df1a1461a97bd7fbc2fc
 extra libtirpc-common 1.3.6+ds-1 pool/main/libt/libtirpc/libtirpc-common_1.3.6+ds-1_all.deb 300f582e2c9151a8d329568c705cadc76252c417147312fe331c4560d2c7a6c3
 extra libtirpc3t64 1.3.6+ds-1 pool/main/libt/libtirpc/libtirpc3t64_1.3.6+ds-1_arm64.deb ae390ce96435829f0d5252305fb9b22001f5bcc85477e452373ddb2a4fa4dbc1
@@ -175,12 +187,14 @@ extra python3.13-minimal 3.13.5-2+deb13u5 pool/main/p/python3.13/python3.13-mini
 extra readline-common 8.2-6 pool/main/r/readline/readline-common_8.2-6_all.deb f77e8aa0bf0de618f11cb0b21658a4ed60f177d63b3cf26d7fc3706b6d0eaaa9
 extra rpcsvc-proto 1.4.3-1+b1 pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.3-1+b1_arm64.deb 6ae3c216e6c7d8e042ad3f122b8aa89aff56b2b5174b1c5780a7841b3becd61c
 essential sed 4.9-2+deb13u1 pool/main/s/sed/sed_4.9-2+deb13u1_arm64.deb c654fa045de8cc722855b8db59990b703cb7299c897c6e187bf949d42df82b62
+extra sensible-utils 0.0.25 pool/main/s/sensible-utils/sensible-utils_0.0.25_all.deb 873a9b73c3478cc3148cdbf5cc2084949a0a8e4fa16131d1cbc895d2f1f3470e
 extra sqlite3 3.46.1-7+deb13u2 pool/main/s/sqlite3/sqlite3_3.46.1-7+deb13u2_arm64.deb ee924a55337dcb0a017122ccee0f7587de355154455f774eff33f09b36cdd2c6
 extra sqv 1.3.0-3+b2 pool/main/r/rust-sequoia-sqv/sqv_1.3.0-3+b2_arm64.deb feb611506f420594bf767b1a8748429802ff4f324536ab1154bcc61478b9a8b6
 extra strace 6.13+ds-1 pool/main/s/strace/strace_6.13+ds-1_arm64.deb d793af70a104eb0bd5be466c3043b512f549e7cb27971320a7c9b8f4c6165e55
 essential sysvinit-utils 3.14-4 pool/main/s/sysvinit/sysvinit-utils_3.14-4_arm64.deb 1366e87a382a6b95a0a7c507b8f1be9b193f772f3428f9f7e0271a217915cfae
 essential tar 1.35+dfsg-3.1 pool/main/t/tar/tar_1.35+dfsg-3.1_arm64.deb c460a8294202ca3802b7c703b0bd70dd8bda1f2fc8785839595cf9d5e060d71b
 required tzdata 2026f-0+deb13u1 pool/main/t/tzdata/tzdata_2026f-0+deb13u1_all.deb 2c1c561091402883430d0d47c57a3c0aa00b44afc8a6239265065a87211a5c11
+extra ucf 3.0052 pool/main/u/ucf/ucf_3.0052_all.deb ab5a6d5a621ad07034ce29d0c2587e6e267ecd2975458b2c8a7d0ada77dcb95b
 essential util-linux 2.41.5-0+deb13u1 pool/main/u/util-linux/util-linux_2.41.5-0+deb13u1_arm64.deb d427f83a08d46107e8f7d39f1522a8a316e785e45f04ad657d2ecb7570210d84
 extra xz-utils 5.8.1-1+deb13u2 pool/main/x/xz-utils/xz-utils_5.8.1-1+deb13u2_arm64.deb d2151cc127dfc9948255ed40c271ff0683d9cf9553933a8b94cb29068ab5e715
 extra zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb 0e41b3d7ad8ad7fcd36dd4d61ca91a70018478fc4af652e044f4be770784ddff

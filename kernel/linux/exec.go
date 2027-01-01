@@ -113,6 +113,9 @@ func (k *Kernel) execAt(t *Thread, rq lookupReq, argv, envp []string, depth int)
 	if res.mnt != nil && (res.mnt.flags&msNosuid != 0 || !res.mnt.in(t.nss().mnt)) {
 		setid = 0 // nosuid: the set-id bits are ignored (and so is AT_SECURE)
 	}
+	if tr := t.pt.tr; tr != nil && !tr.cred.capIn(t.cred.ns, capSysPtrace) {
+		setid = 0 // nobody gets more rights while one who lacks them pulls the strings
+	}
 	if !permitted(t.cred, ino, mayExec, false) || t.llOpen(nil, res.mnt, ino, res.at, oRDONLY, true) != 0 {
 		return -EACCES, false
 	}
@@ -190,6 +193,7 @@ func (k *Kernel) execAt(t *Thread, rq lookupReq, argv, envp []string, depth int)
 	// Point of no return.
 	t.fz.sent = true     // (nor is the call begun anew for a program's file system, fuse.go)
 	k.futexExitLocked(t) // before its TID may change
+	was := t.tid
 	k.deThreadLocked(t)
 	if t.clearTID != 0 {
 		var z [4]byte
@@ -272,6 +276,7 @@ func (k *Kernel) execAt(t *Thread, rq lookupReq, argv, envp []string, depth int)
 	}
 	t.regs = shim.NewUserRegs(entry, sp)
 	p.execTime = time.Now()
+	k.traceExec(t, was)
 	return 0, true
 }
 
@@ -281,7 +286,7 @@ func (k *Kernel) deThreadLocked(t *Thread) {
 	p := t.p
 	for _, o := range p.threads {
 		if o != t {
-			o.exit = true
+			o.exit, o.endWS = true, sigKILL
 			k.notifyLocked(o)
 		}
 	}
@@ -293,6 +298,7 @@ func (k *Kernel) deThreadLocked(t *Thread) {
 		k.forgetPid(p.pidNS, t.tid)
 		t.tid = p.pid
 		p.threads[t.tid] = t
+		p.tracer = nil // (the first thread's end is not told)
 	}
 }
 

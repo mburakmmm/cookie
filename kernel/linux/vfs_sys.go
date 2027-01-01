@@ -187,6 +187,14 @@ func (k *Kernel) openFound(t *Thread, dirfd int, path string, flags int, mode ui
 		}
 		ino = &snap
 	}
+	if m := ino.procMem; m != nil && flags&oPath == 0 {
+		if m.p != p && !t.mayTrace(m.p, true) {
+			return -EACCES
+		}
+		own := *ino
+		own.procMem = &procMem{p: m.p, mm: m.p.mm}
+		ino = &own
+	}
 	f := &openFile{k: k, kind: fileInode, ino: ino, mnt: im, dent: dn, flags: acc | flags&(oAppend|oNonblock|oDsync|oDirect|oNoatime|oLargefile)}
 	if dirfd == atFDCWD || strings.HasPrefix(path, "/") {
 		f.path, _ = k.realpathLocked(t, path)

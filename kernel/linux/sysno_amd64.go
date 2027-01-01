@@ -3,6 +3,7 @@ package linux
 // Linux/x86-64 syscall numbers (arch/x86/entry/syscalls/syscall_64.tbl).
 // Those asm-generic has no counterpart for are in compat_amd64.go.
 const (
+	nrPtrace, nrProcessVMReadv, nrProcessVMWritev                                                                                                    = 101, 310, 311
 	nrExecveat, nrNameToHandleAt, nrOpenByHandleAt                                                                                                   = 322, 303, 304
 	nrIoprioSet, nrIoprioGet                                                                                                                         = 251, 252
 	nrKcmp                                                                                                                                           = 312

@@ -63,6 +63,11 @@ func PTEUserWritable(d uint64) bool {
 	return d&(PTEValid|PTEAPUser|PTEAPRO) == PTEValid|PTEAPUser
 }
 
+// PTEUserExec: a user page that its process may execute.
+//
+//go:nosplit
+func PTEUserExec(d uint64) bool { return d&(PTEAPUser|PTEUXN) == PTEAPUser }
+
 // BlockPTE maps the 2 MiB at pa for the kernel's own use, from the level
 // above the last.
 //

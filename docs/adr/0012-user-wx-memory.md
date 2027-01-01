@@ -12,7 +12,8 @@
    - Eşleme kuran tek yol olan `mapPage`, çekirdek için W+X eşlemeyi reddeder.
    - Açılışta, ilk programdan önce, `wxCheck` bütün çekirdek sayfa tablolarını gezer. W+X bir sayfa bulursa makine durur.
    - `PAN`/`PXN` (arm64) ve `SMEP`/`SMAP` (x86-64) aynen durur: çekirdek programın sayfasından kod çalıştıramaz.
-4. İstisna eskisi gibi yalnız UEFI çalışma zamanı hizmetleridir: üretici yazılımının sayfaları yalnız o hizmetler çağrılırken geçerli olan ayrı bir tablodadır.
+4. Bu izin `fork`tan sonra da durur: yazınca kopyalanan (copy-on-write) sayfa, aslının çalıştırma iznini alır. İlk uygulama onu düşürüyordu; GIMP'in derlenmiş kodu bu yüzden çöktü. Sınaması `tests/m11/swap/rwx.go` içinde ("forked").
+5. İstisna eskisi gibi yalnız UEFI çalışma zamanı hizmetleridir: üretici yazılımının sayfaları yalnız o hizmetler çağrılırken geçerli olan ayrı bir tablodadır.
 
 ## Sonuçlar
 

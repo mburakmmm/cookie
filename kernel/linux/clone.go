@@ -102,8 +102,17 @@ func (k *Kernel) cloneThread(t *Thread, flags, newsp, ptid, tls, ctid uint64) in
 		k.byTask[c.task&(shim.MaxTasks-1)].Store(nil)
 		return -EFAULT
 	}
+	event := 0
+	if flags&cloneUntraced == 0 {
+		event = evClone
+	}
+	k.traceChild(t, c, event)
 	k.startThreadLocked(c)
-	return int64(c.vtid())
+	n := int64(c.vtid()) // (it may end while t is stopped)
+	if event != 0 && t.pt.tr != nil {
+		k.eventStop(t, event, uint64(t.pt.tr.showPid(c.tid)))
+	}
+	return n
 }
 
 func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ctid, pidfd uint64) int64 {
@@ -268,9 +277,16 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 		vf = make(chan struct{})
 		c.vforkers = append(c.vforkers, vf)
 	}
+	c.maker = t
+	event := cloneEvent(flags, exitSig)
+	k.traceChild(t, ct, event)
 	k.startThreadLocked(ct)
 	if t.into != nil {
 		k.cgSettle()
+	}
+	n := int64(t.showPid(c.pid))
+	if event != 0 && t.pt.tr != nil {
+		k.eventStop(t, event, uint64(t.pt.tr.showPid(c.pid)))
 	}
 	if vf != nil {
 		// The parent sleeps until the child exits (it cannot exec in M03).
@@ -280,8 +296,11 @@ func (k *Kernel) fork(t *Thread, flags uint64, exitSig int, newsp, ptid, tls, ct
 			k.mu.Lock()
 			break
 		}
+		if t.pt.tr != nil {
+			k.eventStop(t, evVforkDone, uint64(n))
+		}
 	}
-	return int64(t.showPid(c.pid))
+	return n
 }
 
 // ---------------------------------------------------------------------------

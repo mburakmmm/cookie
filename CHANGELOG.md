@@ -16,6 +16,14 @@ change is listed here. The Linux application ABI profile is linux-6.12, for arm6
   wrote there about itself (`setproctitle`).
 - **New:** TCP keepalive (`SO_KEEPALIVE`, `TCP_KEEPIDLE`, `TCP_KEEPINTVL`, `TCP_KEEPCNT`) asks the
   peer; it was accepted before and did nothing.
+- **New:** `ptrace`, `process_vm_readv`, `process_vm_writev` and `/proc/PID/mem`: `strace`, `gdb` and
+  Delve work, on both architectures. Filters of seccomp can ask a tracer. There are no hardware
+  breakpoints.
+- **Fixed:** a stop signal stops all threads of a process at once; those that were computing went on
+  until their next system call.
+- **Fixed:** the sound mixer moves ahead before there is a gap, when programs write late.
+- **Fixed:** memory that the firmware gave back below the place where the boot program had put the
+  kernel was never used. How much depends on the firmware: with that of QEMU 9.2 it was 128 of 768 MiB.
 
 ## 0.1.14
 

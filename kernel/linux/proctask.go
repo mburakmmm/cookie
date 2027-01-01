@@ -38,7 +38,9 @@ func (t *Thread) setName(s string) {
 
 func (t *Thread) state() string {
 	switch {
-	case t.p.stopped:
+	case t.pt.stop:
+		return "t"
+	case t.p.stopped && t.pt.tr == nil:
 		return "T"
 	case t.asleep:
 		return "S"

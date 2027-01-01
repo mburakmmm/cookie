@@ -61,13 +61,38 @@ type UserRegs struct {
 	_                                    uint32
 }
 
+const flagTF = 1 << 8
+
+//go:nosplit
+func stepMode(t *thread) {}
+
+//go:nosplit
+func setStep(t *thread, on bool) {
+	ctx := uintptr(unsafe.Pointer(t))
+	f := ctxField(ctx, ctxFlags)
+	if on {
+		f |= flagTF
+	} else if t.step {
+		f &^= flagTF
+	}
+	t.step = on
+	ctxSetField(ctx, ctxFlags, f)
+}
+
+// Stepped: one instruction was executed (SetStep, or the program's own flag).
+func (r *UserRegs) Stepped() bool { return r.Vec == 1 }
+
 //go:nosplit
 func putRegs(t *thread, r *UserRegs) {
 	ctx, p := uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(r))
 	for off := uintptr(0); off <= ctxOrigAX; off += 8 {
 		ctxSetField(ctx, off, ctxField(p, off))
 	}
-	ctxSetField(ctx, ctxFlags, r.Flags&userFlags|flagIF|2)
+	f := r.Flags&userFlags | flagIF | 2
+	if t.step {
+		f |= flagTF
+	}
+	ctxSetField(ctx, ctxFlags, f)
 	ctxSetField(ctx, ctxRing, 3)
 	// IRETQ would fault, in ring 0, on addresses that are not canonical; the
 	// first one after the user half is not mapped either.
@@ -103,6 +128,9 @@ func getRegs(ctx uintptr, r *UserRegs) {
 	for off := uintptr(0); off <= ctxOrigAX; off += 8 {
 		ctxSetField(p, off, ctxField(ctx, off))
 	}
+	if (*thread)(unsafe.Pointer(ctx)).step {
+		r.Flags &^= flagTF // (a debugger's, not the program's)
+	}
 	if ctxField(ctx, ctxVec) != vecSyscall {
 		r.OrigAX = ^uint64(0)
 	}
@@ -121,6 +149,12 @@ func (r *UserRegs) SetResult(v uint64) { r.AX = v }
 
 // Restart has the system call executed again.
 func (r *UserRegs) Restart() { r.AX = r.OrigAX; r.PC -= 2 }
+
+// Result is what SetResult set.
+func (r *UserRegs) Result() uint64 { return r.AX }
+
+// Again is Restart after a result was set: arg is the first argument.
+func (r *UserRegs) Again(arg uint64) { r.Restart() }
 
 func (r *UserRegs) SetTLS(v uint64) { r.FSBase = v }
 

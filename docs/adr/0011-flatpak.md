@@ -24,7 +24,7 @@
 ## Kapsam dışı
 
 - Flathub'ın mağazada gösterilmesi ayrı bir karardır.
-- X11 (Xwayland) ve grafik hızlandırma yoktur. Yalnız X11 bilen uygulama kurulmadan önce "bu bilgisayarda açılmaz" diye söylenir.
+- X11 (Xwayland) ve grafik hızlandırma yoktur. (X11 M20.1'de eklendi: ADR-0013.) Yalnız X11 bilen uygulama kurulmadan önce "bu bilgisayarda açılmaz" diye söylenir.
 - Kamera, konum ve ekran paylaşımı portalları.
 
 ## Seçilmeyenler

@@ -79,6 +79,30 @@ func rwx() {
 	}()
 	g.Wait()
 	say("two threads", bad)
+	// A fork: both may still run the code, and each has its own from the first
+	// write on.
+	copy(m, gives(11))
+	sync1(at)
+	own := gives(12)
+	pid := fork()
+	if pid == 0 {
+		r := code(at)(0, 0)
+		copy(m, own)
+		sync1(at)
+		r = r<<8 | code(at)(0, 0)
+		ok := uintptr(1)
+		if r == 11<<8|12 {
+			ok = 0
+		}
+		syscall.RawSyscall(syscall.SYS_EXIT_GROUP, ok, 0, 0)
+	}
+	before := code(at)(0, 0)
+	var ws syscall.WaitStatus
+	syscall.Wait4(pid, &ws, 0, nil)
+	after := code(at)(0, 0)
+	copy(m, gives(13))
+	sync1(at)
+	say("forked", before, after, code(at)(0, 0), "child", ws)
 	// Taken away and given again.
 	say("to r", no(syscall.Mprotect(m, syscall.PROT_READ)), "to rwx", no(syscall.Mprotect(m, all)))
 	copy(m, gives(12345))

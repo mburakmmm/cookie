@@ -86,6 +86,7 @@ func resumeNext() {
 		}
 		break
 	}
+	stepMode(th(cur))
 	deliverPending() // signals become visible on return to the runtime domain
 }
 

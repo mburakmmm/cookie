@@ -86,6 +86,7 @@ type inode struct {
 	mq        *msgQueue      // of the mqueue file system
 	sealable  bool           // memfd (fileops.go)
 	seals     uint32
+	procMem   *procMem  // /proc/PID/mem (ptrace.go)
 	fz        *fuseNode // of a program's file system (fuse.go)
 }
 

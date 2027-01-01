@@ -25,7 +25,6 @@ const (
 	userCS, userSS                = 0x33, 0x2b
 	flagTF, flagDF, flagRF        = 1 << 8, 1 << 10, 1 << 16
 	illIllopn                     = 2
-	trapTrace                     = 2
 	fpeIntdiv, fpeFltdiv          = 1, 3
 	fpeFltovf, fpeFltund          = 4, 5
 	fpeFltres, fpeFltinv          = 6, 7

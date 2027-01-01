@@ -81,6 +81,8 @@ type Kernel struct {
 
 	rtQueued int // queued real-time signal instances (all processes)
 
+	traced      map[*Thread]bool // who is traced (ptrace.go)
+	ghosts      []*ghost
 	nrCount     map[uint64]uint64 // syscalls served, by number (evidence for the ABI table)
 	mounts      []*mount
 	rootMnt     *mount                  // the initial tmpfs root ("rootfs")
@@ -152,6 +154,7 @@ func New(console io.Writer, log io.Writer) *Kernel {
 		log:         newKlog(log),
 		enosys:      map[uint64]bool{},
 		nrCount:     map[uint64]uint64{},
+		traced:      map[*Thread]bool{},
 		uts:         utsNS{host: "(none)", domain: "(none)"}, // UTS_NODENAME, the Linux default until sethostname
 		randomizeVA: 2,
 		realtimeSet: make(chan struct{}),

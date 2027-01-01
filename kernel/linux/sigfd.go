@@ -21,6 +21,10 @@ const (
 
 // encode writes the part of struct siginfo after si_code that sig has.
 func (i *sigInfo) encode(b []byte, sig int) {
+	if i.raw != nil {
+		copy(b, i.raw[:])
+		return
+	}
 	put32(b[0:], uint32(sig))
 	put32(b[8:], uint32(int32(i.code)))
 	put32(b[16:], uint32(i.pid)) // si_pid, si_tid (timers)
@@ -267,12 +271,15 @@ type waitResult struct {
 
 // waitFor finds (or waits for) a child of t's process that match accepts
 // in one of the states of options (wExited, wStopped, wContinued).
-func (k *Kernel) waitFor(t *Thread, match func(c *Process) bool, options int) (r waitResult, e int64) {
+func (k *Kernel) waitFor(t *Thread, match func(id int, c *Process) bool, options int) (r waitResult, e int64) {
 	p := t.p
 	for {
-		any := false
+		r, any, found := k.traceWait(t, match, options)
+		if found {
+			return r, 0
+		}
 		for _, c := range p.children {
-			if !match(c) {
+			if !match(c.pid, c) {
 				continue
 			}
 			if special := c.exitSig != sigCHLD; options&wAll == 0 && special != (options&wClone != 0) {
@@ -280,7 +287,12 @@ func (k *Kernel) waitFor(t *Thread, match func(c *Process) bool, options int) (r
 			}
 			any = true
 			r = waitResult{pid: t.showPid(c.pid), uid: c.cred.UID}
+			if c.leaderTracedBy(p) { // (of its stops traceWait says)
+				continue
+			}
 			switch {
+			case c.zombie && c.tracer != nil && c.tracer.p != p:
+				continue // its tracer comes first
 			case c.zombie && options&wExited != 0:
 				r.ws, r.code, r.st = c.status.waitStatus(), cldExited, c.status.Code
 				if !c.status.Exited {
@@ -351,8 +363,8 @@ func (k *Kernel) sysWait4(t *Thread, pid int, status uint64, options int, rusage
 	if pid != -1 {
 		pid = t.pidArg(pid)
 	}
-	r, e := k.waitFor(t, func(c *Process) bool {
-		return !(pid > 0 && c.pid != pid || pid == 0 && c.pgid != p.pgid || pid < -1 && c.pgid != -pid)
+	r, e := k.waitFor(t, func(id int, c *Process) bool {
+		return !(pid > 0 && id != pid || pid == 0 && c.pgid != p.pgid || pid < -1 && c.pgid != -pid)
 	}, options|wExited)
 	if e == -EINTR {
 		return k.restartOrEINTR(t, true)
@@ -381,17 +393,17 @@ func (k *Kernel) sysWaitid(t *Thread, which, id int, infoVA uint64, options int,
 		return -EINVAL
 	}
 	p := t.p
-	var match func(c *Process) bool
+	var match func(id int, c *Process) bool
 	nonblock := false
 	switch which {
 	case 0: // P_ALL
-		match = func(*Process) bool { return true }
+		match = func(int, *Process) bool { return true }
 	case 1: // P_PID
 		if id <= 0 {
 			return -EINVAL
 		}
 		id = t.pidArg(id)
-		match = func(c *Process) bool { return c.pid == id }
+		match = func(n int, _ *Process) bool { return n == id }
 	case 2: // P_PGID
 		if id < 0 {
 			return -EINVAL
@@ -399,14 +411,14 @@ func (k *Kernel) sysWaitid(t *Thread, which, id int, infoVA uint64, options int,
 		if id = t.pidArg(id); id == 0 {
 			id = p.pgid
 		}
-		match = func(c *Process) bool { return c.pgid == id }
+		match = func(_ int, c *Process) bool { return c.pgid == id }
 	case 3: // P_PIDFD
 		e := p.fds.fd[id]
 		if e == nil || e.f.kind != filePidfd {
 			return -EBADF
 		}
 		o := e.f.pidfd
-		match, nonblock = func(c *Process) bool { return c == o }, e.f.flags&oNonblock != 0
+		match, nonblock = func(n int, c *Process) bool { return c == o && n == c.pid }, e.f.flags&oNonblock != 0
 	default:
 		return -EINVAL
 	}

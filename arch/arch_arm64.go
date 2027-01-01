@@ -165,6 +165,7 @@ func TLBIVAASID(va, asid uint64)
 func ReadIDAA64MMFR1() uint64
 func EnablePAN()
 func EnableEL0Access()
+func SetMDSCR(v uint64)
 func CopyFromUser(dst, src, n uintptr) (left uintptr)
 func CopyToUser(dst, src, n uintptr) (left uintptr)
 func copyUserFault(dst, src, n uintptr) (left uintptr) // fault fixup target only, never called

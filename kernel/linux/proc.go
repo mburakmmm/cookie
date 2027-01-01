@@ -54,6 +54,10 @@ type Process struct {
 	reaped   bool
 	stopped  bool
 	stopSig  int // reported once by wait4(WUNTRACED)
+	lastStop int // the signal it stopped with
+	stopGen  uint64
+	tracer   *Thread // who traced its first thread, until told of the end (ptrace.go)
+	maker    *Thread // the thread that forked it
 	contRep  bool
 	status   Status
 	done     chan struct{} // closed when the process becomes a zombie
@@ -101,6 +105,9 @@ type Thread struct {
 	scStrict   bool
 	ll         *llDomain // landlock.go
 	exit       bool      // thread leaves after the current kernel entry
+	endWS      int32     // and ends with this, if its process goes on
+	pt         ptrace
+	redo       redo
 	name       [16]byte
 	sigWaiters []chan struct{} // rt_sigtimedwait sleepers (woken on any new signal)
 	asleep     bool            // it waits in a system call
@@ -215,6 +222,16 @@ func (k *Kernel) newThreadLocked(p *Process, r *shim.UserRegs) (*Thread, error) 
 }
 
 func (k *Kernel) startThreadLocked(t *Thread) {
+	if t.pt.tr != nil { // it stops before its first instruction
+		go func() {
+			k.mu.Lock()
+			shim.GetRegs(t.task, &t.regs)
+			if k.returnLocked(t, time.Now()) {
+				k.serve(t)
+			}
+		}()
+		return
+	}
 	go k.serve(t)
 	shim.Resume(t.task)
 }
@@ -293,6 +310,9 @@ func (k *Kernel) serviceLocked(t *Thread, t1 time.Time) bool {
 			k.perf.nr[nr] = c
 		}
 		c.add(time.Since(t1))
+		if t.pt.tr != nil || t.redo.on {
+			k.callLeave(t)
+		}
 	case shim.UpFault:
 		k.faults.Add(1)
 		k.fault(t)
@@ -301,10 +321,13 @@ func (k *Kernel) serviceLocked(t *Thread, t1 time.Time) bool {
 		k.forceSignalLocked(t, sigBUS, busObjerr, 0, "SError from EL0")
 	case shim.UpInterrupt:
 	}
-	// Return to EL0: exit, stop, then signal delivery.
-	for !t.exit && !t.p.exiting && (t.p.stopped || k.held(t)) {
-		k.waitq.Wait()
-	}
+	return k.returnLocked(t, t1)
+}
+
+// returnLocked is the way back to EL0: exit, stop, then signal delivery. It
+// is called with k.mu held and releases it. False: the thread has ended.
+func (k *Kernel) returnLocked(t *Thread, t1 time.Time) bool {
+	k.pauseLocked(t)
 	if t.p.cg != nil && !t.exit && !t.p.exiting {
 		k.highWait(t)
 		k.iceLocked(t)
@@ -318,6 +341,12 @@ func (k *Kernel) serviceLocked(t *Thread, t1 time.Time) bool {
 		return false
 	}
 	k.perf.service += time.Since(t1)
+	t.redo.again = t.redo.on && !t.redo.always
+	t.redo.on = false
+	if t.pt.step || t.pt.armed {
+		shim.SetStep(t.task, t.pt.step)
+		t.pt.armed = t.pt.step
+	}
 	k.mu.Unlock()
 	shim.SetRegs(t.task, &t.regs)
 	shim.Resume(t.task)
@@ -383,7 +412,7 @@ func (k *Kernel) promptLocked(t *Thread, nr uint64, a [6]uint64) bool {
 	if p.cg != nil && p.cg.isFrozen() {
 		return false
 	}
-	if t.exit || p.exiting || p.stopped || len(t.intr) > 0 || t.savedMask != nil || (t.pending|p.pending)&^t.mask != 0 {
+	if t.pt.tr != nil || t.pt.armed || t.exit || p.exiting || p.stopped || len(t.intr) > 0 || t.savedMask != nil || (t.pending|p.pending)&^t.mask != 0 {
 		return false
 	}
 	file := func() *openFile {
@@ -438,11 +467,17 @@ func (k *Kernel) notifyLocked(t *Thread) {
 	default:
 	}
 	shim.Kick(t.task)
+	if t.pt.stop { // it waits for its tracer (traceStop)
+		k.waitq.Broadcast()
+	}
 }
 
 // threadExitLocked retires t; the last thread takes the process down.
 func (k *Kernel) threadExitLocked(t *Thread) {
 	p := t.p
+	if t.pt.tr != nil && (!p.exiting || p.status.Exited || p.status.Signal != sigKILL) {
+		k.eventStop(t, evExit, uint64(uint32(t.endStatus())))
+	}
 	k.futexExitLocked(t)
 	if t.clearTID != 0 && (!p.exiting || p.mm.users > 1) {
 		var zero [4]byte
@@ -456,6 +491,7 @@ func (k *Kernel) threadExitLocked(t *Thread) {
 	delete(p.threads, t.tid)
 	k.seccompGone(t)
 	t.exited = true
+	k.traceEnds(t)
 	if t.tid != p.pid {
 		k.forgetPid(p.pidNS, t.tid)
 	}
@@ -531,6 +567,28 @@ func (k *Kernel) processDeadLocked(p *Process) {
 	k.cgDied(p)
 	k.anyChangedLocked() // pidfds become readable
 	close(p.done)
+	if tr := p.tracer; tr != nil && tr.p != p.parent { // its tracer first
+		st := p.status.waitStatus()
+		k.ghosts = append(k.ghosts, &ghost{tr: tr, tid: tr.showPid(p.pid), p: p, ws: st, leader: true})
+		code, n := cldExited, p.status.Code
+		if !p.status.Exited {
+			code, n = cldKilled, p.status.Signal
+		}
+		k.sendProcessSignalLocked(tr.p, sigCHLD, sigInfo{code: code, pid: p.pid, uid: p.cred.UID, status: n})
+		k.changedLocked()
+		return
+	}
+	k.tellParentLocked(p)
+}
+
+// leaderTracedBy: a thread of q traces the first thread of p.
+func (p *Process) leaderTracedBy(q *Process) bool {
+	l := p.threads[p.pid]
+	return l != nil && l.pt.tr != nil && l.pt.tr.p == q
+}
+
+// tellParentLocked: p has ended.
+func (k *Kernel) tellParentLocked(p *Process) {
 	if p.parent != nil {
 		ci := sigInfo{code: cldExited, pid: p.pid, uid: p.cred.UID, status: p.status.Code}
 		if !p.status.Exited {

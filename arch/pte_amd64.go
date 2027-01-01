@@ -87,6 +87,11 @@ func PTEUserWritable(d uint64) bool {
 	return d&(PTEValid|pteUser|pteWrite) == PTEValid|pteUser|pteWrite
 }
 
+// PTEUserExec: a user page that its process may execute.
+//
+//go:nosplit
+func PTEUserExec(d uint64) bool { return d&(pteUser|pteNX) == pteUser }
+
 // SetPAT makes the memory type of PWT alone (entry 1; write-through at reset,
 // used by nothing here) write combining. Every CPU, before the first such
 // mapping is used.

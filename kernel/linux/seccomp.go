@@ -249,7 +249,13 @@ func (k *Kernel) seccompFilter(t *Thread, flags uint32, args uint64) int64 {
 
 // seccompLocked asks t's filters about the system call it is making. False:
 // the call is not to be made; what t gets instead is done.
-func (k *Kernel) seccompLocked(t *Thread, nr uint64, a [6]uint64) bool {
+func (k *Kernel) seccompLocked(t *Thread, call *uint64, args *[6]uint64) bool {
+	return k.seccompAsk(t, call, args, false)
+}
+
+// seccompAsk: told says that the tracer has seen the call already.
+func (k *Kernel) seccompAsk(t *Thread, call *uint64, args *[6]uint64, told bool) bool {
+	nr, a := *call, *args
 	if t.scStrict {
 		switch nr {
 		case nrRead, nrWrite, nrExit, nrRtSigreturn:
@@ -286,8 +292,23 @@ func (k *Kernel) seccompLocked(t *Thread, nr uint64, a [6]uint64) bool {
 	case retTrap:
 		rollback(&t.regs)
 		k.forceInfoLocked(t, sigSYS, sigInfo{code: sysSeccomp, sys: &sigSys{int(data), uint32(nr)}}, t.regs.PC, "seccomp")
-	case retTrace: // nobody traces here
-		t.regs.SetResult(^uint64(ENOSYS - 1))
+	case retTrace:
+		if told && t.pt.tr != nil {
+			return true
+		}
+		t.pt.nr, t.pt.scData, t.pt.at = nr, data, 3
+		back := callMark(t, true)
+		stopped := k.eventStop(t, evSeccomp, uint64(data))
+		back()
+		t.pt.at = 0
+		if !stopped { // nobody traces it
+			t.regs.SetResult(^uint64(ENOSYS - 1))
+			return false
+		}
+		if t.exit || t.p.exiting || (t.pending|t.p.pending)&bit(sigKILL) != 0 || !t.pt.changed(t, call, args) {
+			return false
+		}
+		return k.seccompAsk(t, call, args, true) // it may be another call now
 	case retNotify:
 		return k.seccompNotify(t, by, b)
 	case retKillThread:
@@ -312,7 +333,7 @@ func (k *Kernel) seccompDie(t *Thread, sig int, all bool) {
 		k.terminateLocked(t.p, sig, "seccomp")
 		return
 	}
-	t.exit = true
+	t.exit, t.endWS = true, int32(sig)
 }
 
 // ---------------------------------------------------------------------------

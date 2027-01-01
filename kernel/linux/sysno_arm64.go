@@ -2,6 +2,7 @@ package linux
 
 // Linux/arm64 syscall numbers (asm-generic/unistd.h).
 const (
+	nrPtrace, nrProcessVMReadv, nrProcessVMWritev                                                 = 117, 270, 271
 	nrExecveat, nrNameToHandleAt, nrOpenByHandleAt                                                = 281, 264, 265
 	nrIoprioSet, nrIoprioGet                                                                      = 30, 31
 	nrKcmp                                                                                        = 272

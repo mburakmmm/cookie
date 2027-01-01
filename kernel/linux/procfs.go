@@ -1151,6 +1151,9 @@ func (k *Kernel) pidFiles(ns *pidNS, o *Process, t *Thread) map[string]*inode {
 		m.setOnce = true
 		files[n] = m
 	}
+	mem := k.fs.newInode(sIFREG|0600, ouid, ogid)
+	mem.synth, mem.procMem = true, &procMem{p: o}
+	files["mem"] = mem
 	sg := k.dynFile(func(k *Kernel, p *Process) string {
 		return map[bool]string{false: "allow\n", true: "deny\n"}[o.cred.ns != nil && o.cred.ns.noSetgroups]
 	}, 0644)
@@ -1376,7 +1379,9 @@ func procState(o *Process, t *Thread) string {
 	switch {
 	case o.zombie || t == nil:
 		return "Z"
-	case o.stopped:
+	case t.pt.stop:
+		return "t"
+	case o.stopped && t.pt.tr == nil:
 		return "T"
 	}
 	return t.state()
@@ -1442,7 +1447,11 @@ func procPidStatus(k *Kernel, ns *pidNS, uns *userNS, o *Process, one *Thread) s
 		vsz += uint64(v.end - v.start)
 	}
 	c = c.explicit()
-	state := map[string]string{"R": "R (running)", "S": "S (sleeping)", "Z": "Z (zombie)", "T": "T (stopped)"}[procState(o, one)]
+	tracer := 0
+	if one != nil && one.pt.tr != nil {
+		tracer = ns.local(one.pt.tr.p.pid)
+	}
+	state := map[string]string{"R": "R (running)", "S": "S (sleeping)", "Z": "Z (zombie)", "T": "T (stopped)", "t": "t (tracing stop)"}[procState(o, one)]
 	u := func(id uint32) uint32 { return uns.show(id, false) }
 	g := func(id uint32) uint32 { return uns.show(id, true) }
 	groups := ""
@@ -1452,12 +1461,12 @@ func procPidStatus(k *Kernel, ns *pidNS, uns *userNS, o *Process, one *Thread) s
 		}
 		groups += strconv.Itoa(int(g(id)))
 	}
-	return fmt.Sprintf("Name:\t%s\nUmask:\t%04o\nState:\t%s\nTgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t0\n"+
+	return fmt.Sprintf("Name:\t%s\nUmask:\t%04o\nState:\t%s\nTgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t%d\n"+
 		"Uid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nFDSize:\t%d\nGroups:\t%s\nNStgid:%s\nNSpid:%s\nNSpgid:%s\nNSsid:%s\n"+
 		"VmSize:\t%8d kB\nVmLck:\t%8d kB\nVmRSS:\t%8d kB\nVmSwap:\t%8d kB\nThreads:\t%d\nSigPnd:\t%016x\nShdPnd:\t%016x\nSigBlk:\t%016x\nSigIgn:\t%016x\nSigCgt:\t%016x\n"+
 		"CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\nNoNewPrivs:\t%d\nSeccomp:\t%d\nSeccomp_filters:\t%d\n"+
 		"Cpus_allowed:\t%x\nCpus_allowed_list:\t%s\n",
-		name, o.umask, state, ns.local(o.pid), ns.local(pid), ns.local(o.ppid),
+		name, o.umask, state, ns.local(o.pid), ns.local(pid), ns.local(o.ppid), tracer,
 		u(c.UID), u(c.EUID), u(c.SUID), u(c.FSUID), g(c.GID), g(c.EGID), g(c.SGID), g(c.FSGID), 64, groups,
 		o.nsPids(ns, o.pid), o.nsPids(ns, pid), o.nsPids(ns, o.pgid), o.nsPids(ns, o.sid),
 		vsz/1024, o.mm.lockedKB(), o.mm.pagesMapped.Load()*4, o.mm.swap.out*4, max(1, len(o.threads)), pend, o.pending, blk, sigIgn, sigCgt,

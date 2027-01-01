@@ -512,6 +512,9 @@ func (k *Kernel) readInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64
 	if !ino.isReg() {
 		return -EINVAL
 	}
+	if ino.procMem != nil {
+		return k.procMemIO(t, ino.procMem, off, buf, n, false)
+	}
 	if ino.mq != nil {
 		ino.data = []byte(ino.mq.text(t))
 	}
@@ -539,6 +542,9 @@ func (k *Kernel) readInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64
 func (k *Kernel) writeInodeLocked(t *Thread, ino *inode, off int64, buf, n uint64) int64 {
 	if !ino.isReg() {
 		return -EINVAL
+	}
+	if ino.procMem != nil {
+		return k.procMemIO(t, ino.procMem, off, buf, n, true)
 	}
 	if ino.set != nil { // sysctl, efivarfs: each write is parsed as a whole value
 		if ino.efv != nil && n > 4+efiVarMaxData {

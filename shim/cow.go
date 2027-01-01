@@ -83,6 +83,18 @@ func userPTE(pa uintptr, prot int) uint64 {
 	return uint64(pa) | protPTE(prot)
 }
 
+// writeProt is what the process of the page d may do with it, if that is to
+// write at least. Memory may be writable and executable (ADR-0012): that has
+// to outlive a fork and the copy after it.
+//
+//go:nosplit
+func writeProt(d uint64) int {
+	if arch.PTEUserExec(d) {
+		return ProtRead | ProtWrite | ProtExec
+	}
+	return ProtRead | ProtWrite
+}
+
 // protPTE is what prot allows a process, as descriptor bits.
 //
 //go:nosplit
@@ -115,7 +127,7 @@ func breakCOW(id int, va uintptr) int {
 	pa := uintptr(*slot & arch.PTEAddrMask)
 	ref := frameRef(pa)
 	if *ref == 0 { // the others are gone
-		*slot = userPTE(pa, ProtRead|ProtWrite)
+		*slot = userPTE(pa, writeProt(*slot))
 		arch.PTEStoreBarrier()
 		relaxedMMVA(id, va)
 		cowReuses++
@@ -133,9 +145,16 @@ func breakCOW(id int, va uintptr) int {
 	}
 	chargeFrame(npa, mmAt(id).grp)
 	arch.CopyPage(p2v(npa), p2v(pa)) // nobody can write to pa
+	prot := writeProt(*slot)
 	replacePTE(slot, id, va)
-	*slot = userPTE(npa, ProtRead|ProtWrite)
+	if prot&ProtExec != 0 {
+		arch.CleanCode(uint64(p2v(npa)), arch.PageSize)
+	}
+	*slot = userPTE(npa, prot)
 	arch.PTEStoreBarrier()
+	if prot&ProtExec != 0 {
+		arch.SyncCode()
+	}
 	atomic.StoreUint32(ref, *ref-1)
 	cowCopies++
 	return cowDone
@@ -216,7 +235,7 @@ func forkTable(to, from uintptr) (n uint64, lost bool) {
 			ref := frameRef(pa)
 			atomic.StoreUint32(ref, *ref+1)
 			if arch.PTEUserWritable(d) {
-				d = userPTE(pa, ProtRead|ProtWrite) // read-only, pteCOW
+				d = userPTE(pa, writeProt(d)) // read-only, pteCOW
 				*slot = d
 				lost = true
 			}

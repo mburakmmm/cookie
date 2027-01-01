@@ -507,6 +507,15 @@ TEXT ·EnableEL0Access(SB),NOSPLIT|NOFRAME,$0-0
 	ORR	$(1<<14), R0, R0
 	ORR	$(1<<26), R0, R0
 	MSR	R0, SCTLR_EL1
+	MSR	ZR, OSLAR_EL1	// debug exceptions may come (SetMDSCR)
+	MSR	ZR, MDSCR_EL1
+	ISB	$15
+	RET
+
+// func SetMDSCR(v uint64)  -- bit 0: PSTATE.SS at EL0 counts (software step).
+TEXT ·SetMDSCR(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	v+0(FP), R0
+	MSR	R0, MDSCR_EL1
 	ISB	$15
 	RET
 

@@ -59,6 +59,7 @@ type thread struct {
 	upAt   uint64 // CNTVCT at the upcall / at Resume (latency counters)
 	upGot  bool
 	kick   bool // trap to the kernel before running EL0 code again
+	step   bool // a debugger wants a trap after each instruction (SetStep)
 
 	grp     int    // its group (group.go)
 	allowed uint64 // CPUs it may run on (0: all), SetTaskSched

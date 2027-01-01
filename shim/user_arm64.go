@@ -47,6 +47,39 @@ func copyFaultFixup(ctx uintptr) bool {
 	return true
 }
 
+const spsrSS = 1 << 21 // software step: the instruction is yet to be executed
+
+var stepOn [maxCPUs]bool // MDSCR_EL1.SS
+
+// stepMode prepares this CPU for what it resumes: in a task that steps, the
+// instruction after the next one traps.
+//
+//go:nosplit
+func stepMode(t *thread) {
+	if on := &stepOn[cpuIndex()&(maxCPUs-1)]; t.user && t.step != *on {
+		*on = t.step
+		v := uint64(0)
+		if t.step {
+			v = 1
+		}
+		arch.SetMDSCR(v)
+	}
+}
+
+//go:nosplit
+func setStep(t *thread, on bool) {
+	ctx := uintptr(unsafe.Pointer(t))
+	f := ctxField(ctx, ctxFlags) &^ spsrSS
+	if on {
+		f |= spsrSS
+	}
+	t.step = on
+	ctxSetField(ctx, ctxFlags, f)
+}
+
+// Stepped: one instruction was executed (SetStep).
+func (r *UserRegs) Stepped() bool { return r.ESR>>26&0x3f == 0x32 }
+
 // userInit runs on each CPU once the MMU is up: PAN when available.
 //
 //go:nosplit
@@ -55,6 +88,7 @@ func userInit(boot bool) {
 		copyFromPC, copyToPC, copyFromBytesPC, copyToBytesPC, copyFaultPC = arch.CopyUserPCs()
 	}
 	arch.EnableEL0Access()
+	stepOn[cpuIndex()&(maxCPUs-1)] = false
 	if (arch.ReadIDAA64MMFR1()>>20)&0xf != 0 {
 		arch.EnablePAN()
 		if boot {
@@ -72,7 +106,9 @@ func putRegs(t *thread, r *UserRegs) {
 	}
 	ctxSetField(ctx, ctxSP, r.SP)
 	ctxSetField(ctx, ctxPC, r.PC)
-	ctxSetField(ctx, ctxFlags, r.PSTATE&pstateUserMask|userSPSR) // only NZCV: EL0t, unmasked
+	// Only NZCV: EL0t, unmasked. Whether the instruction at hand still is to
+	// be executed in a step is not for the kernel's copy to say.
+	ctxSetField(ctx, ctxFlags, r.PSTATE&pstateUserMask|userSPSR|ctxField(ctx, ctxFlags)&spsrSS)
 	ctxSetField(ctx, ctxTLS, r.TPIDR)
 	ctxSetField(ctx, ctxFPSR, r.FPSR)
 	ctxSetField(ctx, ctxFPCR, r.FPCR)
@@ -116,6 +152,12 @@ func (r *UserRegs) SetResult(v uint64) { r.X[0] = v }
 
 // Restart has the system call executed again. (Its result was not set.)
 func (r *UserRegs) Restart() { r.PC -= 4 }
+
+// Result is what SetResult set.
+func (r *UserRegs) Result() uint64 { return r.X[0] }
+
+// Again is Restart after a result was set: arg is the first argument.
+func (r *UserRegs) Again(arg uint64) { r.X[0] = arg; r.PC -= 4 }
 
 func (r *UserRegs) SetTLS(v uint64) { r.TPIDR = v }
 

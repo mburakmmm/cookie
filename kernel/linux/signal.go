@@ -27,7 +27,7 @@ const (
 	busAdraln, busObjerr                                      = 1, 3
 	busAdrerr                                                 = 2
 	illIllopc, illPrvopc                                      = 1, 5
-	trapBrkpt                                                 = 1
+	trapBrkpt, trapTrace                                      = 1, 2
 
 	unblockable = 1<<(sigKILL-1) | 1<<(sigSTOP-1)
 	kernelOnly  = unblockable
@@ -39,10 +39,11 @@ type sigInfo struct {
 	pid    int
 	uid    uint32
 	status int
-	val    uint64  // si_value (sigqueue, timers)
-	tm     *ptimer // the timer it comes from
-	sys    *sigSys // SIGSYS of seccomp
-	said   bool    // pid and uid are what the sender wrote
+	val    uint64     // si_value (sigqueue, timers)
+	tm     *ptimer    // the timer it comes from
+	sys    *sigSys    // SIGSYS of seccomp
+	said   bool       // pid and uid are what the sender wrote
+	raw    *[128]byte // all of it, as a tracer wrote it
 }
 
 // sigSys is what SIGSYS says besides the address.
@@ -99,6 +100,10 @@ func (p *Process) ignoredLocked(sig int, mask uint64, above bool) bool {
 // sendProcessSignalLocked generates a process-directed signal.
 func (k *Kernel) sendProcessSignalLocked(p *Process, sig int, info sigInfo) int64 {
 	if p.exiting || p.zombie {
+		if sig == sigKILL && len(k.traced) > 0 { // one that stopped on its way out
+			p.pending |= bit(sig)
+			k.waitq.Broadcast()
+		}
 		return 0
 	}
 	above := info.forTarget(p)
@@ -120,7 +125,7 @@ func (k *Kernel) sendProcessSignalLocked(p *Process, sig int, info sigInfo) int6
 			leader = t
 		}
 	}
-	if leader == nil || p.ignoredLocked(sig, leader.mask, above) {
+	if leader == nil || leader.pt.tr == nil && p.ignoredLocked(sig, leader.mask, above) {
 		return 0
 	}
 	if sig >= sigRTMIN {
@@ -168,7 +173,7 @@ func (k *Kernel) sendThreadSignalLocked(t *Thread, sig int, info sigInfo) int64 
 	if sig == sigKILL && p.cg != nil {
 		defer k.changedLocked() // (it ends being frozen: iceLocked)
 	}
-	if p.ignoredLocked(sig, t.mask, above) {
+	if t.pt.tr == nil && p.ignoredLocked(sig, t.mask, above) {
 		return 0
 	}
 	if sig >= sigRTMIN {
@@ -213,12 +218,30 @@ func (k *Kernel) forceInfoLocked(t *Thread, sig int, info sigInfo, addr uint64, 
 		a.handler = sigDFL
 		t.mask &^= bit(sig)
 	}
+	if t.pt.tr != nil {
+		switch n := k.signalStop(t, sig, &info, addr, true); {
+		case n == 0 || t.exit || t.p.exiting:
+			return
+		case n != sig:
+			k.sendThreadSignalLocked(t, n, info)
+			return
+		}
+		a = &t.p.sig.act[sig]
+	}
 	if a.handler == sigDFL {
 		k.terminateLocked(t.p, sig, why)
 		return
 	}
 	if !k.setupFrameLocked(t, sig, info, addr, true) {
 		k.terminateLocked(t.p, sigSEGV, "signal frame could not be written")
+	}
+	k.stepHandler(t)
+}
+
+// stepHandler: a step into a handler stops before its first instruction.
+func (k *Kernel) stepHandler(t *Thread) {
+	if t.pt.tr != nil && t.pt.step && !t.p.exiting {
+		k.traceStop(t, sigTRAP, 0, (&sigInfo{code: sigTRAP, pid: t.p.pidNS.local(t.tid), uid: t.cred.UID}).full(sigTRAP, 0, false))
 	}
 }
 
@@ -252,6 +275,14 @@ func (k *Kernel) deliverSignalsLocked(t *Thread) {
 		} else {
 			info = k.dequeueLocked(&p.pending, &p.rtq, &p.info, sig)
 		}
+		if t.pt.tr != nil && sig != sigKILL {
+			if sig = k.signalStop(t, sig, &info, 0, false); sig == 0 || t.exit {
+				if t.exit {
+					return
+				}
+				continue
+			}
+		}
 		a := p.sig.act[sig]
 		switch {
 		case sig == sigKILL:
@@ -261,16 +292,23 @@ func (k *Kernel) deliverSignalsLocked(t *Thread) {
 			continue
 		case a.handler == sigDFL:
 			switch {
-			case sigDefaultIgnore(sig):
+			case sigDefaultIgnore(sig), p.isInit() && sig != sigSTOP:
 				continue
 			case sigStop(sig):
-				p.stopped, p.stopSig = true, sig
-				if p.parent != nil {
+				p.stopped, p.stopSig, p.lastStop, p.contRep = true, sig, sig, false
+				p.stopGen++
+				for _, o := range p.threads { // (all of them stop)
+					if o != t {
+						k.notifyLocked(o)
+					}
+				}
+				if p.parent != nil && !p.leaderTracedBy(p.parent) {
 					k.sendProcessSignalLocked(p.parent, sigCHLD, sigInfo{code: cldStopped, pid: p.pid, uid: p.cred.UID, status: sig})
 				}
 				k.changedLocked()
-				for !p.exiting && p.stopped {
-					k.waitq.Wait()
+				k.pauseLocked(t)
+				if t.exit {
+					return
 				}
 				continue
 			default:
@@ -281,6 +319,7 @@ func (k *Kernel) deliverSignalsLocked(t *Thread) {
 		if !k.setupFrameLocked(t, sig, info, 0, false) {
 			k.terminateLocked(p, sigSEGV, "signal frame could not be written")
 		}
+		k.stepHandler(t)
 		return
 	}
 }
@@ -320,6 +359,7 @@ func (t *Thread) onAltStack(sp uint64) bool {
 func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64, fault bool) bool {
 	r := &t.regs
 	a := &t.p.sig.act[sig]
+	t.redo.handled(t, a.flags)
 	sp := r.SP
 	onAlt := t.onAltStack(sp)
 	switched := false
@@ -332,19 +372,7 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 		return false
 	}
 	b := make([]byte, end-frame)
-	si := b[sfInfo:]
-	if fault {
-		put32(si[0:], uint32(sig))
-		put32(si[8:], uint32(int32(info.code)))
-		put64(si[16:], addr) // si_addr
-		if s := info.sys; s != nil {
-			put32(si[4:], uint32(s.errno))
-			put32(si[24:], s.nr)
-			put32(si[28:], auditArch)
-		}
-	} else {
-		info.encode(si, sig)
-	}
+	copy(b[sfInfo:], info.full(sig, addr, fault)[:])
 	uc := b[sfUC:]
 	put64(uc[ucStack:], t.alt.sp)
 	f := uint32(0)
@@ -378,6 +406,24 @@ func (k *Kernel) setupFrameLocked(t *Thread, sig int, info sigInfo, addr uint64,
 		t.alt = altStack{flags: ssDisable}
 	}
 	return true
+}
+
+// full is the whole struct siginfo.
+func (i *sigInfo) full(sig int, addr uint64, fault bool) *[128]byte {
+	si := new([128]byte)
+	if !fault || i.raw != nil {
+		i.encode(si[:], sig)
+		return si
+	}
+	put32(si[0:], uint32(sig))
+	put32(si[8:], uint32(int32(i.code)))
+	put64(si[16:], addr) // si_addr
+	if s := i.sys; s != nil {
+		put32(si[4:], uint32(s.errno))
+		put32(si[24:], s.nr)
+		put32(si[28:], auditArch)
+	}
+	return si
 }
 
 // sysRtSigreturn restores the context saved by setupFrameLocked.
@@ -602,6 +648,9 @@ func (k *Kernel) sysTgkill(t *Thread, tgid, tid, sig int) int64 {
 
 // fault turns a user mode exception into demand paging or a signal.
 func (k *Kernel) fault(t *Thread) {
+	if t.regs.Stepped() && t.pt.armed && !t.pt.step {
+		return // whoever wanted it has gone
+	}
 	addr, write, exec, present, ok := t.regs.PageFault()
 	switch {
 	case !ok:
