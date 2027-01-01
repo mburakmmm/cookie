@@ -282,7 +282,11 @@ var children = map[string]func(a []string) string{
 		s := swapped()
 		l := field("/proc/self/status", "VmLck:") >= 32*1024
 		syscall.Munlockall()
-		push()
+		for range 6 { // (which pages go first is the kernel's own affair: Linux does not take these in every round)
+			if push(); swapped() {
+				break
+			}
+		}
 		return fmt.Sprint(no(e), " locked ", l, " in swap ", s, ", after munlockall ", swapped(), ", wrong ", wrong(m, 7))
 	},
 	// many threads that change their own parts of the same pages
