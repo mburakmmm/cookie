@@ -295,7 +295,7 @@ Cookie ID ile kaydedilen cihazlar arasında uçtan uca şifreli ağ. `copkg` ile
 
 - `cookie deploy`, `logs`, `shell`, `debug --device`. Cihazda varsayılan olarak kapalıdır; açılınca görünür, sınırlı ve kayıtlıdır.
 - **Exit:** SDK ile derlenen uygulama başka bir bilgisayardan cihaza kurulur ve günlüğü okunur; kapalıyken her erişim reddedilir.
-- **Durum (2026-12-30):** yazıldı; Mac'teki araçlar QEMU'daki Cookie'ye uygulama kurdu, çalıştırdı, günlüğünü okudu. Kanıt aynı raporda. `ptrace` olmadığından adım adım hata ayıklama yoktur.
+- **Durum (2026-12-30):** yazıldı; Mac'teki araçlar QEMU'daki Cookie'ye uygulama kurdu, çalıştırdı, günlüğünü okudu. Kanıt aynı raporda. Adım adım hata ayıklama M20.1'de eklendi (`ptrace`, Delve).
 
 ## M18 — Gerçek donanım B (proje sahibi kararı, 2026-12-27)
 
@@ -330,6 +330,15 @@ advanced namespaces/cgroups, seccomp, OCI containers, io_uring, Linux graphics c
 - **Karar (proje sahibi, 2026-12-31): video ve ses biçimleri Fedora'daki gibi.** AV1, VP9 ve Opus doğrudan dağıtılır. H.264 için Cisco'nun derlediği OpenH264, kullanıcının onayıyla Cisco'nun sunucusundan iner; biz dağıtmayız ve kendimiz derlemeyiz. AAC'nin yalnız AAC-LC türü eklenir. H.265 yoktur. Eklemeden önce güncel koşullar resmi kaynaklardan doğrulanır.
 - Flathub'ı mağazada sunmak ayrı karardır. Grafik hızlandırma olmadan ağır 3B uygulamalar hedef değildir.
 - **Exit:** 10–20 başvuru uygulaması iki mimaride kurulur, işlevleri sınanır, güncellenir ve geri alınır; izin verilmeyen erişim gerçekten engellenir; bozuk ya da lisansı değişmiş paket stable'a ulaşmaz.
+
+## M20.1 — Büyük uygulamalar (proje sahibi kararı, 2026-12-31)
+
+Sıra: LibreOffice, GIMP, Firefox; Chromium ve Blender; video ve ses biçimleri; kamera, ekran paylaşımı, yazdırma ve uyanık tutma izinleri; X11 uygulamaları (Xwayland, [ADR-0013](docs/adr/0013-xwayland.md)); küçük açıklar ve `ptrace`. Flathub uygulamaları yalnız test girdisidir. Kanıt, sınırlar ve uygulama tablosu: [docs/m20.1/REPORT.md](docs/m20.1/REPORT.md).
+
+- Sonraya kalan: ekran okuyucu arayüzü (AT-SPI), UPower, GlobalShortcuts/PowerProfileMonitor/Secret portalları, yazıcı sürücüsü, WebGL ve 3B (grafik sürücüsü kararına bağlı), `rseq` ve `mincore`.
+- Sonraya kalan: çekirdekte bir olayda yalnız ilgili bekleyeni uyandırmak (ölçüm raporda).
+- **Exit:** Her uygulama iki mimaride açılır ve asıl işini yapar; yapamadığı yazılır. Güvenlik kutusu kapatılarak geçen deneme sayılmaz.
+- **Durum (2027-01-01):** sekiz madde bitti, yalnız QEMU'da sınandı. LibreOffice, GIMP ve Firefox iki mimaride, Chromium iki mimaride güvenlik kutusu açık çalışır. Blender (yalnız x86-64) pencere açar ama içi 48 saniyede çizilmedi; penceresiz çalışır. `cookie-desktop`'ın bir kez görülen SIGTRAP çökmesinin nedeni bulunmadı. 0.1.15 hazırdır; imza ve yayın proje sahibini bekliyor.
 
 ## Her milestone için kanıt şablonu
 

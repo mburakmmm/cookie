@@ -1,0 +1,117 @@
+# M20.1 — Büyük uygulamalar
+
+Proje sahibinin sekiz maddelik listesi (2026-12-31). Uygulamalar Flathub'dan değiştirilmeden alındı, yalnız test girdisidir; depoda ve sürümde yer almazlar. Aksi yazılmadıkça her şey yalnız QEMU'da denendi.
+
+## Uygulamalar ne yapabiliyor
+
+| Uygulama | ARM64 | x86-64 | Yapabildiği | Yapamadığı |
+|---|---|---|---|---|
+| LibreOffice | 12/12 | 12/12 | Belge yazar, kaydeder, kapatıp yeniden açar, panoya kopyalar, PDF verir; Calc hesap yapar | Impress, Draw ve makrolar denenmedi |
+| GIMP | 11/11 | geçti (11 adım); X11 yüzü 13/13 | Resim açar, boyar, renkleri çevirir, katmanlı kaydeder, dışa aktarır; Dosyalar kendi türünü onunla açar | İlk açılış eklentileri taradığı için öykünmede 10–15 dakika sürer; tarayıcı ve yazıcı denenmedi |
+| Firefox | geçti (Chromium ile birlikte 20/20) | 21/21 | Sayfa gezer, form doldurur, ses ve video çalar | WebGL yok |
+| Chromium | geçti | 20/20 | Aynısı; güvenlik kutusu açık (`chrome://sandbox` denetlendi) | WebGL yok |
+| Blender | Flathub'da ARM64 sürümü yok | penceresi açıldı, 48 saniyede içi çizilmedi | Penceresiz (`-b`) çalışır: betikle sahne kurar, `.blend` dosyası kaydeder | Arayüzü kullanılamadı: pencere başlığıyla geldi, 48 saniye sonra içi hâlâ düz griydi; daha uzun beklenmedi. 3B için grafik sürücüsü yok |
+
+## 1–2. Nasıl denendi
+
+`cookie-os/tests/kernel/bigapps.py`, klavye ve fareyle, uygulamayı menüden açarak. Paketler Flathub'ın kendi dosyalarıdır; içlerinde hiçbir şey değiştirilmedi. ARM64 bu Mac'in işlemcisinde (HVF), x86-64 öykünmeyle (TCG) koşar; gerçek bir x86-64 işlemcide denenmedi.
+
+Sınamaya özgü olup kullanıcının göreceğinden ayrılan üç şey:
+
+- **Firefox'un kullanım koşulları penceresi.** Kabul edilmedi. Mozilla'nın sınamalar için koyduğu ayarla (`termsofuse.bypassNotification`) yalnız deneme profilinde atlandı.
+- **x86-64'te Firefox'un ekran hızı** deneme profilinde düşürüldü; nedeni en altta.
+- **Öykünmede ses** yalnız "duyuluyor mu" diye bakılır. Temiz çaldığını ARM64 koşusu gösterir.
+
+x86-64'teki Firefox koşularında "sayfanın sakladığı veri kayboluyor" gibi görünen sonuç sınamanın hatasıydı: Firefox yeni sekme sayfasındaki küçük resim için sayfayı arka planda bir kez daha yüklüyor, sınama onun cevabını kendi yüklemesininki sanıyordu. Veri diskte ve yeniden açılışta yerindeydi.
+
+**GIMP'in x86-64'te çökmesi bir çekirdek hatasıydı, düzeltildi.** GIMP çalışırken derlediği kodu yazılabilir ve çalıştırılabilir bellekte tutar. Süreç `fork` yapınca çekirdek bu sayfaları yazınca-kopyala yapıyor, o sırada çalıştırma iznini düşürüyordu; eklentilerini tek tek başlatan GIMP bir sonraki çağrıda çöküyordu. Hata bu sürümde gelen izinle birlikte doğmuştu, yayımlanmış bir sürümde yoktur. `tests/m11/swap/rwx.go` içindeki yeni adım eski çekirdeği çökertir, düzeltilmişi iki mimaride Linux 6.12 ile aynı sonucu verir.
+
+**Dosyalar'dan ikinci kez açılan uygulama ilkini düşürüyordu, düzeltildi.** GIMP çalışırken Dosyalar'dan resim açılınca ikinci bir GIMP süreci başlar, dosyayı ilkine verip biter. `cookie-flatpak` o anda ilkinin de haklarını siliyordu; ilki kendi korumalı alt süreçlerini (GIMP'te resim yükleyicisi) artık başlatamıyor ve çöküyordu. Haklar artık her süreç için ayrı tutulur. Çökme bir kez, x86-64 X11 koşusunda görüldü; son koşuda ilk süreç ikinciden önce bittiği için aynı sıra oluşmadı. Hatayı gösteren ayrı sınamadır: `tests/kernel/flatpak.py` içindeki yeni adım eski kodda `LimitsExceeded` ile düşer, yenisinde geçer (48/48).
+
+**İndirme miktarı.** Flathub gerçek indirme boyutunu kaydetmedi. Kurulu boyutlardan çıkan tahmin toplam 8–9 GB'tır; izin verilen 8 GB sınırı aşılmış olabilir. Blender bu yüzden ikinci kez indirilip daha uzun izlenmedi.
+
+## 3. Video ve ses biçimleri
+
+Koşullar 2026-12-31'de resmi kaynaklardan doğrulandı: OpenH264 ikili dosya lisansı (openh264.org) ve AAC havuzunun güncel lisans sayfası (AAC-LC hâlâ listededir).
+
+| Biçim | Nasıl | Kanıt |
+|---|---|---|
+| AV1 | `cookie-decode` paketi (dav1d, kaynaktan derlenir) | Her kare FFmpeg'in çözdüğüyle bayt bayt aynı |
+| VP9, VP8, Opus, Vorbis, FLAC | Kendi Go çözücülerimiz | Aynı ölçüt |
+| AAC-LC | Kendi Go çözücümüz; HE-AAC çalınmaz, nedeni söylenir | 17 dosyada FFmpeg ile aynı ses |
+| H.264 | Cisco'nun derlediği OpenH264: kullanıcı onay verince Cisco'nun sunucusundan iner, SHA-256'sı denetlenir. Biz dağıtmayız, derlemeyiz | Onay yokken inmez, bozuk dosya reddedilir; Cisco'nun deneme akışları |
+| H.265 | Yok; oynatıcı bunu söyler | — |
+
+- Çözücü ayrı, yetkisiz bir süreçtir (seccomp; dosya ve ağ yok). Bozuk film yalnız onu düşürür.
+- **Açık risk:** AAC-LC'nin patent durumu için hukukçuya sorulmadı.
+
+## 4. Kamera, ekran paylaşımı, yazdırma, uyanık tutma
+
+Denemede GNOME 51 çalışma ortamının değiştirilmemiş PipeWire kitaplığı ve GStreamer'ı kullanıldı. İki stilde, Türkçe ve İngilizce.
+
+| İş | Sonuç |
+|---|---|
+| Kamera | Sorulur; hayır denince görüntü yoktur, evet denince doğru renkler gelir, kullanıcıya söylenir, izin Ayarlar'dadır. Yapay kameralı deneme çekirdeğiyle |
+| Ekran paylaşımı | Her seferinde sorulur: bütün ekran ya da bir pencere. Gelen görüntü ekranla aynı; boyutu değişen pencere izlenir; kırmızı işaretten durdurulunca uygulama bunu öğrenir |
+| Yazdırma | PDF dosyasına. PDF olmayan içerik yazılmaz, yarım dosya kalmaz |
+| Uyanık tutma | Uyku ve ekran kilidi; istek kapanınca biter |
+
+**Yolda bulunan hata:** Flatpak uygulamalarının `/tmp`'si 32 MB'lık `/run` içindeydi. Bir uygulama onu doldurunca masaüstünün kendi programları da kapanıyordu. Oturumun artık kendi alanı var (belleğin dörtte biri) ve pencere belleği dosya sistemine bağlı değil.
+
+**Sınırlar:** yazıcı sürücüsü yok; paylaşım seçimi hatırlanmaz (ScreenCast 4); ekran kaydına ses katılmaz; görüntüler bellekte kopyalanır, grafik hızlandırma yoktur. Gerçek kamerayla ve gerçek bir görüntülü görüşmeyle denenmedi.
+
+## 5. X11 uygulamaları (Xwayland)
+
+Neden ve güvenlik sınırı: [ADR-0013](../adr/0013-xwayland.md). Xwayland 26.1.0 kaynaktan derlenir; çalışan her X11 uygulaması kendi sunucusunu alır, pencere yöneticisi masaüstüdür. Flatpak'ın kendi araçlarıyla derlenen iki X11 deneme programıyla sınanan: iki stilde çerçeve ve düğmeleri, boyutlandırma, menüler, klavye (Türkçe ve ABD), fare, iki yönlü pano, birbirini görememe, yanıt vermeyen program, yalan söyleyen X sunucusu. ARM64 75/75, x86-64 75/75.
+
+Gerçek uygulamaların X11 yüzü: Firefox ve Chromium, paketlerinin yalnız izin satırı değiştirilerek (`sockets=x11`) x86-64'te denendi: Firefox 23/23, Chromium 22/22, GIMP 13/13. Sayfa, yazma, sürükle-bırak, dosya alıp verme ve film çalıştı.
+
+**Xwayland'in çökmesi düzeltildi.** İlk tam koşuda bir kez görülmüş ("Segmentation fault at address 0x8"), yinelenememişti; X11 yüzüyle açılan Firefox her seferinde tetikledi. Yeni `ptrace` ile yeri bulundu: masaüstünün verdiği klavye haritasında gösterge (Caps Lock, Num Lock lambası) tanımı yoktu, X sunucusu bu durumda boş bir adrese gidiyor (`Xi/exevents.c`). Haritaya göstergeler eklendi. Sınamaya eklenen adım eski haritayla sunucuyu çökertiyor, yenisiyle geçiyor.
+
+## 6. Küçük açıklar
+
+**Hata ayıklama (`ptrace`).** İzleme, adım adım yürütme, sistem çağrısı durakları, olaylar (fork, vfork, clone, exec, exit, seccomp), SEIZE/INTERRUPT/LISTEN, yazmaç kümeleri, `/proc/PID/mem`. Özel sınama Linux 6.12 ile satır satır karşılaştırılır (`tests/m11/ptrace`): ARM64 181 satır, 0 fark, x86-64 181 satır, 0 fark. Debian'ın `strace` ve `gdb`'si (`tests/m09/disk/cookie/tests/75-debug.sh`): ARM64 135 satır, 0 fark, x86-64 da 0 fark.
+
+**Uzaktan adım adım.** `cookie deploy -debug`, sonra `cookie debug -step AYGIT UYGULAMA`: program kendi kutusunda ilk komutunda bekler, Delve 1.28.0 kutunun dışından bağlanır, geliştiricinin bilgisayarındaki `dlv` ya da düzenleyici Cookie Connect üzerinden konuşur. Kesme noktası, satır satır ilerleme, çağrı yığını, değişkenler, Ctrl-C ile durdurma ve hata ayıklayıcıyı kapatınca programın da bitmesi denendi. Sonuncusu ilk koşularda bozuktu: ayrılırken kuyrukta kalan bir SIGSTOP programı ya da kutusunu durdurulmuş bırakıyordu (`internal/sandbox/hold_linux.go`, `internal/apps/debug_linux.go`). Bağlantı noktası yalnız geliştiricinin kendi bilgisayarında açılır. Aygıtta `delve` paketi yoksa ne kurulacağı söylenir.
+
+**Seste 2 ms'lik boşluk.** Karıştırıcının öne aldığı pay, gecikmeyi ancak boşluk olduktan sonra büyütüyordu; artık önceden büyütüyor. ARM64'te 1 ve 4 işlemciyle, GitHub'daki firmware ile 1 işlemciyle ve x86-64'te M14'ün ses sınaması geçti; karıştırıcı bir koşuda 2 ms geciktiği hâlde duyulan seste boşluk yoktu.
+
+**cookie-desktop'ın SIGTRAP ile çökmesi.** Bir kez görüldü (x86-64, TCG; `runtime.exit`'ten sonraki dolguda). KVM'de 28.800, TCG'de 1.260 başlatmada yinelenmedi. **Nedeni bulunmadı**, düzeltilmiş sayılmaz.
+
+## 7. GitHub testleri
+
+Son çalıştırmada (`fbba834`, tam takım) iki mimari de kırmızıydı. Üç neden:
+
+| Düşen | Neden | Ne yapıldı |
+|---|---|---|
+| ARM64 M08, bellek | **Çekirdek hatası.** Firmware'in kapanırken geri verdiği, çekirdeğin altında kalan bellek hiç kullanılmıyordu | Düzeltildi. Aynı firmware ile (QEMU 9.2.0'ınki) yeniden üretildi: 581 MiB yerine 709 MiB |
+| ARM64 M14, ses (1 CPU) | **Çekirdek hatası.** Çalan sesin içinde 9 ms'lik boşluk; 6. maddedeki karıştırıcı | Düzeltme o çalıştırmadan sonra yazıldı, gönderilmemişti |
+| x86-64 M14, ses | **Sınama ortamı.** Oradaki eski QEMU `-icount` ile "Bad icount read" deyip kapanıyor | O QEMU'da bu seçenek olmadan yeniden başlatılır ve bu yazılır |
+
+Düzeltmelerin GitHub'daki sonucu bu belge yazılırken bilinmiyordu.
+
+## 8. Gate ve 0.1.15
+
+| Mimari | Sonuç |
+|---|---|
+| ARM64 | `23bb875` üzerinde M00–M14 geçti. Son çekirdekle (`0290cd4`) M01, M08 ve M09 yeniden geçti |
+| x86-64 | `1cc482a` üzerinde M00–M07 ve M10 geçti; M08, M09, M11 ve M14 düştü. Son çekirdekle M08 30/30, M09 ve M14 geçti; M11'de 16 parça geçti, `swap` sınaması düzeltilip tek başına geçti |
+
+Yani gate tek seferde baştan sona yeşil koşmadı; düşenler düzeltilip ayrıca koşuldu. M08'deki hata gerçekti (aşağıda). Diğerleri sınamaların yüklü öykünmede tutmayan varsayımlarıydı: izleyicinin 100 ms'de başlaması, olayların geliş sırası, `gdb`'nin sütun genişliği, Linux'un konsol mesajının çıktıya karışması, kilidi açılan sayfanın ilk turda takasa gitmesi. İlk koşuda düşen `cgroup` işlemci payı, PS/2 klavye ve `fuse` (Linux referansı süresinde bitmedi) değişiklik yapılmadan geçti.
+
+**Gate'in yakaladığı çekirdek hatası.** Çekirdeğin yazılır ve çalıştırılır bellek eşlememesi denetimi (ADR-0012), bellek izin tablosu olmayan PC'lerde firmware'in kendi sayfalarını da reddediyordu: UEFI değişkenleri ve onlarla çekirdek güncellemesi çalışmazdı. Düzeltildi (`shim/efirt.go`); yayımlanmış hiçbir sürümde yoktur.
+
+Paketler iki mimaride derlendi (60'ar paket), imzalanmadı ve yayımlanmadı. QEMU'da 0.1.14'ten 0.1.15'e yükseltme, program kurma, geri alma ve çekirdek değişimi: 16/16, iki mimaride. Sunucudaki eski sürüm kodu yeni paketlerin ve tariflerin hepsini okudu.
+
+## Yolda ölçülen ama yapılmayan
+
+Çekirdekte bir boru ya da soket değişince olay bekleyen herkes uyanıp kendine bakar. Firefox açılırken 95 saniyede 94 bin değişiklikte 3 milyon bakışın yalnız 21 bini işe yaradı. Yalnız ilgiliyi uyandıran bir deneme yapıldı: pencere 62 yerine 58 saniyede geldi, çekirdeğin harcadığı süre %11 azaldı (x86-64 TCG, 4 CPU, birer koşu). Kazanç tek koşuda gürültüden ayrılmadığı ve değişiklik her bekleyişi ilgilendirdiği için bu sürüme alınmadı. Firefox'un x86-64'te bazen hiç açılmamasının nedeni bu değildi: pencereden önce saniyede 60 kez çalışan kendi ekran saati, öykünmede bir vuruştan uzun sürüyor ve açılışı aç bırakıyor. Uzantı süreci 40 saniye durdurulunca pencere geldi. x86-64 sınamasının profili bu yüzden Firefox'un kendi ayarıyla (`layout.frame_rate`) daha seyrek vurur; profilsiz ilk açılış ARM64'te denenir. X11 yüzünde her resim iki kez daha kopyalandığı için 8 vuruş da fazla geldi: sayfa 5–8 dakika bekledi, 2 vuruşla 7 saniyede yüklendi. Gerçek x86-64 işlemcide denenmedi.
+
+## Proje sahibini bekleyenler
+
+- 0.1.15'in imzası ve yayını.
+- Acer'da elle denenecekler: kapak, tuşla uyanma, Bluetooth, WPA3, USB bellekler, uygulama izinleri, Flatpak, `su`, Kamera, bekçi, takas, evde IPv6, iki gerçek bilgisayar arasında paylaşılan klasör.
+- Gerçek kamera ile görüntülü görüşme ve gerçek bir yazıcı (şimdilik yalnız PDF'e yazdırılıyor).
+- Firefox ve Chromium'un gerçek bir x86-64 işlemcide denenmesi.
+- Ekran kartı sürücüsü kararı (G1, Mesa): WebGL ve 3B buna bağlı.
+- AAC-LC'nin kalan patent riski; bir hukukçuya sorulmadı.
