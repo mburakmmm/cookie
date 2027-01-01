@@ -106,7 +106,7 @@ Düzeltmelerle koşan çalıştırma (`e56bfc8`, `quick`) ARM64'teki iki çekird
 
 Değişikliklerden sonra M08 ve M14 burada iki mimaride de geçti (ARM64 29/29 ve 2/2, x86-64 30/30 ve 24/24).
 
-Bu düzeltmelerin GitHub sonucu: bekleniyor.
+**Bu düzeltmelerin GitHub sonucu (`f661c61`, `quick`): iki mimari de yeşil.** M08 ARM64 29/29, x86-64 30/30; M14 2/2 ve 9/9. M09, M10 ve M11 bu katmanda orada koşmaz (atlanmış sayılır); onların kanıtı yerel gate'tir.
 
 ## 8. Gate ve 0.1.15
 
