@@ -28,7 +28,7 @@ x86-64'teki Firefox koşularında "sayfanın sakladığı veri kayboluyor" gibi 
 
 **Dosyalar'dan ikinci kez açılan uygulama ilkini düşürüyordu, düzeltildi.** GIMP çalışırken Dosyalar'dan resim açılınca ikinci bir GIMP süreci başlar, dosyayı ilkine verip biter. `cookie-flatpak` o anda ilkinin de haklarını siliyordu; ilki kendi korumalı alt süreçlerini (GIMP'te resim yükleyicisi) artık başlatamıyor ve çöküyordu. Haklar artık her süreç için ayrı tutulur. Çökme bir kez, x86-64 X11 koşusunda görüldü; son koşuda ilk süreç ikinciden önce bittiği için aynı sıra oluşmadı. Hatayı gösteren ayrı sınamadır: `tests/kernel/flatpak.py` içindeki yeni adım eski kodda `LimitsExceeded` ile düşer, yenisinde geçer (48/48).
 
-**İndirme miktarı.** Flathub gerçek indirme boyutunu kaydetmedi. Kurulu boyutlardan çıkan tahmin toplam 8–9 GB'tır; izin verilen 8 GB sınırı aşılmış olabilir. Blender bu yüzden ikinci kez indirilip daha uzun izlenmedi.
+**İndirme miktarı: izin verilen 8 GB büyük olasılıkla aşıldı.** Gerçek bayt sayısı kaydedilmedi; bu, yapılması gerekirken yapılmamış bir ölçümdür. Dokuz tam kurulum Flathub'ın bildirdiği indirme boyutlarıyla 7,4–8,9 GB eder (aralık, iki grafik eklentisinin ortak dosyalarının bir mi iki kez mi indiğinin bilinmemesindendir). Yarıda kesilen ya da yinelenen üç kurulum en çok 2,6 GB ekler; Flathub dışındaki kaynak ve derleme paketleri bu sayıların dışındadır. GIMP x86-64'te iki kez, GNOME çalışma ortamı ayrıca iki kez indirildi; imajlar silinmeseydi bu gerekmezdi. Fark edilince indirme durduruldu, Blender bu yüzden 48 saniyeden uzun izlenmedi.
 
 ## 3. Video ve ses biçimleri
 
@@ -92,12 +92,14 @@ Düzeltmelerin GitHub'daki sonucu bu belge yazılırken bilinmiyordu.
 
 ## 8. Gate ve 0.1.15
 
-| Mimari | Sonuç |
-|---|---|
-| ARM64 | `23bb875` üzerinde M00–M14 geçti. Son çekirdekle (`0290cd4`) M01, M08 ve M09 yeniden geçti |
-| x86-64 | `1cc482a` üzerinde M00–M07 ve M10 geçti; M08, M09, M11 ve M14 düştü. Son çekirdekle M08 30/30, M09 ve M14 geçti; M11'de 16 parça geçti, `swap` sınaması düzeltilip tek başına geçti |
+| Mimari | Kaynak | Sonuç |
+|---|---|---|
+| ARM64 | `a7ed92e` | M00–M11 ve M14, 13 takımın 13'ü tek koşuda geçti (317 s) |
+| x86-64 | `e56bfc8` | M00–M11 ve M14, 13 takımın 13'ü tek koşuda geçti (789 s) |
 
-Yani gate tek seferde baştan sona yeşil koşmadı; düşenler düzeltilip ayrıca koşuldu. M08'deki hata gerçekti (aşağıda). Diğerleri sınamaların yüklü öykünmede tutmayan varsayımlarıydı: izleyicinin 100 ms'de başlaması, olayların geliş sırası, `gdb`'nin sütun genişliği, Linux'un konsol mesajının çıktıya karışması, kilidi açılan sayfanın ilk turda takasa gitmesi. İlk koşuda düşen `cgroup` işlemci payı, PS/2 klavye ve `fuse` (Linux referansı süresinde bitmedi) değişiklik yapılmadan geçti.
+İki kaynağın çekirdeği aynıdır (`0290cd4`); aradaki tek fark ARM64'te `swap` sınamasının süre sınırıdır.
+
+Buraya ilk denemede gelinmedi. Önceki x86-64 koşusunda M08, M09, M11 ve M14 düştü. M08'deki hata gerçekti ve düzeltildi (UEFI değişkenleri, aşağıda). Diğerleri sınamaların yüklü öykünmede tutmayan varsayımlarıydı: izleyicinin 100 ms'de başlaması, olayların geliş sırası, `gdb`'nin sütun genişliği, Linux'un konsol mesajının çıktıya karışması, kilidi açılan sayfanın ilk turda takasa gitmesi. ARM64'te `swap` bir kez 120 saniyede bitmedi. Dokuz kez daha koşuldu: tek başına 39–40 saniye, disk yükü altında 115–148 saniye sürdü, hiç takılmadı ve sayfa bozulmadı. Sınır x86-64'teki gibi 600 saniye yapıldı.
 
 **Gate'in yakaladığı çekirdek hatası.** Çekirdeğin yazılır ve çalıştırılır bellek eşlememesi denetimi (ADR-0012), bellek izin tablosu olmayan PC'lerde firmware'in kendi sayfalarını da reddediyordu: UEFI değişkenleri ve onlarla çekirdek güncellemesi çalışmazdı. Düzeltildi (`shim/efirt.go`); yayımlanmış hiçbir sürümde yoktur.
 
